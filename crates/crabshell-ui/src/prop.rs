@@ -133,6 +133,8 @@ value_props!(
   CursorShape,
   Transition,
   ImageTransition,
+  Vec<PathBuf>,
+  crate::WallPickerStyle,
 );
 
 impl IntoProp<String> for &str {

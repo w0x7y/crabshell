@@ -1504,6 +1504,29 @@ fn mask_quads() {
   });
 }
 
+/// A wall picker focused on its second of four pictures: slanted cards
+/// cut edge to edge, the outer ones dimmed with faint outlines, over the
+/// backdrop.
+#[test]
+fn wall_picker() {
+  check_at(&ALL_SCALES, "wall_picker", 360.0, 140.0, |scene| {
+    let style = crabshell_ui::WallPickerStyle {
+      card_width: 50.0,
+      focused_width: 140.0,
+      card_height: 100.0,
+      slant: 24.0,
+      // Shown open, not on its first frame of blooming in.
+      open: crabshell_ui::Transition::new(0),
+      ..crabshell_ui::WallPickerStyle::DEFAULT
+    };
+    let pictures = ["stripes.png", "swatches.png", "bands.png", "disc.png"].map(fixture);
+    crabshell_ui::WallPicker::new(&crabshell_ui::Output::new("DP-1"), pictures.to_vec())
+      .style(style)
+      .selected(scene.cx.signal(1))
+      .window(&scene.cx)
+  });
+}
+
 /// Text and an icon casting shadows through their alpha: one soft and
 /// low, one sharp and spread, and one cut out under translucent text.
 #[test]

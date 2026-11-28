@@ -90,6 +90,7 @@ mod text_input;
 mod timer;
 mod tree;
 mod view;
+mod wall_picker;
 mod widgets;
 mod window;
 
@@ -140,6 +141,7 @@ pub use timer::{Timer, fire_timers, next_timer};
 pub use view::{
   CanvasView, CaptureView, Content, IconView, ImageView, InputView, NodeView, TextView, WindowView,
 };
+pub use wall_picker::{WallPicker, WallPickerKeys, WallPickerStyle};
 pub use widgets::{
   Align, Button, Column, Element, Elide, Fit, Grid, Icon, IconPixels, IconSource, Image,
   ImageFilters, Justify, Row, Spacer, Stack, Text, Widget,

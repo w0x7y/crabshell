@@ -120,7 +120,8 @@ pub mod prelude {
     Modifiers, Output, Padding, Paint, PanelWindow, Path, Pen, Point, PointerButton, PopupWindow,
     Radii, Rect, Region, Row, ScreencopyView, ScrollSource, ScrollView, SessionLock, Shadow, Size,
     Slider, Spacer, Span, Spring, Stack, Step, Stroke, Style, Text, TextAlign, TextArea, TextInput,
-    TextMetrics, Timer, Transition, Wheel, WheelAxis, Widget, parse_markup,
+    TextMetrics, Timer, Transition, WallPicker, WallPickerKeys, WallPickerStyle, Wheel, WheelAxis,
+    Widget, parse_markup,
   };
   pub use crabshell_wayland::{OutputInfo, Toplevel, Windowset, WindowsetProjection};
   /// For [`cx.after`](Cx::after) and [`cx.interval`](Cx::interval).
