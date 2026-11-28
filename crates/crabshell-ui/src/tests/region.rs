@@ -120,3 +120,33 @@ fn huge_shapes_stop_at_the_window() {
   ));
   assert_eq!(region.rects(50, 20), [[0, 0, 50, 20]]);
 }
+
+#[test]
+fn a_quad_covers_the_columns_between_its_edges_on_each_row() {
+  // A parallelogram 40 wide whose top edge sits 20 to the right of its
+  // bottom one: each row's span slides left by one pixel per row.
+  let slanted = Region::quad([(20.0, 0.0), (60.0, 0.0), (40.0, 20.0), (0.0, 20.0)]);
+  let rects = slanted.rects(100, 100);
+  assert_eq!(rects.len(), 20, "one rect a row: {rects:?}");
+  assert_eq!(rects[0], [20, 0, 40, 1]);
+  assert_eq!(rects[19], [1, 19, 40, 1]);
+  assert!(widths(&slanted)[20..].iter().all(|width| *width == 0));
+  // Its corners can be given either way round, and it is cut to the window.
+  let backwards = Region::quad([(0.0, 20.0), (40.0, 20.0), (60.0, 0.0), (20.0, 0.0)]);
+  assert_eq!(backwards.rects(100, 100), rects);
+  assert_eq!(slanted.rects(30, 100)[0], [20, 0, 10, 1]);
+  // It joins other shapes as they do.
+  assert_eq!(
+    slanted
+      .intersect(Region::rect(0, 0, 100, 1))
+      .rects(100, 100),
+    [[20, 0, 40, 1]]
+  );
+}
+
+#[test]
+fn a_quad_with_corners_that_are_not_finite_covers_nothing() {
+  let broken = Region::quad([(f32::NAN, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]);
+  assert_eq!(broken.rects(100, 100), Vec::<[i32; 4]>::new());
+  assert_eq!(broken.shape(), crate::RegionShape::Empty);
+}

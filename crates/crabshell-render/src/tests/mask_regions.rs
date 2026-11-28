@@ -57,6 +57,92 @@ fn each_join_keeps_what_its_name_says() {
   assert_eq!(masked(Region::empty()).pixel(40, 30)[3], 0);
 }
 
+#[test]
+fn a_quad_keeps_the_widget_inside_its_slanted_edges() {
+  // The box's top edge leans 20 pixels right of its bottom one.
+  let buffer = masked(Region::quad([
+    (20.0, 0.0),
+    (40.0, 0.0),
+    (20.0, 40.0),
+    (0.0, 40.0),
+  ]));
+  assert_eq!(buffer.pixel(48, 12), [255; 4], "inside near the top right");
+  assert_eq!(buffer.pixel(24, 12)[3], 0, "outside, top left");
+  assert_eq!(
+    buffer.pixel(24, 46),
+    [255; 4],
+    "inside near the bottom left"
+  );
+  assert_eq!(buffer.pixel(56, 46)[3], 0, "outside, bottom right");
+  // On row 30 the left edge runs through x = 29.75: cut antialiased.
+  let edge = buffer.pixel(29, 30)[3];
+  assert!(0 < edge && edge < 255, "an edge pixel {edge}");
+}
+
+#[test]
+fn a_quad_past_the_windows_right_edge_keeps_its_slope() {
+  let mut scene = Scene::new();
+  // Its right edge runs from x = 150 at the top to 110 at the bottom, so
+  // on row 25 it is at 124.5, past the 120 pixel window.
+  let card = Stack::new()
+    .style(
+      Style::new()
+        .left(0.0)
+        .top(0.0)
+        .width(200.0)
+        .height(40.0)
+        .background(WHITE),
+    )
+    .mask_region(Some(Region::quad([
+      (0.0, 0.0),
+      (150.0, 0.0),
+      (110.0, 40.0),
+      (0.0, 40.0),
+    ])));
+  let window = scene.window(scene.panel().child(Stack::new().child(card)), 120.0, 40.0);
+  let buffer = scene.full(&window, 1.0);
+  for x in [100, 115, 119] {
+    assert_eq!(buffer.pixel(x, 25), [255; 4], "row 25 at {x}");
+  }
+}
+
+/// Three slanted cards side by side, the middle one wider and holding an
+/// image, their edges one pixel apart, over a dark backdrop.
+pub(super) fn quads(scene: &Scene) -> crabshell_ui::PanelWindow {
+  let card = |left: f32, width: f32, color: &'static str| {
+    Stack::new()
+      .style(
+        Style::new()
+          .left(left)
+          .top(5.0)
+          .width(width)
+          .height(40.0)
+          .background(Color::hex(color)),
+      )
+      .mask_region(Some(Region::quad([
+        (16.0, 0.0),
+        (width, 0.0),
+        (width - 16.0, 40.0),
+        (0.0, 40.0),
+      ])))
+  };
+  let middle = card(29.0, 64.0, "#45475a").child(
+    Image::new(fixture("stripes.png"))
+      .width(64)
+      .height(40)
+      .fit(crabshell_ui::Fit::Cover),
+  );
+  scene
+    .panel()
+    .style(Style::new().background(Color::hex("#1e1e2e")))
+    .child(
+      Stack::new()
+        .child(card(8.0, 36.0, "#f38ba8"))
+        .child(middle)
+        .child(card(78.0, 36.0, "#89b4fa")),
+    )
+}
+
 /// An image cut by a rect minus two rounded rects, a colored stack cut by
 /// an ellipse, and a turned, faded stack cut by a region larger than its
 /// box with an ellipse taken out, which `inset` grows.

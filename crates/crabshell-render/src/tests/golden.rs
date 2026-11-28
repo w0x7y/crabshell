@@ -1495,6 +1495,15 @@ fn mask_regions() {
   });
 }
 
+/// Slanted cards cut by quads, one holding an image, their edges a pixel
+/// apart.
+#[test]
+fn mask_quads() {
+  check_at(&ALL_SCALES, "mask_quads", 140.0, 50.0, |scene| {
+    super::mask_regions::quads(scene)
+  });
+}
+
 /// Text and an icon casting shadows through their alpha: one soft and
 /// low, one sharp and spread, and one cut out under translucent text.
 #[test]

@@ -108,11 +108,59 @@ impl Painter<'_> {
       RegionShape::Ellipse(bounds) => {
         area(bounds).map_or(Cover::Clear, |area| shape_cover(width, height, area, None))
       }
+      RegionShape::Quad(corners) => self.quad_cover(width, height, rect, corners),
     };
     for (op, other) in region.joined() {
       cover = join(cover, self.shapes_cover(width, height, rect, other), op);
     }
     cover
+  }
+
+  /// How much of a `width` by `height` layer the four-sided shape with
+  /// `corners`, laid out from `rect`'s top-left corner, covers. Its corners
+  /// are rounded to whole buffer pixels as a box's edges are, so a quad
+  /// sharing an edge with a box meets it, but never pulled in to the
+  /// window's edge, which would bend a slanted side.
+  fn quad_cover(&self, width: u32, height: u32, rect: Rect, corners: [[f32; 2]; 4]) -> Cover {
+    let grid = &self.grid;
+    let corners = corners.map(|[x, y]| {
+      (
+        ((rect.x + x) * grid.scale).round() - grid.left,
+        ((rect.y + y) * grid.scale).round() - grid.top,
+      )
+    });
+    let (w, h) = (width as f32, height as f32);
+    // A convex quad holding the layer's four corners holds all of it.
+    let turns = (0..4).map(|index| {
+      let ((x0, y0), (x1, y1)) = (corners[index], corners[(index + 1) % 4]);
+      move |(x, y): (f32, f32)| (x1 - x0) * (y - y0) - (y1 - y0) * (x - x0)
+    });
+    let layer = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
+    let signs = turns
+      .flat_map(|turn| layer.map(turn))
+      .map(f32::signum)
+      .filter(|sign| *sign != 0.0)
+      .collect::<Vec<_>>();
+    if !signs.is_empty() && signs.iter().all(|sign| *sign == signs[0]) && corners_turn_once(corners)
+    {
+      return Cover::Whole;
+    }
+    let [first, rest @ ..] = corners;
+    let mut path = PathBuilder::new();
+    path.move_to(first.0, first.1);
+    for (x, y) in rest {
+      path.line_to(x, y);
+    }
+    path.close();
+    let (Some(path), Some(mut mask)) = (path.finish(), tiny_skia::Mask::new(width, height)) else {
+      return Cover::Clear;
+    };
+    let bounds = path.bounds();
+    if bounds.right() <= 0.0 || bounds.left() >= w || bounds.bottom() <= 0.0 || bounds.top() >= h {
+      return Cover::Clear;
+    }
+    mask.fill_path(&path, FillRule::EvenOdd, true, Transform::identity());
+    Cover::Part(mask)
   }
 
   /// How far, in buffer pixels, `shadow` reaches back from where it is
@@ -615,6 +663,21 @@ fn box_line(line: &[u8], out: &mut [u8], left: usize, right: usize) {
       sum -= at(gone);
     }
   }
+}
+
+/// Whether the quad with these corners is convex: every corner turns the
+/// same way.
+fn corners_turn_once(corners: [(f32, f32); 4]) -> bool {
+  let turn = |index: usize| {
+    let (a, b, c) = (
+      corners[index],
+      corners[(index + 1) % 4],
+      corners[(index + 2) % 4],
+    );
+    ((b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0)).signum()
+  };
+  let first = turn(0);
+  first != 0.0 && (1..4).all(|index| turn(index) == first)
 }
 
 /// How much of a layer a region covers.

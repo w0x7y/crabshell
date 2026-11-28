@@ -1,7 +1,7 @@
 //! [`Region`], the part of a window that takes pointer input.
 
 /// An area of a window in logical pixels, built from rectangles, rounded
-/// rectangles and ellipses joined with [`union`](Self::union),
+/// rectangles, ellipses and four-sided shapes joined with [`union`](Self::union),
 /// [`subtract`](Self::subtract), [`intersect`](Self::intersect) and
 /// [`xor`](Self::xor), applied in the order they are called.
 ///
@@ -34,6 +34,9 @@ pub enum RegionShape {
   Rect([i32; 4], [f32; 4]),
   /// The ellipse filling `[left, top, right, bottom]`.
   Ellipse([i32; 4]),
+  /// The four-sided shape with these corners as `[x, y]`, in order around
+  /// it, filled by the even-odd rule.
+  Quad([[f32; 2]; 4]),
 }
 
 /// How a region is joined to the one before it: see [`Region::joined`].
@@ -73,6 +76,30 @@ impl Region {
   pub fn ellipse(x: i32, y: i32, width: u32, height: u32) -> Region {
     Region {
       shape: RegionShape::Ellipse(bounds(x, y, width, height)),
+      ops: Vec::new(),
+    }
+  }
+
+  /// The four-sided shape with these corners, given in order around it
+  /// either way, such as a parallelogram for a slanted card. Unlike the
+  /// other shapes, its corners may fall between pixels. A corner that
+  /// isn't a finite number leaves no area. Its edges shouldn't cross: an
+  /// area they wrap twice is left out.
+  ///
+  /// ```
+  /// use crabshell_ui::Region;
+  ///
+  /// // A 200 by 100 card whose top edge leans 40 pixels to the right.
+  /// let card = Region::quad([(40.0, 0.0), (200.0, 0.0), (160.0, 100.0), (0.0, 100.0)]);
+  /// ```
+  pub fn quad(corners: [(f32, f32); 4]) -> Region {
+    let shape = if corners.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
+      RegionShape::Quad(corners.map(|(x, y)| [x, y]))
+    } else {
+      RegionShape::Empty
+    };
+    Region {
+      shape,
       ops: Vec::new(),
     }
   }
@@ -171,6 +198,7 @@ impl Region {
       RegionShape::Empty => Spans::new(),
       RegionShape::Rect(rect, radii) => rect_spans(rect, radii, y),
       RegionShape::Ellipse(rect) => ellipse_spans(rect, y),
+      RegionShape::Quad(corners) => quad_spans(corners, y),
     };
     for (op, other) in &self.ops {
       let keep = match op {
@@ -229,6 +257,25 @@ fn ellipse_spans([left, top, right, bottom]: [i32; 4], y: f32) -> Spans {
   }
   let (cx, dx) = (left as f32 + rx, rx * (1.0 - t * t).sqrt());
   span(cx - dx, cx + dx)
+}
+
+fn quad_spans(corners: [[f32; 2]; 4], y: f32) -> Spans {
+  let mut crossings: Vec<f32> = (0..4)
+    .filter_map(|index| {
+      let ([x0, y0], [x1, y1]) = (corners[index], corners[(index + 1) % 4]);
+      // Half-open in y, so a corner on the row counts once.
+      ((y0 <= y && y < y1) || (y1 <= y && y < y0)).then(|| x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+    })
+    .collect();
+  crossings.sort_unstable_by(f32::total_cmp);
+  let spans = crossings
+    .as_chunks::<2>()
+    .0
+    .iter()
+    .flat_map(|&[start, end]| span(start, end))
+    .collect::<Spans>();
+  // A bow tie's two spans can touch; join them.
+  combine(&spans, &[], |a, _| a)
 }
 
 /// The columns from `start` to `end`, rounded to whole pixels.
