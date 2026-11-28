@@ -443,6 +443,14 @@ API rules settled in 0.9.4:
 
 - `Image::decode_size((w, h))` caps the size a picture is made at in logical pixels (multiplied by the output scale) before filters run, then stretches it up to the box bilinearly, like Qt's `sourceSize`. A side of 0 leaves that side uncapped, a size at least the box's changes nothing, and `None`, the default, makes the picture at the box's size. The file is still read whole and the cache keeps the picture at the box's size, so it saves time, not memory.
 
+API rules settled in 0.10, the slanted wallpaper picker:
+
+- `Region::quad([(x, y); 4])` is the four-sided shape with those corners, given in order around it either way, in logical pixels that may fall between pixels, filled by the even-odd rule. A corner that isn't finite leaves no area. It joins other shapes as they do, so `mask_region` can cut a slanted card.
+- `WallPicker::new(output, images).window(cx)` makes a full-output overlay of slanted picture cards: the focused one widens and slides to the middle. `images` takes a value or a closure of `Vec<PathBuf>`. `style` takes a `WallPickerStyle`, a `const` value with the card sizes, slant, gap and offset, the backdrop, placeholder, dim and outline colors, the slide, open and close transitions, how far cards `bloom` in from the middle, `wrap`, `wheel`, `click` and `keys`. `WallPickerKeys` lists the keys that go to the previous and next card, apply and close; the defaults are the arrows, Enter and Escape, with no wheel. `selected(signal)` shares the focused index, `on_apply(|cx, index|)` hears a choice and `on_close(|cx|)` a close key.
+- `WallPicker::open(bool)` takes a value or a closure. The picker blooms in from its first layout and out when `open` turns false, taking no keys and letting clicks through meanwhile, then writes `false` to `shown(signal)`. Keep its window while a memo of `open || shown` is true; a plain effect over both builds it again on close.
+- The picker reads `images`, `style` and `open` only in memos named `PanelWindow[<output>].images`, `.style` and `.open`, so a panic in one is logged with that name and the last value stays; an `open` that never gave a value counts as closed. `on_apply` and `on_close` are handlers logged as `PanelWindow[<output>].on_apply` and `.on_close`. Held keys apply and close once.
+- The prelude adds `WallPicker`, `WallPickerStyle` and `WallPickerKeys`.
+
 ## Process model and reload
 
 Two processes run. The `crabshell` CLI, installed once per machine, is the supervisor. The shell is the user's own compiled binary, which links the `crabshell` library.
@@ -607,6 +615,7 @@ v0.1 shipped ten widgets, Phase 7 added five, Phase 10 one, Phase 15 three, Phas
 | `Tray`           | One icon button per tray item, each opening its `Menu`. Built only from the widgets above.                                                                                              |
 | `ScreencopyView` | An output or a window, captured once or live, sized by its style.                                                                                                                       |
 | `SessionLock`    | A lock screen with a surface on every output while `locked`, shown with `cx.session_lock`.                                                                                              |
+| `WallPicker`     | A full-output overlay of slanted picture cards for choosing a wallpaper, with keys, clicks and an open and close bloom.                                                                 |
 
 ### Layout
 
@@ -665,7 +674,7 @@ Rules settled while building `crabshell-ui` (Phase 4, step 3):
 
 Rules settled while building `crabshell-ui` (Phase 7):
 
-- A `Region` joins rectangles, rounded rectangles and ellipses with union, subtract, intersect and xor, in call order, and is cut into rectangles at each row's center for `wl_region`.
+- A `Region` joins rectangles, rounded rectangles, ellipses and quads with union, subtract, intersect and xor, in call order, and is cut into rectangles at each row's center for `wl_region`.
 - The focus moves only by Tab, a click on a field, or a field's or, since Phase 15, a button's `focus` turning true; a click on a button doesn't take it. The focus shows only while the window has the keyboard. Removing the focused widget drops the focus.
 - A focus style that moves buttons checks the hover again after the layout.
 - A clip cuts its children to the inside of its border, following the corners, and cuts their bounds to its rectangle. A clip that comes, goes or changes shape repaints its old and new bounds, and the pointer can't reach children under its border or, since Phase 16, past its corners.
@@ -807,6 +816,14 @@ Rules settled while building `crabshell-ui` (0.9 gap fixes):
 Rules settled while building `crabshell-ui` (0.9.7, the workspace switch):
 
 - Every easing returns exactly 0 at 0 and exactly 1 at 1, as a formula or a Bézier's search misses its ends by a hair, so a value eased to its end lands on it.
+
+Rules settled while building `crabshell-ui` (0.10, the wall picker):
+
+- A quad's row spans for `wl_region` pair its edges' crossings of each row's center, with each edge half-open in y so a corner on the row counts once, and round them to whole pixels as the other shapes do.
+- `WallPicker` is built from `PanelWindow`, `Button`, `Stack`, `Image`, `Canvas` and `mask_region` alone. A card's left edge is the cards before it at their narrow width less the slant plus the gap, plus what the at most two cards around the focus add, so each card places itself without a pass over the others, and the focus sits midway along the line between the two cards' middles.
+- A card's picture keeps the larger of the two widths and the card's height, centered in the card, so it decodes once and covers the card at any width.
+- A click goes to the card whose slanted shape holds the pointer, the one nearest the focus where they overlap, as drawing puts it on top; a card's box alone doesn't count.
+- The bloom follows `open` from 0 once the stage has a size, so it starts with the first drawn frame. Every card's middle is moved toward the row's middle by `bloom` times what is left of it, and fades by it; at 1 a card has no opacity, so it takes no layer of its own beyond its mask's.
 
 ## Rendering
 
@@ -977,6 +994,11 @@ Rules settled while building `crabshell-render` (0.9.8, image loading):
 - An image or icon file whose own path has no extension (such as a symlink like `/etc/greetd/wallpaper`) resolves its target's extension through `std::fs::canonicalize` before format dispatch, for still images, animated GIFs and file icons alike.
 - While an `Image` with `ImageTransition::None` waits on the worker for its new source at a new size, `Icons::waiting` draws the largest already-cached copy of that same file, fit and filters before falling back to the image's previous source, so moving a cached picture into a larger or smaller slot never shows the slot's earlier picture.
 - The decode worker pops the smallest waiting file first (by file bytes, then drawn pixel area, then arrival order) so thumbnails and icons don't stall behind large wallpapers queued ahead of them.
+
+Rules settled while building `crabshell-render` (0.10, the wall picker):
+
+- A quad's corners are rounded to whole buffer pixels as a box's edges are, so a quad sharing an edge with a box meets it, but never pulled in to the window's edge as a box's right and bottom are, which would bend a slanted side past the window.
+- A convex quad that holds all four corners of a layer covers it whole, so a tile inside a card is drawn with no mask, as a rectangle's is; a quad whose bounds miss the layer covers none of it.
 
 ## Wayland platform
 
@@ -1525,6 +1547,7 @@ The hand checks are tracked in [issue #2](https://github.com/w0x7y/crabshell/iss
 - An animated full-screen mask region costs about 22 to 25 ms a frame at scale 2, most of it in the tiles a hole's edge crosses.
 - Proposed in 0.9 but not built: an API that sizes a panel from its content without a `geometry` signal, and a plain `Transition::delay` in `cx.animate` that sleeps instead of ticking frames, as a sequence's hold does.
 - 0.9 limits: `Tray` has no `mask_region`, since it isn't built from the widgets' shared methods; a popup made in the turn an image's source changes loads that image at one pixel before its first configure, a wasted decode for a large file; and a status told by the last draw of a loop turn runs its effects before the loop sleeps, but a window those effects change waits for its next wakeup to draw.
+- 0.10 limits: every `WallPicker` card moves while the row slides and while it blooms, so each frame repaints the whole window: about 28 ms at 1080p and scale 1 and 86 ms at scale 2 with 40 cards, measured in release on the maintainer's laptop. Each card shown holds its picture at the focused size, 4.8 MB at scale 2.
 - cosmic-text 0.19 keeps the leading space on an elided wrapped line. Crabshell works around it until an upgrade fixes it upstream.
 - ttf-parser 0.25.1, which cosmic-text 0.19 pulls in through fontdb 0.23, is marked unmaintained (RUSTSEC-2026-0192). cosmic-text's main branch already moved to fontdb 0.24, which drops it, so the advisory is ignored in `deny.toml` until a cosmic-text release does.
 - Settled limits: window views pair windows by app id and title, the most the protocols give; neither `geometry` nor `mapped_geometry` can say where a window is on its output, which Wayland doesn't tell a client; Hyprland 0.42 and later are supported; and the dashboard's 38.6 MiB with a 1080p wallpaper is no breach of rule 1, whose cap is for the counter bar, since a 1080p picture and its window buffer take about 16 MiB.
@@ -1550,6 +1573,10 @@ The gaps found porting a Quickshell config shipped as 0.9. Against 0.8:
 0.9.7 advances animations at frame callbacks instead of a free-running timer, makes every easing exact at 0 and 1, and keeps cropped screencopy views and images revealed at a new scale from stalling at fractional scales.
 
 0.9.8 follows symlinks when reading an image's file extension, draws a cached copy of an image's new source while its new size decodes instead of showing the slot's previous picture, and decodes smaller files ahead of large ones on the image worker.
+
+### Breaking changes in 0.10
+
+`RegionShape` has a new `Quad` variant, which breaks an exhaustive `match` over it in a renderer of one's own. Everything else in 0.10 is new: `Region::quad` and the `WallPicker`.
 
 ## Rules for AI agents
 

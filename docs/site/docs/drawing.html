@@ -442,7 +442,8 @@ Image::new(move || wallpaper.get()).transition(ImageTransition::crossfade(FADE))
         <h2 id="mask-regions">Mask regions</h2>
         <p>
           <code>mask_region</code> cuts any widget to a shape built from
-          rectangles, rounded rectangles and ellipses, the same
+          rectangles, rounded rectangles, ellipses and four-sided quads such as
+          a slanted card, the same
           <a href="windows.html#masks"><code>Region</code></a> a window's input
           mask takes, in the widget's own logical pixels. The edges are
           antialiased. Pass a closure to animate it: holes that grow over a

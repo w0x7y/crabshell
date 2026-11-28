@@ -493,6 +493,7 @@ Button::new(Text::new("sound")).on_right_click(|cx| {
         <pre><code class="rs">Region::rect(0, 0, 340, 64)               // x, y, width, height
 Region::rect(0, 0, 340, 64).radius(8.0)   // rounded corners
 Region::ellipse(0, 0, 48, 48)
+Region::quad([(40.0, 0.0), (340.0, 0.0), (300.0, 64.0), (0.0, 64.0)]) // a slanted card
 Region::rect(0, 0, 400, 300).subtract(Region::rect(100, 100, 200, 100))</code></pre>
         <p>
           <code>union</code>, <code>subtract</code>, <code>intersect</code> and
@@ -586,6 +587,123 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
         <p>
           A floating window has <code>visible</code>. A
           <a href="lock.html">session lock</a> has rules of its own.
+        </p>
+        <h2 id="wall-picker">Wallpaper picker</h2>
+        <p>
+          <code>WallPicker</code> is a ready-made overlay for choosing a
+          wallpaper: a row of slanted picture cards over a dimmed screen. The
+          focused card widens and slides to the middle, and the picker blooms in
+          and out. It only shows the pictures and reports the choice; your
+          config sets the wallpaper.
+        </p>
+        <pre><code class="rs">const PICKER: WallPickerStyle = WallPickerStyle {
+  keys: WallPickerKeys {
+    previous: &amp;[Key::Left, Key::Character('h')],
+    next: &amp;[Key::Right, Key::Character('l')],
+    ..WallPickerKeys::DEFAULT
+  },
+  backdrop: Color::rgba(30, 30, 46, 90),
+  ..WallPickerStyle::DEFAULT
+};
+
+WallPicker::new(output, move || walls.get())
+  .style(PICKER)
+  .selected(index)
+  .open(move || open.get())
+  .shown(alive)
+  .on_apply(move |_, i| set_wallpaper(i))
+  .on_close(move |_| open.set(false))
+  .window(cx)</code></pre>
+        <p>
+          <code>window(cx)</code> returns a <code>PanelWindow</code> over the
+          whole output that holds the keyboard while it is open; chain
+          <code>namespace</code> on it to name it for your compositor's rules.
+          <code>selected</code> shares the focused card's index both ways.
+        </p>
+        <p>
+          To animate it out as well as in, keep its window in a
+          <a href="reactivity.html#contexts">child context</a> while
+          <code>open || alive</code> is true, read through a
+          <code>cx.memo</code> so closing doesn't build it again. When
+          <code>open</code> turns false it blooms out, taking no keys and
+          letting clicks through, then writes <code>false</code> to
+          <code>alive</code>.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Field of <code>WallPickerStyle</code></th>
+              <th>Default</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <code>card_width</code>, <code>focused_width</code>,
+                <code>card_height</code>
+              </td>
+              <td>180, 600 and 500 logical pixels</td>
+            </tr>
+            <tr>
+              <td>
+                <code>slant</code>, <code>gap</code>, <code>offset_y</code>
+              </td>
+              <td>80 to the right at the top, a pixel of overlap, centered</td>
+            </tr>
+            <tr>
+              <td>
+                <code>backdrop</code>, <code>placeholder</code>,
+                <code>dim</code>
+              </td>
+              <td>
+                Catppuccin Mocha base at 85%, mantle until a picture loads, and
+                black at 59% over cards away from the focus
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <code>border_width</code>, <code>border</code>,
+                <code>focused_border</code>
+              </td>
+              <td>A 2 pixel outline, faint white, solid on the focused card</td>
+            </tr>
+            <tr>
+              <td>
+                <code>scroll</code>, <code>open</code>, <code>close</code>
+              </td>
+              <td>
+                Transitions of 400 ms <code>OutExpo</code>, 280 ms
+                <code>OutCubic</code> and 180 ms <code>InCubic</code>
+              </td>
+            </tr>
+            <tr>
+              <td><code>bloom</code></td>
+              <td>
+                0.3: how far toward the middle the cards start and end; 0 only
+                fades
+              </td>
+            </tr>
+            <tr>
+              <td><code>wrap</code>, <code>wheel</code>, <code>click</code></td>
+              <td>
+                Stop at the ends, no wheel, and a click on a card chooses it
+              </td>
+            </tr>
+            <tr>
+              <td><code>keys</code></td>
+              <td>
+                <code>WallPickerKeys</code>: the arrows move, Enter chooses and
+                Escape closes; an empty list turns an action off
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          Every card moves while the row slides or blooms, so each of those
+          frames repaints the whole screen: about 28 ms at 1080p and scale 1.
+          The cards are cut with
+          <a href="drawing.html#mask-regions">mask regions</a> made with
+          <code>Region::quad</code>.
         </p>
       </article>
     </main>
