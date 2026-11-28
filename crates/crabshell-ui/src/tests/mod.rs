@@ -58,6 +58,7 @@ mod timer;
 mod transform;
 mod two_axes;
 mod visible;
+mod wall_picker;
 mod window;
 
 use std::cell::Cell;
