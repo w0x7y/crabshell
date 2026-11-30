@@ -752,3 +752,143 @@ fn a_pause_shows_where_it_stopped_before_the_position_is_read() {
   );
   vlc.release(&mut shell);
 }
+
+#[test]
+fn seeked_during_the_first_read_keeps_the_player_and_the_seek() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let players = shell.cx.mpris().players();
+  // Let the service join the bus before the player appears.
+  shell.run_until(Instant::now() + Duration::from_millis(50));
+
+  let firefox = FakeService::start(&mut shell, &bus, FIREFOX);
+  firefox.add(PATH, ROOT, &[("Identity", Variant::from("Firefox"))]);
+  firefox.add(PATH, PLAYER, &playing_at(10));
+  firefox.hold();
+  firefox.own(&mut shell);
+  wait_for(&mut shell, "GetAll held", || firefox.held() == 1);
+
+  // Firefox emits Seeked as soon as playback starts, while GetAll is in flight.
+  firefox.emit(&mut shell, PATH, PLAYER, "Seeked", 42_000_000i64);
+  shell.run_until(Instant::now() + Duration::from_millis(50));
+  firefox.release(&mut shell);
+
+  wait_for(&mut shell, "Firefox shown", || {
+    !players.get_untracked().is_empty()
+  });
+  let player = players.get_untracked()[0].clone();
+  assert_eq!(player.id, FIREFOX);
+  assert_eq!(player.title, "Be My Husband");
+  assert_eq!(player.position, Duration::from_secs(42));
+}
+
+#[test]
+fn a_change_during_a_read_is_read_again() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let players = shell.cx.mpris().players();
+  shell.run_until(Instant::now() + Duration::from_millis(50));
+
+  let firefox = FakeService::start(&mut shell, &bus, FIREFOX);
+  firefox.add(PATH, ROOT, &[("Identity", Variant::from("Firefox"))]);
+  firefox.add(
+    PATH,
+    PLAYER,
+    &[
+      ("PlaybackStatus", Variant::from("Stopped")),
+      (
+        "Metadata",
+        Variant::from(HashMap::<String, OwnedVariant>::new()),
+      ),
+    ],
+  );
+  firefox.hold();
+  firefox.own(&mut shell);
+  // Release GetAll(ROOT), then hold GetAll(PLAYER)'s stale empty reply.
+  wait_for(&mut shell, "GetAll(ROOT) held", || firefox.held() == 1);
+  firefox.release_first(&mut shell);
+  wait_for(&mut shell, "GetAll(PLAYER) held", || firefox.held() == 1);
+
+  // Playback starts and metadata arrives while the first read is still in flight.
+  firefox.set(
+    &mut shell,
+    PATH,
+    PLAYER,
+    &[
+      ("PlaybackStatus", Variant::from("Playing")),
+      ("Metadata", metadata("Sinnerman")),
+    ],
+  );
+  shell.run_until(Instant::now() + Duration::from_millis(50));
+  firefox.release(&mut shell);
+
+  wait_for(&mut shell, "the track after re-read", || {
+    players
+      .get_untracked()
+      .first()
+      .is_some_and(|p| p.status == PlaybackStatus::Playing && p.title == "Sinnerman")
+  });
+}
+
+#[test]
+fn a_player_that_exports_its_object_after_its_name_shows_once_it_signals() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let players = shell.cx.mpris().players();
+  shell.run_until(Instant::now() + Duration::from_millis(50));
+
+  // Own the name before exporting /org/mpris/MediaPlayer2, as Firefox's OwnName can.
+  let firefox = FakeService::start(&mut shell, &bus, FIREFOX);
+  let logs = capture_logs(|| {
+    firefox.own(&mut shell);
+    shell.run_until(Instant::now() + Duration::from_millis(100));
+  });
+  assert!(logs.contains("can't read a media player"), "{logs}");
+  assert!(players.get_untracked().is_empty());
+
+  firefox.add(PATH, ROOT, &[("Identity", Variant::from("Firefox"))]);
+  firefox.add(PATH, PLAYER, &playing_at(10));
+  firefox.set(
+    &mut shell,
+    PATH,
+    PLAYER,
+    &[("PlaybackStatus", Variant::from("Playing"))],
+  );
+
+  wait_for(&mut shell, "Firefox after it signals", || {
+    players
+      .get_untracked()
+      .first()
+      .is_some_and(|p| p.status == PlaybackStatus::Playing && p.title == "Be My Husband")
+  });
+}
+
+#[test]
+fn seeked_wins_over_an_older_position_read() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let vlc = fake_player(&mut shell, &bus, VLC, "VLC");
+  let players = shell.cx.mpris().players();
+  wait_for(&mut shell, "the player", || {
+    !players.get_untracked().is_empty()
+  });
+
+  // Hold the Position read triggered by Playing (which carries the old 10 s).
+  vlc.hold();
+  vlc.set(
+    &mut shell,
+    PATH,
+    PLAYER,
+    &[("PlaybackStatus", Variant::from("Playing"))],
+  );
+  wait_for(&mut shell, "Position read held", || vlc.held() == 1);
+
+  vlc.emit(&mut shell, PATH, PLAYER, "Seeked", 55_000_000i64);
+  wait_for(&mut shell, "the seek", || {
+    players.get_untracked()[0].position == Duration::from_secs(55)
+  });
+
+  vlc.release(&mut shell);
+  shell.run_until(Instant::now() + Duration::from_millis(100));
+  assert_eq!(players.get_untracked()[0].position, Duration::from_secs(55));
+}

@@ -467,6 +467,19 @@ struct State {
   connection: Option<Connection>,
   /// Every player on the bus, in the order they appeared, read or not.
   entries: Vec<Entry>,
+  /// Monotonic counter so a slow reply from a gone or replaced entry never
+  /// matches a newer read.
+  next_read: u64,
+}
+
+/// Where a player's whole read stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+  Idle,
+  Busy,
+  /// Busy, and `PropertiesChanged` came meanwhile, which the read may have
+  /// missed, so read again once it finishes.
+  Stale,
 }
 
 struct Entry {
@@ -475,8 +488,16 @@ struct Entry {
   /// The unique name that owns it, which its signals come from. `None`
   /// until the bus or a read says.
   owner: Option<String>,
-  /// Counts reads, so a slow reply never overwrites a newer one.
-  reads: u64,
+  /// The active whole read's generation, so a slow reply never overwrites a
+  /// newer read.
+  read: u64,
+  /// Whether a whole read is in flight, and whether a property change came
+  /// during it.
+  reading: Reading,
+  /// Counts position updates (whole reads, position reads and `Seeked`), so an
+  /// older reply never overwrites a newer position without cancelling a whole
+  /// read.
+  positions: u64,
   /// Its `org.mpris.MediaPlayer2` and `Player` properties. `None` until
   /// a read works.
   props: Option<(Props, Props)>,
@@ -502,6 +523,7 @@ impl Service {
       players,
       connection: None,
       entries: Vec::new(),
+      next_read: 0,
     });
     match self.shared.config.session_bus.clone() {
       Some(address) => self.shared.spawn(run(Rc::clone(self), address)),
@@ -579,7 +601,9 @@ impl Service {
         None => state.entries.push(Entry {
           id: id.clone(),
           owner,
-          reads: 0,
+          read: 0,
+          reading: Reading::Idle,
+          positions: 0,
           props: None,
           position: (Duration::ZERO, Instant::now()),
         }),
@@ -591,43 +615,99 @@ impl Service {
   /// Reads player `id` whole and shows it. A failed read is logged, and
   /// the player keeps what it showed.
   fn read(self: &Rc<Self>, connection: &Connection, id: String) {
-    let Some(read) = self.with_entry(&id, |entry| {
-      entry.reads += 1;
-      entry.reads
-    }) else {
-      return;
+    let start = {
+      let mut state = self.state.borrow_mut();
+      let Some(state) = state.as_mut() else {
+        return;
+      };
+      let next = state.next_read + 1;
+      let Some(entry) = state.entries.iter_mut().find(|entry| entry.id == id) else {
+        return;
+      };
+      state.next_read = next;
+      entry.read = next;
+      entry.reading = Reading::Busy;
+      entry.positions += 1;
+      (next, entry.positions, entry.owner.clone())
     };
+    let (read, pos, known_owner) = start;
     let (service, connection) = (Rc::clone(self), connection.clone());
     self.shared.spawn(async move {
       let shared = &service.shared;
+      let owner = match known_owner {
+        Some(owner) => Some(owner),
+        None => {
+          let owner = dbus::owner(&connection, &id).await;
+          // Keep the owner even if GetAll fails, so later signals match.
+          if owner.is_some() {
+            service.with_entry(&id, |entry| {
+              if entry.read == read && entry.owner.is_none() {
+                entry.owner = owner.clone();
+              }
+            });
+          }
+          owner
+        }
+      };
       let all = async {
-        // A new owner since then reads again, so this read is dropped.
-        let owner = dbus::owner(&connection, &id).await;
         let root = dbus::get_all(shared, &connection, &id, PATH, ROOT).await?;
         let props = dbus::get_all(shared, &connection, &id, PATH, PLAYER).await?;
-        zbus::Result::Ok((owner, (root, props)))
+        zbus::Result::Ok((root, props))
       };
-      let (owner, props) = match all.await {
-        Ok(read) => read,
-        Err(error) => return tracing::warn!(id, %error, "can't read a media player"),
-      };
-      let position = props.1.get("Position").and_then(|at| micros(at));
-      let newest = service.with_entry(&id, |entry| {
-        if entry.reads == read {
-          entry.owner = owner;
-          entry.position = (position.unwrap_or_default(), Instant::now());
-          entry.props = Some(props);
+      let (publish, retry) = match all.await {
+        Ok(props) => {
+          let position = props.1.get("Position").and_then(|at| micros(at));
+          service
+            .with_entry(&id, |entry| {
+              if entry.read != read {
+                return (false, false);
+              }
+              if owner.is_some() {
+                entry.owner = owner;
+              }
+              // A Seeked during the read is newer than GetAll's position.
+              if entry.positions == pos {
+                entry.position = (position.unwrap_or_default(), Instant::now());
+              }
+              entry.props = Some(props);
+              let stale = entry.reading == Reading::Stale;
+              entry.reading = Reading::Idle;
+              (true, stale)
+            })
+            .unwrap_or((false, false))
         }
-      });
-      if newest.is_some() {
+        Err(error) => {
+          tracing::warn!(id, %error, "can't read a media player");
+          let retry = service
+            .with_entry(&id, |entry| {
+              if entry.read != read {
+                return false;
+              }
+              // A signal arrived during the failed read, so the player is live.
+              let stale = entry.reading == Reading::Stale
+                || (entry.props.is_none() && entry.positions != pos);
+              entry.reading = Reading::Idle;
+              stale
+            })
+            .unwrap_or(false);
+          (false, retry)
+        }
+      };
+      if publish {
         service.publish();
+      }
+      if retry {
+        service.read(&connection, id);
       }
     });
   }
 
   /// Reads player `id`'s position, which MPRIS doesn't announce.
   fn read_position(self: &Rc<Self>, connection: &Connection, id: String) {
-    let Some(read) = self.with_entry(&id, |entry| entry.reads) else {
+    let Some((read, pos)) = self.with_entry(&id, |entry| {
+      entry.positions += 1;
+      (entry.read, entry.positions)
+    }) else {
       return;
     };
     let (service, connection) = (Rc::clone(self), connection.clone());
@@ -639,13 +719,18 @@ impl Service {
         Ok(position) => micros(&position).unwrap_or_default(),
         Err(error) => return tracing::info!(id, %error, "can't read a media player's position"),
       };
-      // A whole read since brings its own.
-      let newest = service.with_entry(&id, |entry| {
-        if entry.reads == read {
-          entry.position = (position, Instant::now());
-        }
-      });
-      if newest.is_some() {
+      // A newer read or Seeked brings its own position.
+      let newest = service
+        .with_entry(&id, |entry| {
+          if entry.read == read && entry.positions == pos {
+            entry.position = (position, Instant::now());
+            true
+          } else {
+            false
+          }
+        })
+        .unwrap_or(false);
+      if newest {
         service.publish();
       }
     });
@@ -679,35 +764,63 @@ impl Service {
       from.map(|entry| entry.id.clone()).collect()
     };
     if let Some((_, interface, changed, dropped)) = dbus::properties_changed(message) {
+      if interface != ROOT && interface != PLAYER {
+        return;
+      }
       let moved = interface == PLAYER
         && ["PlaybackStatus", "Rate", "Metadata"]
           .iter()
           .any(|name| changed.contains_key(*name));
+      enum Action {
+        None,
+        Read,
+        Position,
+      }
       for id in ids {
-        self.with_entry(&id, |entry| {
-          // Where it got to under the old status and rate stands until
-          // the new position is read.
-          if moved && let Some(props) = &entry.props {
-            let (position, at) = entry.position;
-            let now = Instant::now();
-            let player = Player::from_props(entry.id.clone(), props, position, at);
-            entry.position = (player.position_at(now), now);
-          }
-          let Some((root, props)) = &mut entry.props else {
-            return;
-          };
-          let props = match interface.as_str() {
-            ROOT => root,
-            PLAYER => props,
-            _ => return,
-          };
-          dbus::apply(props, changed.clone(), dropped.clone());
-        });
-        // A player that only says a property changed is read whole.
-        if !dropped.is_empty() {
-          self.read(connection, id);
-        } else if moved {
-          self.read_position(connection, id);
+        let action = self
+          .with_entry(&id, |entry| {
+            // A read under way may have missed this change: read again when it
+            // finishes, rather than dropping or overwriting it.
+            if entry.reading != Reading::Idle {
+              entry.reading = Reading::Stale;
+              return Action::None;
+            }
+            // The first read failed before the player exported its object; now
+            // that it emits signals, read it whole.
+            if entry.props.is_none() {
+              return Action::Read;
+            }
+            // Where it got to under the old status and rate stands until
+            // the new position is read.
+            if moved && let Some(props) = &entry.props {
+              let (position, at) = entry.position;
+              let now = Instant::now();
+              let player = Player::from_props(entry.id.clone(), props, position, at);
+              entry.position = (player.position_at(now), now);
+            }
+            let Some((root, props)) = &mut entry.props else {
+              return Action::None;
+            };
+            let props = match interface.as_str() {
+              ROOT => root,
+              PLAYER => props,
+              _ => return Action::None,
+            };
+            dbus::apply(props, changed.clone(), dropped.clone());
+            // A player that only says a property changed is read whole.
+            if !dropped.is_empty() {
+              Action::Read
+            } else if moved {
+              Action::Position
+            } else {
+              Action::None
+            }
+          })
+          .unwrap_or(Action::None);
+        match action {
+          Action::Read => self.read(connection, id),
+          Action::Position => self.read_position(connection, id),
+          Action::None => {}
         }
       }
       return self.publish();
@@ -718,11 +831,18 @@ impl Service {
     if let (true, Ok(at)) = (seeked, message.body().deserialize::<i64>()) {
       let position = micros(&Variant::I64(at)).unwrap_or_default();
       for id in ids {
-        self.with_entry(&id, |entry| {
-          entry.position = (position, Instant::now());
-          // A position read under way is older than this.
-          entry.reads += 1;
-        });
+        let retry = self
+          .with_entry(&id, |entry| {
+            entry.position = (position, Instant::now());
+            // A position read under way is older than this, without cancelling
+            // an in-flight whole read.
+            entry.positions += 1;
+            entry.props.is_none() && entry.reading == Reading::Idle
+          })
+          .unwrap_or(false);
+        if retry {
+          self.read(connection, id);
+        }
       }
       self.publish();
     }
