@@ -5,7 +5,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use super::{Harness, capture_logs};
-use crate::{Animate, Color, Easing, Spring, Transition, advance_animations, animating};
+use crate::{
+  Animate, Color, Easing, Spring, Transition, advance_animations, animating, fire_timers,
+  next_timer,
+};
 
 fn close(a: f32, b: f32) -> bool {
   (a - b).abs() < 0.002
@@ -354,7 +357,7 @@ fn a_panicking_animation_is_logged_and_dropped() {
 const LINEAR: Transition = Transition::new(100).easing(Easing::Linear);
 
 #[test]
-fn a_delay_holds_the_value_then_it_moves() {
+fn a_delay_sleeps_off_the_clock_then_it_moves() {
   let h = Harness::new();
   let target = h.cx.signal(0.0_f32);
   let value = h.cx.animate(move || target.get(), LINEAR.delay(50));
@@ -362,17 +365,27 @@ fn a_delay_holds_the_value_then_it_moves() {
   target.set(100.0);
   h.runtime.flush();
   let start = Instant::now();
-  advance_animations(start);
-  assert!(advance_animations(start + Duration::from_millis(40)));
+  assert!(
+    !advance_animations(start),
+    "the delay takes it off the clock"
+  );
+  assert!(!animating());
+  assert_eq!(next_timer(), Some(start + Duration::from_millis(50)));
+  fire_timers(start + Duration::from_millis(40));
+  assert!(!animating(), "still asleep before the delay ends");
   assert_eq!(value.get(), 0.0, "still waiting");
-  advance_animations(start + Duration::from_millis(100));
+  assert!(tick(start, 50), "woken when the delay ends");
+  assert!(next_timer().is_none());
+  assert_eq!(value.get(), 0.0);
+  tick(start, 100);
   assert!(close(value.get(), 50.0), "{}", value.get());
-  assert!(!advance_animations(start + Duration::from_millis(150)));
+  assert!(!tick(start, 150));
   assert_eq!(value.get(), 100.0);
+  assert!(!animating() && next_timer().is_none());
 }
 
 #[test]
-fn a_new_target_during_the_delay_waits_its_own_delay() {
+fn a_new_target_during_the_delay_waits_its_own_delay_and_frees_the_old_sleeper() {
   let h = Harness::new();
   let target = h.cx.signal(0.0_f32);
   let value = h.cx.animate(move || target.get(), LINEAR.delay(50));
@@ -380,21 +393,46 @@ fn a_new_target_during_the_delay_waits_its_own_delay() {
   target.set(100.0);
   h.runtime.flush();
   let start = Instant::now();
-  advance_animations(start);
-  advance_animations(start + Duration::from_millis(30));
+  assert!(!tick(start, 0));
+  assert_eq!(next_timer(), Some(start + Duration::from_millis(50)));
   target.set(200.0);
   h.runtime.flush();
-  // The new one counts from the tick at 30 ms, so it waits until 80.
-  advance_animations(start + Duration::from_millis(70));
+  // The old sleeper is stale and freed; the new one counts from its first
+  // tick at 30 ms, so it wakes at 80.
+  assert!(!tick(start, 30));
+  assert_eq!(crate::animation::asleep(), 1, "only the new move sleeps");
+  assert_eq!(next_timer(), Some(start + Duration::from_millis(80)));
+  assert!(!tick(start, 70));
   assert_eq!(value.get(), 0.0);
-  advance_animations(start + Duration::from_millis(130));
+  assert!(tick(start, 130));
   assert!(close(value.get(), 100.0), "{}", value.get());
-  assert!(!advance_animations(start + Duration::from_millis(180)));
+  assert!(!tick(start, 180));
   assert_eq!(value.get(), 200.0);
 }
 
 #[test]
-fn a_zero_transition_with_a_delay_jumps_once_the_delay_is_over() {
+fn a_delayed_animation_whose_owner_goes_while_asleep_never_wakes() {
+  let h = Harness::new();
+  h.runtime.flush();
+  let before = h.runtime.node_count();
+  let child = h.cx.child();
+  let target = h.cx.signal(0.0_f32);
+  let value = child.animate(move || target.get(), LINEAR.delay(500));
+  h.runtime.flush();
+  target.set(100.0);
+  h.runtime.flush();
+  let start = Instant::now();
+  assert!(!tick(start, 0));
+  assert!(next_timer().is_some(), "asleep in its delay");
+  child.owner().dispose();
+  assert_eq!(h.runtime.node_count(), before + 1, "only `target` is left");
+  assert!(next_timer().is_none(), "freed, so it never wakes");
+  assert_eq!(crate::animation::asleep(), 0);
+  assert!(value.try_get().is_none());
+}
+
+#[test]
+fn a_zero_transition_with_a_delay_sleeps_then_jumps_once_the_delay_is_over() {
   let h = Harness::new();
   let target = h.cx.signal(0.0_f32);
   let value = h
@@ -405,11 +443,13 @@ fn a_zero_transition_with_a_delay_jumps_once_the_delay_is_over() {
   h.runtime.flush();
   assert_eq!(value.get(), 0.0, "not in the same flush");
   let start = Instant::now();
-  advance_animations(start);
-  advance_animations(start + Duration::from_millis(49));
+  assert!(!tick(start, 0), "sleeps instead of ticking");
+  assert_eq!(next_timer(), Some(start + Duration::from_millis(50)));
+  assert!(!tick(start, 49));
   assert_eq!(value.get(), 0.0);
-  assert!(!advance_animations(start + Duration::from_millis(50)));
+  assert!(!tick(start, 50), "wakes once, jumps, and stops");
   assert_eq!(value.get(), 1.0);
+  assert!(!animating() && next_timer().is_none());
 }
 
 #[test]
@@ -431,20 +471,23 @@ fn running_is_true_from_a_new_target_through_its_delay_until_it_settles() {
   h.runtime.flush();
   assert!(running.get(), "true before the first tick");
   let start = Instant::now();
-  advance_animations(start);
-  advance_animations(start + Duration::from_millis(10));
+  assert!(!tick(start, 0), "asleep in the delay");
+  assert!(!tick(start, 10));
   assert!(
     running.get() && slide.value().get() == 0.0,
     "and in the delay"
   );
-  advance_animations(start + Duration::from_millis(70));
+  assert!(tick(start, 70));
   // A new target mid-flight keeps it running, with no false in between.
   target.set(0.0);
   h.runtime.flush();
-  advance_animations(start + Duration::from_millis(120));
+  // Counts from the clock's last tick (70), sleeps until 90, moves at 120.
+  assert!(!tick(start, 70));
+  assert_eq!(next_timer(), Some(start + Duration::from_millis(90)));
+  assert!(tick(start, 120));
   h.runtime.flush();
   assert!(running.get());
-  assert!(!advance_animations(start + Duration::from_millis(190)));
+  assert!(!tick(start, 190));
   h.runtime.flush();
   assert!(!running.get());
   assert_eq!(slide.value().get(), 0.0);
@@ -533,14 +576,14 @@ fn a_delayed_animation_writes_nothing_while_it_waits() {
   target.set(10.0);
   h.runtime.flush();
   let start = Instant::now();
-  advance_animations(start);
+  tick(start, 0);
   h.runtime.flush();
   let before = reads.get();
-  advance_animations(start + Duration::from_millis(20));
-  advance_animations(start + Duration::from_millis(40));
+  tick(start, 20);
+  tick(start, 40);
   h.runtime.flush();
   assert_eq!(reads.get(), before, "no reader reruns during the delay");
-  advance_animations(start + Duration::from_millis(100));
+  tick(start, 100);
   h.runtime.flush();
   assert!(reads.get() > before);
 }
@@ -553,9 +596,12 @@ fn expo_curves_end_exactly_at_0_and_1() {
   }
 }
 
-/// Ticks the clock at `ms` past `start`, returning whether it still runs.
+/// Wakes any sleeping animations due at `ms` past `start`, then ticks the
+/// clock there, returning whether it still runs.
 fn tick(start: Instant, ms: u64) -> bool {
-  advance_animations(start + Duration::from_millis(ms))
+  let at = start + Duration::from_millis(ms);
+  fire_timers(at);
+  advance_animations(at)
 }
 
 #[test]

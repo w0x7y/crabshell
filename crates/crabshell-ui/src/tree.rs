@@ -391,6 +391,10 @@ pub(crate) struct Surface {
   pub(crate) anchors: Anchors,
   pub(crate) width: u32,
   pub(crate) height: u32,
+  /// Whether sides left at 0 (and not anchored across) fit their content.
+  pub(crate) fit_content: bool,
+  /// The content-fitted size in logical pixels from the last layout.
+  pub(crate) fitted: (u32, u32),
   pub(crate) exclusive_zone: Option<i32>,
   pub(crate) layer: Layer,
   pub(crate) margins: Margins,
@@ -423,6 +427,8 @@ impl Default for Surface {
       anchors: Anchors::NONE,
       width: 0,
       height: 0,
+      fit_content: false,
+      fitted: (0, 0),
       exclusive_zone: None,
       layer: Layer::Top,
       margins: Margins::default(),
@@ -713,6 +719,20 @@ impl Tree {
     children
   }
 
+  /// Which panel sides fit their content: each side left at 0 and not
+  /// anchored to both opposite edges while `fit_content` is true.
+  pub(crate) fn fit_axes(&self) -> (bool, bool) {
+    if !self.surface.fit_content || self.popup.is_some() || self.floating.is_some() {
+      return (false, false);
+    }
+    let anchors = self.surface.anchors;
+    let width = self.surface.width == 0
+      && !(anchors.contains(crate::Edge::Left) && anchors.contains(crate::Edge::Right));
+    let height = self.surface.height == 0
+      && !(anchors.contains(crate::Edge::Top) && anchors.contains(crate::Edge::Bottom));
+    (width, height)
+  }
+
   /// Applies the window's own properties and adds its child, which the
   /// caller already turned into an element.
   pub(crate) fn mount_panel(&mut self, panel: PanelWindow, child: Option<Element>) {
@@ -722,6 +742,7 @@ impl Tree {
       anchors,
       width,
       height,
+      fit_content,
       exclusive_zone,
       layer,
       margins,
@@ -735,12 +756,28 @@ impl Tree {
     self.keyboard.handler = on_key;
     self.bind_opt(root, anchors, "anchors", |tree, _, value| {
       tree.surface.set(|s| &mut s.anchors, value);
+      if tree.surface.fit_content {
+        tree.needs_layout = true;
+      }
     });
     self.bind_opt(root, width, "width", |tree, _, value| {
       tree.surface.set(|s| &mut s.width, value);
+      if tree.surface.fit_content {
+        tree.needs_layout = true;
+      }
     });
     self.bind_opt(root, height, "height", |tree, _, value| {
       tree.surface.set(|s| &mut s.height, value);
+      if tree.surface.fit_content {
+        tree.needs_layout = true;
+      }
+    });
+    self.bind_opt(root, fit_content, "fit_content", |tree, _, value| {
+      if tree.surface.fit_content != value {
+        tree.surface.fit_content = value;
+        tree.surface.changed = true;
+        tree.needs_layout = true;
+      }
     });
     self.bind_opt(root, exclusive_zone, "exclusive_zone", |tree, _, value| {
       tree.surface.set(|s| &mut s.exclusive_zone, Some(value));

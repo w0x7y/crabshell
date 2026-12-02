@@ -205,6 +205,7 @@ pub struct PanelWindow {
   pub(crate) anchors: Option<Prop<Anchors>>,
   pub(crate) width: Option<Prop<u32>>,
   pub(crate) height: Option<Prop<u32>>,
+  pub(crate) fit_content: Option<Prop<bool>>,
   pub(crate) exclusive_zone: Option<Prop<i32>>,
   pub(crate) layer: Option<Prop<Layer>>,
   pub(crate) margins: Option<Prop<Margins>>,
@@ -224,6 +225,7 @@ impl PanelWindow {
       anchors: None,
       width: None,
       height: None,
+      fit_content: None,
       exclusive_zone: None,
       layer: None,
       margins: None,
@@ -254,6 +256,16 @@ impl PanelWindow {
   /// bottom.
   pub fn height(mut self, height: impl IntoProp<u32>) -> PanelWindow {
     self.height = Some(height.into_prop());
+    self
+  }
+
+  /// Sizes each side left at 0 (and not anchored to both opposite edges)
+  /// from the window's content, without wiring a `geometry` signal. The
+  /// panel grows and shrinks when its content does, and an unset
+  /// [`exclusive_zone`](Self::exclusive_zone) follows the fitted thickness.
+  /// `false` by default.
+  pub fn fit_content(mut self, fit: impl IntoProp<bool>) -> PanelWindow {
+    self.fit_content = Some(fit.into_prop());
     self
   }
 
@@ -523,18 +535,29 @@ impl Window {
   pub fn surface(&self) -> SurfaceConfig {
     let tree = self.tree.borrow();
     let surface = &tree.surface;
+    let (fit_w, fit_h) = tree.fit_axes();
+    let width = if fit_w {
+      surface.fitted.0
+    } else {
+      surface.width
+    };
+    let height = if fit_h {
+      surface.fitted.1
+    } else {
+      surface.height
+    };
     let exclusive_zone = surface.exclusive_zone.unwrap_or_else(|| {
       let thickness = match surface.anchors.edge() {
-        Some(Edge::Top | Edge::Bottom) => surface.height,
-        Some(Edge::Left | Edge::Right) => surface.width,
+        Some(Edge::Top | Edge::Bottom) => height,
+        Some(Edge::Left | Edge::Right) => width,
         None => 0,
       };
       i32::try_from(thickness).unwrap_or(i32::MAX)
     });
     SurfaceConfig {
       anchors: surface.anchors,
-      width: surface.width,
-      height: surface.height,
+      width,
+      height,
       exclusive_zone,
       layer: surface.layer,
       margins: surface.margins,
@@ -542,6 +565,12 @@ impl Window {
       namespace: surface.namespace.clone(),
       mask: surface.mask.clone(),
     }
+  }
+
+  /// Whether a panel sizes any unset, unstretched side from its content, as
+  /// its [`PanelWindow::fit_content`] property says.
+  pub fn fits_content(&self) -> bool {
+    self.tree.borrow().surface.fit_content
   }
 
   /// The region a panel or floating window asks the compositor to blur

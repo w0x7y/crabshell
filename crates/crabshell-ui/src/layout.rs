@@ -86,7 +86,7 @@ impl Tree {
 
     let fonts = text.font_system();
     if self.popup.is_some() {
-      let wanted = self.natural_size(fonts);
+      let wanted = self.fit_size(fonts, true, true);
       self.size = wanted;
       if let Some(popup) = self.popup.as_mut() {
         popup.wanted = wanted;
@@ -100,6 +100,31 @@ impl Tree {
       let mut style = self.taffy.style(root).cloned().unwrap_or_default();
       style.size = definite(self.size);
       let _ = self.taffy.set_style(root, style);
+    } else {
+      let (fit_w, fit_h) = self.fit_axes();
+      if fit_w || fit_h {
+        let fitted = self.fit_size(fonts, fit_w, fit_h);
+        self.size = fitted;
+        let next = (
+          if fit_w {
+            fitted.width as u32
+          } else {
+            self.surface.fitted.0
+          },
+          if fit_h {
+            fitted.height as u32
+          } else {
+            self.surface.fitted.1
+          },
+        );
+        if self.surface.fitted != next {
+          self.surface.fitted = next;
+          self.surface.changed = true;
+        }
+        let mut style = self.taffy.style(root).cloned().unwrap_or_default();
+        style.size = definite(self.size);
+        let _ = self.taffy.set_style(root, style);
+      }
     }
     let available = taffy::Size {
       width: AvailableSpace::Definite(self.size.width),
@@ -196,22 +221,53 @@ impl Tree {
     }
   }
 
-  /// The size the window's content wants, in whole logical pixels and at
-  /// least 1 a side: its root laid out with no size of its own and
-  /// unlimited room.
-  fn natural_size(&mut self, fonts: &mut FontSystem) -> crate::Size {
+  /// The size the window's content wants on each fitted axis, in whole
+  /// logical pixels and clamped to 1..=16384 (what layer-shell and
+  /// xdg_positioner accept), keeping any non-fitted axis at its fixed size.
+  fn fit_size(&mut self, fonts: &mut FontSystem, fit_width: bool, fit_height: bool) -> crate::Size {
+    /// The largest logical side Wayland layer-shell and popups take.
+    const MAX_FITTED_SIDE: f32 = 16_384.0;
     let root = self.root;
+    let fixed_w = if self.size.width > 0.0 {
+      self.size.width
+    } else {
+      self.surface.width as f32
+    };
+    let fixed_h = if self.size.height > 0.0 {
+      self.size.height
+    } else {
+      self.surface.height as f32
+    };
     let mut style = self.taffy.style(root).cloned().unwrap_or_default();
-    style.size = taffy::Size::auto();
+    style.size = taffy::Size {
+      width: if fit_width {
+        Dimension::auto()
+      } else {
+        LengthPercentage::length(fixed_w).into()
+      },
+      height: if fit_height {
+        Dimension::auto()
+      } else {
+        LengthPercentage::length(fixed_h).into()
+      },
+    };
     let _ = self.taffy.set_style(root, style);
-    let unlimited = taffy::Size {
-      width: AvailableSpace::MaxContent,
-      height: AvailableSpace::MaxContent,
+    let available = taffy::Size {
+      width: if fit_width {
+        AvailableSpace::MaxContent
+      } else {
+        AvailableSpace::Definite(fixed_w)
+      },
+      height: if fit_height {
+        AvailableSpace::MaxContent
+      } else {
+        AvailableSpace::Definite(fixed_h)
+      },
     };
     let measured =
       self
         .taffy
-        .compute_layout_with_measure(root, unlimited, |inputs, _id, node, style| {
+        .compute_layout_with_measure(root, available, |inputs, _id, node, style| {
           taffy::compute_leaf_layout(
             inputs,
             style,
@@ -220,17 +276,27 @@ impl Tree {
           )
         });
     match (measured, self.taffy.layout(root)) {
-      // At least 1 px a side: xdg_positioner refuses an empty size.
+      // At least 1 px a side: xdg_positioner and layer-shell refuse empty.
       (Ok(()), Ok(layout)) => {
         let layout = rounded(layout, Point::default());
-        crate::Size::new(layout.size.width.max(1.0), layout.size.height.max(1.0))
+        let width = if fit_width {
+          layout.size.width.clamp(1.0, MAX_FITTED_SIDE)
+        } else {
+          fixed_w
+        };
+        let height = if fit_height {
+          layout.size.height.clamp(1.0, MAX_FITTED_SIDE)
+        } else {
+          fixed_h
+        };
+        crate::Size::new(width, height)
       }
       (Err(error), _) => {
-        tracing::error!(%error, "taffy failed to measure a popup");
+        tracing::error!(%error, "taffy failed to measure a window");
         self.size
       }
       (_, Err(error)) => {
-        tracing::error!(%error, "taffy has no layout for a popup's root");
+        tracing::error!(%error, "taffy has no layout for a window's root");
         self.size
       }
     }

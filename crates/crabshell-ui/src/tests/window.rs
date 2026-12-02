@@ -576,3 +576,80 @@ fn a_panicking_compositor_opacity_or_visible_mask_is_logged_with_its_path() {
     );
   }
 }
+
+#[test]
+fn a_content_sized_panel_fits_both_axes_and_resizes_when_content_changes() {
+  let mut h = Harness::new();
+  let tall = h.cx.signal(false);
+  let panel = h.panel().anchors(Edge::Bottom).fit_content(true).child(
+    Row::new()
+      .padding(4, 8)
+      .child(Icon::new("x").size(move || if tall.get() { 40 } else { 20 })),
+  );
+  let window = Window::new(&h.cx, panel);
+  h.runtime.flush();
+  window.layout(&mut h.text);
+  // 20 + 8*2 = 36 wide, 20 + 4*2 = 28 tall.
+  assert_eq!(window.size(), crate::Size::new(36.0, 28.0));
+  let surface = window.surface();
+  assert_eq!((surface.width, surface.height), (36, 28));
+  assert_eq!(
+    surface.exclusive_zone, 28,
+    "defaults to the fitted thickness"
+  );
+  assert!(window.take_surface_changed());
+
+  tall.set(true);
+  h.frame(&window);
+  assert_eq!(window.size(), crate::Size::new(56.0, 48.0));
+  assert!(window.take_surface_changed());
+  assert_eq!((window.surface().width, window.surface().height), (56, 48));
+  assert_eq!(window.surface().exclusive_zone, 48);
+
+  // Laying out again with the same size reports no surface change.
+  tall.set(true);
+  h.frame(&window);
+  assert!(!window.take_surface_changed());
+}
+
+#[test]
+fn a_content_sized_bar_keeps_its_compositor_width_and_fits_its_height() {
+  let mut h = Harness::new();
+  let panel = h
+    .panel()
+    .anchors(Edge::Top | Edge::Left | Edge::Right)
+    .fit_content(true)
+    .child(Row::new().padding(5, 10).child(Icon::new("x").size(24)));
+  let window = Window::new(&h.cx, panel);
+  h.runtime.flush();
+  window.set_size(crate::Size::new(800.0, 600.0));
+  window.layout(&mut h.text);
+  assert_eq!(window.size(), crate::Size::new(800.0, 34.0));
+  let surface = window.surface();
+  assert_eq!(surface.width, 0, "Left|Right stays compositor-chosen");
+  assert_eq!(surface.height, 34);
+  assert_eq!(surface.exclusive_zone, 34);
+}
+
+#[test]
+fn a_panicking_fit_content_binding_is_logged_and_leaves_it_off() {
+  let mut h = Harness::new();
+  let label = h.cx.signal(String::from("one"));
+  let logs = capture_logs(|| {
+    let panel = h
+      .panel()
+      .anchors(Edge::Top)
+      .height(30)
+      .fit_content(|| -> bool { panic!("no fit") })
+      .child(Text::new(move || label.get()));
+    let window = h.window(panel, 200.0, 30.0);
+    assert!(!window.fits_content());
+    label.set(String::from("two"));
+    h.runtime.flush();
+    assert!(window.needs_layout());
+  });
+  assert!(
+    logs.contains("PanelWindow[DP-1].fit_content panicked and is disabled"),
+    "{logs}"
+  );
+}

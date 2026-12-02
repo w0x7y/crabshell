@@ -260,14 +260,16 @@ impl Transition {
   /// How far along an animation that started at `start` is at `now`,
   /// eased, and whether it has ended. It stays at 0 through the delay.
   pub(crate) fn progress(self, start: Instant, now: Instant) -> (f32, bool) {
-    let elapsed = now.saturating_duration_since(start).as_secs_f32() * 1000.0 - self.delay as f32;
-    if elapsed < 0.0 {
+    let Some(past) = now
+      .saturating_duration_since(start)
+      .checked_sub(Duration::from_millis(self.delay.into()))
+    else {
       return (0.0, false);
-    }
+    };
     if self.ms == 0 {
       return (1.0, true);
     }
-    let t = elapsed / self.ms as f32;
+    let t = past.as_secs_f32() * 1000.0 / self.ms as f32;
     if t >= 1.0 {
       (1.0, true)
     } else {
@@ -794,7 +796,9 @@ impl Cx {
   /// `transition` instead of jumping. It starts at `target`'s first value.
   /// A new target while it moves starts a new animation from where it is.
   /// A 0 ms transition with no delay lands in the flush that changes the
-  /// target, so the same turn's layout and draw already show it.
+  /// target, so the same turn's layout and draw already show it; a
+  /// [`Transition::delay`] takes it off the animation clock so the loop
+  /// sleeps until the delay ends instead of waking every frame.
   /// The animation goes when this context's owner does. It is
   /// [`Cx::animation`]'s value.
   ///
@@ -853,6 +857,7 @@ impl Cx {
   ) -> Animation<T> {
     let label: Rc<str> = format!("{what} at {}", std::panic::Location::caller()).into();
     let transition = transition.into_prop().shared();
+    let owner = self.owner();
     let activity = self.activity.clone();
     let first = untrack(&mut target);
     let value = self.signal(first.clone());
@@ -904,9 +909,19 @@ impl Cx {
           if generation.get() != current {
             return false;
           }
+          // A value whose owner is gone stops its animation before it sleeps.
+          if untrack(|| value.try_with(|_| ())).is_none() {
+            return false;
+          }
           let begun = *started.get_or_insert(now);
           if transition.waiting(begun, now) {
-            // The value is still `from`; setting it would rerun its readers.
+            // The value is still `from`; sleep off the clock until the delay
+            // ends so the loop wakes once instead of every frame.
+            sleep_until(Nap {
+              deadline: begun + Duration::from_millis(transition.delay.into()),
+              owner,
+              play: (Rc::clone(&generation), current),
+            });
             return true;
           }
           let (t, ended) = transition.progress(begun, now);
