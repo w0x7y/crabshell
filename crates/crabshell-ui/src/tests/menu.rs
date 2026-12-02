@@ -156,7 +156,10 @@ fn a_click_activates_an_entry_and_closes_the_popup() {
     Menu::new(entries()).on_activate(move |_cx, id| ids.push(id))
   });
   click(&popup, &[0, 5]);
-  assert_eq!(activated.get(), [], "a disabled entry ignores clicks");
+  assert!(
+    activated.get().is_empty(),
+    "a disabled entry ignores clicks"
+  );
   assert!(!popup.wants_close());
   click(&popup, &[0, 0]);
   assert_eq!(activated.get(), [1]);

@@ -14,10 +14,13 @@ categories.workspace = true
 cosmic-text.workspace = true
 crabshell-reactive.workspace = true
 fontconfig.workspace = true
+serde.workspace = true
 taffy.workspace = true
 unicode-segmentation.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# Only to capture log lines in tests (panicking handlers, duplicate keys).
+# Only to capture log lines in tests (panicking handlers, duplicate keys),
+# and to check Color's JSON round-trip.
+serde_json.workspace = true
 tracing-subscriber.workspace = true

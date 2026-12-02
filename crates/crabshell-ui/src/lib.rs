@@ -131,8 +131,8 @@ pub use screencopy::{CaptureFrame, CaptureRequest, CaptureSource, ScreencopyView
 pub use scroll::{ListView, ScrollView};
 pub use slider::Slider;
 pub use style::{
-  Border, Color, Font, FontFeature, Gradient, GradientShape, Mask, Padding, Radii, Shadow, Style,
-  TextAlign,
+  Border, Color, ColorParseError, Font, FontFeature, Gradient, GradientShape, Mask, Padding, Radii,
+  Shadow, Style, TextAlign,
 };
 pub use text::{TextMetrics, TextRun, TextSystem};
 pub use text_area::TextArea;

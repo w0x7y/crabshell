@@ -1,9 +1,24 @@
 //! Colors, fonts and [`Style`]. Everything here is `Copy` and built with
 //! `const fn`s, so a theme is a set of constants.
 
+use std::collections::HashSet;
+use std::fmt;
+use std::str::FromStr;
+use std::sync::{LazyLock, Mutex};
+
+use serde::de::{self, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 use crate::animation::{Animate, Transition};
 use crate::geometry::{Affine, Point, Rect};
 use crate::widgets::Align;
+
+/// The most distinct runtime font family names [`Font::named`] interns
+/// before falling back to `"sans-serif"`.
+const MAX_INTERNED_FAMILIES: usize = 128;
+
+/// The longest runtime font family name [`Font::named`] accepts, in bytes.
+const MAX_FAMILY_BYTES: usize = 256;
 
 /// An sRGB color with straight (not premultiplied) alpha.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,6 +44,33 @@ impl Color {
     Color { r, g, b, a }
   }
 
+  /// Parses `"#rrggbb"` or `"#rrggbbaa"`, in upper or lower case,
+  /// returning `None` for any other string instead of panicking.
+  pub const fn parse(hex: &str) -> Option<Color> {
+    let bytes = hex.as_bytes();
+    if bytes.is_empty() || bytes[0] != b'#' || (bytes.len() != 7 && bytes.len() != 9) {
+      return None;
+    }
+    let Some(r) = parse_hex_byte(bytes[1], bytes[2]) else {
+      return None;
+    };
+    let Some(g) = parse_hex_byte(bytes[3], bytes[4]) else {
+      return None;
+    };
+    let Some(b) = parse_hex_byte(bytes[5], bytes[6]) else {
+      return None;
+    };
+    let a = if bytes.len() == 9 {
+      let Some(a) = parse_hex_byte(bytes[7], bytes[8]) else {
+        return None;
+      };
+      a
+    } else {
+      255
+    };
+    Some(Color { r, g, b, a })
+  }
+
   /// Parses `"#rrggbb"` or `"#rrggbbaa"`, in upper or lower case.
   ///
   /// # Panics
@@ -43,16 +85,9 @@ impl Color {
     if bytes.is_empty() || bytes[0] != b'#' || (bytes.len() != 7 && bytes.len() != 9) {
       panic!("Color::hex takes \"#rrggbb\" or \"#rrggbbaa\"");
     }
-    let a = if bytes.len() == 9 {
-      hex_byte(bytes[7], bytes[8])
-    } else {
-      255
-    };
-    Color {
-      r: hex_byte(bytes[1], bytes[2]),
-      g: hex_byte(bytes[3], bytes[4]),
-      b: hex_byte(bytes[5], bytes[6]),
-      a,
+    match Color::parse(hex) {
+      Some(color) => color,
+      None => panic!("Color::hex found a character that isn't a hex digit"),
     }
   }
 
@@ -176,18 +211,154 @@ const fn unit_byte(value: f32) -> u8 {
   (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-const fn hex_byte(high: u8, low: u8) -> u8 {
-  hex_digit(high) * 16 + hex_digit(low)
+const fn parse_hex_byte(high: u8, low: u8) -> Option<u8> {
+  let Some(high) = parse_hex_digit(high) else {
+    return None;
+  };
+  let Some(low) = parse_hex_digit(low) else {
+    return None;
+  };
+  Some(high * 16 + low)
 }
 
-const fn hex_digit(digit: u8) -> u8 {
+const fn parse_hex_digit(digit: u8) -> Option<u8> {
   match digit {
-    b'0'..=b'9' => digit - b'0',
-    b'a'..=b'f' => digit - b'a' + 10,
-    b'A'..=b'F' => digit - b'A' + 10,
-    _ => panic!("Color::hex found a character that isn't a hex digit"),
+    b'0'..=b'9' => Some(digit - b'0'),
+    b'a'..=b'f' => Some(digit - b'a' + 10),
+    b'A'..=b'F' => Some(digit - b'A' + 10),
+    _ => None,
   }
 }
+
+/// Returned by [`Color::from_str`](std::str::FromStr::from_str) when a
+/// string isn't `"#rrggbb"` or `"#rrggbbaa"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColorParseError;
+
+impl fmt::Display for ColorParseError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str("expected a hex color like \"#rrggbb\" or \"#rrggbbaa\"")
+  }
+}
+
+impl std::error::Error for ColorParseError {}
+
+impl fmt::Display for Color {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    if self.a == 255 {
+      write!(f, "#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
+    } else {
+      write!(
+        f,
+        "#{:02x}{:02x}{:02x}{:02x}",
+        self.r, self.g, self.b, self.a
+      )
+    }
+  }
+}
+
+impl FromStr for Color {
+  type Err = ColorParseError;
+
+  fn from_str(s: &str) -> Result<Color, ColorParseError> {
+    Color::parse(s).ok_or(ColorParseError)
+  }
+}
+
+impl Serialize for Color {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(self)
+  }
+}
+
+impl<'de> Deserialize<'de> for Color {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Color, D::Error> {
+    struct ColorVisitor;
+
+    impl<'de> Visitor<'de> for ColorVisitor {
+      type Value = Color;
+
+      fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a hex color string (\"#rrggbb\" or \"#rrggbbaa\") or {r, g, b, a?} object")
+      }
+
+      fn visit_str<E: de::Error>(self, value: &str) -> Result<Color, E> {
+        Color::parse(value).ok_or_else(|| de::Error::custom(ColorParseError))
+      }
+
+      fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Color, A::Error> {
+        let (mut r, mut g, mut b, mut a) = (None, None, None, None);
+        while let Some(key) = map.next_key::<String>()? {
+          match key.as_str() {
+            "r" => r = Some(map.next_value()?),
+            "g" => g = Some(map.next_value()?),
+            "b" => b = Some(map.next_value()?),
+            "a" => a = Some(map.next_value()?),
+            other => {
+              return Err(de::Error::unknown_field(other, &["r", "g", "b", "a"]));
+            }
+          }
+        }
+        Ok(Color {
+          r: r.ok_or_else(|| de::Error::missing_field("r"))?,
+          g: g.ok_or_else(|| de::Error::missing_field("g"))?,
+          b: b.ok_or_else(|| de::Error::missing_field("b"))?,
+          a: a.unwrap_or(255),
+        })
+      }
+    }
+
+    deserializer.deserialize_any(ColorVisitor)
+  }
+}
+
+/// Interns runtime font family names up to a fixed cap so hot-reloading a
+/// theme file never grows leaked memory while keeping [`Font`] `Copy`.
+pub(crate) struct FontInterner {
+  entries: HashSet<&'static str>,
+  cap: usize,
+  warned_cap: bool,
+}
+
+impl FontInterner {
+  pub(crate) fn new(cap: usize) -> FontInterner {
+    FontInterner {
+      entries: HashSet::new(),
+      cap,
+      warned_cap: false,
+    }
+  }
+
+  pub(crate) fn intern(&mut self, family: &str) -> &'static str {
+    let trimmed = family.trim();
+    if trimmed.is_empty()
+      || trimmed.len() > MAX_FAMILY_BYTES
+      || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+      return Font::DEFAULT.family;
+    }
+    if let Some(&existing) = self.entries.get(trimmed) {
+      return existing;
+    }
+    if self.entries.len() >= self.cap {
+      if !self.warned_cap {
+        self.warned_cap = true;
+        tracing::warn!(
+          cap = self.cap,
+          "Font::named reached its family cap; falling back to sans-serif"
+        );
+      }
+      return Font::DEFAULT.family;
+    }
+    // Bounded by `cap * MAX_FAMILY_BYTES` across the whole process.
+    let leaked: &'static str = Box::leak(trimmed.to_owned().into_boxed_str());
+    self.entries.insert(leaked);
+    leaked
+  }
+}
+
+static FONT_FAMILIES: LazyLock<Mutex<FontInterner>> =
+  LazyLock::new(|| Mutex::new(FontInterner::new(MAX_INTERNED_FAMILIES)));
 
 /// A font: family, size, weight, slant, letter spacing and OpenType
 /// features.
@@ -233,6 +404,18 @@ impl Font {
       letter_spacing: 0.0,
       features: &[],
     }
+  }
+
+  /// A regular-weight font whose family name comes from runtime data, such
+  /// as a JSON theme file watched with `cx.json_file`. Repeated names reuse
+  /// one interned slice; empty, control-character, oversized, or over-cap
+  /// names fall back to `"sans-serif"`.
+  pub fn named(family: &str, size: f32) -> Font {
+    let interned = FONT_FAMILIES
+      .lock()
+      .map(|mut table| table.intern(family))
+      .unwrap_or(Font::DEFAULT.family);
+    Font::new(interned, size)
   }
 
   /// The same font with another weight, such as 700 for bold.

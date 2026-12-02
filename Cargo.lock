@@ -282,6 +282,8 @@ dependencies = [
  "cosmic-text",
  "crabshell-reactive",
  "fontconfig",
+ "serde",
+ "serde_json",
  "taffy",
  "tracing",
  "tracing-subscriber",

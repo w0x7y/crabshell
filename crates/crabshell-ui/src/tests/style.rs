@@ -662,3 +662,85 @@ fn merge_keeps_the_bottom_styles_transition_out() {
   assert_eq!(own.merge(hover).transition_out, own.transition_out);
   assert_eq!(Style::new().merge(hover).transition_out, None);
 }
+
+#[test]
+fn color_parses_formats_and_round_trips_through_json() {
+  assert_eq!(Color::parse("#1e1e2e"), Some(Color::rgb(0x1e, 0x1e, 0x2e)));
+  assert_eq!(
+    Color::parse("#1E1E2E80"),
+    Some(Color::rgba(0x1e, 0x1e, 0x2e, 0x80))
+  );
+  assert_eq!(Color::parse("1e1e2e"), None);
+  assert_eq!(Color::parse("#12345"), None);
+  assert_eq!(Color::parse("#12345g"), None);
+  assert_eq!(Color::parse(""), None);
+
+  let opaque = Color::rgb(0x7a, 0xa4, 0xe4);
+  let translucent = Color::rgba(0x23, 0x27, 0x2e, 0x9e);
+  assert_eq!(opaque.to_string(), "#7aa4e4");
+  assert_eq!(translucent.to_string(), "#23272e9e");
+  assert_eq!("#7aa4e4".parse::<Color>(), Ok(opaque));
+  assert_eq!("#23272e9e".parse::<Color>(), Ok(translucent));
+  assert!("not-a-color".parse::<Color>().is_err());
+
+  // JSON writes hex strings and reads either hex strings or channel objects.
+  assert_eq!(serde_json::to_string(&opaque).unwrap(), "\"#7aa4e4\"");
+  assert_eq!(
+    serde_json::to_string(&translucent).unwrap(),
+    "\"#23272e9e\""
+  );
+  assert_eq!(
+    serde_json::from_str::<Color>("\"#7aa4e4\"").unwrap(),
+    opaque
+  );
+  assert_eq!(
+    serde_json::from_str::<Color>("\"#23272e9e\"").unwrap(),
+    translucent
+  );
+  assert_eq!(
+    serde_json::from_str::<Color>(r#"{"r":122,"g":164,"b":228}"#).unwrap(),
+    opaque
+  );
+  assert_eq!(
+    serde_json::from_str::<Color>(r#"{"r":35,"g":39,"b":46,"a":158}"#).unwrap(),
+    translucent
+  );
+  assert!(serde_json::from_str::<Color>("\"#bad\"").is_err());
+  assert!(serde_json::from_str::<Color>(r#"{"r":300,"g":0,"b":0}"#).is_err());
+}
+
+#[test]
+fn font_named_interns_repeated_families_and_guards_outside_input() {
+  let first = Font::named("Inter", 14.0);
+  let second = Font::named(" Inter ", 16.0);
+  assert_eq!(first.family, "Inter");
+  assert_eq!(second.family, "Inter");
+  assert!(
+    std::ptr::eq(first.family.as_ptr(), second.family.as_ptr()),
+    "reloading the same family name must reuse the interned slice"
+  );
+  assert_eq!(first.size, 14.0);
+  assert_eq!(second.size, 16.0);
+
+  // Empty, control characters, and oversized names fall back to sans-serif.
+  assert_eq!(Font::named("", 13.0).family, "sans-serif");
+  assert_eq!(Font::named("   ", 13.0).family, "sans-serif");
+  assert_eq!(Font::named("Bad\0Font", 13.0).family, "sans-serif");
+  assert_eq!(Font::named("Bad\nFont", 13.0).family, "sans-serif");
+  assert_eq!(Font::named(&"a".repeat(300), 13.0).family, "sans-serif");
+}
+
+#[test]
+fn font_named_interner_stops_at_its_cap() {
+  use crate::style::FontInterner;
+
+  let mut interner = FontInterner::new(2);
+  let a = interner.intern("Alpha");
+  let b = interner.intern("Beta");
+  assert_eq!(a, "Alpha");
+  assert_eq!(b, "Beta");
+  // Existing entries still resolve at the cap.
+  assert!(std::ptr::eq(interner.intern("Alpha").as_ptr(), a.as_ptr()));
+  // A third distinct entry falls back instead of growing unbounded.
+  assert_eq!(interner.intern("Gamma"), "sans-serif");
+}
