@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crabshell_reactive::{Memo, Signal};
 use crabshell_ui::{
   Align, Button, Color, Cx, Element, Icon, IconSource, IntoProp, Menu, PopupWindow, Prop, Rect,
-  Row, Style, Widget,
+  Region, Row, Style, Widget,
 };
 
 use super::{TrayHost, TrayItem};
@@ -52,6 +52,7 @@ pub struct Tray {
   visible: Option<Prop<bool>>,
   geometry: Option<Signal<Rect>>,
   mapped_geometry: Option<Signal<Rect>>,
+  mask_region: Option<Prop<Option<Region>>>,
 }
 
 impl Tray {
@@ -93,6 +94,13 @@ impl Tray {
     self.mapped_geometry = Some(geometry);
     self
   }
+
+  /// Cuts what the tray draws to `region`, as [`Row::mask_region`] does
+  /// for a row.
+  pub fn mask_region(mut self, region: impl IntoProp<Option<Region>>) -> Tray {
+    self.mask_region = Some(region.into_prop());
+    self
+  }
 }
 
 impl Widget for Tray {
@@ -127,6 +135,9 @@ impl Widget for Tray {
     }
     if let Some(geometry) = self.mapped_geometry {
       tray = tray.mapped_geometry(geometry);
+    }
+    if let Some(region) = self.mask_region {
+      tray = tray.mask_region(region);
     }
     Box::new(tray).into_element()
   }

@@ -1867,3 +1867,72 @@ fn a_screen_reader_reads_a_tray_button_by_its_items_title() {
   }
   assert!(names.iter().any(|name| name == "Test"), "{names:?}");
 }
+
+#[test]
+fn a_tray_takes_a_mask_region_as_a_value_or_binding() {
+  let cx = Cx::new(Runtime::current().new_owner());
+  let cut = cx.signal(Some(crabshell_ui::Region::rect(0, 0, 12, 12)));
+  let row = crabshell_ui::Row::new()
+    .child(Tray::new().mask_region(crabshell_ui::Region::rect(1, 2, 10, 10)))
+    .child(Tray::new().mask_region(move || cut.get()));
+  let window = Window::new(&cx, PanelWindow::new(&Output::new("DP-1")).child(row));
+  window.set_size(Size::new(200.0, 30.0));
+  let mut text = TextSystem::new();
+  frame(&window, &mut text);
+  let masks = || {
+    let view = window.view();
+    let row = view.root().children().next().expect("the row");
+    row
+      .children()
+      .map(|child| child.mask_region().cloned())
+      .collect::<Vec<_>>()
+  };
+  assert_eq!(
+    masks(),
+    vec![
+      Some(crabshell_ui::Region::rect(1, 2, 10, 10)),
+      Some(crabshell_ui::Region::rect(0, 0, 12, 12)),
+    ]
+  );
+  cut.set(None);
+  frame(&window, &mut text);
+  assert_eq!(
+    masks(),
+    vec![Some(crabshell_ui::Region::rect(1, 2, 10, 10)), None]
+  );
+  cx.owner().dispose();
+}
+
+#[test]
+fn a_panicking_tray_mask_region_is_logged_and_keeps_the_shell_running() {
+  let cx = Cx::new(Runtime::current().new_owner());
+  let boom = cx.signal(false);
+  let tray = Tray::new().mask_region(move || {
+    if boom.get() {
+      panic!("bad tray mask");
+    }
+    Some(crabshell_ui::Region::rect(0, 0, 12, 12))
+  });
+  let window = Window::new(&cx, PanelWindow::new(&Output::new("DP-1")).child(tray));
+  window.set_size(Size::new(200.0, 30.0));
+  let mut text = TextSystem::new();
+  frame(&window, &mut text);
+  let logs = capture_logs(|| {
+    boom.set(true);
+    frame(&window, &mut text);
+  });
+  assert!(
+    logs.contains("PanelWindow[DP-1]/Row.mask_region") && logs.contains("bad tray mask"),
+    "expected widget path and panic message in logs: {logs}"
+  );
+  // Clearing the panic recovers cleanly.
+  boom.set(false);
+  frame(&window, &mut text);
+  let view = window.view();
+  let tray_row = view.root().children().next().expect("the tray row");
+  assert_eq!(
+    tray_row.mask_region(),
+    Some(&crabshell_ui::Region::rect(0, 0, 12, 12))
+  );
+  cx.owner().dispose();
+}
