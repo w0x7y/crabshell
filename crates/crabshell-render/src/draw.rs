@@ -7,6 +7,7 @@
 //! and PNG decoding all work in the RGBA order they share.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
@@ -14,8 +15,8 @@ use cosmic_text::{
   CacheKey, CacheKeyFlags, FontSystem, LayoutGlyph, SwashCache, SwashContent, SwashImage,
 };
 use crabshell_ui::{
-  Affine, CaptureView, Color, Content, IconView, ImageView, InputView, NodeView, Radii, Rect,
-  Shadow, Size, Span, Style, SubpixelOrder, TextSystem, TextView, WindowView,
+  Affine, CaptureView, Color, Content, IconView, ImageView, InputView, NodeView, Point, Projective,
+  Radii, Rect, Shadow, Size, Span, Style, SubpixelOrder, TextSystem, TextView, WindowView,
 };
 use tiny_skia::{
   FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, PathBuilder, PathSegment, Pixmap,
@@ -513,6 +514,7 @@ impl Renderer {
     tiles.sort_unstable();
     tiles.dedup();
     let mut casts = HashMap::new();
+    let mut projected = HashMap::new();
     let mut fonts = text.font_system();
     for &(row, column) in &tiles {
       self.icons.start_tile((row, column));
@@ -550,6 +552,7 @@ impl Renderer {
         fonts: &mut fonts,
         work: &mut self.work,
         casts: &mut casts,
+        projected: &mut projected,
         kept: &mut history.kept,
         warned_shader_cpu: &mut self.warned_shader_cpu,
         clip: Some(Rect::new(0.0, 0.0, view.size().width, view.size().height)),
@@ -742,6 +745,9 @@ struct Painter<'a> {
   work: &'a mut Work,
   /// The cells of content shadows cast in this draw.
   casts: &'a mut HashMap<CastKey, effects::Cast>,
+  /// Local layers rendered once per draw for 3D projective subtrees so every
+  /// tile samples the exact same pixels without seams.
+  projected: &'a mut HashMap<ProjectedKey, Rc<Pixmap>>,
   /// The window's layers kept from its last draw, for this one.
   kept: &'a mut Kept,
   /// Logs a `ShaderEffect` on CPU once per renderer.
@@ -760,6 +766,10 @@ struct Painter<'a> {
 /// cell's column and row.
 type CastKey = (String, i64, i64);
 
+/// A 3D projective layer rendered once per frame: widget path and local pixel
+/// rectangle `(x, y, width, height)`.
+type ProjectedKey = (String, i32, i32, u32, u32);
+
 impl Painter<'_> {
   /// A painter for a pixmap on `grid`, in the same space.
   fn on(&mut self, grid: Grid) -> Painter<'_> {
@@ -772,6 +782,7 @@ impl Painter<'_> {
       fonts: &mut *self.fonts,
       work: &mut *self.work,
       casts: &mut *self.casts,
+      projected: &mut *self.projected,
       kept: &mut *self.kept,
       warned_shader_cpu: &mut *self.warned_shader_cpu,
       clip: self.clip,
@@ -827,7 +838,7 @@ impl Painter<'_> {
     // a content shadow may still fall where it is clear.
     let region = node
       .mask_region()
-      .filter(|_| node.transform().is_none() && shadow.is_none())
+      .filter(|_| node.transform().is_none() && node.projective().is_none() && shadow.is_none())
       .map(|region| {
         let inner = self.on(self.grid.moved(x, y));
         inner.region_cover(width, height, node.rect(), region)
@@ -836,10 +847,12 @@ impl Painter<'_> {
       self.skip(node);
       return;
     }
-    if node.transform().is_none() && opacity >= 1.0 {
+    if node.transform().is_none() && node.projective().is_none() && opacity >= 1.0 {
       self.still(node, &style);
     }
-    if let Some(transform) = node.transform() {
+    if let Some(proj) = node.projective() {
+      self.projected(pixmap, node, &style, proj, opacity);
+    } else if let Some(transform) = node.transform() {
       self.transformed(pixmap, node, &style, transform, opacity);
     } else if opacity < 1.0
       || style.mask.is_some()
@@ -900,6 +913,11 @@ impl Painter<'_> {
       (grid.linear, grid.zoom, grid.scale) = grid.through(transform);
       // shortcut: the clip isn't carried into a transform's coordinates, so
       // a transformed subtree loads what clips cut away; map it if that costs.
+      clip = None;
+    } else if let Some(proj) = node.projective() {
+      let zoom = (grid.zoom * proj.layer_zoom(node.inner_bounds())).clamp(1.0, 4.0);
+      grid.scale = grid.scale / grid.zoom * zoom;
+      grid.zoom = zoom;
       clip = None;
     }
     let shows =
@@ -1047,7 +1065,7 @@ impl Painter<'_> {
       .fold((false, active), |(nested, playing), child| {
         let (deeper, plays) = self.inside(child);
         (
-          nested || deeper || child.transform().is_some(),
+          nested || deeper || child.transform().is_some() || child.projective().is_some(),
           playing || plays,
         )
       })
@@ -1245,6 +1263,87 @@ impl Painter<'_> {
     };
     let at = to_pixmap.pre_translate(area.x as f32, area.y as f32);
     blend_transformed(pixmap, &layer, at, opacity);
+  }
+
+  /// Draws `node` and everything inside it into a local layer in its own
+  /// coordinates (cached per draw across tiles so seams never appear), then
+  /// warps it onto `pixmap` by inverse-mapping each destination pixel through
+  /// `proj.invert()`.
+  fn projected(
+    &mut self,
+    pixmap: &mut PixmapMut<'_>,
+    node: NodeView<'_>,
+    style: &Style,
+    proj: Projective,
+    opacity: f32,
+  ) {
+    let Some(inv) = proj.invert() else {
+      return;
+    };
+    let inner = node.inner_bounds();
+    if inner.is_empty() {
+      return;
+    }
+    let Some(cover) = self
+      .grid
+      .cover(node.bounds(), pixmap.width(), pixmap.height())
+    else {
+      return;
+    };
+    let zoom = (self.grid.zoom * proj.layer_zoom(inner)).clamp(1.0, 4.0);
+    let layer_scale = self.grid.scale / self.grid.zoom * zoom;
+    let left = (inner.x * layer_scale).floor() as i32 - 1;
+    let top = (inner.y * layer_scale).floor() as i32 - 1;
+    let right = (inner.right() * layer_scale).ceil() as i32 + 1;
+    let bottom = (inner.bottom() * layer_scale).ceil() as i32 + 1;
+    if right <= left || bottom <= top {
+      return;
+    }
+    let width = (right - left) as u32;
+    let height = (bottom - top) as u32;
+    if u64::from(width) * u64::from(height) > LAYER_LIMIT {
+      tracing::debug!(
+        "{} is projected into a layer too large to draw",
+        node.path()
+      );
+      return;
+    }
+    let area = Area {
+      x: left,
+      y: top,
+      width,
+      height,
+    };
+    let key: ProjectedKey = (
+      node.path().to_owned(),
+      area.x,
+      area.y,
+      area.width,
+      area.height,
+    );
+    let layer = if let Some(cached) = self.projected.get(&key) {
+      Rc::clone(cached)
+    } else {
+      let Some(rendered) =
+        self.transformed_layer(node, style, area, (self.grid.linear, zoom, layer_scale))
+      else {
+        return;
+      };
+      let rc = Rc::new(rendered);
+      self.projected.insert(key, Rc::clone(&rc));
+      rc
+    };
+    blend_projective(
+      pixmap,
+      &layer,
+      cover,
+      (area.x as f32, area.y as f32),
+      (self.grid.left, self.grid.top),
+      self.grid.scale,
+      layer_scale,
+      inv,
+      opacity,
+    );
   }
 
   /// `node`'s layer over `area`, in its own pixels at the scale and zoom
@@ -2492,6 +2591,92 @@ fn layer_area(
 
 /// Blends a transformed `layer` in at `opacity`, its corner going where
 /// `at` says, filtered bilinearly.
+/// Blends `src` onto `dst` across `cover` using inverse homography `inv` and
+/// bilinear premultiplied sampling with transparent outside-edge filtering.
+#[allow(clippy::too_many_arguments)]
+fn blend_projective(
+  dst: &mut PixmapMut<'_>,
+  src: &Pixmap,
+  (cx, cy, cw, ch): (u32, u32, u32, u32),
+  (src_left, src_top): (f32, f32),
+  (dst_left, dst_top): (f32, f32),
+  scale: f32,
+  layer_scale: f32,
+  inv: Projective,
+  opacity: f32,
+) {
+  let dst_w = dst.width() as usize;
+  let src_w = src.width() as i32;
+  let src_h = src.height() as i32;
+  let src_data = src.data();
+  let dst_data = dst.data_mut();
+  let sample = |ix: i32, iy: i32| -> [f32; 4] {
+    if ix < 0 || iy < 0 || ix >= src_w || iy >= src_h {
+      return [0.0; 4];
+    }
+    let off = (iy as usize * src_w as usize + ix as usize) * 4;
+    [
+      f32::from(src_data[off]),
+      f32::from(src_data[off + 1]),
+      f32::from(src_data[off + 2]),
+      f32::from(src_data[off + 3]),
+    ]
+  };
+
+  for py in cy..cy + ch {
+    let ly = (dst_top + py as f32 + 0.5) / scale;
+    let row_off = py as usize * dst_w * 4;
+    for px in cx..cx + cw {
+      let lx = (dst_left + px as f32 + 0.5) / scale;
+      let Some(local) = inv.map(Point::new(lx, ly)) else {
+        continue;
+      };
+      let sx = local.x * layer_scale - src_left - 0.5;
+      let sy = local.y * layer_scale - src_top - 0.5;
+      if sx <= -1.0 || sy <= -1.0 || sx >= src_w as f32 || sy >= src_h as f32 {
+        continue;
+      }
+      let x0 = sx.floor() as i32;
+      let y0 = sy.floor() as i32;
+      let fx = sx - x0 as f32;
+      let fy = sy - y0 as f32;
+      let w00 = (1.0 - fx) * (1.0 - fy);
+      let w10 = fx * (1.0 - fy);
+      let w01 = (1.0 - fx) * fy;
+      let w11 = fx * fy;
+      let p00 = sample(x0, y0);
+      let p10 = sample(x0 + 1, y0);
+      let p01 = sample(x0, y0 + 1);
+      let p11 = sample(x0 + 1, y0 + 1);
+      let sa = (p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11) * opacity;
+      if sa < 0.5 {
+        continue;
+      }
+      let sr = (p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) * opacity;
+      let sg = (p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) * opacity;
+      let sb = (p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) * opacity;
+      let off = row_off + px as usize * 4;
+      let inv_a = (1.0 - sa / 255.0).max(0.0);
+      let oa = (sa + f32::from(dst_data[off + 3]) * inv_a)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+      let or = (sr + f32::from(dst_data[off]) * inv_a)
+        .round()
+        .clamp(0.0, f32::from(oa)) as u8;
+      let og = (sg + f32::from(dst_data[off + 1]) * inv_a)
+        .round()
+        .clamp(0.0, f32::from(oa)) as u8;
+      let ob = (sb + f32::from(dst_data[off + 2]) * inv_a)
+        .round()
+        .clamp(0.0, f32::from(oa)) as u8;
+      dst_data[off] = or;
+      dst_data[off + 1] = og;
+      dst_data[off + 2] = ob;
+      dst_data[off + 3] = oa;
+    }
+  }
+}
+
 pub(crate) fn blend_transformed(
   pixmap: &mut PixmapMut<'_>,
   layer: &Pixmap,

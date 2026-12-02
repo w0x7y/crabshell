@@ -21,7 +21,7 @@ use crate::animation::{self, Transition};
 use crate::canvas::CanvasNode;
 use crate::cx::{Anchor, Cx};
 use crate::floating::FloatingState;
-use crate::geometry::{Affine, Point, Rect, Size};
+use crate::geometry::{Affine, Point, Projective, Rect, Size};
 use crate::image::{ImageTransition, Leaving};
 use crate::input::{CursorShape, DragValue, Handlers, Pointer};
 use crate::keyboard::{Clipboard, Keyboard};
@@ -156,9 +156,12 @@ pub(crate) struct Node {
   /// since its children report their own; a spacer that grows repaints
   /// nothing.
   pub(crate) drawn: Rect,
-  /// Its style's transform at the last layout, from its own coordinates
+  /// Its style's 2D transform at the last layout, from its own coordinates
   /// into its parent's.
   pub(crate) transform: Option<Affine>,
+  /// Its style's 3D planar projection at the last layout (mutually exclusive
+  /// with `transform`).
+  pub(crate) projective: Option<Projective>,
   /// Whether its style clipped its children at the last layout.
   pub(crate) clips: bool,
   /// Whether it cast a content shadow at the last layout.
@@ -493,6 +496,7 @@ impl Node {
       window_painted: Rect::default(),
       drawn: Rect::default(),
       transform: None,
+      projective: None,
       clips: false,
       casts: false,
       shadow_refused: false,

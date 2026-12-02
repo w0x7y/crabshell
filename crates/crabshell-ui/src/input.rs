@@ -1481,8 +1481,12 @@ impl Tree {
     let mut rect = rect;
     let mut at = Some(id);
     while let Some(current) = at {
-      if let Some(transform) = self.node(current).and_then(|node| node.transform) {
-        rect = transform.map_rect(rect);
+      if let Some(node) = self.node(current) {
+        if let Some(transform) = node.transform {
+          rect = transform.map_rect(rect);
+        } else if let Some(projective) = node.projective {
+          rect = projective.map_rect(rect);
+        }
       }
       at = self.taffy.parent(current);
     }
@@ -1528,9 +1532,12 @@ fn long_press_fired(tree: &Weak<RefCell<Tree>>, id: NodeId) {
 /// moved back through its transform. `None` for a transform that squashes
 /// it flat, as a scale of 0 does, which nothing can point at.
 pub(crate) fn local(node: &Node, point: Point) -> Option<Point> {
-  match node.transform {
-    Some(transform) => Some(transform.invert()?.map(point)),
-    None => Some(point),
+  if let Some(transform) = node.transform {
+    Some(transform.invert()?.map(point))
+  } else if let Some(projective) = node.projective {
+    projective.invert()?.map(point)
+  } else {
+    Some(point)
   }
 }
 

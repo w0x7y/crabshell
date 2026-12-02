@@ -475,3 +475,71 @@ fn a_scaled_layer_blends_within_a_level_of_the_float_blend_it_replaced() {
 fn a_level_past_255_is_refused_in_a_debug_build() {
   crate::draw::floor_byte(256.0);
 }
+
+#[test]
+fn perspective_3d_repaints_like_full_draw_across_scales_with_foreshortening() {
+  for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+    let mut scene = Scene::new();
+    let angle = scene.cx.signal(0.0_f32);
+    let panel = scene
+      .panel()
+      .style(Style::new().background(Color::rgb(20, 20, 30)))
+      .child(
+        Row::new()
+          .padding(30, 50)
+          .align(Align::Start)
+          .child(Row::new().style(move || {
+            Style::new()
+              .width(120.0)
+              .height(60.0)
+              .background(Color::rgb(220, 90, 60))
+              .perspective(350.0)
+              .rotate_y(angle.get())
+          })),
+      );
+    let window = scene.window(panel, 240.0, 140.0);
+    let mut history = DamageHistory::new();
+    let mut buffer = Buffer::new(&window, scale);
+    scene.draw(&window, &mut history, &mut buffer);
+
+    for step in [25.0, 45.0, -35.0] {
+      angle.set(step);
+      scene.frame(&window);
+      scene.draw(&window, &mut history, &mut buffer);
+      let full = scene.full(&window, scale);
+      assert!(
+        buffer.pixels == full.pixels,
+        "3D rotate_y({step}) at scale {scale}: partial repaint differs from full draw"
+      );
+    }
+  }
+
+  // Verify foreshortening: at rotate_y(40), the near left half spans more
+  // vertical rows than the far right half.
+  let mut scene = Scene::new();
+  let panel = scene.panel().child(
+    Row::new().padding(30, 50).align(Align::Start).child(
+      Row::new().style(
+        Style::new()
+          .width(120.0)
+          .height(60.0)
+          .background(Color::rgb(220, 90, 60))
+          .perspective(300.0)
+          .rotate_y(40.0),
+      ),
+    ),
+  );
+  let window = scene.window(panel, 240.0, 140.0);
+  let buf = scene.full(&window, 1.0);
+  let column_height = |x: u32| -> u32 {
+    (0..buf.height)
+      .filter(|&y| buf.pixel(x, y)[0] > 150)
+      .count() as u32
+  };
+  let near_left = column_height(70);
+  let far_right = column_height(145);
+  assert!(
+    near_left > far_right + 8,
+    "expected foreshortening: near_left={near_left}, far_right={far_right}"
+  );
+}

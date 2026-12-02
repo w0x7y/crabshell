@@ -543,3 +543,90 @@ fn a_transform_after_another_maps_as_both_in_turn() {
   // A skew stretches some lengths past its own scales.
   assert_eq!(stretch.layer_zoom(), 3.25);
 }
+
+#[test]
+fn perspective_3d_fields_are_const_paint_only_and_hit_test_inverse_homography() {
+  use crate::{Matrix4, Projective};
+
+  const TILTED: Style = Style::new()
+    .perspective(400.0)
+    .rotate_x(15.0)
+    .rotate_y(45.0)
+    .translate_z(20.0);
+  assert_eq!(TILTED.perspective, Some(400.0));
+  assert_eq!(TILTED.rotate_x, Some(15.0));
+  assert_eq!(TILTED.rotate_y, Some(45.0));
+  assert_eq!(TILTED.translate_z, Some(20.0));
+  assert!(
+    BOX.same_layout(&BOX.merge(TILTED)),
+    "3D fields never lay out"
+  );
+
+  // Blending interpolates 3D fields smoothly.
+  let half = Style::new().lerp(&TILTED, 0.5);
+  assert_eq!(half.rotate_y, Some(22.5));
+  assert_eq!(half.translate_z, Some(10.0));
+
+  // Projective inverse round-trips points and rejects behind-camera points.
+  let m = Matrix4::rotate_y(45.0).then(Matrix4::perspective(200.0));
+  let proj = Projective::from_matrix4(&m);
+  let inv = proj.invert().expect("invertible");
+  let p = Point::new(40.0, -30.0);
+  let q = proj.map(p).expect("in front of camera");
+  let back = inv.map(q).expect("maps back");
+  assert!((back.x - p.x).abs() < 1e-3 && (back.y - p.y).abs() < 1e-3);
+  // A point far behind the camera (`z >= perspective`) gives `None`.
+  let behind = Projective::from_matrix4(
+    &Matrix4::translate(0.0, 0.0, 250.0).then(Matrix4::perspective(200.0)),
+  );
+  assert_eq!(behind.map(Point::new(0.0, 0.0)), None);
+  assert!(behind.map_rect(Rect::new(0.0, 0.0, 10.0, 10.0)).is_empty());
+
+  // Clicking a button tilted in 3D hits inside its foreshortened trapezoid
+  // and misses outside the shrunk far corner.
+  let mut h = Harness::new();
+  let clicks = super::Counter::default();
+  let hit = clicks.clone();
+  let card = Style::new()
+    .width(100.0)
+    .height(80.0)
+    .background(Color::rgb(50, 80, 160))
+    .perspective(300.0)
+    .rotate_y(45.0);
+  let row = Row::new().align(Align::Start).padding(40, 50).child(
+    Button::new(Icon::new("x").size(10))
+      .style(card)
+      .on_click(move |_| hit.hit()),
+  );
+  let window = h.window(h.panel().child(row), 220.0, 180.0);
+  let proj = node_at(window.view().root(), &[0, 0])
+    .projective()
+    .expect("button has projective transform");
+  // Button rect is (50, 40, 100, 80); center is (100, 80).
+  // Under rotate_y(+45), left edge x=50 moves toward viewer (+z, taller),
+  // right edge x=150 moves away (-z, shorter).
+  let tl = proj.map(Point::new(50.0, 40.0)).expect("tl");
+  let bl = proj.map(Point::new(50.0, 120.0)).expect("bl");
+  let tr = proj.map(Point::new(150.0, 40.0)).expect("tr");
+  let br = proj.map(Point::new(150.0, 120.0)).expect("br");
+  assert!(
+    (bl.y - tl.y) > (br.y - tr.y) + 10.0,
+    "near left edge must be taller than far right edge"
+  );
+
+  // Clicking inside the taller near-left extension (above y=40!) hits the button.
+  let near_top = Point::new(tl.x + 2.0, tl.y + 3.0);
+  assert!(near_top.y < 40.0, "outside unprojected rect: {near_top:?}");
+  window.pointer_motion(near_top);
+  window.pointer_button(PointerButton::Left, true);
+  window.pointer_button(PointerButton::Left, false);
+  assert_eq!(clicks.get(), 1, "hit inside projected trapezoid");
+
+  // Clicking the old unprojected top-right corner (outside the shrunk far edge) misses.
+  let miss = Point::new(tr.x - 2.0, 41.0);
+  assert!(miss.y < tr.y, "above shrunk far edge: {miss:?} vs {tr:?}");
+  window.pointer_motion(miss);
+  window.pointer_button(PointerButton::Left, true);
+  window.pointer_button(PointerButton::Left, false);
+  assert_eq!(clicks.get(), 1, "missed outside projected trapezoid");
+}

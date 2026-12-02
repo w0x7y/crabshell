@@ -114,7 +114,7 @@ pub use capture::{deliver_capture, wanted_captures};
 pub use cx::Cx;
 pub use dnd::{DragContent, DragOut, DropSpot};
 pub use floating::{FloatingConfig, FloatingWindow, WindowRequest};
-pub use geometry::{Affine, Point, Rect, Size};
+pub use geometry::{Affine, Matrix4, Point, Projective, Rect, Size};
 pub use grid_view::GridView;
 pub use image::{
   ImageStatus, ImageTransition, dropped_images, image_source_decoding, image_source_failed,
@@ -163,7 +163,7 @@ pub mod prelude {
   pub use crate::{
     Align, AnimationController, Button, Canvas, Cap, Color, Column, CursorShape, Cx, Drag,
     DragContent, DragPhase, Edge, Elide, Font, FontFeature, Grid, GridView, Icon, IconSource,
-    ImageTransition, Join, Justify, Layer, Mask, Menu, Output, Paint, PanelWindow, Path,
+    ImageTransition, Join, Justify, Layer, Mask, Matrix4, Menu, Output, Paint, PanelWindow, Path,
     PathAnimation, PathView, Pen, Pinch, PinchPhase, Point, PopupWindow, Radii, Rect, Row,
     ScrollSource, ShaderEffect, Size, Slider, Spacer, Span, Stack, Stroke, Style, SubpixelOrder,
     SwipeView, TableColumn, TableView, Text, TextAlign, TextHinting, TextMetrics, TextSystem,

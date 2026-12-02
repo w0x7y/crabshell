@@ -8,8 +8,8 @@ use cosmic_text::{CacheKeyFlags, FontSystem, LayoutGlyph, SwashCache, SwashConte
 use crabshell_ui::{
   Affine as UiAffine, CanvasOp, CanvasView, Cap, CaptureView, Color, Content, Fit, Gradient,
   GradientShape, IconView, ImageTransition, ImageView, InputView, Join, Mask, NodeView, Paint,
-  Path as UiPath, PathCommand, Point as UiPoint, Radii, Rect, Region, RegionOp, RegionShape,
-  ShaderView, Shadow, Size, Span, Style, TextView, WindowView,
+  Path as UiPath, PathCommand, Point as UiPoint, Projective, Radii, Rect, Region, RegionOp,
+  RegionShape, ShaderView, Shadow, Size, Span, Style, TextView, WindowView,
 };
 use tiny_skia::{IntRect, Pixmap};
 use vello::kurbo::{
@@ -182,6 +182,11 @@ impl Encoder<'_, '_> {
       return;
     }
 
+    if let Some(proj) = node.projective() {
+      self.projected_node(node, &style, proj, opacity);
+      return;
+    }
+
     let prev_transform = self.transform;
     let prev_in_transform = self.in_transform;
     let prev_clip = self.clip;
@@ -195,6 +200,84 @@ impl Encoder<'_, '_> {
       self.clip = None;
     }
 
+    self.node_body(node, &style, opacity);
+
+    self.transform = prev_transform;
+    self.in_transform = prev_in_transform;
+    self.clip = prev_clip;
+  }
+
+  /// Renders a 3D projected subtree into an offscreen Vello texture and warps
+  /// it through a projective WGSL pass into a texture composited into `self.scene`.
+  fn projected_node(&mut self, node: NodeView<'_>, style: &Style, proj: Projective, opacity: f32) {
+    let Some(inv) = proj.invert() else {
+      return;
+    };
+    let inner = node.inner_bounds();
+    let bounds = node.bounds();
+    if inner.is_empty() || bounds.is_empty() {
+      return;
+    }
+    let layer_scale = self.scale * proj.layer_zoom(inner);
+    let src_left = (inner.x * layer_scale).floor() - 1.0;
+    let src_top = (inner.y * layer_scale).floor() - 1.0;
+    let src_right = (inner.right() * layer_scale).ceil() + 1.0;
+    let src_bottom = (inner.bottom() * layer_scale).ceil() + 1.0;
+    let (src_w, src_h) = ((src_right - src_left) as u32, (src_bottom - src_top) as u32);
+
+    let dst_left = (bounds.x * self.scale).floor() - 1.0;
+    let dst_top = (bounds.y * self.scale).floor() - 1.0;
+    let dst_right = (bounds.right() * self.scale).ceil() + 1.0;
+    let dst_bottom = (bounds.bottom() * self.scale).ceil() + 1.0;
+    let (dst_w, dst_h) = ((dst_right - dst_left) as u32, (dst_bottom - dst_top) as u32);
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+      return;
+    }
+
+    let mut sub_scene = Scene::new();
+    let sub_width = (self.window.width * layer_scale).round() as u32;
+    let sub_height = (self.window.height * layer_scale).round() as u32;
+    {
+      let mut sub = Encoder {
+        scene: &mut sub_scene,
+        window: self.window,
+        width: sub_width,
+        height: sub_height,
+        scale: layer_scale,
+        dirty: PixelRect::new(0, 0, src_w, src_h),
+        transform: Affine::translate((-f64::from(src_left), -f64::from(src_top))),
+        fonts: self.fonts,
+        glyphs: self.glyphs,
+        icons: self.icons,
+        cache: self.cache,
+        shaders: self.shaders,
+        in_transform: true,
+        clip: None,
+      };
+      sub.node_body(node, style, 1.0);
+    }
+
+    let Some(image) = self.shaders.engine.render_projective(
+      self.shaders.device,
+      self.shaders.queue,
+      self.shaders.vello,
+      node.path(),
+      &sub_scene,
+      (src_w, src_h),
+      (dst_w, dst_h),
+      [dst_left, dst_top, src_left, src_top],
+      (self.scale, layer_scale, opacity),
+      inv,
+    ) else {
+      return;
+    };
+    self.scene.draw_image(
+      &ImageBrush::new(image),
+      self.transform * Affine::translate((f64::from(dst_left), f64::from(dst_top))),
+    );
+  }
+
+  fn node_body(&mut self, node: NodeView<'_>, style: &Style, opacity: f32) {
     let mask = style.mask;
     let region = node.mask_region();
     let content_shadow = style
@@ -233,7 +316,7 @@ impl Encoder<'_, '_> {
         self.transform,
         &region_path,
       );
-      self.node_contents(node, &style);
+      self.node_contents(node, style);
       self.scene.pop_layer();
       self.scene.pop_layer();
     } else if matches!(mask, Some(Mask::Ellipse))
@@ -249,20 +332,17 @@ impl Encoder<'_, '_> {
         self.transform,
         &ellipse,
       );
-      self.node_contents(node, &style);
+      self.node_contents(node, style);
       self.scene.pop_layer();
     } else if opacity < 1.0 || mask.is_some() || region.is_some() || content_shadow.is_some() {
       let Some(clip_rect) = bounds_px else {
-        self.transform = prev_transform;
-        self.in_transform = prev_in_transform;
-        self.clip = prev_clip;
         return;
       };
       if let Some(shadow) = content_shadow {
         // Approximate content shadow under the masked/isolated node by
         // drawing the node's box shadow when no mask alters its silhouette.
         if mask.is_none() && region.is_none() {
-          self.outer_shadow(node.rect(), &style, &shadow);
+          self.outer_shadow(node.rect(), style, &shadow);
         }
       }
       self.scene.push_layer(
@@ -272,7 +352,7 @@ impl Encoder<'_, '_> {
         self.transform,
         &clip_rect,
       );
-      self.node_contents(node, &style);
+      self.node_contents(node, style);
       if let (Some(mask), Some(area)) = (mask, box_px) {
         self.apply_style_mask(area, &mask);
       }
@@ -281,12 +361,8 @@ impl Encoder<'_, '_> {
       }
       self.scene.pop_layer();
     } else {
-      self.node_contents(node, &style);
+      self.node_contents(node, style);
     }
-
-    self.transform = prev_transform;
-    self.in_transform = prev_in_transform;
-    self.clip = prev_clip;
   }
 
   /// Preloads skipped images under opacity 0, matching CPU `Painter::skip`.
@@ -300,6 +376,9 @@ impl Encoder<'_, '_> {
   fn skipped(&mut self, node: NodeView<'_>, mut scale: f32, mut clip: Option<Rect>) {
     if let Some(transform) = node.transform() {
       scale *= transform.layer_zoom();
+      clip = None;
+    } else if let Some(proj) = node.projective() {
+      scale *= proj.layer_zoom(node.inner_bounds());
       clip = None;
     }
     let shows =

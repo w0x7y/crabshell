@@ -10,7 +10,7 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::animation::{Animate, Transition};
-use crate::geometry::{Affine, Point, Rect};
+use crate::geometry::{Affine, Matrix4, Point, Projective, Rect};
 use crate::widgets::Align;
 
 /// The most distinct runtime font family names [`Font::named`] interns
@@ -1240,6 +1240,22 @@ pub struct Style {
   /// `(0, 0)` is the top-left corner, and the default `(0.5, 0.5)` the
   /// middle.
   pub origin: Option<Point>,
+  /// Perspective distance in logical pixels for 3D rotations and
+  /// `translate_z` (camera at `z = +perspective`). Unset or `<= 0` projects
+  /// orthographically.
+  pub perspective: Option<f32>,
+  /// Degrees rotated around the X axis (tilting top/bottom in depth), around
+  /// `origin`.
+  pub rotate_x: Option<f32>,
+  /// Degrees rotated around the Y axis (tilting left/right in depth), around
+  /// `origin`.
+  pub rotate_y: Option<f32>,
+  /// Logical pixels moved along the Z axis toward the viewer (`+z` grows
+  /// under `perspective`).
+  pub translate_z: Option<f32>,
+  /// An explicit 4x4 3D transform applied around `origin` after the
+  /// convenience fields.
+  pub transform_3d: Option<Matrix4>,
   /// How a change to the paint fields fades in: background, gradient,
   /// shadow, color, border, radius, opacity and the transform. Other
   /// fields change at once.
@@ -1292,6 +1308,11 @@ impl Style {
       scale: None,
       rotate: None,
       origin: None,
+      perspective: None,
+      rotate_x: None,
+      rotate_y: None,
+      translate_z: None,
+      transform_3d: None,
       transition: None,
       transition_out: None,
     }
@@ -1760,6 +1781,52 @@ impl Style {
     }
   }
 
+  /// Sets the perspective distance in logical pixels for 3D transforms
+  /// (`rotate_x`, `rotate_y`, `translate_z`, `transform_3d`). Smaller values
+  /// give stronger foreshortening; 600 to 1000 is typical for tilted cards.
+  pub const fn perspective(self, distance: f32) -> Style {
+    Style {
+      perspective: Some(distance),
+      ..self
+    }
+  }
+
+  /// Tilts the widget `degrees` around the X axis around [`origin`](Self::origin),
+  /// without changing layout.
+  pub const fn rotate_x(self, degrees: f32) -> Style {
+    Style {
+      rotate_x: Some(degrees),
+      ..self
+    }
+  }
+
+  /// Tilts the widget `degrees` around the Y axis around [`origin`](Self::origin),
+  /// without changing layout.
+  pub const fn rotate_y(self, degrees: f32) -> Style {
+    Style {
+      rotate_y: Some(degrees),
+      ..self
+    }
+  }
+
+  /// Moves the widget `z` logical pixels along the Z axis toward the viewer
+  /// (with [`perspective`](Self::perspective), positive values scale it up).
+  pub const fn translate_z(self, z: f32) -> Style {
+    Style {
+      translate_z: Some(z),
+      ..self
+    }
+  }
+
+  /// Sets an arbitrary 4x4 3D transform matrix applied around
+  /// [`origin`](Self::origin), without changing layout.
+  pub const fn transform_3d(self, matrix: Matrix4) -> Style {
+    Style {
+      transform_3d: Some(matrix),
+      ..self
+    }
+  }
+
   /// Sets how a change to the paint fields fades in, as when a hover
   /// style takes over: background, gradient, shadow, color, border,
   /// radius, opacity, translate, scale, rotate and origin move over
@@ -1826,6 +1893,11 @@ impl Style {
       scale: or(over.scale, self.scale),
       rotate: or(over.rotate, self.rotate),
       origin: or(over.origin, self.origin),
+      perspective: or(over.perspective, self.perspective),
+      rotate_x: or(over.rotate_x, self.rotate_x),
+      rotate_y: or(over.rotate_y, self.rotate_y),
+      translate_z: or(over.translate_z, self.translate_z),
+      transform_3d: or(over.transform_3d, self.transform_3d),
       transition: or(over.transition, self.transition),
       // Read only from a button's own style, so a state style's is dropped.
       transition_out: self.transition_out,
@@ -1883,6 +1955,11 @@ impl Style {
       scale: other.scale,
       rotate: other.rotate,
       origin: other.origin,
+      perspective: other.perspective,
+      rotate_x: other.rotate_x,
+      rotate_y: other.rotate_y,
+      translate_z: other.translate_z,
+      transform_3d: other.transform_3d,
       ..*self
     };
     layered == *other
@@ -1902,6 +1979,75 @@ impl Style {
       && self.scale == other.scale
       && self.rotate == other.rotate
       && self.origin == other.origin
+      && self.perspective == other.perspective
+      && self.rotate_x == other.rotate_x
+      && self.rotate_y == other.rotate_y
+      && self.translate_z == other.translate_z
+      && self.transform_3d == other.transform_3d
+  }
+
+  /// Whether this style uses 3D perspective fields that need a planar
+  /// [`Projective`] transform rather than a 2D [`Affine`].
+  pub(crate) fn has_3d(&self) -> bool {
+    let nonzero_deg =
+      |v: Option<f32>| v.is_some_and(|d| d.is_finite() && d.rem_euclid(360.0) != 0.0);
+    let nonzero = |v: Option<f32>| v.is_some_and(|n| n.is_finite() && n != 0.0);
+    nonzero_deg(self.rotate_x)
+      || nonzero_deg(self.rotate_y)
+      || nonzero(self.translate_z)
+      || self
+        .transform_3d
+        .is_some_and(|m| m != Matrix4::IDENTITY && m.cols.iter().flatten().all(|n| n.is_finite()))
+  }
+
+  /// The planar projective transform for a widget with 3D transform fields,
+  /// including a slide's `displace`, or `None` when the widget is purely 2D.
+  pub(crate) fn projective(&self, rect: Rect, displace: Point) -> Option<Projective> {
+    if !self.has_3d() {
+      return None;
+    }
+    let finite = |value: f32, default: f32| if value.is_finite() { value } else { default };
+    let origin = self.origin.unwrap_or(Point::new(0.5, 0.5));
+    let ox = rect.x + finite(origin.x, 0.5) * rect.width;
+    let oy = rect.y + finite(origin.y, 0.5) * rect.height;
+    let translate = self.translate.unwrap_or_default();
+    let (tx, ty) = (
+      finite(translate.x, 0.0) + displace.x,
+      finite(translate.y, 0.0) + displace.y,
+    );
+    let scale = finite(self.scale.unwrap_or(1.0), 1.0);
+    let rz = finite(self.rotate.unwrap_or(0.0), 0.0);
+    let rx = finite(self.rotate_x.unwrap_or(0.0), 0.0);
+    let ry = finite(self.rotate_y.unwrap_or(0.0), 0.0);
+    let tz = finite(self.translate_z.unwrap_or(0.0), 0.0);
+    let persp = finite(self.perspective.unwrap_or(0.0), 0.0);
+
+    let mut mat = Matrix4::translate(-ox, -oy, 0.0);
+    if scale != 1.0 {
+      mat = mat.then(Matrix4::scale(scale, scale, 1.0));
+    }
+    if rz.rem_euclid(360.0) != 0.0 {
+      mat = mat.then(Matrix4::rotate_z(rz));
+    }
+    if rx.rem_euclid(360.0) != 0.0 {
+      mat = mat.then(Matrix4::rotate_x(rx));
+    }
+    if ry.rem_euclid(360.0) != 0.0 {
+      mat = mat.then(Matrix4::rotate_y(ry));
+    }
+    if tz != 0.0 {
+      mat = mat.then(Matrix4::translate(0.0, 0.0, tz));
+    }
+    if let Some(extra) = self.transform_3d
+      && extra.cols.iter().flatten().all(|n| n.is_finite())
+    {
+      mat = mat.then(extra);
+    }
+    if persp > 0.0 {
+      mat = mat.then(Matrix4::perspective(persp));
+    }
+    mat = mat.then(Matrix4::translate(ox + tx, oy + ty, 0.0));
+    Some(Projective::from_matrix4(&mat))
   }
 
   /// Where this style moves a widget laid out at `rect`, from its own
@@ -2024,6 +2170,21 @@ impl Style {
       scale: number(self.scale, to.scale, 1.0),
       rotate: number(self.rotate, to.rotate, 0.0),
       origin: point(self.origin, to.origin, Point::new(0.5, 0.5)),
+      perspective: match (self.perspective, to.perspective) {
+        (Some(from), Some(to)) => Some(from.lerp(&to, t)),
+        _ => to.perspective,
+      },
+      rotate_x: number(self.rotate_x, to.rotate_x, 0.0),
+      rotate_y: number(self.rotate_y, to.rotate_y, 0.0),
+      translate_z: number(self.translate_z, to.translate_z, 0.0),
+      transform_3d: match (self.transform_3d, to.transform_3d) {
+        (None, None) => None,
+        (from, to) => Some(
+          from
+            .unwrap_or(Matrix4::IDENTITY)
+            .lerp(&to.unwrap_or(Matrix4::IDENTITY), t),
+        ),
+      },
       ..*to
     }
   }

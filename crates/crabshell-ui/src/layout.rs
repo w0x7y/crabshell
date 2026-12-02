@@ -21,7 +21,7 @@ use taffy::{
   GridPlacement, JustifyContent, LengthPercentage, LengthPercentageAuto, Line, Overflow, Position,
 };
 
-use crate::geometry::{Affine, Point, Rect};
+use crate::geometry::{Affine, Point, Projective, Rect};
 use crate::scroll::{BAR_MIN_LENGTH, BAR_WIDTH};
 use crate::style::{Font, Shadow, Style};
 use crate::text::{Fonts, TextStyle, fonts_added};
@@ -439,10 +439,18 @@ impl Tree {
     let Some(node) = self.node_mut(id) else {
       return rect;
     };
-    let transform = displaced(node.shown_style().transform(rect), node.displace);
+    let shown = node.shown_style();
+    let projective = shown.projective(rect, node.displace);
+    let transform = if projective.is_some() {
+      None
+    } else {
+      displaced(shown.transform(rect), node.displace)
+    };
     node.transform = transform;
+    node.projective = projective;
     let own = chain.len();
     chain.extend(transform.map(Step::Transform));
+    chain.extend(projective.map(Step::Projective));
     // Inside the transform: the shadow turns with what casts it. A fading
     // one reaches anywhere between its start and its end.
     let refused = node
@@ -638,7 +646,7 @@ impl Tree {
     node.bounds = bounds;
     // What casts a content shadow is inside the transform.
     node.inner_bounds = match chain.get(own) {
-      Some(Step::Transform(_)) => through(&chain[own + 1..], inside),
+      Some(Step::Transform(_) | Step::Projective(_)) => through(&chain[own + 1..], inside),
       _ => through(&chain[own..], inside),
     };
     node.window_bounds = window_bounds;
@@ -655,8 +663,10 @@ impl Tree {
 /// out where its painting lands.
 #[derive(Clone, Copy)]
 pub(crate) enum Step {
-  /// The node's transform.
+  /// The node's 2D affine transform.
   Transform(Affine),
+  /// The node's 3D planar projective transform.
+  Projective(Projective),
   /// A shadow cast by what the node and its children draw, which reaches
   /// past what casts it.
   Shadow(Shadow),
@@ -717,6 +727,7 @@ impl Tree {
           .transform
           .map(Step::Transform)
           .into_iter()
+          .chain(node.projective.map(Step::Projective))
           .chain(content_shadows(node))
       })
       .collect();
@@ -737,6 +748,7 @@ pub(crate) fn through(chain: &[Step], rect: Rect) -> Rect {
     }
     match step {
       Step::Transform(transform) => transform.map_rect(rect.outset(1.0)),
+      Step::Projective(projective) => projective.map_rect(rect.outset(1.0)),
       Step::Shadow(shadow) => rect.union(shadow.reach(rect)),
     }
   })
@@ -747,6 +759,7 @@ pub(crate) fn through(chain: &[Step], rect: Rect) -> Rect {
 fn transformed(chain: &[Step], rect: Rect) -> Rect {
   chain.iter().rev().fold(rect, |rect, step| match step {
     Step::Transform(transform) => transform.map_rect(rect),
+    Step::Projective(projective) => projective.map_rect(rect),
     Step::Shadow(_) => rect,
   })
 }

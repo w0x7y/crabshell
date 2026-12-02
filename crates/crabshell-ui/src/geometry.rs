@@ -245,3 +245,285 @@ impl Affine {
     })
   }
 }
+
+/// A 4x4 column-major 3D transform matrix (`cols[col][row]`), matching CSS
+/// `matrix3d` and OpenGL conventions (`+x` right, `+y` down, `+z` toward
+/// the viewer).
+///
+/// Build one with [`Matrix4::perspective`], [`Matrix4::translate`],
+/// [`Matrix4::scale`], [`Matrix4::rotate_x`], [`Matrix4::rotate_y`],
+/// [`Matrix4::rotate_z`] and chain transforms in application order with
+/// [`Matrix4::then`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Matrix4 {
+  /// The four columns, each `[row0, row1, row2, row3]`.
+  pub cols: [[f32; 4]; 4],
+}
+
+impl Default for Matrix4 {
+  fn default() -> Matrix4 {
+    Matrix4::IDENTITY
+  }
+}
+
+impl Matrix4 {
+  /// The identity matrix.
+  pub const IDENTITY: Matrix4 = Matrix4 {
+    cols: [
+      [1.0, 0.0, 0.0, 0.0],
+      [0.0, 1.0, 0.0, 0.0],
+      [0.0, 0.0, 1.0, 0.0],
+      [0.0, 0.0, 0.0, 1.0],
+    ],
+  };
+
+  /// A matrix with explicit column-major entries `cols[col][row]`.
+  pub const fn new(cols: [[f32; 4]; 4]) -> Matrix4 {
+    Matrix4 { cols }
+  }
+
+  /// Perspective projection with camera at `z = +distance` logical pixels
+  /// looking toward `z = 0`, as CSS `perspective(distance)`. Non-positive
+  /// distances return the identity matrix.
+  pub const fn perspective(distance: f32) -> Matrix4 {
+    let w = if distance > 0.0 { -1.0 / distance } else { 0.0 };
+    Matrix4 {
+      cols: [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, w],
+        [0.0, 0.0, 0.0, 1.0],
+      ],
+    }
+  }
+
+  /// Translation by `(x, y, z)` logical pixels.
+  pub const fn translate(x: f32, y: f32, z: f32) -> Matrix4 {
+    Matrix4 {
+      cols: [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [x, y, z, 1.0],
+      ],
+    }
+  }
+
+  /// Non-uniform scale by `(x, y, z)`.
+  pub const fn scale(x: f32, y: f32, z: f32) -> Matrix4 {
+    Matrix4 {
+      cols: [
+        [x, 0.0, 0.0, 0.0],
+        [0.0, y, 0.0, 0.0],
+        [0.0, 0.0, z, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+      ],
+    }
+  }
+
+  /// Rotation around the X axis by `degrees` (CSS `rotateX`).
+  pub fn rotate_x(degrees: f32) -> Matrix4 {
+    let (sin, cos) = degrees_sin_cos(degrees);
+    Matrix4 {
+      cols: [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, cos, sin, 0.0],
+        [0.0, -sin, cos, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+      ],
+    }
+  }
+
+  /// Rotation around the Y axis by `degrees` (CSS `rotateY`).
+  pub fn rotate_y(degrees: f32) -> Matrix4 {
+    let (sin, cos) = degrees_sin_cos(degrees);
+    Matrix4 {
+      cols: [
+        [cos, 0.0, -sin, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [sin, 0.0, cos, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+      ],
+    }
+  }
+
+  /// Clockwise rotation around the Z axis by `degrees` (CSS `rotateZ`,
+  /// matching [`Style::rotate`](crate::Style::rotate)).
+  pub fn rotate_z(degrees: f32) -> Matrix4 {
+    let (sin, cos) = degrees_sin_cos(degrees);
+    Matrix4 {
+      cols: [
+        [cos, sin, 0.0, 0.0],
+        [-sin, cos, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+      ],
+    }
+  }
+
+  /// Applies `self` first, then `next` (matrix product `next * self`).
+  pub const fn then(self, next: Matrix4) -> Matrix4 {
+    let mut out = [[0.0; 4]; 4];
+    let mut col = 0;
+    while col < 4 {
+      let mut row = 0;
+      while row < 4 {
+        out[col][row] = next.cols[0][row] * self.cols[col][0]
+          + next.cols[1][row] * self.cols[col][1]
+          + next.cols[2][row] * self.cols[col][2]
+          + next.cols[3][row] * self.cols[col][3];
+        row += 1;
+      }
+      col += 1;
+    }
+    Matrix4 { cols: out }
+  }
+
+  /// Element-wise linear interpolation toward `to`.
+  pub fn lerp(&self, to: &Matrix4, t: f32) -> Matrix4 {
+    let cols = std::array::from_fn(|col| {
+      std::array::from_fn(|row| self.cols[col][row] + (to.cols[col][row] - self.cols[col][row]) * t)
+    });
+    Matrix4 { cols }
+  }
+}
+
+/// Exact quarter turns so 90/180/270-degree rotations stay crisp.
+fn degrees_sin_cos(degrees: f32) -> (f32, f32) {
+  let degrees = if degrees.is_finite() {
+    degrees.rem_euclid(360.0)
+  } else {
+    0.0
+  };
+  match degrees {
+    0.0 => (0.0, 1.0),
+    90.0 => (1.0, 0.0),
+    180.0 => (0.0, -1.0),
+    270.0 => (-1.0, 0.0),
+    _ => degrees.to_radians().sin_cos(),
+  }
+}
+
+/// A 3x3 row-major planar projective transform (homography) mapping points on
+/// a widget's `z = 0` plane into its parent's 2D plane:
+/// `(x, y) -> ((m00*x + m01*y + m02) / w, (m10*x + m11*y + m12) / w)` where
+/// `w = m20*x + m21*y + m22`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Projective {
+  /// Row-major entries `m[row][col]`.
+  pub m: [[f32; 3]; 3],
+}
+
+impl Projective {
+  /// The planar homography a [`Matrix4`] induces on the `z = 0` plane.
+  pub const fn from_matrix4(mat: &Matrix4) -> Projective {
+    Projective {
+      m: [
+        [mat.cols[0][0], mat.cols[1][0], mat.cols[3][0]],
+        [mat.cols[0][1], mat.cols[1][1], mat.cols[3][1]],
+        [mat.cols[0][3], mat.cols[1][3], mat.cols[3][3]],
+      ],
+    }
+  }
+
+  /// Projects `point`, returning `None` if it lands at or behind the camera
+  /// (`w <= 1e-4`) or produces non-finite coordinates.
+  pub fn map(&self, point: Point) -> Option<Point> {
+    let w = self.m[2][0] * point.x + self.m[2][1] * point.y + self.m[2][2];
+    if !w.is_finite() || w <= 1e-4 {
+      return None;
+    }
+    let x = (self.m[0][0] * point.x + self.m[0][1] * point.y + self.m[0][2]) / w;
+    let y = (self.m[1][0] * point.x + self.m[1][1] * point.y + self.m[1][2]) / w;
+    (x.is_finite() && y.is_finite()).then(|| Point::new(x, y))
+  }
+
+  /// The inverse homography, or `None` when the transform is singular.
+  pub fn invert(&self) -> Option<Projective> {
+    let m = self.m;
+    let c00 = m[1][1] * m[2][2] - m[1][2] * m[2][1];
+    let c01 = -(m[1][0] * m[2][2] - m[1][2] * m[2][0]);
+    let c02 = m[1][0] * m[2][1] - m[1][1] * m[2][0];
+    let det = m[0][0] * c00 + m[0][1] * c01 + m[0][2] * c02;
+    if !det.is_finite() || det.abs() < 1e-12 {
+      return None;
+    }
+    let inv_det = 1.0 / det;
+    let c10 = -(m[0][1] * m[2][2] - m[0][2] * m[2][1]);
+    let c11 = m[0][0] * m[2][2] - m[0][2] * m[2][0];
+    let c12 = -(m[0][0] * m[2][1] - m[0][1] * m[2][0]);
+    let c20 = m[0][1] * m[1][2] - m[0][2] * m[1][1];
+    let c21 = -(m[0][0] * m[1][2] - m[0][2] * m[1][0]);
+    let c22 = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+    let out = [
+      [c00 * inv_det, c10 * inv_det, c20 * inv_det],
+      [c01 * inv_det, c11 * inv_det, c21 * inv_det],
+      [c02 * inv_det, c12 * inv_det, c22 * inv_det],
+    ];
+    out
+      .iter()
+      .flatten()
+      .all(|v| v.is_finite())
+      .then_some(Projective { m: out })
+  }
+
+  /// Tight axis-aligned bounding box of `rect`'s projected corners, or an
+  /// empty rectangle if any corner falls behind the camera or isn't finite.
+  pub fn map_rect(&self, rect: Rect) -> Rect {
+    if rect.is_empty() {
+      return Rect::default();
+    }
+    let corners = [
+      Point::new(rect.x, rect.y),
+      Point::new(rect.right(), rect.y),
+      Point::new(rect.x, rect.bottom()),
+      Point::new(rect.right(), rect.bottom()),
+    ];
+    let (mut left, mut top) = (f32::INFINITY, f32::INFINITY);
+    let (mut right, mut bottom) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for corner in corners {
+      let Some(mapped) = self.map(corner) else {
+        return Rect::default();
+      };
+      left = left.min(mapped.x);
+      top = top.min(mapped.y);
+      right = right.max(mapped.x);
+      bottom = bottom.max(mapped.y);
+    }
+    let mapped = Rect::new(left, top, right - left, bottom - top);
+    if [mapped.x, mapped.y, mapped.width, mapped.height]
+      .iter()
+      .all(|n| n.is_finite())
+    {
+      mapped
+    } else {
+      Rect::default()
+    }
+  }
+
+  /// Maximum edge stretch of `rect` under this projection, rounded up to
+  /// quarters and clamped to `1.0..=4.0`, so projected layers stay sharp.
+  pub fn layer_zoom(&self, rect: Rect) -> f32 {
+    if rect.is_empty() {
+      return 1.0;
+    }
+    let (Some(tl), Some(tr), Some(bl), Some(br)) = (
+      self.map(Point::new(rect.x, rect.y)),
+      self.map(Point::new(rect.right(), rect.y)),
+      self.map(Point::new(rect.x, rect.bottom())),
+      self.map(Point::new(rect.right(), rect.bottom())),
+    ) else {
+      return 1.0;
+    };
+    let dist = |a: Point, b: Point| (b.x - a.x).hypot(b.y - a.y);
+    let sx = dist(tl, tr).max(dist(bl, br)) / rect.width;
+    let sy = dist(tl, bl).max(dist(tr, br)) / rect.height;
+    let stretch = sx.max(sy);
+    let quarters = (stretch * 4.0 - 1e-3).ceil() / 4.0;
+    if quarters.is_nan() {
+      1.0
+    } else {
+      quarters.clamp(1.0, 4.0)
+    }
+  }
+}

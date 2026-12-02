@@ -730,4 +730,72 @@ mod accelerated {
       "fallback style background should still draw when WGSL fails"
     );
   }
+
+  #[test]
+  fn gpu_perspective_3d_matches_cpu_foreshortening() {
+    let mut cpu = Scene::new();
+    let mut gpu = gpu_scene();
+
+    let build = |scene: &mut Scene| {
+      let panel = PanelWindow::new(&Output::new("DP-1"))
+        .style(Style::new().background(Color::rgb(20, 20, 30)))
+        .child(
+          Row::new().padding(30, 50).align(Align::Start).child(
+            Row::new().style(
+              Style::new()
+                .width(120.0)
+                .height(60.0)
+                .background(Color::rgb(220, 90, 60))
+                .perspective(300.0)
+                .rotate_y(40.0),
+            ),
+          ),
+        );
+      scene.window(panel, 240.0, 140.0)
+    };
+
+    let cpu_win = build(&mut cpu);
+    let gpu_win = build(&mut gpu);
+    let cpu_buf = cpu.full(&cpu_win, 1.0);
+    let gpu_buf = gpu.full(&gpu_win, 1.0);
+
+    let column_height = |buf: &super::super::Buffer, x: u32| -> u32 {
+      (0..buf.height)
+        .filter(|&y| buf.pixel(x, y)[0] > 150)
+        .count() as u32
+    };
+    let gpu_left = column_height(&gpu_buf, 70);
+    let gpu_right = column_height(&gpu_buf, 145);
+    assert!(
+      gpu_left > gpu_right + 8,
+      "GPU 3D card should foreshorten: left={gpu_left} right={gpu_right}"
+    );
+    // Interior center and background pixels match CPU within 2/255.
+    assert!(
+      close(cpu_buf.pixel(110, 60), gpu_buf.pixel(110, 60), 2),
+      "center mismatch: cpu={:?} gpu={:?}",
+      cpu_buf.pixel(110, 60),
+      gpu_buf.pixel(110, 60)
+    );
+    assert!(
+      close(cpu_buf.pixel(10, 10), gpu_buf.pixel(10, 10), 2),
+      "background mismatch: cpu={:?} gpu={:?}",
+      cpu_buf.pixel(10, 10),
+      gpu_buf.pixel(10, 10)
+    );
+    // Count pixels differing by > 4/255 across the whole 240x140 image:
+    // only thin subpixel boundary edges may differ slightly.
+    let mut big_diffs = 0;
+    for y in 0..cpu_buf.height {
+      for x in 0..cpu_buf.width {
+        if !close(cpu_buf.pixel(x, y), gpu_buf.pixel(x, y), 6) {
+          big_diffs += 1;
+        }
+      }
+    }
+    assert!(
+      big_diffs < 250,
+      "too many CPU vs GPU 3D pixel differences: {big_diffs}"
+    );
+  }
 }

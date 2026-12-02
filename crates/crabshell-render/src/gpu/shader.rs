@@ -11,9 +11,10 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use crabshell_ui::{Color, ShaderView};
+use crabshell_ui::{Color, Projective, ShaderView};
 use tiny_skia::Pixmap;
-use vello::peniko::ImageData;
+use vello::peniko::{Color as PenikoColor, ImageData};
+use vello::{AaConfig, RenderParams, Scene};
 
 use super::{BlobKey, IMAGE_RECENT, block_on, sample_hash};
 
@@ -32,6 +33,70 @@ const MAX_INPUT_TEXTURES: usize = 32;
 
 /// Uniform buffer size in bytes (`vec2 + 2*f32 + 4*vec4 = 20 f32s = 80 bytes`).
 const UNIFORM_BYTES: usize = 80;
+
+/// Built-in WGSL shader that warps a Vello-rendered subtree texture by an
+/// inverse 3x3 planar homography with premultiplied bilinear filtering.
+const PROJECTIVE_WGSL: &str = r#"
+struct ProjUniforms {
+  inv0: vec4<f32>,
+  inv1: vec4<f32>,
+  inv2: vec4<f32>,
+  origins: vec4<f32>, // dst_left, dst_top, src_left, src_top
+  scales: vec4<f32>,  // scale, layer_scale, opacity, 0
+};
+
+@group(0) @binding(0) var<uniform> p: ProjUniforms;
+@group(0) @binding(1) var src_tex: texture_2d<f32>;
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {
+  let x = f32((idx & 1u) * 2u);
+  let y = f32(((idx >> 1u) & 1u) * 2u);
+  return vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+}
+
+fn fetch_premul(ix: i32, iy: i32, dims: vec2<i32>) -> vec4<f32> {
+  if (ix < 0 || iy < 0 || ix >= dims.x || iy >= dims.y) {
+    return vec4<f32>(0.0);
+  }
+  let c = textureLoad(src_tex, vec2<i32>(ix, iy), 0);
+  return vec4<f32>(c.rgb * c.a, c.a);
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let lx = (p.origins.x + pos.x) / p.scales.x;
+  let ly = (p.origins.y + pos.y) / p.scales.x;
+  let w = p.inv2.x * lx + p.inv2.y * ly + p.inv2.z;
+  if (w <= 1e-4) {
+    return vec4<f32>(0.0);
+  }
+  let ux = (p.inv0.x * lx + p.inv0.y * ly + p.inv0.z) / w;
+  let uy = (p.inv1.x * lx + p.inv1.y * ly + p.inv1.z) / w;
+  let sx = ux * p.scales.y - p.origins.z - 0.5;
+  let sy = uy * p.scales.y - p.origins.w - 0.5;
+  let dims = vec2<i32>(textureDimensions(src_tex));
+  if (sx <= -1.0 || sy <= -1.0 || sx >= f32(dims.x) || sy >= f32(dims.y)) {
+    return vec4<f32>(0.0);
+  }
+  let x0 = i32(floor(sx));
+  let y0 = i32(floor(sy));
+  let fx = sx - f32(x0);
+  let fy = sy - f32(y0);
+  let p00 = fetch_premul(x0, y0, dims);
+  let p10 = fetch_premul(x0 + 1, y0, dims);
+  let p01 = fetch_premul(x0, y0 + 1, dims);
+  let p11 = fetch_premul(x0 + 1, y0 + 1, dims);
+  let pm = (p00 * ((1.0 - fx) * (1.0 - fy))
+    + p10 * (fx * (1.0 - fy))
+    + p01 * ((1.0 - fx) * fy)
+    + p11 * (fx * fy)) * p.scales.z;
+  if (pm.a <= 0.001) {
+    return vec4<f32>(0.0);
+  }
+  return vec4<f32>(clamp(pm.rgb / pm.a, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(pm.a, 0.0, 1.0));
+}
+"#;
 
 const SHADER_PRELUDE: &str = r#"
 struct Uniforms {
@@ -96,9 +161,28 @@ struct InputTexture {
   used: u64,
 }
 
+/// Lazily initialized pipeline for 3D projective warping.
+struct ProjectivePipeline {
+  bind_layout: wgpu::BindGroupLayout,
+  pipeline: wgpu::RenderPipeline,
+}
+
+/// Reusable offscreen source + warped target pair for one 3D projected node.
+struct ProjectiveTarget {
+  src_size: (u32, u32),
+  _src_tex: wgpu::Texture,
+  src_view: wgpu::TextureView,
+  dst_size: (u32, u32),
+  _dst_tex: wgpu::Texture,
+  dst_view: wgpu::TextureView,
+  dst_image: ImageData,
+  uniform: wgpu::Buffer,
+  used: u64,
+}
+
 /// Manages custom WGSL pipelines, offscreen targets registered with Vello,
-/// and uploaded input textures (`tex0` / `tex1`). Allocates nothing until the
-/// first `ShaderEffect` draws.
+/// 3D projective warp targets, and uploaded input textures (`tex0` / `tex1`).
+/// Allocates nothing until the first `ShaderEffect` or 3D widget draws.
 #[derive(Default)]
 pub(super) struct ShaderEngine {
   shared: Option<SharedResources>,
@@ -106,6 +190,8 @@ pub(super) struct ShaderEngine {
   pipelines: HashMap<u64, Result<wgpu::RenderPipeline, ()>>,
   targets: HashMap<u64, ShaderTarget>,
   inputs: HashMap<BlobKey, InputTexture>,
+  proj_pipeline: Option<ProjectivePipeline>,
+  proj_targets: HashMap<u64, ProjectiveTarget>,
   frame: u64,
 }
 
@@ -274,6 +360,252 @@ impl ShaderEngine {
     Some(target.image.clone())
   }
 
+  /// Renders `sub_scene` into an offscreen `(src_w, src_h)` texture and warps
+  /// it via inverse homography `inv` into a `(dst_w, dst_h)` texture registered
+  /// with `vello`.
+  #[allow(clippy::too_many_arguments)]
+  pub(super) fn render_projective(
+    &mut self,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    vello: &mut vello::Renderer,
+    path: &str,
+    sub_scene: &Scene,
+    (src_w, src_h): (u32, u32),
+    (dst_w, dst_h): (u32, u32),
+    origins: [f32; 4],
+    (scale, layer_scale, opacity): (f32, f32, f32),
+    inv: Projective,
+  ) -> Option<ImageData> {
+    let fits = |w: u32, h: u32| {
+      w > 0
+        && h > 0
+        && w <= MAX_SHADER_SIDE
+        && h <= MAX_SHADER_SIDE
+        && u64::from(w) * u64::from(h) <= MAX_SHADER_PIXELS
+    };
+    if !fits(src_w, src_h) || !fits(dst_w, dst_h) {
+      return None;
+    }
+    let key = hash_wgsl(path);
+    let frame = self.frame;
+    let needs_alloc = self
+      .proj_targets
+      .get(&key)
+      .is_none_or(|t| t.src_size != (src_w, src_h) || t.dst_size != (dst_w, dst_h));
+    if needs_alloc {
+      if let Some(old) = self.proj_targets.remove(&key) {
+        vello.unregister_texture(old.dst_image);
+      }
+      let src_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("crabshell-proj-src"),
+        size: wgpu::Extent3d {
+          width: src_w,
+          height: src_h,
+          depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+      });
+      let src_view = src_tex.create_view(&wgpu::TextureViewDescriptor::default());
+      let dst_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("crabshell-proj-dst"),
+        size: wgpu::Extent3d {
+          width: dst_w,
+          height: dst_h,
+          depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+      });
+      let dst_view = dst_tex.create_view(&wgpu::TextureViewDescriptor::default());
+      let dst_image = vello.register_texture(dst_tex.clone());
+      let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("crabshell-proj-uniforms"),
+        size: UNIFORM_BYTES as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+      });
+      self.proj_targets.insert(
+        key,
+        ProjectiveTarget {
+          src_size: (src_w, src_h),
+          _src_tex: src_tex,
+          src_view,
+          dst_size: (dst_w, dst_h),
+          _dst_tex: dst_tex,
+          dst_view,
+          dst_image,
+          uniform,
+          used: frame,
+        },
+      );
+    }
+
+    let proj_pipe = self.proj_pipeline.get_or_insert_with(|| {
+      let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("crabshell-proj-bgl"),
+        entries: &[
+          wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+              ty: wgpu::BufferBindingType::Uniform,
+              has_dynamic_offset: false,
+              min_binding_size: wgpu::BufferSize::new(UNIFORM_BYTES as u64),
+            },
+            count: None,
+          },
+          wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+              sample_type: wgpu::TextureSampleType::Float { filterable: false },
+              view_dimension: wgpu::TextureViewDimension::D2,
+              multisampled: false,
+            },
+            count: None,
+          },
+        ],
+      });
+      let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("crabshell-proj-pl"),
+        bind_group_layouts: &[Some(&bind_layout)],
+        immediate_size: 0,
+      });
+      let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("crabshell-proj-shader"),
+        source: wgpu::ShaderSource::Wgsl(PROJECTIVE_WGSL.into()),
+      });
+      let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("crabshell-proj-pipeline"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+          module: &module,
+          entry_point: Some("vs_main"),
+          compilation_options: Default::default(),
+          buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+          module: &module,
+          entry_point: Some("fs_main"),
+          compilation_options: Default::default(),
+          targets: &[Some(wgpu::ColorTargetState {
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+          })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+      });
+      ProjectivePipeline {
+        bind_layout,
+        pipeline,
+      }
+    });
+
+    let target = self.proj_targets.get_mut(&key)?;
+    target.used = frame;
+    if let Err(error) = vello.render_to_texture(
+      device,
+      queue,
+      sub_scene,
+      &target.src_view,
+      &RenderParams {
+        base_color: PenikoColor::TRANSPARENT,
+        width: src_w,
+        height: src_h,
+        antialiasing_method: AaConfig::Area,
+      },
+    ) {
+      tracing::warn!(%error, "vello projective subtree render failed");
+      return None;
+    }
+
+    let m = inv.m;
+    let floats: [f32; 20] = [
+      m[0][0],
+      m[0][1],
+      m[0][2],
+      0.0,
+      m[1][0],
+      m[1][1],
+      m[1][2],
+      0.0,
+      m[2][0],
+      m[2][1],
+      m[2][2],
+      0.0,
+      origins[0],
+      origins[1],
+      origins[2],
+      origins[3],
+      scale,
+      layer_scale,
+      opacity,
+      0.0,
+    ];
+    let mut bytes = [0u8; UNIFORM_BYTES];
+    for (slot, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
+      *slot = value.to_le_bytes();
+    }
+    queue.write_buffer(&target.uniform, 0, &bytes);
+
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+      label: Some("crabshell-proj-bg"),
+      layout: &proj_pipe.bind_layout,
+      entries: &[
+        wgpu::BindGroupEntry {
+          binding: 0,
+          resource: target.uniform.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+          binding: 1,
+          resource: wgpu::BindingResource::TextureView(&target.src_view),
+        },
+      ],
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+      label: Some("crabshell-proj-encoder"),
+    });
+    {
+      let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("crabshell-proj-pass"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+          view: &target.dst_view,
+          depth_slice: None,
+          resolve_target: None,
+          ops: wgpu::Operations {
+            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            store: wgpu::StoreOp::Store,
+          },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+      });
+      pass.set_pipeline(&proj_pipe.pipeline);
+      pass.set_bind_group(0, &bind_group, &[]);
+      pass.draw(0..3, 0..1);
+    }
+    queue.submit([encoder.finish()]);
+    vello.mark_override_image_dirty(&target.dst_image);
+    Some(target.dst_image.clone())
+  }
+
   /// Evicts unused shader targets (unregistering them from Vello) and stale
   /// uploaded input textures.
   pub(super) fn finish_frame(&mut self, vello: &mut vello::Renderer) {
@@ -287,6 +619,17 @@ impl ShaderEngine {
     for id in stale {
       if let Some(old) = self.targets.remove(&id) {
         vello.unregister_texture(old.image);
+      }
+    }
+    let stale_proj: Vec<u64> = self
+      .proj_targets
+      .iter()
+      .filter(|(_, t)| t.used < keep_since)
+      .map(|(&id, _)| id)
+      .collect();
+    for id in stale_proj {
+      if let Some(old) = self.proj_targets.remove(&id) {
+        vello.unregister_texture(old.dst_image);
       }
     }
     self.inputs.retain(|_, tex| tex.used >= keep_since);

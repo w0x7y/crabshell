@@ -5,7 +5,7 @@ use std::cell::Ref;
 use cosmic_text::{Buffer, LayoutGlyph};
 
 use crate::canvas::CanvasOp;
-use crate::geometry::{Affine, Point, Rect, Size};
+use crate::geometry::{Affine, Point, Projective, Rect, Size};
 use crate::image::ImageTransition;
 use crate::region::Region;
 use crate::rich::Span;
@@ -118,6 +118,13 @@ impl<'a> NodeView<'a> {
   /// whole subtree is drawn as one layer through it.
   pub fn transform(&self) -> Option<Affine> {
     self.node.transform
+  }
+
+  /// The node's 3D planar projection, when its style sets `rotate_x`,
+  /// `rotate_y`, `translate_z` or `transform_3d`. Mutually exclusive with
+  /// [`transform`](Self::transform).
+  pub fn projective(&self) -> Option<Projective> {
+    self.node.projective
   }
 
   /// A number that changes whenever anything the node and everything
