@@ -257,6 +257,16 @@ const QUOTE: Font = BODY.italic();</code></pre>
           distinct names so <code>Font</code> stays <code>Copy</code>, and falls
           back to <code>sans-serif</code> on bad input or past the cap.
         </p>
+        <p>
+          For sharper text on 1x displays, call
+          <code>cx.set_text_hinting(TextHinting::Normal)</code> (or
+          <code>Font::hinting(TextHinting::Normal)</code> per font) to snap
+          glyph positions to whole pixels, and
+          <code>cx.set_subpixel_order(SubpixelOrder::Auto)</code> (or
+          <code>Rgb</code> / <code>Bgr</code>) for horizontal LCD subpixel
+          antialiasing on opaque 1x CPU surfaces. Translucent surfaces and
+          scaled or rotated text stay grayscale to avoid color fringing.
+        </p>
         <h2 id="borders">Borders and corners</h2>
         <pre><code class="rs">const CARD: Style = Style::new()
   .radius(12.0)

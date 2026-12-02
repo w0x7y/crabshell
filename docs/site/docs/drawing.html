@@ -30,9 +30,9 @@
       <article>
         <h1>Drawing and images</h1>
         <p class="lede">
-          Styles cover boxes and text. For a ring, a graph or a picture there
-          are three widgets: <code>Canvas</code>, <code>Icon</code> and
-          <code>Image</code>.
+          Styles cover boxes and text. For paths, pictures and shaders there are
+          four widgets: <code>Canvas</code>, <code>Icon</code>,
+          <code>Image</code> and <code>ShaderEffect</code>.
         </p>
         <h2 id="canvas">Canvas</h2>
         <p>
@@ -491,6 +491,37 @@ Image::new(move || picture.get())
           adapter, Crabshell logs a warning and stays on the CPU.
           <code>CRABSHELL_RENDERER=cpu</code> or <code>gpu</code> overrides the
           backend at startup.
+        </p>
+        <h2 id="shaders">Custom WGSL shaders</h2>
+        <p>
+          <code>ShaderEffect::new(wgsl)</code> runs a custom WGSL fragment
+          shader on the GPU backend and draws any children on top. Write only
+          <code>fn shade(uv: vec2&lt;f32&gt;) -&gt; vec4&lt;f32&gt;</code>;
+          Crabshell provides the vertex shader, uniforms in
+          <code>u</code> (<code>resolution</code>, <code>time</code>,
+          <code>progress</code>, <code>params</code>, <code>params2</code>,
+          <code>color</code>, <code>color2</code>) and optional
+          <code>tex0</code> / <code>tex1</code> textures bound with
+          <code>image</code> and <code>image2</code>.
+        </p>
+        <pre><code class="rs">let glass = ShaderEffect::liquid_glass()
+  .style(Style::new().radius(14.0).padding(8, 12))
+  .child(Text::new("Status"));
+
+let custom = ShaderEffect::new(
+  "fn shade(uv: vec2&lt;f32&gt;) -&gt; vec4&lt;f32&gt; {
+     return vec4&lt;f32&gt;(uv.x, uv.y, u.progress, 0.9);
+   }",
+)
+.progress(move || progress.get());</code></pre>
+        <p>
+          Five presets are built in: <code>ShaderEffect::liquid_glass()</code>,
+          <code>ink_ripple()</code>, <code>metallic_sheen()</code>,
+          <code>phosphor_glow()</code> and <code>audio_ribbon()</code>. A shader
+          never ticks on its own, so bind <code>time</code> or
+          <code>progress</code> only while something moves. Invalid WGSL is
+          logged once and skipped; on the CPU backend the widget logs once and
+          draws its style background and children.
         </p>
         <h2 id="more">More ways to shape what is drawn</h2>
         <ul>

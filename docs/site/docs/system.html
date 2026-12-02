@@ -538,6 +538,13 @@ Row::new().style(move || Style::new().background(accent.get()))</code></pre>
           <code>CRABSHELL_RENDERER=cpu</code> or <code>gpu</code> in the
           environment overrides this call.
         </p>
+        <p>
+          <code>cx.set_text_hinting(TextHinting::Normal)</code> snaps glyph
+          positions to whole pixels for sharper 1x text, and
+          <code>cx.set_subpixel_order(SubpixelOrder::Auto)</code> enables
+          horizontal LCD subpixel antialiasing on 1x opaque CPU surfaces using
+          each output's <code>wl_output</code> subpixel layout.
+        </p>
       </article>
     </main>
   </body>

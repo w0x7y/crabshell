@@ -66,9 +66,9 @@ every widget property takes a value or a closure. a closure runs again when a si
 ~ windows: bars, docks, launchers, popups, floating windows, lock screens and greetd greeters\
 ~ compositors: sway, hyprland, niri and ext-workspace-v1 workspaces, toplevels and live screen captures\
 ~ services: tray, audio and pipewire's link graph, notifications, network, bluetooth, battery, media players, clipboard, http and screen reader support\
-~ drawing and motion: gradients, shadows, masks, canvas, image filters, keyframe and spring animations, and a slanted wallpaper picker\
+~ drawing and motion: gradients, shadows, masks, canvas, image filters, custom wgsl shaders, keyframe and spring animations, and a slanted wallpaper picker\
 ~ live updates: reloads that never blank the bar, plus json themes that update with no rebuild\
-~ rendering: ~20 MiB cpu renderer by default, with an optional gpu backend (`--features gpu`)
+~ rendering: ~20 MiB cpu renderer by default (with optional hinting and 1x subpixel aa), plus an optional gpu backend (`--features gpu`)
 
 ### docs
 
