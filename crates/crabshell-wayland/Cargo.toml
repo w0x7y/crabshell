@@ -11,6 +11,9 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+gpu = ["crabshell-render/gpu"]
+
 [dependencies]
 calloop.workspace = true
 # For the runtime the loop flushes.

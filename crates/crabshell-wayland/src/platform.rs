@@ -6,7 +6,7 @@ use calloop::timer::{TimeoutAction, Timer};
 use calloop::{LoopHandle, LoopSignal, RegistrationToken};
 use crabshell_reactive::Runtime;
 use crabshell_render::{
-  BufferAge, Canvas, DamageHistory, IconLookup, PixelFormat, PixelRect, Renderer,
+  BufferAge, Canvas, DamageHistory, IconLookup, PixelFormat, PixelRect, RenderBackend, Renderer,
 };
 use crabshell_ui::{CursorShape, Size, TextSystem, Window};
 use smithay_client_toolkit::compositor::CompositorState;
@@ -902,6 +902,31 @@ impl Platform {
       surface.frames.repaint_whole();
     }
     self.icon_theme = Some(theme);
+  }
+
+  /// Sets the rendering engine used for window draws, returning the backend
+  /// in use (which stays [`RenderBackend::Cpu`] when GPU rendering isn't
+  /// compiled in or no compatible GPU adapter is available). If the active
+  /// backend changes, every window is repainted whole.
+  pub fn set_renderer(&mut self, backend: RenderBackend) -> RenderBackend {
+    let before = self.renderer.backend();
+    let active = self.renderer.set_backend(backend);
+    if active != before {
+      for surface in self
+        .windows
+        .entries
+        .iter_mut()
+        .filter_map(|entry| entry.surface.as_mut())
+      {
+        surface.frames.repaint_whole();
+      }
+    }
+    active
+  }
+
+  /// The rendering engine currently in use.
+  pub fn renderer_backend(&self) -> RenderBackend {
+    self.renderer.backend()
   }
 
   /// The lookup icon names are drawn through, which follows

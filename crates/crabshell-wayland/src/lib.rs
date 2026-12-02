@@ -81,6 +81,7 @@ mod windowsets;
 mod tests;
 
 pub use calloop::{LoopHandle, LoopSignal};
+pub use crabshell_render::RenderBackend;
 pub use data_control::Selection;
 pub use events::Event;
 pub use foreign_toplevels::Toplevel;

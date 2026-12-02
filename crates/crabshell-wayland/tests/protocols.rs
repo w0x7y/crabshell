@@ -17,7 +17,7 @@ use crabshell_ui::{
   PanelWindow, PopupWindow, Rect, Region, Row, ScrollView, SessionLock, Stack, Style, Text,
   TextInput, Window,
 };
-use crabshell_wayland::{EventLoop, WindowId, Windowset};
+use crabshell_wayland::{EventLoop, RenderBackend, WindowId, Windowset};
 use fake::{Fake, Globals};
 use smithay_client_toolkit::reexports::client::Connection;
 use wayland_protocols::ext::workspace::v1::server::ext_workspace_handle_v1::WorkspaceCapabilities as Can;
@@ -1395,5 +1395,72 @@ fn a_status_told_on_the_last_pass_draws_affected_windows_in_the_same_turn() {
     after > before,
     "watcher drew in the same turn (commits {before} -> {after})"
   );
+  cx.owner().dispose();
+}
+
+/// Switching the renderer backend repaints every shown surface whole, while
+/// selecting the backend already in use (or asking for GPU without the
+/// `gpu` feature) leaves surfaces untouched and keeps CPU active.
+#[test]
+fn switching_the_renderer_repaints_whole_only_when_the_backend_changes() {
+  let (_fake, mut event_loop) = connect(Globals::default());
+  let cx = Cx::new(Runtime::current().new_owner());
+  let bar = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Top | Edge::Left)
+    .width(200)
+    .height(30)
+    .style(Style::new().background(Color::rgb(30, 80, 180)));
+  let id = event_loop.platform().add_window(Window::new(&cx, bar));
+  frames(&mut event_loop, id, 1);
+  run_for(&mut event_loop, Duration::from_millis(20));
+
+  assert_eq!(event_loop.platform().renderer_backend(), RenderBackend::Cpu);
+
+  // Selecting the backend already in use does not trigger a commit.
+  let before = event_loop.platform().window_info(id).expect("bar").commits;
+  assert_eq!(
+    event_loop.platform().set_renderer(RenderBackend::Cpu),
+    RenderBackend::Cpu
+  );
+  run_for(&mut event_loop, Duration::from_millis(30));
+  assert_eq!(
+    event_loop.platform().window_info(id).expect("bar").commits,
+    before,
+    "re-selecting CPU commits nothing"
+  );
+
+  let active = event_loop.platform().set_renderer(RenderBackend::Gpu);
+  assert_eq!(event_loop.platform().renderer_backend(), active);
+
+  #[cfg(feature = "gpu")]
+  if active == RenderBackend::Gpu {
+    frames(&mut event_loop, id, 1);
+    let info = event_loop.platform().window_info(id).expect("bar");
+    assert_eq!(info.last_damage.len(), 1, "whole-surface damage");
+    assert_eq!(
+      (info.last_damage[0].width, info.last_damage[0].height),
+      (200, 30)
+    );
+    // Switching back to CPU also repaints whole.
+    run_for(&mut event_loop, Duration::from_millis(20));
+    assert_eq!(
+      event_loop.platform().set_renderer(RenderBackend::Cpu),
+      RenderBackend::Cpu
+    );
+    assert_eq!(event_loop.platform().renderer_backend(), RenderBackend::Cpu);
+    frames(&mut event_loop, id, 1);
+  }
+
+  #[cfg(not(feature = "gpu"))]
+  {
+    assert_eq!(active, RenderBackend::Cpu);
+    run_for(&mut event_loop, Duration::from_millis(30));
+    assert_eq!(
+      event_loop.platform().window_info(id).expect("bar").commits,
+      before,
+      "GPU request without the feature stays CPU and commits nothing"
+    );
+  }
+
   cx.owner().dispose();
 }
