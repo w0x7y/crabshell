@@ -393,6 +393,17 @@ CARD.translate(0.0, (1.0 - shown.get()) * 80.0).scale(0.9 + 0.1 * shown.get())</
           Transforms change where a widget is drawn and hit, never the layout,
           so nothing around it moves.
         </p>
+        <p>
+          For 3D perspective tilt and depth, set
+          <code>perspective(distance)</code> with <code>rotate_x(deg)</code>,
+          <code>rotate_y(deg)</code>, <code>translate_z(px)</code> or a full
+          <code>transform_3d(Matrix4)</code>. Both CPU and GPU backends render
+          planar 3D projection, and pointer clicks map back through the inverse
+          homography.
+        </p>
+        <pre><code class="rs">const TILT: Style = CARD.perspective(700.0).rotate_y(24.0).translate_z(16.0);
+let m = Matrix4::rotate_x(12.0).then(Matrix4::rotate_y(-20.0));
+CARD.perspective(800.0).transform_3d(m)</code></pre>
         <h2 id="transitions">Fades between styles</h2>
         <p>
           Give a style a <code>transition</code>, and a change to that style

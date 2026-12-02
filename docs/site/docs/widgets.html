@@ -890,6 +890,63 @@ Slider::new(volume)
           grid's width. Cells stay one size; a wrapping <code>Row</code> holds
           cells of different sizes.
         </p>
+        <h2 id="swipeview">SwipeView</h2>
+        <p>
+          <code>SwipeView::new()</code> holds pages added with
+          <code>page(widget)</code> and slides between them by dragging, wheel
+          notches, or setting a shared <code>current(signal)</code>.
+        </p>
+        <pre><code class="rs">let page = cx.signal(0_usize);
+SwipeView::new()
+  .current(page)
+  .page(clock_page)
+  .page(media_page)
+  .style(Style::new().width(320.0).height(180.0))</code></pre>
+        <p>
+          <code>horizontal(false)</code> swipes vertically,
+          <code>transition(t)</code> sets the slide curve, and
+          <code>interactive(false)</code> disables drag and wheel swiping while
+          keeping buttons inside each page clickable.
+        </p>
+        <h2 id="pathview">PathView</h2>
+        <p>
+          <code>PathView::new(path, items, key, view)</code> places keyed items
+          along any <code>Path</code>, mounting only
+          <code>visible_count</code> items (5 by default) around
+          <code>current(signal)</code>.
+        </p>
+        <pre><code class="rs">PathView::new(arc, move || cards.get(), |c| c.id, card_view)
+  .current(picked)
+  .visible_count(5)
+  .rotate_items(true)</code></pre>
+        <p>
+          <code>wrap(true)</code> loops around the ends (on by default),
+          <code>wheel(true)</code> steps with the mouse wheel, and
+          <code>transition(t)</code> sets how items glide along the path.
+        </p>
+        <h2 id="tableview">TableView</h2>
+        <p>
+          <code>TableView::new(columns, rows, key, cell)</code> pairs a fixed
+          header row with a virtualized <code>ListView</code> body. Define
+          columns with <code>TableColumn::new(title)</code>,
+          <code>width(px)</code> or <code>grow(weight)</code>, and
+          <code>align(Align)</code>.
+        </p>
+        <pre><code class="rs">let cols = vec![
+  TableColumn::new("PID").width(60.0).align(Align::End),
+  TableColumn::new("Process").grow(1.0),
+];
+TableView::new(cols, move || procs.get(), |p| p.pid, |_cx, row, col| {
+  Text::new(move || if col == 0 { row.get().pid.to_string() } else { row.get().name })
+})
+.row_height(24)
+.height(240)</code></pre>
+        <p>
+          It also takes <code>header_style</code>, <code>row_style</code>,
+          <code>alternate_row_style</code>, <code>current</code>,
+          <code>highlight</code>, <code>offset</code> and
+          <code>scroll_bar</code>.
+        </p>
         <h2 id="canvas">Canvas</h2>
         <p>
           <code>Canvas::new(|pen| ...)</code> is a box your closure draws in.

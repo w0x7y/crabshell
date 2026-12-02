@@ -139,7 +139,14 @@ let ring = Canvas::new(move |pen| {
           <code>Path::rounded_rect(rect, radius)</code>,
           <code>Path::circle(center, radius)</code> and
           <code>Path::ellipse(center, radius_x, radius_y)</code> build whole
-          shapes.
+          shapes. <code>length()</code>, <code>sample(t)</code> and
+          <code>tangent(t)</code> measure and query points and angles along any
+          path, as used by
+          <a href="motion.html#path-animation"
+            ><code>cx.path_animation</code></a
+          >
+          and <a href="widgets.html#pathview"><code>PathView</code></a
+          >.
         </p>
         <h3 id="strokes">Strokes</h3>
         <pre><code class="rs">Stroke::new(2.0, ACCENT).join(Join::Round).cap(Cap::Round)

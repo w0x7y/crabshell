@@ -163,6 +163,24 @@ Button::new(
           <a href="widgets.html#slider"><code>Slider</code></a
           >.
         </p>
+        <h2 id="pinch">Pinch gestures</h2>
+        <pre><code class="rs">Button::new(preview).on_pinch(move |_cx, pinch| match pinch.phase {
+  PinchPhase::Begin =&gt; base.set(zoom.get()),
+  PinchPhase::Update =&gt; zoom.set((base.get() * pinch.scale).clamp(0.5, 3.0)),
+  PinchPhase::Cancel =&gt; zoom.set(base.get()),
+  PinchPhase::End =&gt; {}
+})</code></pre>
+        <p>
+          <code>on_pinch</code> receives touchpad pinch gestures through
+          <code>zwp-pointer-gestures-v1</code>. A <code>Pinch</code> carries
+          <code>phase</code> (<code>Begin</code>, <code>Update</code>,
+          <code>End</code> or <code>Cancel</code>), <code>fingers</code>,
+          <code>scale</code> (relative to <code>Begin</code>), cumulative
+          clockwise <code>rotation</code> in degrees, and center
+          <code>delta</code>. If the pointer is over an inner button without
+          <code>on_pinch</code>, the gesture bubbles to the nearest outer button
+          that has one.
+        </p>
         <h2 id="drag-drop">Drag and drop</h2>
         <p>
           One button carries a value of any <code>Clone</code> type, and another

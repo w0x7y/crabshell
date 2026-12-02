@@ -137,8 +137,9 @@ const LATE: Transition = Transition::new(200).delay(100);</code></pre>
           <code>Easing</code> has <code>Linear</code>, and <code>In</code>,
           <code>Out</code> and <code>InOut</code> forms of <code>Quad</code>,
           <code>Cubic</code>, <code>Sine</code>, <code>Quart</code>,
-          <code>Quint</code>, <code>Expo</code>, <code>Circ</code> and
-          <code>Back</code>, written as <code>OutCubic</code>.
+          <code>Quint</code>, <code>Expo</code>, <code>Circ</code>,
+          <code>Back</code>, <code>Elastic</code> and <code>Bounce</code>,
+          written as <code>OutCubic</code>.
           <code>Bezier(x1, y1, x2, y2)</code> is a CSS
           <code>cubic-bezier</code>, and
           <code>Spline(&amp;[[c1x, c1y, c2x, c2y, x, y], ...])</code> joins
@@ -269,6 +270,33 @@ Row::new().style(move || TILE.opacity(pulse.value().get()))</code></pre>
         <pre><code class="rs">let time = cx.frames(move || shown.get());
 // A dot that bobs up and down.
 Row::new().style(move || DOT.translate(0.0, 4.0 * (time.get().as_secs_f32() * 6.0).sin()))</code></pre>
+        <h2 id="controller">Manual playback</h2>
+        <p>
+          <code>cx.animation_controller(transition)</code> gives a
+          <code>Copy</code> handle over a 0 to 1 timeline with
+          <code>play()</code>, <code>reverse()</code>, <code>pause()</code>,
+          <code>resume()</code>, <code>stop()</code> and <code>seek(t)</code>.
+          Read <code>progress()</code>, <code>value()</code>,
+          <code>running()</code> or <code>at(from, to)</code>. Pausing or
+          stopping takes it off the clock at once.
+        </p>
+        <pre><code class="rs">let ctrl = cx.animation_controller(Transition::new(300).easing(Easing::OutBack));
+Button::new(Text::new("Play")).on_click(move |_| ctrl.play());
+Row::new().style(move || CARD.translate(ctrl.at(0.0, 120.0), 0.0))</code></pre>
+        <h2 id="path-animation">Motion along a path</h2>
+        <p>
+          <code>cx.path_animation(path, target, transition)</code> moves a
+          fraction from 0 to 1 along a <code>Path</code> and exposes
+          <code>point()</code>, <code>angle()</code> (in degrees for
+          <code>Style::rotate</code>), <code>progress()</code> and
+          <code>running()</code>.
+        </p>
+        <pre><code class="rs">let arc = Path::new().arc(Point::new(80.0, 80.0), 60.0, -180.0, 180.0);
+let bead = cx.path_animation(arc, move || if on.get() { 1.0 } else { 0.0 }, Transition::new(400));
+Row::new().style(move || {
+  let p = bead.point().get();
+  DOT.translate(p.x, p.y).rotate(bead.angle().get())
+})</code></pre>
         <h2 id="exit">Children that leave and move</h2>
         <p>
           <code>.exit(duration)</code> after <code>children_keyed</code> keeps a
