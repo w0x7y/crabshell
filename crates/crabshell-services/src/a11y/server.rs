@@ -1,10 +1,10 @@
 //! The answers to AT-SPI calls on the application and its windows'
 //! widgets, from at-spi2-core's interfaces: `Accessible`, `Application`,
-//! `Component`, `Action`, `Text`, `Value` and `Properties`.
+//! `Component`, `Action`, `Text`, `EditableText`, `Value` and `Properties`.
 
 use std::collections::HashMap;
 
-use crabshell_ui::{AccessId, AccessNode, AccessRole, AccessText, Accessibility};
+use crabshell_ui::{AccessId, AccessNode, AccessRole, AccessText, Accessibility, Point, Rect};
 use zbus::message::{Flags, Header};
 use zbus::{Connection, Message, ObjectPath, Variant};
 
@@ -16,6 +16,7 @@ const APPLICATION: &str = "org.a11y.atspi.Application";
 const COMPONENT: &str = "org.a11y.atspi.Component";
 const ACTION: &str = "org.a11y.atspi.Action";
 const TEXT: &str = "org.a11y.atspi.Text";
+const EDITABLE_TEXT: &str = "org.a11y.atspi.EditableText";
 const VALUE: &str = "org.a11y.atspi.Value";
 const CACHE: &str = "org.a11y.atspi.Cache";
 const CACHE_PATH: &str = "/org/a11y/atspi/cache";
@@ -150,6 +151,9 @@ fn facts(access: &Accessibility, app: &App, name: &str, object: &Object) -> Fact
       }
       if node.text.is_some() {
         interfaces.push(TEXT);
+        if node.editable {
+          interfaces.push(EDITABLE_TEXT);
+        }
       }
       if node.value.is_some() {
         interfaces.push(VALUE);
@@ -320,17 +324,56 @@ fn reply(
       },
       _ => refuse(UNKNOWN_METHOD, "no such method"),
     },
-    (TEXT, member) => match node.and_then(|(_, node)| node.text.as_ref()) {
-      Some(text) => text_call(text, member, call, reply, refuse),
+    (TEXT, member) => match node.and_then(|(id, node)| Some((id, node, node.text.as_ref()?))) {
+      Some((id, node, text)) => text_call(access, id, node, text, member, call, reply, refuse),
       None => refuse(UNKNOWN_METHOD, "no such method"),
+    },
+    (EDITABLE_TEXT, member) => match node {
+      Some((id, node)) if node.editable && node.text.is_some() => {
+        editable_text_call(access, id, member, call, reply, refuse)
+      }
+      _ => refuse(UNKNOWN_METHOD, "no such method"),
     },
     _ => refuse(UNKNOWN_METHOD, "no such method"),
   }
 }
 
+/// Parent's top-left corner when `coords` is `COORD_PARENT`, else `(0, 0)`.
+fn parent_origin(access: &Accessibility, node: &AccessNode, coords: u32) -> (f32, f32) {
+  node
+    .parent
+    .filter(|_| coords == COORD_PARENT)
+    .and_then(|parent| access.node(parent))
+    .map_or((0.0, 0.0), |parent| (parent.rect.x, parent.rect.y))
+}
+
+/// Converts a window-space rectangle to AT-SPI integer `(x, y, width, height)`.
+fn rect_extents(
+  access: &Accessibility,
+  node: &AccessNode,
+  rect: Rect,
+  coords: u32,
+) -> (i32, i32, i32, i32) {
+  if rect == Rect::default() {
+    return (0, 0, 0, 0);
+  }
+  let (px, py) = parent_origin(access, node, coords);
+  let round = |n: f32| n.round() as i32;
+  (
+    round(rect.x - px),
+    round(rect.y - py),
+    round(rect.width),
+    round(rect.height),
+  )
+}
+
 /// `Text`'s answers on a field, in characters of what a screen reader
 /// reads: a password's dots, never its text.
+#[allow(clippy::too_many_arguments)]
 fn text_call(
+  access: &Accessibility,
+  id: AccessId,
+  node: &AccessNode,
   text: &AccessText,
   member: &str,
   call: &Message,
@@ -371,17 +414,134 @@ fn text_call(
       },
       Err(_) => refuse(INVALID_ARGS, "not an offset and a granularity"),
     },
+    "GetCharacterExtents" => match body.deserialize::<(i32, u32)>() {
+      Ok((pos, coords)) => {
+        let rect = usize::try_from(pos)
+          .ok()
+          .and_then(|pos| access.character_extents(id, pos))
+          .unwrap_or_default();
+        reply.build(&rect_extents(access, node, rect, coords))
+      }
+      Err(_) => refuse(INVALID_ARGS, "not an offset and a coordinate type"),
+    },
+    "GetRangeExtents" => match body.deserialize::<(i32, i32, u32)>() {
+      Ok((start, end, coords)) => {
+        let rect = access
+          .range_extents(id, at(start.max(0)), at(end))
+          .unwrap_or_default();
+        reply.build(&rect_extents(access, node, rect, coords))
+      }
+      Err(_) => refuse(INVALID_ARGS, "not two offsets and a coordinate type"),
+    },
+    "GetOffsetAtPoint" => match body.deserialize::<(i32, i32, u32)>() {
+      Ok((x, y, coords)) => {
+        let (px, py) = parent_origin(access, node, coords);
+        let point = Point::new(x as f32 + px, y as f32 + py);
+        let found = access.offset_at_point(id, point).map_or(-1i32, offset);
+        reply.build(&found)
+      }
+      Err(_) => refuse(INVALID_ARGS, "not a point and a coordinate type"),
+    },
+    "SetCaretOffset" => match body.deserialize::<i32>() {
+      Ok(pos) => {
+        let moved = usize::try_from(pos)
+          .ok()
+          .is_some_and(|pos| access.set_caret(id, pos));
+        reply.build(&moved)
+      }
+      Err(_) => refuse(INVALID_ARGS, "not an offset"),
+    },
     "GetNSelections" => reply.build(&i32::from(text.selection.is_some())),
     "GetSelection" => match (body.deserialize::<i32>(), text.selection) {
       (Ok(0), Some((start, end))) => reply.build(&(offset(start), offset(end))),
       (Ok(_), _) => reply.build(&(0i32, 0i32)),
       (Err(_), _) => refuse(INVALID_ARGS, "not a selection number"),
     },
+    "AddSelection" => match body.deserialize::<(i32, i32)>() {
+      Ok((start, end)) => {
+        let ok = usize::try_from(start)
+          .ok()
+          .is_some_and(|start| access.set_selection(id, start, at(end)));
+        reply.build(&ok)
+      }
+      Err(_) => refuse(INVALID_ARGS, "not two offsets"),
+    },
+    "SetSelection" => match body.deserialize::<(i32, i32, i32)>() {
+      Ok((0, start, end)) => {
+        let ok = usize::try_from(start)
+          .ok()
+          .is_some_and(|start| access.set_selection(id, start, at(end)));
+        reply.build(&ok)
+      }
+      Ok(_) => reply.build(&false),
+      Err(_) => refuse(INVALID_ARGS, "not a selection and two offsets"),
+    },
+    "RemoveSelection" => match body.deserialize::<i32>() {
+      Ok(0) => reply.build(&access.clear_selection(id)),
+      Ok(_) => reply.build(&false),
+      Err(_) => refuse(INVALID_ARGS, "not a selection number"),
+    },
     // Plain text: no attributes, the same over the whole field.
     "GetAttributes" | "GetAttributeRun" => {
       reply.build(&(HashMap::<&str, &str>::new(), 0i32, offset(count)))
     }
     "GetDefaultAttributes" | "GetDefaultAttributeSet" => reply.build(&HashMap::<&str, &str>::new()),
+    _ => refuse(UNKNOWN_METHOD, "no such method"),
+  }
+}
+
+/// `EditableText`'s answers on a writable field. Clipboard actions are
+/// refused because Wayland clipboard access requires an input serial.
+fn editable_text_call(
+  access: &Accessibility,
+  id: AccessId,
+  member: &str,
+  call: &Message,
+  reply: zbus::message::Builder<'_>,
+  refuse: impl Fn(&str, &str) -> zbus::Result<Message>,
+) -> zbus::Result<Message> {
+  let body = call.body();
+  match member {
+    "SetTextContents" => match body.deserialize::<&str>() {
+      Ok(text) => reply.build(&access.set_text(id, text)),
+      Err(_) => refuse(INVALID_ARGS, "not a string"),
+    },
+    "InsertText" => match body.deserialize::<(i32, &str, i32)>() {
+      Ok((pos, text, length)) => {
+        let inserted = usize::try_from(pos).ok().is_some_and(|pos| {
+          if length < 0 {
+            access.insert_text(id, pos, text)
+          } else {
+            let cut: String = text.chars().take(length as usize).collect();
+            access.insert_text(id, pos, &cut)
+          }
+        });
+        reply.build(&inserted)
+      }
+      Err(_) => refuse(INVALID_ARGS, "not a position, string and length"),
+    },
+    "DeleteText" => match body.deserialize::<(i32, i32)>() {
+      Ok((start, end)) => {
+        let deleted = match (usize::try_from(start), usize::try_from(end)) {
+          (Ok(start), Ok(end)) => access.delete_text(id, start, end),
+          _ => false,
+        };
+        reply.build(&deleted)
+      }
+      Err(_) => refuse(INVALID_ARGS, "not two offsets"),
+    },
+    "CopyText" => match body.deserialize::<(i32, i32)>() {
+      Ok(_) => reply.build(&()),
+      Err(_) => refuse(INVALID_ARGS, "not two offsets"),
+    },
+    "CutText" => match body.deserialize::<(i32, i32)>() {
+      Ok(_) => reply.build(&false),
+      Err(_) => refuse(INVALID_ARGS, "not two offsets"),
+    },
+    "PasteText" => match body.deserialize::<i32>() {
+      Ok(_) => reply.build(&false),
+      Err(_) => refuse(INVALID_ARGS, "not a position"),
+    },
     _ => refuse(UNKNOWN_METHOD, "no such method"),
   }
 }

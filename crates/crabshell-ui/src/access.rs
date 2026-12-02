@@ -9,8 +9,9 @@ use std::task::Waker;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 use crate::slider::Range;
+use crate::text_input::InputNode;
 use crate::tree::{NodeId, NodeKind, Tree};
 
 /// Every window's tree, for a screen reader. The shell provides one in
@@ -401,6 +402,233 @@ impl Accessibility {
     drop(rc);
     if let Some(call) = call {
       call.run();
+    }
+    true
+  }
+
+  /// Bounding box of character `offset` in field `id`, in window
+  /// coordinates. An empty rectangle when `offset` is out of range.
+  pub fn character_extents(&self, id: AccessId, offset: usize) -> Option<Rect> {
+    let rc = self.tree(id.window)?;
+    let tree = rc.try_borrow().ok()?;
+    let node_id = NodeId::from(id.node);
+    let NodeKind::Input(input) = &tree.node(node_id)?.kind else {
+      return None;
+    };
+    let rect = input.char_extents(offset);
+    Some(if rect == Rect::default() {
+      rect
+    } else {
+      tree.window_rect(node_id, rect)
+    })
+  }
+
+  /// Bounding box of character range `[start, end)` in field `id`, in
+  /// window coordinates. An empty rectangle when the range is empty.
+  pub fn range_extents(&self, id: AccessId, start: usize, end: usize) -> Option<Rect> {
+    let rc = self.tree(id.window)?;
+    let tree = rc.try_borrow().ok()?;
+    let node_id = NodeId::from(id.node);
+    let NodeKind::Input(input) = &tree.node(node_id)?.kind else {
+      return None;
+    };
+    let rect = input.range_extents(start, end);
+    Some(if rect == Rect::default() {
+      rect
+    } else {
+      tree.window_rect(node_id, rect)
+    })
+  }
+
+  /// Character offset in field `id` under `point` (in window
+  /// coordinates), or `None` if `point` is not over a character.
+  pub fn offset_at_point(&self, id: AccessId, point: Point) -> Option<usize> {
+    let rc = self.tree(id.window)?;
+    let tree = rc.try_borrow().ok()?;
+    let node_id = NodeId::from(id.node);
+    let local = tree.local_point(node_id, point)?;
+    let NodeKind::Input(input) = &tree.node(node_id)?.kind else {
+      return None;
+    };
+    input.offset_at_point(local)
+  }
+
+  /// Moves field `id`'s caret to character `offset` and clears any
+  /// selection. Returns whether `id` is a shown field and `offset` is
+  /// within its text.
+  pub fn set_caret(&self, id: AccessId, offset: usize) -> bool {
+    let Some(rc) = self.tree(id.window) else {
+      return false;
+    };
+    let Ok(mut tree) = rc.try_borrow_mut() else {
+      return false;
+    };
+    let node_id = NodeId::from(id.node);
+    if !tree.shown(node_id) {
+      return false;
+    }
+    let valid = matches!(
+      tree.node(node_id).map(|node| &node.kind),
+      Some(NodeKind::Input(input)) if offset <= input.access_char_count()
+    );
+    if !valid {
+      return false;
+    }
+    tree.update_input(node_id, |input| {
+      let byte = input.access_byte(offset);
+      input.edit.move_to(false, byte);
+      input.upstream = None;
+      input.goal = None;
+      input.refresh();
+    });
+    true
+  }
+
+  /// Selects character range `[start, end)` in field `id`. Returns
+  /// whether `id` is a shown field and `start <= end` lies in its text.
+  pub fn set_selection(&self, id: AccessId, start: usize, end: usize) -> bool {
+    if start > end {
+      return false;
+    }
+    let Some(rc) = self.tree(id.window) else {
+      return false;
+    };
+    let Ok(mut tree) = rc.try_borrow_mut() else {
+      return false;
+    };
+    let node_id = NodeId::from(id.node);
+    if !tree.shown(node_id) {
+      return false;
+    }
+    let valid = matches!(
+      tree.node(node_id).map(|node| &node.kind),
+      Some(NodeKind::Input(input)) if end <= input.access_char_count()
+    );
+    if !valid {
+      return false;
+    }
+    tree.update_input(node_id, |input| {
+      let from = input.access_byte(start);
+      let to = input.access_byte(end);
+      input.edit.anchor = (from != to).then_some(from);
+      input.edit.cursor = to;
+      input.upstream = None;
+      input.goal = None;
+      input.refresh();
+    });
+    true
+  }
+
+  /// Clears any selection in field `id`. Returns whether there was one.
+  pub fn clear_selection(&self, id: AccessId) -> bool {
+    let Some(rc) = self.tree(id.window) else {
+      return false;
+    };
+    let Ok(mut tree) = rc.try_borrow_mut() else {
+      return false;
+    };
+    let node_id = NodeId::from(id.node);
+    if !tree.shown(node_id) {
+      return false;
+    }
+    let has = matches!(
+      tree.node(node_id).map(|node| &node.kind),
+      Some(NodeKind::Input(input)) if input.edit.selection().is_some()
+    );
+    if !has {
+      return false;
+    }
+    tree.update_input(node_id, |input| {
+      input.edit.anchor = None;
+      input.refresh();
+    });
+    true
+  }
+
+  /// Replaces field `id`'s text with `text`, respecting its line mode
+  /// and maximum length. Returns whether `id` is a shown, editable field.
+  pub fn set_text(&self, id: AccessId, text: &str) -> bool {
+    self.edit_input(
+      id,
+      |_| true,
+      |input| {
+        input.edit.set_text(text.to_owned());
+      },
+    )
+  }
+
+  /// Inserts `text` into field `id` at character `position`. Returns
+  /// whether `id` is a shown, editable field and `position` is in range.
+  pub fn insert_text(&self, id: AccessId, position: usize, text: &str) -> bool {
+    self.edit_input(
+      id,
+      |input| position <= input.access_char_count(),
+      |input| {
+        let byte = input.access_byte(position);
+        input.edit.anchor = None;
+        input.edit.cursor = byte;
+        input.edit.insert(text);
+      },
+    )
+  }
+
+  /// Deletes character range `[start, end)` from field `id`. Returns
+  /// whether `id` is a shown, editable field and the range is valid.
+  pub fn delete_text(&self, id: AccessId, start: usize, end: usize) -> bool {
+    self.edit_input(
+      id,
+      |input| start <= end && end <= input.access_char_count(),
+      |input| {
+        let from = input.access_byte(start);
+        let to = input.access_byte(end);
+        input.edit.text.replace_range(from..to, "");
+        input.edit.cursor = from;
+        input.edit.anchor = None;
+      },
+    )
+  }
+
+  /// Edits a shown, non-read-only field and writes its text signal once
+  /// the tree borrow is released.
+  fn edit_input(
+    &self,
+    id: AccessId,
+    check: impl FnOnce(&InputNode) -> bool,
+    change: impl FnOnce(&mut InputNode),
+  ) -> bool {
+    let Some(rc) = self.tree(id.window) else {
+      return false;
+    };
+    let write = {
+      let Ok(mut tree) = rc.try_borrow_mut() else {
+        return false;
+      };
+      let node_id = NodeId::from(id.node);
+      if !tree.shown(node_id) {
+        return false;
+      }
+      let before = match tree.node(node_id).map(|node| &node.kind) {
+        Some(NodeKind::Input(input)) if !input.edit.read_only && check(input) => {
+          input.edit.text.clone()
+        }
+        _ => return false,
+      };
+      let mut write = None;
+      tree.update_input(node_id, |input| {
+        change(input);
+        input.upstream = None;
+        input.goal = None;
+        input.refresh();
+        if input.edit.text != before {
+          write = Some((input.signal, input.edit.text.clone()));
+        }
+      });
+      write
+    };
+    // Dropped first: a subscriber reading the signal may touch the window.
+    drop(rc);
+    if let Some((signal, text)) = write {
+      signal.try_set(text);
     }
     true
   }

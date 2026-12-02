@@ -398,25 +398,145 @@ impl InputNode {
     }
   }
 
+  /// How many characters a screen reader sees in the field: graphemes
+  /// (shown as dots) for a password, characters otherwise.
+  pub(crate) fn access_char_count(&self) -> usize {
+    self.access_offset(self.edit.text.len())
+  }
+
+  /// The character offset in `access_text()` for byte `byte` of the text.
+  pub(crate) fn access_offset(&self, byte: usize) -> usize {
+    let byte = byte.min(self.edit.text.len());
+    match self.password {
+      true => graphemes_before(&self.edit.text, byte),
+      false => self.edit.text[..byte].chars().count(),
+    }
+  }
+
+  /// The byte in `self.edit.text` for character `offset` of `access_text()`.
+  pub(crate) fn access_byte(&self, offset: usize) -> usize {
+    match self.password {
+      true => grapheme_start(&self.edit.text, offset),
+      false => self
+        .edit
+        .text
+        .char_indices()
+        .nth(offset)
+        .map_or(self.edit.text.len(), |(index, _)| index),
+    }
+  }
+
   /// What a screen reader reads of the field: its text, or a password's
   /// dots, with the caret and selection in characters of that.
   pub(crate) fn access_text(&self) -> crate::access::AccessText {
     let text = &self.edit.text;
-    let at = |byte: usize| match self.password {
-      true => graphemes_before(text, byte),
-      false => text[..byte].chars().count(),
-    };
     crate::access::AccessText {
       text: match self.password {
-        true => DOT.to_string().repeat(at(text.len())),
+        true => DOT.to_string().repeat(self.access_char_count()),
         false => text.clone(),
       },
-      caret: at(self.edit.cursor),
-      selection: self
-        .edit
-        .selection()
-        .map(|range| (at(range.start), at(range.end))),
+      caret: self.access_offset(self.edit.cursor),
+      selection: self.edit.selection().map(|range| {
+        (
+          self.access_offset(range.start),
+          self.access_offset(range.end),
+        )
+      }),
     }
+  }
+
+  /// The byte range in the shown text for character range `[start, end)`
+  /// of `access_text()`.
+  fn shown_char_range(&self, start: usize, end: usize) -> std::ops::Range<usize> {
+    let start_b = self.access_byte(start);
+    let end_b = self.access_byte(end);
+    if self.showing_placeholder() || start_b >= end_b {
+      return 0..0;
+    }
+    if self.password {
+      self.shown_index(start_b)..self.shown_index(end_b)
+    } else {
+      let shift = |byte: usize, is_start: bool| {
+        if byte > self.edit.cursor || (is_start && byte == self.edit.cursor) {
+          byte + self.preedit_len()
+        } else {
+          byte
+        }
+      };
+      shift(start_b, true)..shift(end_b, false)
+    }
+  }
+
+  /// Bounding box of character range `[start, end)` of `access_text()`,
+  /// in node-local coordinates.
+  pub(crate) fn range_extents(&self, start: usize, end: usize) -> Rect {
+    let count = self.access_char_count();
+    let start = start.min(count);
+    let end = end.min(count);
+    if self.showing_placeholder() || start >= end {
+      return Rect::default();
+    }
+    let range = self.shown_char_range(start, end);
+    let bounds = highlights(&self.text, range.clone())
+      .into_iter()
+      .fold(Rect::default(), |acc, rect| acc.union(rect));
+    if !bounds.is_empty() {
+      return bounds;
+    }
+    // A newline at the end of a line has a zero-width box on that line.
+    self
+      .caret_spot(range.start, false)
+      .map_or(Rect::default(), |(x, top, height)| {
+        Rect::new(
+          self.text.origin.x + x,
+          self.text.origin.y + top,
+          0.0,
+          height,
+        )
+      })
+  }
+
+  /// Bounding box of character `at` of `access_text()`, in node-local
+  /// coordinates.
+  pub(crate) fn char_extents(&self, at: usize) -> Rect {
+    if at >= self.access_char_count() {
+      return Rect::default();
+    }
+    self.range_extents(at, at + 1)
+  }
+
+  /// Character offset in `access_text()` under `point` (in node-local
+  /// coordinates), or `None` if `point` is not over a character.
+  pub(crate) fn offset_at_point(&self, point: Point) -> Option<usize> {
+    if self.showing_placeholder() || !self.area.contains(point) {
+      return None;
+    }
+    let (x, y) = (point.x - self.text.origin.x, point.y - self.text.origin.y);
+    let preedit_len = self.preedit_len();
+    for run in self.text.runs() {
+      if y < run.line_top || y >= run.line_top + run.line_height {
+        continue;
+      }
+      for glyph in run.glyphs.iter() {
+        if x >= glyph.x && x < glyph.x + glyph.w && glyph.start < glyph.end {
+          let shown = index_of(
+            &self.text.buffer,
+            cosmic_text::Cursor::new(run.line_i, glyph.start),
+          );
+          if !self.password
+            && preedit_len > 0
+            && shown >= self.edit.cursor
+            && shown < self.edit.cursor + preedit_len
+          {
+            return None;
+          }
+          let byte = self.text_index(shown);
+          let offset = self.access_offset(byte);
+          return (offset < self.access_char_count()).then_some(offset);
+        }
+      }
+    }
+    None
   }
 
   /// Whether the placeholder is what shows.

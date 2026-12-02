@@ -19,6 +19,7 @@ use crate::testing::{FakeService, Harness, PrivateBus, capture_logs, offline, re
 
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const TEXT: &str = "org.a11y.atspi.Text";
+const EDITABLE_TEXT: &str = "org.a11y.atspi.EditableText";
 const VALUE: &str = "org.a11y.atspi.Value";
 const PEER: &str = "org.freedesktop.DBus.Peer";
 const DESKTOP: &str = "/org/a11y/atspi/accessible/root";
@@ -837,5 +838,349 @@ fn typing_moving_the_caret_and_a_slider_are_heard() {
   assert!(
     !heard.borrow().iter().any(|line| line.contains("\"z\"")),
     "the password's letter was heard"
+  );
+}
+
+#[test]
+fn a_screen_reader_reads_text_bounds_hits_points_and_moves_selection() {
+  let bus = PrivateBus::start();
+  let (mut shell, fakes) = registered(&bus);
+  let column = Column::new()
+    .style(
+      crabshell_ui::Style::default()
+        .padding_top(20)
+        .padding_left(10),
+    )
+    .child(TextInput::new(shell.cx.signal("hello world".to_owned())))
+    .child(TextInput::new(shell.cx.signal("s3cret".to_owned())).password(true));
+  let (window, name, widgets) = served(&mut shell, &fakes, &bus, column);
+  let client = shell.block_on(bus.connect(&[]));
+  let field = (name.as_str(), widgets[0].as_str());
+  let password = (name.as_str(), widgets[1].as_str());
+
+  let (x0, y0, w0, h0): (i32, i32, i32, i32) = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "GetCharacterExtents"),
+    (0i32, 1u32),
+  )
+  .expect("char 0 extents");
+  let (x6, y6, w6, h6): (i32, i32, i32, i32) = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "GetCharacterExtents"),
+    (6i32, 1u32),
+  )
+  .expect("char 6 extents");
+  assert!(w0 > 0 && h0 > 0, "char 0 box: {x0},{y0} {w0}x{h0}");
+  assert!(
+    x6 > x0 && y6 == y0 && w6 > 0 && h6 == h0,
+    "char 6 right of char 0"
+  );
+
+  // Out-of-range and negative offsets return an empty rectangle.
+  let oob: (i32, i32, i32, i32) = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "GetCharacterExtents"),
+    (99i32, 1u32),
+  )
+  .expect("oob extents");
+  assert_eq!(oob, (0, 0, 0, 0));
+  let neg: (i32, i32, i32, i32) = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "GetCharacterExtents"),
+    (-1i32, 1u32),
+  )
+  .expect("neg extents");
+  assert_eq!(neg, (0, 0, 0, 0));
+
+  // Range extents cover the first word and full text with end = -1.
+  let (rx, ry, rw, rh): (i32, i32, i32, i32) = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "GetRangeExtents"),
+    (0i32, 5i32, 1u32),
+  )
+  .expect("range extents");
+  assert_eq!((rx, ry, rh), (x0, y0, h0));
+  assert!(rw > w0 && rx + rw <= x6, "word width {rw}");
+  let (_, _, full_w, _): (i32, i32, i32, i32) = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "GetRangeExtents"),
+    (0i32, -1i32, 1u32),
+  )
+  .expect("full range extents");
+  assert!(full_w > rw, "full text wider than first word");
+
+  // Hit-testing center of char 0 and char 6 returns those offsets; outside returns -1.
+  let hit0: i32 = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "GetOffsetAtPoint"),
+    (x0 + w0 / 2, y0 + h0 / 2, 1u32),
+  )
+  .expect("hit 0");
+  assert_eq!(hit0, 0);
+  let hit6: i32 = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "GetOffsetAtPoint"),
+    (x6 + w6 / 2, y6 + h6 / 2, 1u32),
+  )
+  .expect("hit 6");
+  assert_eq!(hit6, 6);
+  let miss: i32 = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "GetOffsetAtPoint"),
+    (290i32, 190i32, 1u32),
+  )
+  .expect("miss");
+  assert_eq!(miss, -1);
+
+  // Password field reports valid dot bounds and never leaks text.
+  let (_, _, pw, ph): (i32, i32, i32, i32) = call(
+    &mut shell,
+    &client,
+    password,
+    (TEXT, "GetCharacterExtents"),
+    (2i32, 1u32),
+  )
+  .expect("password dot extents");
+  assert!(pw > 0 && ph > 0);
+
+  // Caret and selection manipulation via Text interface.
+  let moved: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "SetCaretOffset"),
+    (4i32,),
+  )
+  .expect("set caret");
+  assert!(moved);
+  let caret: i32 = property(&mut shell, &client, field, (TEXT, "CaretOffset"));
+  assert_eq!(caret, 4);
+  let bad_caret: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "SetCaretOffset"),
+    (99i32,),
+  )
+  .expect("oob caret");
+  assert!(!bad_caret);
+
+  let added: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "AddSelection"),
+    (0i32, 5i32),
+  )
+  .expect("add selection");
+  assert!(added);
+  let sel: (i32, i32) =
+    call(&mut shell, &client, field, (TEXT, "GetSelection"), (0i32,)).expect("get selection");
+  assert_eq!(sel, (0, 5));
+
+  let updated: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "SetSelection"),
+    (0i32, 6i32, -1i32),
+  )
+  .expect("set selection");
+  assert!(updated);
+  let sel: (i32, i32) = call(&mut shell, &client, field, (TEXT, "GetSelection"), (0i32,))
+    .expect("get updated selection");
+  assert_eq!(sel, (6, 11));
+
+  let wrong_idx: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "RemoveSelection"),
+    (1i32,),
+  )
+  .expect("wrong selection");
+  assert!(!wrong_idx);
+  let removed: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (TEXT, "RemoveSelection"),
+    (0i32,),
+  )
+  .expect("remove selection");
+  assert!(removed);
+  let n_sel: i32 =
+    call(&mut shell, &client, field, (TEXT, "GetNSelections"), ()).expect("n selections");
+  assert_eq!(n_sel, 0);
+  drop(window);
+}
+
+#[test]
+fn editable_text_edits_fields_and_respects_read_only() {
+  let bus = PrivateBus::start();
+  let (mut shell, fakes) = registered(&bus);
+  let text = shell.cx.signal("hello".to_owned());
+  let readonly = shell.cx.signal("fixed".to_owned());
+  let secret = shell.cx.signal("pw".to_owned());
+  let column = Column::new()
+    .child(TextInput::new(text))
+    .child(TextInput::new(readonly).read_only(true))
+    .child(TextInput::new(secret).password(true));
+  let (window, name, widgets) = served(&mut shell, &fakes, &bus, column);
+  let heard = listen(&mut shell, &bus);
+  let client = shell.block_on(bus.connect(&[]));
+  let field = (name.as_str(), widgets[0].as_str());
+  let ro = (name.as_str(), widgets[1].as_str());
+  let password = (name.as_str(), widgets[2].as_str());
+
+  let ifaces: Vec<String> = call(
+    &mut shell,
+    &client,
+    field,
+    (ACCESSIBLE, "GetInterfaces"),
+    (),
+  )
+  .expect("field ifaces");
+  assert!(ifaces.iter().any(|i| i == EDITABLE_TEXT), "{ifaces:?}");
+  let ro_ifaces: Vec<String> =
+    call(&mut shell, &client, ro, (ACCESSIBLE, "GetInterfaces"), ()).expect("ro ifaces");
+  assert!(
+    !ro_ifaces.iter().any(|i| i == EDITABLE_TEXT),
+    "{ro_ifaces:?}"
+  );
+
+  // Insert with explicit char length, then delete, then replace all contents.
+  let ok: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (EDITABLE_TEXT, "InsertText"),
+    (5i32, " world!", 6i32),
+  )
+  .expect("insert text");
+  assert!(ok);
+  assert_eq!(text.get_untracked(), "hello world");
+
+  let deleted: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (EDITABLE_TEXT, "DeleteText"),
+    (5i32, 11i32),
+  )
+  .expect("delete text");
+  assert!(deleted);
+  assert_eq!(text.get_untracked(), "hello");
+
+  let replaced: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (EDITABLE_TEXT, "SetTextContents"),
+    ("crabshell",),
+  )
+  .expect("set text contents");
+  assert!(replaced);
+  assert_eq!(text.get_untracked(), "crabshell");
+  lay_out(&window);
+
+  // Invalid offsets return false and leave the text untouched.
+  let bad_ins: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (EDITABLE_TEXT, "InsertText"),
+    (99i32, "x", -1i32),
+  )
+  .expect("oob insert");
+  assert!(!bad_ins);
+  let bad_del: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (EDITABLE_TEXT, "DeleteText"),
+    (5i32, 2i32),
+  )
+  .expect("inverted delete");
+  assert!(!bad_del);
+  assert_eq!(text.get_untracked(), "crabshell");
+
+  // Clipboard operations are refused cleanly without crashing.
+  call::<()>(
+    &mut shell,
+    &client,
+    field,
+    (EDITABLE_TEXT, "CopyText"),
+    (0i32, 4i32),
+  )
+  .expect("copy text");
+  let cut: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (EDITABLE_TEXT, "CutText"),
+    (0i32, 4i32),
+  )
+  .expect("cut text");
+  let paste: bool = call(
+    &mut shell,
+    &client,
+    field,
+    (EDITABLE_TEXT, "PasteText"),
+    (0i32,),
+  )
+  .expect("paste text");
+  assert!(!cut && !paste);
+
+  // Read-only field refuses EditableText.
+  let refused = call::<bool>(
+    &mut shell,
+    &client,
+    ro,
+    (EDITABLE_TEXT, "SetTextContents"),
+    ("nope",),
+  );
+  assert!(refused.is_err(), "read-only field accepted EditableText");
+  assert_eq!(readonly.get_untracked(), "fixed");
+
+  // Password field accepts SetTextContents and emits only dots.
+  let pw_ok: bool = call(
+    &mut shell,
+    &client,
+    password,
+    (EDITABLE_TEXT, "SetTextContents"),
+    ("topsecret",),
+  )
+  .expect("set password");
+  assert!(pw_ok);
+  assert_eq!(secret.get_untracked(), "topsecret");
+  let seen = Rc::clone(&heard);
+  let expected = format!("TextChanged {} insert 2 7 \"•••••••\"", widgets[2]);
+  shell.retry_until(
+    "password dots event",
+    move || seen.borrow().contains(&expected),
+    |_| {},
+  );
+  assert!(
+    !heard.borrow().iter().any(|line| line.contains("topsecret")),
+    "password leaked in AT-SPI event"
   );
 }
