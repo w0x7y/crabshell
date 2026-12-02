@@ -74,6 +74,8 @@ pub use crabshell_render::Turn;
 /// The type of an output's `mode`, from [`cx.outputs()`](ShellExt::outputs).
 /// Out of the prelude, since `Mode` is a common name.
 pub use crabshell_wayland::Mode;
+/// The rendering backend passed to [`ShellExt::set_renderer`].
+pub use crabshell_wayland::RenderBackend;
 /// The time library behind [`cx.clock()`](crabshell_services::ServicesExt::clock),
 /// so a config can name `jiff::Zoned` without its own copy.
 pub use jiff;
@@ -113,17 +115,19 @@ pub mod prelude {
   pub use crabshell_services::{PipeWire, PwLink, PwLinkGroup, PwLinkState, PwNode};
   pub use crabshell_ui::{
     Adjust, Align, Anchors, Animate, Animation, Border, Button, Canvas, Cap, Capture,
-    CaptureSource, Color, Column, CursorShape, Cx, Drag, DragContent, DragPhase, Easing, Edge,
-    Elide, Fit, FloatingWindow, Font, FontFeature, Gradient, GradientShape, Grid, GridView, Icon,
-    IconPixels, IconSource, Image, ImageStatus, ImageTransition, IntoProp, Join, Justify, Key,
-    KeyEvent, KeyboardFocus, Layer, ListView, Margins, Mask, Menu, MenuEntry, MenuToggle,
-    Modifiers, Output, Padding, Paint, PanelWindow, Path, Pen, Point, PointerButton, PopupWindow,
-    Radii, Rect, Region, Row, ScreencopyView, ScrollSource, ScrollView, SessionLock, Shadow, Size,
-    Slider, Spacer, Span, Spring, Stack, Step, Stroke, Style, Text, TextAlign, TextArea, TextInput,
-    TextMetrics, Timer, Transition, WallPicker, WallPickerKeys, WallPickerStyle, Wheel, WheelAxis,
-    Widget, parse_markup,
+    CaptureSource, Color, ColorParseError, Column, CursorShape, Cx, Drag, DragContent, DragPhase,
+    Easing, Edge, Elide, Fit, FloatingWindow, Font, FontFeature, Gradient, GradientShape, Grid,
+    GridView, Icon, IconPixels, IconSource, Image, ImageStatus, ImageTransition, IntoProp, Join,
+    Justify, Key, KeyEvent, KeyboardFocus, Layer, ListView, Margins, Mask, Menu, MenuEntry,
+    MenuToggle, Modifiers, Output, Padding, Paint, PanelWindow, Path, Pen, Point, PointerButton,
+    PopupWindow, Radii, Rect, Region, Row, ScreencopyView, ScrollSource, ScrollView, SessionLock,
+    Shadow, Size, Slider, Spacer, Span, Spring, Stack, Step, Stroke, Style, Text, TextAlign,
+    TextArea, TextInput, TextMetrics, Timer, Transition, WallPicker, WallPickerKeys,
+    WallPickerStyle, Wheel, WheelAxis, Widget, parse_markup,
   };
-  pub use crabshell_wayland::{OutputInfo, Toplevel, Windowset, WindowsetProjection};
+  pub use crabshell_wayland::{
+    OutputInfo, RenderBackend, Toplevel, Windowset, WindowsetProjection,
+  };
   /// For [`cx.after`](Cx::after) and [`cx.interval`](Cx::interval).
   pub use std::time::Duration;
 }

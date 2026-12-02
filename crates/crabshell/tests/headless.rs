@@ -100,6 +100,13 @@ mod lock;
 #[path = "../examples/system.rs"]
 mod system;
 
+#[allow(
+  dead_code,
+  reason = "the example's bar is tested; its main isn't run here"
+)]
+#[path = "../examples/theme.rs"]
+mod theme;
+
 #[allow(dead_code, reason = "the services' own tests use the rest")]
 #[path = "../../crabshell-services/tests/pipewire/mod.rs"]
 mod pipewire;
@@ -6956,4 +6963,247 @@ fn a_wallpaper_dragged_out_of_the_picker_offers_its_file_uri() {
   });
   assert_eq!(bytes, b"file:///pictures/Night%20Sky.png\r\n");
   cx.owner().dispose();
+}
+
+#[test]
+fn the_theme_path_follows_env_xdg_and_home() {
+  let resolve = |explicit: Option<&str>, xdg: Option<&str>, home: Option<&str>| {
+    theme::theme_path_from(
+      explicit.map(Into::into),
+      xdg.map(Into::into),
+      home.map(Into::into),
+    )
+  };
+  assert_eq!(
+    resolve(Some("/tmp/custom.json"), Some("/cfg"), Some("/home/me")),
+    Path::new("/tmp/custom.json")
+  );
+  assert_eq!(
+    resolve(Some(""), Some("/cfg"), Some("/home/me")),
+    Path::new("/cfg/crabshell/theme.json")
+  );
+  assert_eq!(
+    resolve(None, None, Some("/home/me")),
+    Path::new("/home/me/.config/crabshell/theme.json")
+  );
+  assert_eq!(
+    resolve(None, None, None),
+    Path::new("./crabshell/theme.json")
+  );
+}
+
+/// Zero-rebuild theme reloading on headless Sway: editing `theme.json` on
+/// disk repaints the running bar with the new palette and font without
+/// restarting, malformed JSON logs and keeps the previous palette, and the
+/// bar sleeps with zero wakeups while the file is untouched.
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_theme_file_reloads_live_survives_bad_json_and_sleeps_when_idle() {
+  let sway = Sway::start();
+  sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1"]);
+  let path = sway.runtime_dir().join("theme.json");
+  std::fs::write(
+    &path,
+    r##"{"name":"ocean","background":"#204080","accent":"#e06040","font":"sans-serif","transition_ms":0}"##,
+  )
+  .expect("initial theme written");
+
+  let runtime = Runtime::current();
+  runtime.flush();
+  let nodes_before = runtime.node_count();
+
+  let watch_path = path.clone();
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    let current = cx.json_file(watch_path, theme::Theme::default());
+    cx.per_output(move |cx, output| theme::bar(cx, output, current));
+  })
+  .expect("the root closure runs");
+
+  run_until(&mut shell, "the themed bar's first frame", |platform| {
+    shown_on(platform, "HEADLESS-1").is_some()
+  });
+  settle(&mut shell);
+
+  // Sample the open middle of the bar (the Spacer between the pills and the right label).
+  assert_eq!(
+    rgb(&sway.screenshot("HEADLESS-1"), 960, 18),
+    [0x20, 0x40, 0x80],
+    "initial theme background"
+  );
+
+  // Rewrite theme.json on disk: live repaint without restarting the shell.
+  let commits_before = shell.platform().stats().commits;
+  std::fs::write(
+    &path,
+    r##"{"name":"crimson","background":"#802040","accent":"#40e080","font":"DejaVu Sans","transition_ms":0}"##,
+  )
+  .expect("updated theme written");
+  run_until(&mut shell, "the reloaded theme commit", |platform| {
+    platform.stats().commits > commits_before
+  });
+  settle(&mut shell);
+  assert_eq!(
+    rgb(&sway.screenshot("HEADLESS-1"), 960, 18),
+    [0x80, 0x20, 0x40],
+    "reloaded theme background"
+  );
+
+  // Malformed JSON logs once and keeps the last valid theme without crashing.
+  let logs = Logs::default();
+  let _logging = logs.install();
+  std::fs::write(&path, "{ invalid json").expect("broken theme written");
+  run_until(&mut shell, "the malformed JSON log", |_| {
+    logs.text().contains("the JSON file keeps its value")
+  });
+  settle(&mut shell);
+  assert_eq!(
+    rgb(&sway.screenshot("HEADLESS-1"), 960, 18),
+    [0x80, 0x20, 0x40],
+    "last valid theme survives malformed JSON"
+  );
+
+  // Idle with the inotify watch active: sleeps the whole timeout with zero wakeups.
+  let before = shell.platform().stats();
+  let waited = Instant::now();
+  shell
+    .dispatch(Some(Duration::from_secs(2)))
+    .expect("the connection works");
+  assert!(
+    waited.elapsed() >= Duration::from_millis(1900),
+    "theme watcher woke while idle after {:?}",
+    waited.elapsed()
+  );
+  let after = shell.platform().stats();
+  assert_eq!(after.wayland_wakeups, before.wayland_wakeups);
+  assert_eq!(after.commits, before.commits);
+
+  drop(shell);
+  runtime.flush();
+  assert_eq!(
+    runtime.node_count(),
+    nodes_before,
+    "all reactive nodes freed on drop"
+  );
+}
+
+/// Optional GPU backend end-to-end on headless Sway at fractional scale 1.5:
+/// draws the counter bar through `vello` on `wgpu`, agrees with the CPU
+/// snapshot, repaints cleanly on click via partial damage, and sleeps with
+/// zero wakeups when idle.
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "needs headless Sway"]
+fn the_gpu_renderer_draws_a_bar_matches_cpu_pixels_and_sleeps_when_idle() {
+  let sway = Sway::start();
+  sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1.5"]);
+
+  let runtime = Runtime::current();
+  runtime.flush();
+  let nodes_before = runtime.node_count();
+
+  let mut shell = Shell::new(sway.connect(), |cx| {
+    cx.set_renderer(RenderBackend::Gpu);
+    cx.per_output(counter::bar);
+  })
+  .expect("the root closure runs");
+
+  run_until(&mut shell, "the GPU bar's first frame", |platform| {
+    shown_on(platform, "HEADLESS-1").is_some()
+  });
+  settle(&mut shell);
+  assert_eq!(
+    shell.platform().renderer_backend(),
+    RenderBackend::Gpu,
+    "GPU backend activated"
+  );
+
+  let id = shown_on(shell.platform(), "HEADLESS-1").expect("bar shown");
+  let cpu = shell
+    .platform()
+    .snapshot(id)
+    .expect("CPU reference snapshot");
+  let shot = sway.screenshot("HEADLESS-1");
+  assert_eq!(shot.width, cpu.width);
+  let rows = cpu.height;
+  // Interior bar background pixel must match CPU exactly.
+  assert_eq!(
+    rgb(&shot, shot.width / 2, rows / 2),
+    [0x1e, 0x1e, 0x2e],
+    "GPU bar background matches CPU"
+  );
+  // Across the whole bar, mean per-channel difference against CPU stays tiny
+  // (only subpixel AA differences on glyph edges).
+  let total_channels = (cpu.width as u64) * (rows as u64) * 3;
+  let mut diff_sum = 0_u64;
+  for y in 0..rows {
+    for x in 0..cpu.width {
+      let i = ((y * cpu.width + x) * 4) as usize;
+      for c in 0..3 {
+        diff_sum += u64::from(shot.rgba[i + c].abs_diff(cpu.rgba[i + c]));
+      }
+    }
+  }
+  let mean_diff = diff_sum as f64 / total_channels as f64;
+  assert!(
+    mean_diff < 2.0,
+    "GPU bar diverged from CPU snapshot (mean channel diff {mean_diff:.3})"
+  );
+
+  // Clicking the counter button exercises partial-damage repainting on GPU.
+  let mut pointer = VirtualPointer::new(&sway);
+  settle(&mut shell);
+  let (x, y) = button_center(shell.platform(), id);
+  pointer.move_to(x, y, ((1920.0 / 1.5) as u32, (1080.0 / 1.5) as u32));
+  pointer.click();
+  run_until(&mut shell, "the GPU bar click", |platform| {
+    label(platform, id) == "clicked once"
+  });
+  settle(&mut shell);
+  let cpu_after = shell
+    .platform()
+    .snapshot(id)
+    .expect("CPU snapshot after click");
+  let shot_after = sway.screenshot("HEADLESS-1");
+  assert_ne!(
+    shot_after.rgba[..(cpu.width * rows * 4) as usize],
+    shot.rgba[..(cpu.width * rows * 4) as usize],
+    "GPU partial-damage repaint updated screen pixels"
+  );
+  let mut diff_after = 0_u64;
+  for y in 0..rows {
+    for x in 0..cpu_after.width {
+      let i = ((y * cpu_after.width + x) * 4) as usize;
+      for c in 0..3 {
+        diff_after += u64::from(shot_after.rgba[i + c].abs_diff(cpu_after.rgba[i + c]));
+      }
+    }
+  }
+  let mean_diff_after = diff_after as f64 / total_channels as f64;
+  assert!(
+    mean_diff_after < 2.0,
+    "GPU partial repaint diverged from CPU snapshot (mean channel diff {mean_diff_after:.3})"
+  );
+
+  // Idle: GPU backend holds no timers or background polling threads.
+  let before = shell.platform().stats();
+  let waited = Instant::now();
+  shell
+    .dispatch(Some(Duration::from_secs(2)))
+    .expect("the connection works");
+  assert!(
+    waited.elapsed() >= Duration::from_millis(1900),
+    "GPU bar woke while idle after {:?}",
+    waited.elapsed()
+  );
+  let after = shell.platform().stats();
+  assert_eq!(after.wayland_wakeups, before.wayland_wakeups);
+  assert_eq!(after.commits, before.commits);
+
+  drop(shell);
+  runtime.flush();
+  assert_eq!(
+    runtime.node_count(),
+    nodes_before,
+    "all reactive nodes freed on drop"
+  );
 }

@@ -10,6 +10,11 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+# Optional GPU rendering backend (`vello` on `wgpu`). Off by default so CPU
+# shells keep their ~20 MiB idle RSS and fast compile times.
+gpu = ["crabshell-render/gpu", "crabshell-wayland/gpu"]
+
 [dependencies]
 # For the supervisor's control socket on the loop.
 calloop.workspace = true

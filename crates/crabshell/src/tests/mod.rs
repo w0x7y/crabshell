@@ -1,6 +1,10 @@
 //! Unit tests: per_output's bookkeeping and the shell's settings, without
 //! a compositor.
 
+#[allow(dead_code, reason = "these tests use part of the fake")]
+#[path = "../../../crabshell-wayland/tests/fake/mod.rs"]
+mod fake;
+
 mod clipboard;
 mod colors;
 mod control;
@@ -10,6 +14,7 @@ mod logging;
 mod per_output;
 mod persist;
 mod prelude;
+mod renderer;
 mod startup;
 mod switch_log;
 #[cfg(target_env = "gnu")]

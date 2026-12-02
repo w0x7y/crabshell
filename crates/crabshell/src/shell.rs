@@ -15,7 +15,7 @@ use crabshell_render::IconLookup;
 use crabshell_services::Sway;
 use crabshell_ui::{Color, Cx, FloatingWindow, IntoProp, Lock, Output, SessionLock, Window};
 use crabshell_wayland::{
-  Event, EventLoop, LoopSignal, OutputInfo, Platform, Toplevel, WindowId, Windowset,
+  Event, EventLoop, LoopSignal, OutputInfo, Platform, RenderBackend, Toplevel, WindowId, Windowset,
   WindowsetProjection,
 };
 use serde::Serialize;
@@ -101,7 +101,12 @@ pub fn run(root: impl FnOnce(&Cx)) -> ! {
   );
   // The supervisor started this one beside the old shell of a reload.
   let beside = std::env::var_os(BESIDE).is_some_and(|value| value == "1");
-  let mut shell = match Shell::build(event_loop, saved, ipc, beside, root) {
+  let (renderer_override, renderer_problem) =
+    renderer_backend(std::env::var("CRABSHELL_RENDERER").ok().as_deref());
+  if let Some(problem) = renderer_problem {
+    tracing::warn!("{problem}");
+  }
+  let mut shell = match Shell::build(event_loop, saved, ipc, beside, renderer_override, root) {
     Ok(shell) => shell,
     Err(error) => {
       tracing::error!(%error, "the shell couldn't start");
@@ -146,6 +151,22 @@ pub(crate) fn log_level(value: Option<&str>) -> (LevelFilter, Option<String>) {
         )),
       ),
     },
+  }
+}
+
+/// The renderer `CRABSHELL_RENDERER` names (`cpu` or `gpu`), and what is
+/// wrong with it, if anything. Unset or empty leaves the default.
+pub(crate) fn renderer_backend(value: Option<&str>) -> (Option<RenderBackend>, Option<String>) {
+  match value.map(str::trim).filter(|value| !value.is_empty()) {
+    None => (None, None),
+    Some(value) if value.eq_ignore_ascii_case("cpu") => (Some(RenderBackend::Cpu), None),
+    Some(value) if value.eq_ignore_ascii_case("gpu") => (Some(RenderBackend::Gpu), None),
+    Some(value) => (
+      None,
+      Some(format!(
+        "CRABSHELL_RENDERER={value:?} isn't a renderer (cpu or gpu); keeping the default"
+      )),
+    ),
   }
 }
 
@@ -212,19 +233,24 @@ impl Shell {
   ///
   /// If `root` panics. The panic is logged too.
   pub fn new(event_loop: EventLoop, root: impl FnOnce(&Cx)) -> Result<Shell, Error> {
-    Shell::build(event_loop, serde_json::Map::new(), None, false, root)
+    Shell::build(event_loop, serde_json::Map::new(), None, false, None, root)
   }
 
   /// [`new`](Self::new), with `cx.persist` values starting from `saved`,
-  /// `cx.ipc` handlers served at `ipc`, and `beside` the old shell of a
-  /// reload until the supervisor says `alone`.
+  /// `cx.ipc` handlers served at `ipc`, `beside` the old shell of a reload
+  /// until the supervisor says `alone`, and an optional environment
+  /// `renderer_override` from `CRABSHELL_RENDERER`.
   pub(crate) fn build(
     mut event_loop: EventLoop,
     mut saved: serde_json::Map<String, serde_json::Value>,
     ipc: Option<std::path::PathBuf>,
     beside: bool,
+    renderer_override: Option<RenderBackend>,
     root: impl FnOnce(&Cx),
   ) -> Result<Shell, Error> {
+    if let Some(backend) = renderer_override {
+      event_loop.platform().set_renderer(backend);
+    }
     let runtime = Runtime::current();
     let cx = Cx::new(runtime.new_owner().named("root"));
     // Nothing starts here: each service connects when root first asks.
@@ -273,6 +299,7 @@ impl Shell {
       locked: Cell::new(false),
       alone: Cell::new(!beside),
       until_alone: RefCell::default(),
+      renderer_override,
     });
     if beside {
       event_loop.platform().set_alone(false);
@@ -664,6 +691,9 @@ struct Service {
   /// What only one process can hold, waiting for that: Hyprland's global
   /// shortcuts.
   until_alone: RefCell<Vec<(&'static str, PlatformCall)>>,
+  /// Set from `CRABSHELL_RENDERER` when the environment forces one backend,
+  /// overriding `cx.set_renderer`.
+  renderer_override: Option<RenderBackend>,
 }
 
 impl Service {
@@ -1177,6 +1207,14 @@ pub trait ShellExt {
   /// `hicolor`. Every window is repainted.
   fn set_icon_theme(&self, theme: impl Into<String>);
 
+  /// Chooses the rendering backend for window draws. [`RenderBackend::Cpu`]
+  /// is the default; [`RenderBackend::Gpu`] draws through `vello` on `wgpu`
+  /// when `crabshell` is built with the `gpu` feature and a compatible GPU
+  /// adapter is present, falling back to CPU with a warning otherwise.
+  /// `CRABSHELL_RENDERER=cpu|gpu` in the environment overrides this call.
+  /// Every window is repainted when the active backend changes.
+  fn set_renderer(&self, backend: RenderBackend);
+
   /// The file the icon theme resolves `name` to at `size` logical pixels,
   /// through the themes it inherits and `hicolor`, as an [`Icon`](crabshell_ui::Icon) finds
   /// it; `.is_some()` says the theme has the icon. It sees a
@@ -1541,6 +1579,29 @@ impl ShellExt for Cx {
     }
     service.with_platform("set_icon_theme", move |platform| {
       platform.set_icon_theme(theme);
+    });
+  }
+
+  fn set_renderer(&self, backend: RenderBackend) {
+    let Some(service) = self.service::<Service>() else {
+      tracing::error!(
+        ?backend,
+        "cx.set_renderer needs the shell crabshell::run starts"
+      );
+      return;
+    };
+    if let Some(forced) = service.renderer_override {
+      if forced != backend {
+        tracing::info!(
+          ?forced,
+          requested = ?backend,
+          "CRABSHELL_RENDERER forces {forced:?}; ignoring cx.set_renderer({backend:?})"
+        );
+      }
+      return;
+    }
+    service.with_platform("set_renderer", move |platform| {
+      platform.set_renderer(backend);
     });
   }
 }

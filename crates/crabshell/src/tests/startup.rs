@@ -3,18 +3,15 @@
 //! the compositor answers a sync sent when it heard of `FAKE-1`, so a bar
 //! that works only on `FAKE-2` still counts.
 
-#[allow(dead_code, reason = "these tests use part of the fake")]
-#[path = "../../../crabshell-wayland/tests/fake/mod.rs"]
-mod fake;
-
 use std::io::Read;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use crabshell_ui::{Cx, FloatingWindow, Output, PanelWindow, Text};
 use crabshell_wayland::EventLoop;
-use fake::{Fake, Globals};
 use smithay_client_toolkit::reexports::client::Connection;
+
+use super::fake::{Fake, Globals};
 
 use crate::shell::{Shell, Startup};
 use crate::{IntoPanels, ShellExt};
@@ -180,7 +177,7 @@ fn a_shell_beside_the_old_one_waits_for_alone() {
   let event_loop = EventLoop::with_connection(connection).expect("the platform starts");
   let mut shell = None;
   let logs = super::capture_logs(|| {
-    let built = Shell::build(event_loop, serde_json::Map::new(), None, true, |cx| {
+    let built = Shell::build(event_loop, serde_json::Map::new(), None, true, None, |cx| {
       let _ = cx.global_shortcut("crabshell", "launcher", "Show the launcher");
       cx.per_output(|_: &Cx, _: &Output| Vec::new());
     });
