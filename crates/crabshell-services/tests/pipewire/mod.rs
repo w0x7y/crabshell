@@ -8,6 +8,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -21,8 +22,11 @@ pub struct PrivateServer {
 
 impl PrivateServer {
   pub fn start(name: &str) -> PrivateServer {
-    // Short, since socket paths are capped at 108 bytes.
-    let runtime = std::env::temp_dir().join(format!("crabshell-pw-{}-{name}", std::process::id()));
+    // Short, since socket paths are capped at 108 bytes. A sequence number
+    // keeps parallel tests that pass the same name from meeting.
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let runtime = std::env::temp_dir().join(format!("cpw-{}-{seq}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&runtime);
     std::fs::create_dir_all(runtime.join("pulse")).expect("a runtime directory");
     std::fs::create_dir_all(runtime.join("config")).expect("a config directory");

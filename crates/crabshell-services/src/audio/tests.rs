@@ -1,9 +1,9 @@
 use std::cell::Cell;
-use std::io::{self, Write};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use calloop::EventLoop;
@@ -152,11 +152,19 @@ fn a_change_keeps_the_balance() {
   );
 }
 
-/// The tests that start libpulse run one at a time, so the one that counts
-/// libpulse's threads sees only its own.
-fn one_at_a_time() -> MutexGuard<'static, ()> {
-  static LIBPULSE: Mutex<()> = Mutex::new(());
-  LIBPULSE.lock().unwrap_or_else(PoisonError::into_inner)
+static LIBPULSE: RwLock<()> = RwLock::new(());
+
+/// Exclusive lock for tests that count libpulse's threads or context
+/// switches across the whole process.
+fn one_at_a_time() -> RwLockWriteGuard<'static, ()> {
+  LIBPULSE.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Shared lock for tests that start libpulse on their own fake server:
+/// they run alongside each other, but never while an exclusive test counts
+/// process-wide threads.
+fn libpulse_shared() -> RwLockReadGuard<'static, ()> {
+  LIBPULSE.read().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The `/proc` directories of this process's libpulse mainloop threads.
@@ -363,7 +371,12 @@ struct NoServer(PathBuf);
 
 impl NoServer {
   fn new(name: &str) -> NoServer {
-    let dir = std::env::temp_dir().join(format!("crabshell-audio-{}-{name}", std::process::id()));
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+      "crabshell-audio-{}-{seq}-{name}",
+      std::process::id()
+    ));
     std::fs::create_dir_all(&dir).expect("a temporary directory");
     NoServer(dir)
   }
@@ -385,31 +398,12 @@ impl Drop for NoServer {
 
 /// Runs `f` with this thread's logs going to a buffer, and returns them.
 fn logs_of(f: impl FnOnce()) -> String {
-  #[derive(Clone, Default)]
-  struct Buffer(Arc<Mutex<Vec<u8>>>);
-  impl Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-      let mut buffer = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-      buffer.extend_from_slice(bytes);
-      Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-      Ok(())
-    }
-  }
-  let buffer = Buffer::default();
-  let writer = buffer.clone();
-  let logger = tracing_subscriber::fmt()
-    .with_writer(move || writer.clone())
-    .finish();
-  tracing::subscriber::with_default(logger, f);
-  let bytes = buffer.0.lock().unwrap_or_else(PoisonError::into_inner);
-  String::from_utf8_lossy(&bytes).into_owned()
+  crate::testing::capture_logs(f)
 }
 
 #[test]
 fn with_no_server_the_sink_is_none_and_it_tries_again() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let missing = NoServer::new("missing");
   let logs = logs_of(|| {
     let mut shell = Harness::new(&missing.address());
@@ -426,7 +420,7 @@ fn with_no_server_the_sink_is_none_and_it_tries_again() {
 
 #[test]
 fn a_server_that_hangs_up_gives_none_and_a_retry() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let server = NoServer::new("hangs-up");
   let listener = UnixListener::bind(server.socket()).expect("a test socket");
   let logs = logs_of(|| {
@@ -478,7 +472,7 @@ fn without_provide_the_sink_is_none_under_its_context() {
 
 #[test]
 fn disposing_the_root_frees_the_sink() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let runtime = Runtime::current();
   let before = runtime.node_count();
   let mut shell = Harness::new(&NoServer::new("disposed").address());
@@ -511,7 +505,7 @@ fn dropping_the_shell_stops_libpulse() {
 
 #[test]
 fn a_message_from_a_dropped_connection_is_ignored() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let mut shell = Harness::new(&NoServer::new("stale").address());
   let sink = shell.cx.audio().default_sink();
   shell.run_for(Duration::from_millis(100));
@@ -529,7 +523,7 @@ fn a_message_from_a_dropped_connection_is_ignored() {
 
 #[test]
 fn an_unchanged_sink_is_not_set_again() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let mut shell = Harness::new(&NoServer::new("unchanged").address());
   let sink = shell.cx.audio().default_sink();
   let runs = Rc::new(Cell::new(0));
@@ -559,7 +553,7 @@ fn an_unchanged_sink_is_not_set_again() {
 
 #[test]
 fn reads_follow_the_server_and_the_shown_sink_only() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("reads");
   let (shell, mut client) = connected(&fake);
   let sink = shell.cx.audio().default_sink();
@@ -593,7 +587,7 @@ fn reads_follow_the_server_and_the_shown_sink_only() {
 
 #[test]
 fn ready_is_acted_on_once() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("ready");
   let (shell, mut client) = connected(&fake);
   // Several queued state messages can each find the context ready.
@@ -604,7 +598,7 @@ fn ready_is_acted_on_once() {
 
 #[test]
 fn a_second_step_before_any_reply_builds_on_the_first() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("steps");
   let (shell, mut client) = connected(&fake);
   let audio = shell.cx.audio();
@@ -620,7 +614,7 @@ fn a_second_step_before_any_reply_builds_on_the_first() {
 
 #[test]
 fn a_disconnect_leaves_no_message_behind() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("disconnect");
   let (mut shell, _client) = connected(&fake);
   let service = shell.service();
@@ -633,7 +627,7 @@ fn a_disconnect_leaves_no_message_behind() {
 
 #[test]
 fn a_stale_read_between_steps_is_not_built_on() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("stale-read");
   let (shell, mut client) = connected(&fake);
   let audio = shell.cx.audio();
@@ -653,7 +647,7 @@ fn a_stale_read_between_steps_is_not_built_on() {
 
 #[test]
 fn an_echo_another_sink_or_time_ends_the_last_step_standing_in() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("settle");
   let (shell, mut client) = connected(&fake);
   let audio = shell.cx.audio();
@@ -687,6 +681,7 @@ fn an_echo_another_sink_or_time_ends_the_last_step_standing_in() {
 #[test]
 fn it_stops_trying_after_a_while_and_then_wakes_nothing() {
   let _one = one_at_a_time();
+  assert_eq!(libpulse_threads_settled(0), 0);
   let missing = NoServer::new("gives-up");
   let logs = logs_of(|| {
     let mut shell = Harness::with(briefly(&missing.address()));
@@ -707,7 +702,7 @@ fn it_stops_trying_after_a_while_and_then_wakes_nothing() {
 
 #[test]
 fn each_drop_of_a_working_connection_gets_a_new_while() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let mut fake = FakePulse::new("drops");
   let logs = logs_of(|| {
     let mut shell = Harness::with(briefly(&fake.address()));
@@ -739,7 +734,7 @@ fn each_drop_of_a_working_connection_gets_a_new_while() {
 
 #[test]
 fn new_defaults_are_asked_of_the_server_by_name() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("defaults");
   let (shell, mut client) = connected(&fake);
   let audio = shell.cx.audio();
@@ -758,7 +753,7 @@ fn new_defaults_are_asked_of_the_server_by_name() {
 
 #[test]
 fn stream_commands_name_their_stream_and_an_unknown_one_sends_nothing() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("streams");
   let (shell, mut client) = connected(&fake);
   let audio = shell.cx.audio();
@@ -825,7 +820,7 @@ fn stream_info(index: u32, sink: u32, volumes: &[u32]) -> StreamInfo {
 
 #[test]
 fn a_stream_names_its_sink_and_a_monitor_can_be_the_default_source() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("names");
   let (shell, _client) = connected(&fake);
   let audio = shell.cx.audio();
@@ -886,7 +881,7 @@ fn pulse_positions_take_quickshell_names() {
 
 #[test]
 fn nodes_and_streams_show_each_channel() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("channels");
   let (shell, _client) = connected(&fake);
   let audio = shell.cx.audio();
@@ -918,7 +913,7 @@ fn nodes_and_streams_show_each_channel() {
 
 #[test]
 fn each_channel_is_set_and_a_list_of_another_length_sends_nothing() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("set-channels");
   let (shell, mut client) = connected(&fake);
   let audio = shell.cx.audio();

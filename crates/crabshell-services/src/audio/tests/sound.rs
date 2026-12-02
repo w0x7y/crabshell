@@ -6,7 +6,7 @@ use libpulse_binding::sample::Format;
 use super::fake::{CREATE_PLAYBACK_STREAM, FakePulse};
 use std::time::Duration;
 
-use super::{Harness, briefly, connected, logs_of, one_at_a_time};
+use super::{Harness, briefly, connected, libpulse_shared, logs_of};
 use crate::ServicesExt;
 use crate::audio::sound::parse;
 use crate::testing::TempDir;
@@ -170,7 +170,7 @@ fn a_truncated_or_unplayable_file_is_refused() {
 
 #[test]
 fn a_bad_file_is_logged_once_per_path_and_nothing_plays() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("bad-sound");
   let (shell, mut client) = connected(&fake);
   let dir = TempDir::new();
@@ -198,7 +198,7 @@ fn a_bad_file_is_logged_once_per_path_and_nothing_plays() {
 
 #[test]
 fn a_sound_opens_a_playback_stream_in_its_format() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("sound");
   let (shell, mut client) = connected(&fake);
   let dir = TempDir::new();
@@ -240,7 +240,7 @@ fn sounds(shell: &Harness) -> usize {
 
 #[test]
 fn sounds_played_before_the_connection_wait_for_it_four_at_most() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("early-sound");
   let mut shell = Harness::new(&fake.address());
   let dir = TempDir::new();
@@ -267,7 +267,7 @@ fn sounds_played_before_the_connection_wait_for_it_four_at_most() {
 
 #[test]
 fn sounds_waiting_for_a_server_that_isnt_there_are_dropped_and_logged() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("no-sound-server");
   let address = fake.address();
   drop(fake);

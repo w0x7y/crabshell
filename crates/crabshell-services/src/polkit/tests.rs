@@ -863,15 +863,15 @@ fn slow_users(slow: Duration, limit: Duration) -> impl FnOnce(Config) -> Config 
 
 #[test]
 fn a_slow_user_lookup_never_holds_up_the_loop() {
-  let users = slow_users(Duration::from_millis(800), Duration::from_secs(5));
+  let users = slow_users(Duration::from_millis(250), Duration::from_secs(5));
   let mut polkit = Polkit::with(PASSWORD, users);
   let (agent, name) = polkit.agent();
   // Not the session's own uid, which the agent would list first.
   let answer = polkit.begin(&name, "cookie-1", &[4242, 4243]);
   let started = Instant::now();
-  polkit.shell.run_until(started + Duration::from_millis(200));
+  polkit.shell.run_until(started + Duration::from_millis(80));
   assert!(
-    started.elapsed() < Duration::from_millis(500),
+    started.elapsed() < Duration::from_millis(200),
     "the loop waited"
   );
   assert_eq!(
@@ -888,7 +888,7 @@ fn a_slow_user_lookup_never_holds_up_the_loop() {
 
 #[test]
 fn a_lookup_past_the_limit_offers_the_users_found_or_fails() {
-  let users = slow_users(Duration::from_secs(3), Duration::from_millis(300));
+  let users = slow_users(Duration::from_secs(1), Duration::from_millis(150));
   let mut polkit = Polkit::with(PASSWORD, users);
   let (agent, name) = polkit.agent();
   // Not the session's user, which would be looked up first.
@@ -896,7 +896,10 @@ fn a_lookup_past_the_limit_offers_the_users_found_or_fails() {
   let started = Instant::now();
   let answer = polkit.begin(&name, "cookie-1", &[0, other]);
   polkit.wait_state(&agent, asking);
-  assert!(started.elapsed() < Duration::from_secs(2), "the limit held");
+  assert!(
+    started.elapsed() < Duration::from_millis(800),
+    "the limit held"
+  );
   let shown = agent.request().get_untracked().expect("a request");
   assert_eq!(shown.identities, ["root"]);
   agent.respond("hunter2");
@@ -909,19 +912,19 @@ fn a_lookup_past_the_limit_offers_the_users_found_or_fails() {
 
 #[test]
 fn polkit_cancelling_a_request_whose_users_are_looked_up_answers_it() {
-  let users = slow_users(Duration::from_millis(500), Duration::from_secs(5));
+  let users = slow_users(Duration::from_millis(200), Duration::from_secs(5));
   let mut polkit = Polkit::with(PASSWORD, users);
   let (agent, name) = polkit.agent();
   let answer = polkit.begin(&name, "cookie-1", &[1000]);
   polkit
     .shell
-    .run_until(Instant::now() + Duration::from_millis(50));
+    .run_until(Instant::now() + Duration::from_millis(40));
   let from = polkit.authority.connection.clone();
   assert_eq!(polkit.cancel_from(&from, &name, "cookie-1"), Ok(()));
   assert_eq!(polkit.answered(&answer), Err(CANCELLED.to_owned()));
   polkit
     .shell
-    .run_until(Instant::now() + Duration::from_secs(1));
+    .run_until(Instant::now() + Duration::from_millis(300));
   assert_eq!(agent.request().get_untracked(), None);
   assert!(polkit.runs().is_empty(), "no helper ran");
 }

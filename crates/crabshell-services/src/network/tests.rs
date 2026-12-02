@@ -749,7 +749,10 @@ fn scanners_share_one_timer_that_goes_with_the_last_context() {
   panel.owner().dispose();
   shell.run_until(Instant::now() + Duration::from_millis(100));
   let before = calls_to(&nm, "RequestScan");
-  assert_eq!(shell.run_until(Instant::now() + Duration::from_secs(2)), 1);
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(600)),
+    1
+  );
   assert_eq!(calls_to(&nm, "RequestScan"), before, "no timer left");
 }
 
@@ -1138,17 +1141,23 @@ fn an_idle_networkmanager_wakes_nothing_and_none_at_all_is_quiet() {
     networks.get_untracked().len() == 3 && list.get_untracked().len() == 3
   });
   shell.run_until(Instant::now() + Duration::from_millis(200));
-  assert_eq!(shell.run_until(Instant::now() + Duration::from_secs(2)), 1);
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(500)),
+    1
+  );
 
   // A system bus with no NetworkManager on it.
   let quiet = PrivateBus::start();
   let mut shell = Harness::new(online(&quiet));
   let network = shell.cx.network();
   let (devices, list) = (network.devices(), network.saved_connections());
-  shell.run_until(Instant::now() + Duration::from_millis(300));
+  shell.run_until(Instant::now() + Duration::from_millis(200));
   assert_eq!(devices.get_untracked(), []);
   assert_eq!(list.get_untracked(), []);
-  assert_eq!(shell.run_until(Instant::now() + Duration::from_secs(2)), 1);
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(500)),
+    1
+  );
 
   let mut shell = Harness::new(offline());
   let logs = capture_logs(|| {

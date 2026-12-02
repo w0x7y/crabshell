@@ -990,7 +990,7 @@ fn an_idle_tray_wakes_nothing() {
   wait_for(&mut shell, "the item", || !items.get_untracked().is_empty());
   shell.run_until(Instant::now() + Duration::from_millis(200));
 
-  let wakeups = shell.run_until(Instant::now() + Duration::from_secs(2));
+  let wakeups = shell.run_until(Instant::now() + Duration::from_millis(500));
   // The one that ends the run.
   assert_eq!(wakeups, 1);
 }

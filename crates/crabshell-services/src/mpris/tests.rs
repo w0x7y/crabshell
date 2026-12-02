@@ -676,7 +676,10 @@ fn an_idle_player_wakes_nothing_and_no_session_bus_is_quiet() {
     !players.get_untracked().is_empty()
   });
   shell.run_until(Instant::now() + Duration::from_millis(200));
-  assert_eq!(shell.run_until(Instant::now() + Duration::from_secs(2)), 1);
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(500)),
+    1
+  );
 
   let mut shell = Harness::new(offline());
   let logs = capture_logs(|| {

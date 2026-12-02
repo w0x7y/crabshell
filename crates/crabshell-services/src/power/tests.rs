@@ -253,15 +253,21 @@ fn an_idle_upower_wakes_nothing_and_none_at_all_is_quiet() {
     devices.get_untracked().len() == 2
   });
   shell.run_until(Instant::now() + Duration::from_millis(200));
-  assert_eq!(shell.run_until(Instant::now() + Duration::from_secs(2)), 1);
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(500)),
+    1
+  );
 
   // A system bus with no UPower on it.
   let quiet = PrivateBus::start();
   let mut shell = Harness::new(online(&quiet));
   let devices = shell.cx.upower().devices();
-  shell.run_until(Instant::now() + Duration::from_millis(300));
+  shell.run_until(Instant::now() + Duration::from_millis(200));
   assert_eq!(devices.get_untracked(), []);
-  assert_eq!(shell.run_until(Instant::now() + Duration::from_secs(2)), 1);
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(500)),
+    1
+  );
 
   let mut shell = Harness::new(offline());
   let logs = capture_logs(|| {

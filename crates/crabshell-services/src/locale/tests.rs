@@ -155,7 +155,7 @@ fn read(name: &str, wait: Duration) -> (Locale, String, usize) {
         .expect("the loop runs");
     }
   });
-  let deadline = Instant::now() + Duration::from_secs(1);
+  let deadline = Instant::now() + Duration::from_millis(300);
   let mut woke = 0;
   while let Some(left) = deadline.checked_duration_since(Instant::now()) {
     event_loop

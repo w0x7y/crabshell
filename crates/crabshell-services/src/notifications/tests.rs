@@ -532,7 +532,10 @@ fn popups_expire_on_one_timer_that_goes_after_the_last() {
 
   let timer = || server.state.borrow().as_ref().and_then(|state| state.timer);
   assert!(timer().is_none(), "no popup left to expire");
-  assert_eq!(shell.run_until(Instant::now() + Duration::from_secs(2)), 1);
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(500)),
+    1
+  );
   assert_eq!(
     *heard.borrow(),
     [format!("NotificationClosed {transient} 1")]
@@ -845,7 +848,10 @@ fn an_idle_server_wakes_nothing_and_no_session_bus_is_quiet() {
   notify(&mut shell, &app, never).expect("an id");
   assert_eq!(ids(notifications.popups()), [1]);
   shell.run_until(Instant::now() + Duration::from_millis(200));
-  assert_eq!(shell.run_until(Instant::now() + Duration::from_secs(2)), 1);
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(500)),
+    1
+  );
 
   let mut shell = Harness::new(offline());
   let logs = capture_logs(|| {

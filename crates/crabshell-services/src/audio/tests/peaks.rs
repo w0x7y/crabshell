@@ -8,7 +8,8 @@ use crabshell_reactive::Runtime;
 
 use super::fake::{CREATE_RECORD_STREAM, Client, FakePulse};
 use super::{
-  Harness, NORM, NOTHING, connect, connected, info, logs_of, node_info, one_at_a_time, stream_info,
+  Harness, NORM, NOTHING, connect, connected, info, libpulse_shared, logs_of, node_info,
+  stream_info,
 };
 use crate::ServicesExt;
 use crate::audio::{Event, NodeInfo, PeakTarget, StreamInfo};
@@ -68,7 +69,7 @@ fn with_nodes(name: &str) -> (FakePulse, Harness, Client) {
 
 #[test]
 fn nothing_records_until_a_meter_asks_and_then_once_its_sink_is_there() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let (_fake, shell, mut client) = with_nodes("meter-waits");
   let peaks = shell
     .cx
@@ -101,7 +102,7 @@ fn nothing_records_until_a_meter_asks_and_then_once_its_sink_is_there() {
 
 #[test]
 fn a_meter_follows_its_target_and_closes_with_its_context() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let (_fake, shell, mut client) = with_nodes("meter-moves");
   let runtime = Runtime::current();
   let before = runtime.node_count();
@@ -145,7 +146,7 @@ fn a_meter_follows_its_target_and_closes_with_its_context() {
 
 #[test]
 fn a_meter_on_the_default_sink_stays_through_a_volume_step() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let (_fake, shell, mut client) = with_nodes("meter-stays");
   let runtime = Runtime::current();
   let audio = shell.cx.audio();
@@ -165,7 +166,7 @@ fn a_meter_on_the_default_sink_stays_through_a_volume_step() {
 
 #[test]
 fn a_meter_does_not_follow_the_peaks_it_sets() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let (_fake, shell, mut client) = with_nodes("meter-untracked");
   let runtime = Runtime::current();
   // Idle, so opening its meter shows silence from inside the effect.
@@ -193,7 +194,7 @@ fn a_meter_does_not_follow_the_peaks_it_sets() {
 
 #[test]
 fn an_effect_that_sets_volumes_and_opens_a_meter_runs_once() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let (_fake, shell, _client) = with_nodes("meter-effect");
   let runtime = Runtime::current();
   let runs = Rc::new(Cell::new(0));
@@ -226,7 +227,7 @@ fn an_effect_that_sets_volumes_and_opens_a_meter_runs_once() {
 
 #[test]
 fn a_panicking_target_is_logged_and_the_next_change_tries_again() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let (_fake, shell, mut client) = with_nodes("meter-panics");
   let runtime = Runtime::current();
   let logs = logs_of(|| {
@@ -252,7 +253,7 @@ fn a_panicking_target_is_logged_and_the_next_change_tries_again() {
 
 #[test]
 fn a_meter_records_again_after_a_reconnect() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let fake = FakePulse::new("meter-reconnects");
   let (mut shell, mut client) = connected(&fake);
   let peaks = shell
@@ -285,7 +286,7 @@ fn a_meter_records_again_after_a_reconnect() {
 
 #[test]
 fn an_idle_sink_or_a_paused_stream_shows_silence() {
-  let _one = one_at_a_time();
+  let _one = libpulse_shared();
   let (_fake, shell, _client) = with_nodes("meter-quiet");
   let audio = shell.cx.audio();
   let sink = audio.peaks(PeakTarget::Sink("speakers".to_owned()));

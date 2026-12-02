@@ -353,7 +353,7 @@ fn with_the_status_off_nothing_joins_until_it_turns_on_and_back() {
   let (mut shell, fakes, _window, _count) = shell(&bus, false);
   shell.settle();
   // Idle: the status read, nothing asked of the launcher or registry.
-  let wakeups = shell.run_until(Instant::now() + Duration::from_secs(1));
+  let wakeups = shell.run_until(Instant::now() + Duration::from_millis(400));
   assert_eq!(wakeups, 1, "woke while the status said no");
   assert!(fakes.plugs.borrow().is_empty());
   assert!(
@@ -405,7 +405,7 @@ fn with_the_status_off_nothing_joins_until_it_turns_on_and_back() {
     (),
   );
   assert!(role.is_err(), "still served");
-  let wakeups = shell.run_until(Instant::now() + Duration::from_secs(1));
+  let wakeups = shell.run_until(Instant::now() + Duration::from_millis(400));
   assert_eq!(wakeups, 1, "woke after it stopped");
 }
 

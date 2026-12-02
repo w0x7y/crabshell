@@ -113,7 +113,7 @@ fn late_pipe(path: &Path) {
   assert!(made.success());
   let path = path.to_owned();
   std::thread::spawn(move || {
-    std::thread::sleep(Duration::from_secs(2));
+    std::thread::sleep(Duration::from_millis(500));
     let flags = rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::NONBLOCK;
     let _ = rustix::fs::open(&path, flags, rustix::fs::Mode::empty());
   });
@@ -127,7 +127,7 @@ fn opening_a_pipe_never_waits_for_a_writer() {
   let started = Instant::now();
   let opened = super::open_file(&pipe);
   assert!(
-    started.elapsed() < Duration::from_secs(1),
+    started.elapsed() < Duration::from_millis(400),
     "the open waited"
   );
   assert_eq!(
