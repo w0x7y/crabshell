@@ -119,7 +119,9 @@ pub use image::{
   ImageStatus, ImageTransition, dropped_images, image_source_decoding, image_source_failed,
   image_sources_changed, image_status, image_status_changed,
 };
-pub use input::{CursorShape, Drag, DragPhase, PointerButton, ScrollSource, Wheel, WheelAxis};
+pub use input::{
+  CursorShape, Drag, DragPhase, Pinch, PinchPhase, PointerButton, ScrollSource, Wheel, WheelAxis,
+};
 pub use keyboard::{Clipboard, Key, KeyEvent, Modifiers};
 pub use lock::{Lock, SessionLock};
 pub use menu::{Menu, MenuEntry, MenuToggle};
@@ -160,8 +162,8 @@ pub mod prelude {
     Align, AnimationController, Button, Canvas, Cap, Color, Column, CursorShape, Cx, Drag,
     DragContent, DragPhase, Edge, Elide, Font, FontFeature, Grid, GridView, Icon, IconSource,
     ImageTransition, Join, Justify, Layer, Mask, Menu, Output, Paint, PanelWindow, Path,
-    PathAnimation, Pen, Point, PopupWindow, Radii, Rect, Row, ScrollSource, ShaderEffect, Size,
-    Slider, Spacer, Span, Stack, Stroke, Style, SubpixelOrder, Text, TextAlign, TextHinting,
-    TextMetrics, TextSystem, Timer, Wheel, WheelAxis, Widget, Window, parse_markup,
+    PathAnimation, Pen, Pinch, PinchPhase, Point, PopupWindow, Radii, Rect, Row, ScrollSource,
+    ShaderEffect, Size, Slider, Spacer, Span, Stack, Stroke, Style, SubpixelOrder, Text, TextAlign,
+    TextHinting, TextMetrics, TextSystem, Timer, Wheel, WheelAxis, Widget, Window, parse_markup,
   };
 }

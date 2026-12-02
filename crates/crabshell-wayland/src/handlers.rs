@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use crabshell_ui::{Modifiers, Size};
+use crabshell_ui::{Modifiers, Pinch, PinchPhase, Point, Size};
 use smithay_client_toolkit::compositor::CompositorHandler;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::client::protocol::{
@@ -31,13 +31,17 @@ use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_man
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
   self, WpFractionalScaleV1,
 };
+use wayland_protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gesture_pinch_v1::{
+  self, ZwpPointerGesturePinchV1,
+};
+use wayland_protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gestures_v1::ZwpPointerGesturesV1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
 use crate::events::Event;
 use crate::keyboard::SeatKeyboard;
 use crate::outputs::replace;
-use crate::platform::{Platform, SeatPointer, SeatTouch};
+use crate::platform::{ActivePinch, Platform, SeatPointer, SeatTouch};
 use crate::pointer::{self, Cursor, Input, Touch};
 use crate::scale::Scale;
 use crate::surface::{Role, Surface};
@@ -75,8 +79,22 @@ impl Platform {
     {
       self.last_button = None;
     }
+    if let Some(active) = pointer.pinch_state
+      && let Some(entry) = self.windows.get(active.window)
+    {
+      entry.window.pointer_pinch(Pinch {
+        phase: PinchPhase::Cancel,
+        fingers: active.fingers,
+        scale: active.scale,
+        rotation: active.rotation,
+        delta: Point::default(),
+      });
+    }
     if let Some(entry) = pointer.cursor.focus().and_then(|id| self.windows.get(id)) {
       entry.window.pointer_leave();
+    }
+    if let Some(pinch) = pointer.pinch {
+      pinch.destroy();
     }
     if let Some(shapes) = pointer.shapes {
       shapes.destroy();
@@ -303,10 +321,16 @@ impl Platform {
       .cursor_shapes
       .as_ref()
       .map(|manager| manager.get_shape_device(&pointer, qh));
+    let pinch = self
+      .pointer_gestures
+      .as_ref()
+      .map(|manager| manager.get_pinch_gesture(&pointer, qh, ()));
     self.pointers.push(SeatPointer {
       seat,
       pointer,
       shapes,
+      pinch,
+      pinch_state: None,
       cursor: Cursor::default(),
     });
   }
@@ -586,10 +610,123 @@ impl Dispatch<WpFractionalScaleV1, ()> for Platform {
   }
 }
 
+impl Dispatch<ZwpPointerGesturePinchV1, ()> for Platform {
+  fn event(
+    platform: &mut Platform,
+    proxy: &ZwpPointerGesturePinchV1,
+    event: zwp_pointer_gesture_pinch_v1::Event,
+    _: &(),
+    _: &Connection,
+    _: &QueueHandle<Platform>,
+  ) {
+    match event {
+      zwp_pointer_gesture_pinch_v1::Event::Begin {
+        surface, fingers, ..
+      } => {
+        let Some(window) = platform.by_surface(&surface).map(|entry| entry.id) else {
+          return;
+        };
+        let Some(ours) = platform
+          .pointers
+          .iter_mut()
+          .find(|ours| ours.pinch.as_ref() == Some(proxy))
+        else {
+          return;
+        };
+        ours.pinch_state = Some(ActivePinch {
+          window,
+          fingers,
+          scale: 1.0,
+          rotation: 0.0,
+        });
+        if let Some(entry) = platform.windows.get(window) {
+          entry.window.pointer_pinch(Pinch {
+            phase: PinchPhase::Begin,
+            fingers,
+            scale: 1.0,
+            rotation: 0.0,
+            delta: Point::default(),
+          });
+        }
+      }
+      zwp_pointer_gesture_pinch_v1::Event::Update {
+        dx,
+        dy,
+        scale,
+        rotation,
+        ..
+      } => {
+        let Some(ours) = platform
+          .pointers
+          .iter_mut()
+          .find(|ours| ours.pinch.as_ref() == Some(proxy))
+        else {
+          return;
+        };
+        let Some(active) = ours.pinch_state.as_mut() else {
+          return;
+        };
+        let dx = if dx.is_finite() { dx as f32 } else { 0.0 };
+        let dy = if dy.is_finite() { dy as f32 } else { 0.0 };
+        let scale = if scale.is_finite() && scale > 0.0 {
+          scale as f32
+        } else {
+          active.scale
+        };
+        let rot = if rotation.is_finite() {
+          rotation as f32
+        } else {
+          0.0
+        };
+        active.scale = scale;
+        active.rotation += rot;
+        let snapshot = *active;
+        if let Some(entry) = platform.windows.get(snapshot.window) {
+          entry.window.pointer_pinch(Pinch {
+            phase: PinchPhase::Update,
+            fingers: snapshot.fingers,
+            scale: snapshot.scale,
+            rotation: snapshot.rotation,
+            delta: Point::new(dx, dy),
+          });
+        }
+      }
+      zwp_pointer_gesture_pinch_v1::Event::End { cancelled, .. } => {
+        let Some(ours) = platform
+          .pointers
+          .iter_mut()
+          .find(|ours| ours.pinch.as_ref() == Some(proxy))
+        else {
+          return;
+        };
+        let Some(active) = ours.pinch_state.take() else {
+          return;
+        };
+        let phase = if cancelled != 0 {
+          PinchPhase::Cancel
+        } else {
+          PinchPhase::End
+        };
+        if let Some(entry) = platform.windows.get(active.window) {
+          entry.window.pointer_pinch(Pinch {
+            phase,
+            fingers: active.fingers,
+            scale: active.scale,
+            rotation: active.rotation,
+            delta: Point::default(),
+          });
+        }
+      }
+      _ => {}
+    }
+  }
+}
+
 // These have no events.
 delegate_noop!(Platform: WpFractionalScaleManagerV1);
 delegate_noop!(Platform: WpViewporter);
 delegate_noop!(Platform: WpViewport);
+delegate_noop!(Platform: ZwpPointerGesturesV1);
 
 // sctk 0.21: routes the events of every object sctk made to the handler
 // traits above.

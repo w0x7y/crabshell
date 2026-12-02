@@ -1464,3 +1464,51 @@ fn switching_the_renderer_repaints_whole_only_when_the_backend_changes() {
 
   cx.owner().dispose();
 }
+
+#[test]
+fn pointer_gestures_deliver_pinch_events_to_buttons() {
+  use crabshell_ui::{Pinch, PinchPhase};
+
+  let (fake, mut event_loop) = connect(Globals {
+    pointer: true,
+    pointer_gestures: true,
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let seen = Rc::new(RefCell::new(Vec::<Pinch>::new()));
+  let record = Rc::clone(&seen);
+  let bar = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Top | Edge::Left | Edge::Right)
+    .height(40)
+    .child(
+      Button::new(Stack::new().style(Style::new().width(100.0).height(40.0)))
+        .on_pinch(move |_, pinch| record.borrow_mut().push(pinch)),
+    );
+  let id = event_loop.platform().add_window(Window::new(&cx, bar));
+  frames(&mut event_loop, id, 1);
+
+  fake.run(|state| state.pinch((20.0, 20.0), (5.0, -3.0, 1.75, 18.0), false));
+  wait(&mut event_loop, "pinch end", |_| seen.borrow().len() == 3);
+  {
+    let events = seen.borrow();
+    assert_eq!(events[0].phase, PinchPhase::Begin);
+    assert_eq!(events[0].fingers, 2);
+    assert_eq!(events[0].scale, 1.0);
+    assert_eq!(events[1].phase, PinchPhase::Update);
+    assert!((events[1].scale - 1.75).abs() < 0.02);
+    assert!((events[1].rotation - 18.0).abs() < 0.02);
+    assert!((events[1].delta.x - 5.0).abs() < 0.05);
+    assert!((events[1].delta.y + 3.0).abs() < 0.05);
+    assert_eq!(events[2].phase, PinchPhase::End);
+    assert!((events[2].scale - 1.75).abs() < 0.02);
+  }
+
+  seen.borrow_mut().clear();
+  fake.run(|state| state.pinch((20.0, 20.0), (0.0, 0.0, 0.8, -10.0), true));
+  wait(&mut event_loop, "pinch cancel", |_| {
+    seen.borrow().len() == 3
+  });
+  assert_eq!(seen.borrow()[2].phase, PinchPhase::Cancel);
+
+  cx.owner().dispose();
+}

@@ -27,6 +27,8 @@ use smithay_client_toolkit::shm::Shm;
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
+use wayland_protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1;
+use wayland_protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gestures_v1::ZwpPointerGesturesV1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
@@ -273,12 +275,24 @@ pub struct Snapshot {
   pub height: u32,
 }
 
+/// An active touchpad pinch gesture on a seat's pointer.
+#[derive(Clone, Copy)]
+pub(crate) struct ActivePinch {
+  pub(crate) window: WindowId,
+  pub(crate) fingers: u32,
+  pub(crate) scale: f32,
+  pub(crate) rotation: f32,
+}
+
 /// A seat's pointer.
 pub(crate) struct SeatPointer {
   pub(crate) seat: WlSeat,
   pub(crate) pointer: WlPointer,
   /// For setting cursor shapes, when the compositor offers them.
   pub(crate) shapes: Option<WpCursorShapeDeviceV1>,
+  /// For touchpad pinch gestures, when the compositor offers `zwp_pointer_gestures_v1`.
+  pub(crate) pinch: Option<ZwpPointerGesturePinchV1>,
+  pub(crate) pinch_state: Option<ActivePinch>,
   pub(crate) cursor: Cursor,
 }
 
@@ -319,6 +333,7 @@ pub struct Platform {
   pub(crate) seats: SeatState,
   fractional: Option<(WpFractionalScaleManagerV1, WpViewporter)>,
   pub(crate) cursor_shapes: Option<CursorShapeManager>,
+  pub(crate) pointer_gestures: Option<ZwpPointerGesturesV1>,
   /// Outputs with names, in the order they came.
   pub(crate) known: Vec<(WlOutput, OutputInfo)>,
   listener: Option<Listener<Platform>>,
@@ -474,6 +489,7 @@ impl Platform {
       outputs: OutputState::new(globals, &qh),
       seats: SeatState::new(globals, &qh),
       cursor_shapes: CursorShapeManager::bind(globals, &qh).ok(),
+      pointer_gestures: globals.bind(&qh, 1..=3, ()).ok(),
       connection,
       qh,
       handle,

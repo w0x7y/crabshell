@@ -770,3 +770,72 @@ fn buttons_sharing_a_hovered_signal_keep_it_true_while_any_has_the_pointer() {
   window.pointer_motion(Point::new(100.0, 25.0));
   assert!(!hovered.get());
 }
+
+#[test]
+fn on_pinch_receives_phases_bubbles_to_outer_button_and_isolates_panics() {
+  use crate::{Pinch, PinchPhase};
+
+  let mut h = Harness::new();
+  let start_nodes = h.runtime.node_count();
+  let seen = Rc::new(RefCell::new(Vec::<Pinch>::new()));
+  let record = Rc::clone(&seen);
+  let row = Row::new()
+    .align(Align::Start)
+    .child(
+      Button::new(Button::new(square()).on_click(|_| {})).on_pinch(move |_, pinch| {
+        record.borrow_mut().push(pinch);
+      }),
+    )
+    .child(Button::new(square()).on_pinch(|_, _| panic!("pinch exploded")));
+
+  let window = h.window(h.panel().child(row), 200.0, 40.0);
+  // Hover the inner click-only button; pinch bubbles to its outer button.
+  window.pointer_motion(center(&window, &[0, 0, 0]));
+  let begin = Pinch {
+    phase: PinchPhase::Begin,
+    fingers: 2,
+    scale: 1.0,
+    rotation: 0.0,
+    delta: Point::default(),
+  };
+  let update = Pinch {
+    phase: PinchPhase::Update,
+    fingers: 2,
+    scale: 1.5,
+    rotation: 12.5,
+    delta: Point::new(4.0, -2.0),
+  };
+  let end = Pinch {
+    phase: PinchPhase::End,
+    fingers: 2,
+    scale: 1.5,
+    rotation: 12.5,
+    delta: Point::default(),
+  };
+  window.pointer_pinch(begin);
+  window.pointer_pinch(update);
+  window.pointer_pinch(end);
+  assert_eq!(*seen.borrow(), vec![begin, update, end]);
+
+  // A panicking on_pinch is caught, logged with its widget path, and disabled.
+  window.pointer_motion(center(&window, &[0, 1]));
+  let logs = capture_logs(|| {
+    window.pointer_pinch(begin);
+    window.pointer_pinch(end);
+  });
+  assert!(
+    logs.contains("PanelWindow[DP-1]/Row/Button[1].on_pinch"),
+    "{logs}"
+  );
+  assert!(logs.contains("pinch exploded"), "{logs}");
+  let again = capture_logs(|| {
+    window.pointer_pinch(begin);
+  });
+  assert!(
+    !again.contains("pinch exploded"),
+    "disabled after panic: {again}"
+  );
+
+  drop(window);
+  assert_eq!(h.runtime.node_count(), start_nodes);
+}

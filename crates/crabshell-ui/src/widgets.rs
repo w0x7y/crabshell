@@ -16,7 +16,8 @@ use crate::dnd::DragContent;
 use crate::geometry::{Point, Rect, Size};
 use crate::image::ImageTransition;
 use crate::input::{
-  CursorShape, Drag, DragValue, DropTarget, Handler, Handlers, LinkHandler, PointerButton, Wheel,
+  CursorShape, Drag, DragValue, DropTarget, Handler, Handlers, LinkHandler, Pinch, PointerButton,
+  Wheel,
 };
 use crate::keyboard::KeyEvent;
 use crate::keyed::{self, KeyedList, KeyedMount};
@@ -1397,6 +1398,15 @@ impl Button {
   /// is down and right. With `on_scroll` too, both run.
   pub fn on_wheel(mut self, handler: impl Fn(&Cx, Wheel) + 'static) -> Button {
     self.button.handlers.wheel = Some(Rc::new(Handler::new(handler)));
+    self
+  }
+
+  /// Runs `handler` for touchpad pinch gestures (`zwp_pointer_gestures_v1`)
+  /// started while the pointer is over this button or anything inside it.
+  /// Reports `Begin`, `Update` (with scale, cumulative clockwise rotation in
+  /// degrees, and center delta), and `End` or `Cancel`.
+  pub fn on_pinch(mut self, handler: impl Fn(&Cx, Pinch) + 'static) -> Button {
+    self.button.handlers.pinch = Some(Rc::new(Handler::new(handler)));
     self
   }
 

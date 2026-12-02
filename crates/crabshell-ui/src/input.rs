@@ -73,6 +73,7 @@ impl<F: ?Sized> Handler<F> {
 pub(crate) type ClickHandler = Rc<Handler<dyn Fn(&Cx)>>;
 type ScrollHandler = Rc<Handler<dyn Fn(&Cx, i32)>>;
 pub(crate) type WheelHandler = Rc<Handler<dyn Fn(&Cx, Wheel)>>;
+pub(crate) type PinchHandler = Rc<Handler<dyn Fn(&Cx, Pinch)>>;
 pub(crate) type AnyPressHandler = Rc<Handler<dyn Fn(&Cx, PointerButton)>>;
 pub(crate) type DragHandler = Rc<Handler<dyn Fn(&Cx, Drag)>>;
 pub(crate) type LinkHandler = Rc<Handler<dyn Fn(&Cx, &str)>>;
@@ -108,6 +109,7 @@ pub(crate) struct Handlers {
   pub(crate) forward: Option<ClickHandler>,
   pub(crate) scroll: Option<ScrollHandler>,
   pub(crate) wheel: Option<WheelHandler>,
+  pub(crate) pinch: Option<PinchHandler>,
   pub(crate) drag: Option<DragHandler>,
   pub(crate) drop: Option<DropTarget>,
   pub(crate) key: Option<KeyHandler>,
@@ -170,6 +172,36 @@ pub struct Wheel {
   pub x: WheelAxis,
   /// Up and down.
   pub y: WheelAxis,
+}
+
+/// Where a [`Pinch`] gesture is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinchPhase {
+  /// Fingers started pinching on the touchpad.
+  Begin,
+  /// Fingers moved, scaled, or rotated during the pinch.
+  Update,
+  /// Fingers lifted and the gesture completed.
+  End,
+  /// The compositor or hardware cancelled the gesture; undo preview state.
+  Cancel,
+}
+
+/// One touchpad pinch event, from `zwp_pointer_gestures_v1`, delivered to
+/// [`Button::on_pinch`](crate::Button::on_pinch) through
+/// [`Window::pointer_pinch`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pinch {
+  /// Stage of the gesture.
+  pub phase: PinchPhase,
+  /// Number of fingers participating in the gesture.
+  pub fingers: u32,
+  /// Scale relative to `Begin` (1.0 at start; > 1.0 zooms in).
+  pub scale: f32,
+  /// Cumulative clockwise rotation in degrees since `Begin`.
+  pub rotation: f32,
+  /// Relative center movement since the previous event, in logical pixels.
+  pub delta: Point,
 }
 
 /// Where a [`Drag`] is.
@@ -346,6 +378,8 @@ pub(crate) struct Pointer {
   pub(crate) flick: Option<Flick>,
   /// The scroll view the touchpad gesture under way moves.
   pub(crate) gesture: Option<NodeId>,
+  /// The button receiving the active touchpad pinch gesture, if any.
+  pub(crate) pinch: Option<NodeId>,
   /// The last left click on a button, with the time it came up and
   /// where it went down, which a second one may make a double click.
   pub(crate) last_click: Option<(NodeId, u32, Point)>,
@@ -409,6 +443,9 @@ impl Pointer {
       .is_some_and(|click| removed.contains(&click.id))
     {
       self.text_click = None;
+    }
+    if self.pinch.is_some_and(|id| removed.contains(&id)) {
+      self.pinch = None;
     }
   }
 }
@@ -539,6 +576,16 @@ impl Window {
   pub fn pointer_scroll_at(&self, wheel: Wheel, time: u32) {
     let calls = borrow(&self.tree).scroll(wheel, time);
     run_all(calls);
+  }
+
+  /// A touchpad pinch gesture began, updated, ended or was cancelled over
+  /// this window. Delivered to the deepest enabled [`Button`](crate::Button)
+  /// under the pointer with [`on_pinch`](crate::Button::on_pinch).
+  pub fn pointer_pinch(&self, pinch: Pinch) {
+    let call = borrow(&self.tree).pinch(pinch);
+    if let Some(call) = call {
+      call.run();
+    }
   }
 
   /// What the platform should do with the primary selection after a
@@ -1360,6 +1407,26 @@ impl Tree {
     calls
   }
 
+  fn pinch(&mut self, pinch: Pinch) -> Option<Call> {
+    let target = match pinch.phase {
+      PinchPhase::Begin => {
+        let hovered = self.pointer.hovered?;
+        let found = self
+          .path_to(hovered)
+          .into_iter()
+          .rev()
+          .find(|&id| self.enabled(id) && self.has(id, |h| h.pinch.is_some()));
+        self.pointer.pinch = found;
+        found
+      }
+      PinchPhase::Update => self.pointer.pinch.filter(|&id| self.enabled(id)),
+      PinchPhase::End | PinchPhase::Cancel => {
+        self.pointer.pinch.take().filter(|&id| self.enabled(id))
+      }
+    };
+    target.and_then(|id| self.call(id, Action::Pinch(pinch)))
+  }
+
   /// The whole steps down that `axis` adds up to, rounded toward zero;
   /// the rest waits for more scrolling.
   fn steps(&mut self, axis: WheelAxis) -> i32 {
@@ -1481,6 +1548,7 @@ pub(crate) enum Action {
   Forward,
   Scroll(i32),
   Wheel(Wheel),
+  Pinch(Pinch),
   /// A drag, and at its `End` after a drop, whether the drop landed.
   Drag(Drag, Option<Rc<Cell<bool>>>),
   /// A drop, which says whether its `on_drop` ran and returned.
@@ -1505,6 +1573,7 @@ enum Picked {
   AnyPress(AnyPressHandler, PointerButton),
   Scroll(ScrollHandler, i32),
   Wheel(WheelHandler, Wheel),
+  Pinch(PinchHandler, Pinch),
   Drag(DragHandler, Drag),
   Drop(DropHandler, &'static str, DragValue, Rc<Cell<bool>>),
 }
@@ -1546,6 +1615,7 @@ impl Call {
           Action::Forward => plain(&h.forward, "on_forward"),
           Action::Scroll(steps) => h.scroll.clone().map(|f| Picked::Scroll(f, *steps)),
           Action::Wheel(wheel) => h.wheel.clone().map(|f| Picked::Wheel(f, *wheel)),
+          Action::Pinch(pinch) => h.pinch.clone().map(|f| Picked::Pinch(f, *pinch)),
           Action::Drag(drag, landed) => {
             let drag = Drag {
               dropped: landed.as_ref().is_some_and(|landed| landed.get()),
@@ -1581,6 +1651,9 @@ impl Call {
       }
       Picked::Wheel(handler, wheel) => {
         run_isolated(path, "on_wheel", handler, |f| f(cx, wheel));
+      }
+      Picked::Pinch(handler, pinch) => {
+        run_isolated(path, "on_pinch", handler, |f| f(cx, pinch));
       }
       Picked::Drag(handler, drag) => {
         run_isolated(path, "on_drag", handler, |f| f(cx, drag));

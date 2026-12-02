@@ -120,10 +120,10 @@ pub mod prelude {
     GradientShape, Grid, GridView, Icon, IconPixels, IconSource, Image, ImageStatus,
     ImageTransition, IntoProp, Join, Justify, Key, KeyEvent, KeyboardFocus, Layer, ListView,
     Margins, Mask, Menu, MenuEntry, MenuToggle, Modifiers, Output, Padding, Paint, PanelWindow,
-    Path, PathAnimation, Pen, Point, PointerButton, PopupWindow, Radii, Rect, Region, Row,
-    ScreencopyView, ScrollSource, ScrollView, SessionLock, ShaderEffect, Shadow, Size, Slider,
-    Spacer, Span, Spring, Stack, Step, Stroke, Style, SubpixelOrder, Text, TextAlign, TextArea,
-    TextHinting, TextInput, TextMetrics, Timer, Transition, WallPicker, WallPickerKeys,
+    Path, PathAnimation, Pen, Pinch, PinchPhase, Point, PointerButton, PopupWindow, Radii, Rect,
+    Region, Row, ScreencopyView, ScrollSource, ScrollView, SessionLock, ShaderEffect, Shadow, Size,
+    Slider, Spacer, Span, Spring, Stack, Step, Stroke, Style, SubpixelOrder, Text, TextAlign,
+    TextArea, TextHinting, TextInput, TextMetrics, Timer, Transition, WallPicker, WallPickerKeys,
     WallPickerStyle, Wheel, WheelAxis, Widget, parse_markup,
   };
   pub use crabshell_wayland::{

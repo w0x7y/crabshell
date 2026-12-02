@@ -31,6 +31,10 @@ use wayland_protocols::ext::workspace::v1::server::{
   ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1, WorkspaceCapabilities},
   ext_workspace_manager_v1::{self, ExtWorkspaceManagerV1},
 };
+use wayland_protocols::wp::pointer_gestures::zv1::server::{
+  zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1,
+  zwp_pointer_gestures_v1::{self, ZwpPointerGesturesV1},
+};
 use wayland_protocols::xdg::activation::v1::server::{
   xdg_activation_token_v1::{self, XdgActivationTokenV1},
   xdg_activation_v1::{self, XdgActivationV1},
@@ -79,6 +83,8 @@ pub struct Globals {
   pub touch: bool,
   /// A seat with a pointer.
   pub pointer: bool,
+  /// `zwp_pointer_gestures_v1` for touchpad pinch gestures.
+  pub pointer_gestures: bool,
   /// `ext_background_effect_manager_v1`, and whether it says it can blur
   /// as soon as it is bound.
   pub effects: Option<bool>,
@@ -126,6 +132,7 @@ impl Fake {
       popups: Vec::new(),
       touches: Vec::new(),
       pointers: Vec::new(),
+      pinches: Vec::new(),
       effects: Vec::new(),
       serial: 0,
       copying: false,
@@ -190,6 +197,9 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   }
   if state.globals.touch || state.globals.pointer {
     handle.create_global::<State, WlSeat, ()>(7, ());
+  }
+  if state.globals.pointer_gestures {
+    handle.create_global::<State, ZwpPointerGesturesV1, ()>(3, ());
   }
   if let Some(now) = state.globals.effects {
     handle.create_global::<State, ExtBackgroundEffectManagerV1, bool>(1, now);
@@ -265,6 +275,7 @@ pub struct State {
   popups: Vec<(XdgSurface, XdgPopup, (i32, i32))>,
   touches: Vec<WlTouch>,
   pointers: Vec<WlPointer>,
+  pinches: Vec<ZwpPointerGesturePinchV1>,
   effects: Vec<ExtBackgroundEffectManagerV1>,
   serial: u32,
   /// Whether a buffer is released as soon as it is committed, as a
@@ -336,6 +347,27 @@ impl State {
     }
   }
 
+  /// A two-finger pinch at `x`, `y` on the panel: enters, begins, updates
+  /// with `(dx, dy, scale, rotation)`, and ends (or cancels).
+  pub fn pinch(
+    &mut self,
+    (x, y): (f64, f64),
+    (dx, dy, scale, rotation): (f64, f64, f64, f64),
+    cancelled: bool,
+  ) {
+    let surface = self.panel();
+    let (enter, begin, end) = (self.serial(), self.serial(), self.serial());
+    for pointer in &self.pointers {
+      pointer.enter(enter, &surface, x, y);
+      pointer.frame();
+    }
+    for pinch in &self.pinches {
+      pinch.begin(begin, 1, &surface, 2);
+      pinch.update(2, dx, dy, scale, rotation);
+      pinch.end(end, 3, i32::from(cancelled));
+    }
+  }
+
   /// One finger down at `x`, `y` on the panel, moved by `dx`, then lifted,
   /// or cancelled instead if `cancel`.
   pub fn tap(&mut self, (x, y): (f64, f64), dx: f64, cancel: bool) {
@@ -402,6 +434,7 @@ ignore!(
   WlOutput: (),
   WlTouch: (),
   WlPointer: (),
+  ZwpPointerGesturePinchV1: (),
   ExtWorkspaceGroupHandleV1: (),
 );
 
@@ -488,7 +521,8 @@ plain_global!(
   XdgWmBase,
   ZwlrLayerShellV1,
   XdgActivationV1,
-  WlDataDeviceManager
+  WlDataDeviceManager,
+  ZwpPointerGesturesV1
 );
 
 impl GlobalDispatch<WlShm, ()> for State {
@@ -940,6 +974,22 @@ impl Dispatch<XdgActivationTokenV1, Mutex<Token>> for State {
       }
       xdg_activation_token_v1::Request::Destroy => state.log(String::from("token destroyed")),
       _ => {}
+    }
+  }
+}
+
+impl Dispatch<ZwpPointerGesturesV1, ()> for State {
+  fn request(
+    state: &mut State,
+    _: &Client,
+    _: &ZwpPointerGesturesV1,
+    request: zwp_pointer_gestures_v1::Request,
+    _: &(),
+    _: &DisplayHandle,
+    init: &mut DataInit<'_, State>,
+  ) {
+    if let zwp_pointer_gestures_v1::Request::GetPinchGesture { id, .. } = request {
+      state.pinches.push(init.init(id, ()));
     }
   }
 }
