@@ -1988,12 +1988,35 @@ impl Painter<'_> {
           quality: FilterQuality::Bilinear,
           ..PixmapPaint::default()
         };
-        let stretch = Transform::from_scale(
-          width as f32 / pixels.width() as f32,
-          height as f32 / pixels.height() as f32,
-        )
-        .post_translate(x as f32, y as f32);
-        pixmap.draw_pixmap(0, 0, pixels.as_ref(), &paint, stretch, None);
+        let sx = width as f32 / pixels.width() as f32;
+        let sy = height as f32 / pixels.height() as f32;
+        // Under Fit::Cover, keep the waiting picture's aspect ratio when a
+        // narrower cached strip is waiting for a wider decode (such as a
+        // WallPicker card opening from card_width to focused_width).
+        if image.fit == crabshell_ui::Fit::Cover && (sx - sy).abs() > 0.05 * sx.max(sy) {
+          let scale = sy;
+          let drawn_w = pixels.width() as f32 * scale;
+          if drawn_w <= width as f32 {
+            let dx = (width as f32 - drawn_w) / 2.0;
+            let transform =
+              Transform::from_scale(scale, scale).post_translate(x as f32 + dx, y as f32);
+            pixmap.draw_pixmap(0, 0, pixels.as_ref(), &paint, transform, None);
+          } else {
+            let src_w = ((width as f32 / scale).round() as u32).clamp(1, pixels.width());
+            let src_x = (pixels.width() - src_w) / 2;
+            if let Some(crop) =
+              tiny_skia::IntRect::from_xywh(src_x as i32, 0, src_w, pixels.height())
+              && let Some(cropped) = pixels.clone_rect(crop)
+            {
+              let transform = Transform::from_scale(width as f32 / cropped.width() as f32, scale)
+                .post_translate(x as f32, y as f32);
+              pixmap.draw_pixmap(0, 0, cropped.as_ref(), &paint, transform, None);
+            }
+          }
+        } else {
+          let stretch = Transform::from_scale(sx, sy).post_translate(x as f32, y as f32);
+          pixmap.draw_pixmap(0, 0, pixels.as_ref(), &paint, stretch, None);
+        }
       }
       Some(Drawn::Two { from, to, t }) => {
         transition::draw(pixmap, (x, y), from, to, t, image.transition);

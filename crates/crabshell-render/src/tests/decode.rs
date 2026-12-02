@@ -420,3 +420,49 @@ fn smaller_files_waiting_on_the_worker_decode_before_larger_ones() {
     "small file ({small_id}) should finish before large file ({big_id}); order={order:?}"
   );
 }
+
+#[test]
+fn a_narrow_cover_picture_stays_centered_instead_of_stretching_while_a_wider_decode_runs() {
+  let mut scene = scene();
+  let width = scene.cx.signal(100_u32);
+  let image = Image::new(fixture("stripes.png"))
+    .width(move || width.get())
+    .height(300)
+    .fit(Fit::Cover);
+  let panel = scene
+    .panel()
+    .child(Row::new().align(Align::Start).child(image));
+  let window = scene.window(panel, 300.0, 300.0);
+  let mut history = crate::DamageHistory::new();
+  let mut buffer = Buffer::new(&window, 1.0);
+  // Decode the 100x300 strip first (30,000 px -> immediate on main thread).
+  scene.draw(&window, &mut history, &mut buffer);
+  assert!(!scene.renderer.decoding());
+  assert_eq!(buffer.pixel(50, 150)[3], 255, "100x300 strip drawn");
+
+  // Widen to 300x300 (90,000 px -> queued off-thread): the 100x300 strip
+  // draws centered at 100..200 instead of stretching 3x across 0..300.
+  width.set(300);
+  scene.frame(&window);
+  scene.draw(&window, &mut history, &mut buffer);
+  assert!(scene.renderer.decoding(), "300x300 queued on worker");
+  assert_eq!(buffer.pixel(150, 150)[3], 255, "centered strip shown");
+  assert_eq!(
+    buffer.pixel(10, 150)[3],
+    0,
+    "left side isn't stretched out of the 100 px strip"
+  );
+  assert_eq!(
+    buffer.pixel(290, 150)[3],
+    0,
+    "right side isn't stretched out of the 100 px strip"
+  );
+
+  // Once the 300x300 decode arrives, the full width draws.
+  wait(&mut scene);
+  window.repaint_image(image_id(&window, &[0, 0]));
+  scene.draw(&window, &mut history, &mut buffer);
+  assert_eq!(buffer.pixel(10, 150)[3], 255);
+  assert_eq!(buffer.pixel(290, 150)[3], 255);
+  idle(&scene);
+}

@@ -518,3 +518,64 @@ fn a_panicking_open_binding_is_logged_and_counts_as_closed() {
   );
   assert!(!shown.get_untracked(), "so its window can go");
 }
+
+#[test]
+fn off_screen_cards_are_not_mounted_and_unfocused_cards_hold_narrow_pictures() {
+  let mut h = Harness::new();
+  let selected = h.cx.signal(0);
+  let panel = WallPicker::new(&Output::new("DP-1"), walls(60))
+    .style(SMALL)
+    .selected(selected)
+    .window(&h.cx);
+  let window = h.window(panel, 1000.0, 600.0);
+  let widths: Vec<(f32, f32)> = {
+    let view = window.view();
+    node_at(view.root(), &[0, 0])
+      .children()
+      .map(|card| {
+        let picture = card.children().next().expect("picture");
+        (card.rect().width, picture.rect().width)
+      })
+      .collect()
+  };
+  assert!(
+    widths.len() < 20,
+    "only cards near the 1000 px window are mounted, got {}",
+    widths.len()
+  );
+  // Focused card 0 (300 px wide) holds a 300 px picture; unfocused cards
+  // (100 px wide) hold 100 px pictures instead of 300 px.
+  assert!(
+    widths
+      .iter()
+      .any(|&(card_w, pic_w)| card_w == 300.0 && pic_w == 300.0),
+    "focused card has focused picture: {widths:?}"
+  );
+  assert!(
+    widths
+      .iter()
+      .filter(|&&(card_w, _)| card_w == 100.0)
+      .all(|&(_, pic_w)| pic_w == 100.0),
+    "unfocused cards hold card_width pictures: {widths:?}"
+  );
+
+  // Moving to card 30 mounts the cards around 30 and drops the distant ones.
+  selected.set(30);
+  h.frame(&window);
+  let (around_30, centered) = {
+    let view = window.view();
+    let stage = node_at(view.root(), &[0, 0]);
+    let count = stage.children().count();
+    let centered = stage
+      .children()
+      .find(|card| card.rect().width == 300.0)
+      .expect("card 30 focused")
+      .rect();
+    (count, centered)
+  };
+  assert!(
+    around_30 < 25,
+    "still only the visible window is mounted: {around_30}"
+  );
+  assert_eq!(centered, Rect::new(350.0, 200.0, 300.0, 200.0));
+}

@@ -381,16 +381,29 @@ impl WallPicker {
       selected.set(to as usize);
     };
 
-    let card = move |_: &Cx, item: crabshell_reactive::Memo<(usize, PathBuf)>| {
+    let card = move |cx: &Cx, item: crabshell_reactive::Memo<(usize, PathBuf)>| {
       let index = item.with_untracked(|(index, _)| *index);
       let place = move || {
         let look = style();
         let (left, width, near) = look.place(index, focus.get());
         (look, left, width, near)
       };
-      // The picture keeps one size, so it decodes once, and covers the
-      // card at either width.
-      let side = move || style().focused_width.max(style().card_width).round();
+      // Only the focused card, and the one sliding to or from focus, holds
+      // a focused-width picture; resting side cards hold `card_width`
+      // instead, so they don't keep full-width decodes in the picture cache.
+      let wide = cx.memo(move || {
+        let total = count();
+        let sel = selected.get().min(total.saturating_sub(1));
+        (total > 0 && index == sel) || (index as f32 - focus.get()).abs() < 1.0
+      });
+      let side = move || {
+        let look = style();
+        if wide.get() {
+          look.focused_width.max(look.card_width).round()
+        } else {
+          look.card_width.round()
+        }
+      };
       let picture = Image::new(move || item.with(|(_, path)| path.clone()))
         .fit(Fit::Cover)
         .width(move || side() as u32)
@@ -453,13 +466,55 @@ impl WallPicker {
         .child(overlay)
     };
 
+    // Mount only the cards whose open place lands inside the window plus a
+    // one-card buffer on each side, so large wallpaper folders don't lay
+    // out or decode off-screen cards every frame.
+    let visible = cx.memo(move || {
+      let total = count();
+      if total == 0 {
+        return 0..0;
+      }
+      let width = size.get().width;
+      if width <= 0.0 {
+        let sel = selected.get().min(total - 1);
+        return sel..sel + 1;
+      }
+      let look = style();
+      let focus = focus.get();
+      let margin = (look.card_width - look.slant + look.gap)
+        .abs()
+        .max(look.card_width)
+        .max(1.0);
+      let mut first = total;
+      let mut last = 0;
+      for index in 0..total {
+        let (left, card_width, _) = look.place(index, focus);
+        let x = width / 2.0 + left;
+        if x + card_width > -margin && x < width + margin {
+          first = first.min(index);
+          last = index + 1;
+        }
+      }
+      if first < last { first..last } else { 0..0 }
+    });
+
     let cards = Stack::new()
       .geometry(size)
       .style(Style::new().left(0.0).top(0.0).right(0.0).bottom(0.0))
       .children_keyed(
         move || {
+          let range = visible.get();
           images
-            .try_with(|all| all.iter().cloned().enumerate().collect())
+            .try_with(|all| {
+              let end = range.end.min(all.len());
+              let start = range.start.min(end);
+              all[start..end]
+                .iter()
+                .cloned()
+                .enumerate()
+                .map(|(offset, path)| (start + offset, path))
+                .collect()
+            })
             .unwrap_or_default()
         },
         |item| item.clone(),
