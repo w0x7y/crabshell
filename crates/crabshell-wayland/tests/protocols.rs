@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use crabshell_reactive::Runtime;
 use crabshell_ui::{
-  Button, Color, Cx, DragContent, DragPhase, Edge, Lock, Output, PanelWindow, Region, Row,
-  ScrollView, SessionLock, Stack, Style, Text, TextInput, Window,
+  Button, Color, Cx, DragContent, DragPhase, Edge, Icon, Image, ImageStatus, Lock, Output,
+  PanelWindow, PopupWindow, Rect, Region, Row, ScrollView, SessionLock, Stack, Style, Text,
+  TextInput, Window,
 };
 use crabshell_wayland::{EventLoop, WindowId, Windowset};
 use fake::{Fake, Globals};
@@ -1081,6 +1082,318 @@ fn a_private_type_drag_after_a_drop_never_finished_is_another_programs() {
   assert_eq!(
     *dropped.borrow(),
     [DragContent::Text(String::from("other"))]
+  );
+  cx.owner().dispose();
+}
+
+#[test]
+fn a_content_sized_panel_configures_and_resizes_without_a_geometry_signal() {
+  let (_fake, mut event_loop) = connect(Globals::default());
+  let cx = Cx::new(Runtime::current().new_owner());
+  let big = cx.signal(false);
+  let pill = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Bottom)
+    .fit_content(true)
+    .child(
+      Row::new()
+        .padding(6, 10)
+        .child(Icon::new("x").size(move || if big.get() { 40 } else { 20 })),
+    );
+  let bar = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Top | Edge::Left | Edge::Right)
+    .fit_content(true)
+    .child(
+      Row::new()
+        .padding(4, 8)
+        .child(Icon::new("x").size(move || if big.get() { 36 } else { 22 })),
+    );
+  let pill_id = event_loop.platform().add_window(Window::new(&cx, pill));
+  let bar_id = event_loop.platform().add_window(Window::new(&cx, bar));
+  wait(&mut event_loop, "both panels' first frame", |event_loop| {
+    [pill_id, bar_id].into_iter().all(|id| {
+      event_loop
+        .platform()
+        .window_info(id)
+        .is_some_and(|info| info.commits >= 1)
+    })
+  });
+  assert_eq!(
+    event_loop
+      .platform()
+      .window_info(pill_id)
+      .expect("pill")
+      .size,
+    Some((40, 32)),
+    "first frame already sized to content"
+  );
+  assert_eq!(
+    event_loop.platform().window_info(bar_id).expect("bar").size,
+    Some((640, 30)),
+    "compositor width, content height"
+  );
+
+  let (pill_before, bar_before) = (
+    event_loop
+      .platform()
+      .window_info(pill_id)
+      .expect("pill")
+      .commits,
+    event_loop
+      .platform()
+      .window_info(bar_id)
+      .expect("bar")
+      .commits,
+  );
+  big.set(true);
+  wait(&mut event_loop, "both panels resized", |event_loop| {
+    event_loop
+      .platform()
+      .window_info(pill_id)
+      .is_some_and(|info| info.commits > pill_before)
+      && event_loop
+        .platform()
+        .window_info(bar_id)
+        .is_some_and(|info| info.commits > bar_before)
+  });
+  assert_eq!(
+    event_loop
+      .platform()
+      .window_info(pill_id)
+      .expect("pill")
+      .size,
+    Some((60, 52)),
+    "grew atomically when content did"
+  );
+  assert_eq!(
+    event_loop.platform().window_info(bar_id).expect("bar").size,
+    Some((640, 44))
+  );
+  cx.owner().dispose();
+}
+
+#[test]
+fn an_unconfigured_popup_waits_for_configure_before_loading_its_image() {
+  let fixtures =
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crabshell-render/tests/fixtures");
+  let (fake, mut event_loop) = connect(Globals::default());
+  let cx = Cx::new(Runtime::current().new_owner());
+  let other_status = cx.signal(ImageStatus::Empty);
+  let other_src = cx.signal(std::path::PathBuf::new());
+  let popup_status = cx.signal(ImageStatus::Empty);
+  let stripes = fixtures.join("stripes.png");
+  let bands = fixtures.join("bands.png");
+  let popup_pic = bands.clone();
+  let panel = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Top | Edge::Left)
+    .width(100)
+    .height(30)
+    .child(
+      Row::new()
+        .child(
+          Image::new(move || other_src.get())
+            .width(20)
+            .height(20)
+            .visible(false)
+            .status(other_status),
+        )
+        .child(Button::new(Text::new("go")).on_click(move |cx| {
+          let pic = popup_pic.clone();
+          cx.open_popup(move |_| {
+            PopupWindow::new().child(
+              Image::new(pic)
+                .width(20)
+                .height(20)
+                .visible(false)
+                .status(popup_status),
+            )
+          });
+        })),
+    );
+  let btn_id = event_loop.platform().add_window(Window::new(&cx, panel));
+  frames(&mut event_loop, btn_id, 1);
+  // Click the button to open the popup and change `other_src` in the same turn.
+  {
+    let win = event_loop
+      .platform()
+      .windows()
+      .find(|(id, _)| *id == btn_id)
+      .expect("btn")
+      .1;
+    win.pointer_motion(crabshell_ui::Point::new(10.0, 10.0));
+    win.pointer_button(crabshell_ui::PointerButton::Left, true);
+    win.pointer_button(crabshell_ui::PointerButton::Left, false);
+  }
+  other_src.set(stripes);
+  event_loop
+    .dispatch(Some(Duration::from_millis(0)))
+    .expect("dispatched");
+  assert_eq!(
+    other_status.get_untracked(),
+    ImageStatus::Ready,
+    "the configured window's hidden image still loaded"
+  );
+  assert_eq!(
+    popup_status.get_untracked(),
+    ImageStatus::Loading,
+    "the unconfigured popup didn't waste a 1x1 decode before configure"
+  );
+
+  // Once the compositor receives and configures the popup, its hidden image loads.
+  logged(&fake, &mut event_loop, "popup");
+  assert_eq!(
+    popup_status.get_untracked(),
+    ImageStatus::Loading,
+    "still Loading until configure arrives"
+  );
+  fake.run(|state| state.configure_popups());
+  wait(&mut event_loop, "popup image ready after configure", |_| {
+    popup_status.get_untracked() == ImageStatus::Ready
+  });
+  cx.owner().dispose();
+}
+
+#[test]
+fn a_status_told_on_the_last_pass_draws_affected_windows_in_the_same_turn() {
+  let fixtures =
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crabshell-render/tests/fixtures");
+  let (_fake, mut event_loop) = connect(Globals::default());
+  let cx = Cx::new(Runtime::current().new_owner());
+  let step = cx.signal(0_u32);
+  let rect_a = cx.signal(Rect::default());
+  let status = cx.signal(ImageStatus::Empty);
+  let stripes = fixtures.join("stripes.png");
+  // Drive `PASSES` (4) passes in a single iteration by chaining geometry
+  // updates across two panels so the watched image source changes on the
+  // final pass, then check that a third window reading `status` draws in
+  // the exact same dispatch without waiting for another wakeup.
+  let trigger = cx.signal(false);
+  let box_b = cx.signal(Rect::default());
+  let box_c = cx.signal(Rect::default());
+  let box_d = cx.signal(Rect::default());
+  let src = cx.signal(std::path::PathBuf::new());
+  // Add windows in reverse dependency order (`watcher`, `loader`, `d`, `c`,
+  // `b`, `a`) so each `geometry` feedback takes one full pass: `a` on pass
+  // 0, `b` on pass 1, `c` on pass 2, and `d` on pass 3 (the last pass of
+  // `PASSES`), setting `src` right before `load_waiting_images` at the end
+  // of the turn.
+  cx.effect(move || {
+    if trigger.get() && rect_a.get().width > 20.0 && step.get_untracked() == 0 {
+      step.set(1);
+    }
+  });
+  cx.effect(move || {
+    if step.get() == 1 && box_b.get().width > 20.0 {
+      step.set(2);
+    }
+  });
+  cx.effect(move || {
+    if step.get() == 2 && box_c.get().width > 20.0 {
+      step.set(3);
+    }
+  });
+  cx.effect(move || {
+    if step.get() == 3 && box_d.get().width > 20.0 {
+      step.set(4);
+      src.set(stripes.clone());
+    }
+  });
+  let mk = |w_fn: Box<dyn Fn() -> f32>, geo: crabshell_reactive::Signal<Rect>| {
+    PanelWindow::new(&Output::new("FAKE-1"))
+      .anchors(Edge::Top | Edge::Left)
+      .width(100)
+      .height(30)
+      .child(
+        Row::new().child(
+          Row::new()
+            .geometry(geo)
+            .style(move || Style::new().width(w_fn()).height(20.0)),
+        ),
+      )
+  };
+  let watcher = event_loop.platform().add_window(Window::new(
+    &cx,
+    PanelWindow::new(&Output::new("FAKE-1"))
+      .anchors(Edge::Top | Edge::Left)
+      .width(40)
+      .height(40)
+      .style(move || {
+        let color = if status.get() == ImageStatus::Ready {
+          Color::rgb(0, 200, 0)
+        } else {
+          Color::rgb(200, 0, 0)
+        };
+        Style::new().background(color)
+      }),
+  ));
+  let loader = event_loop.platform().add_window(Window::new(
+    &cx,
+    PanelWindow::new(&Output::new("FAKE-1"))
+      .anchors(Edge::Top | Edge::Left)
+      .width(40)
+      .height(40)
+      .child(
+        Image::new(move || src.get())
+          .width(20)
+          .height(20)
+          .status(status),
+      ),
+  ));
+  let d = event_loop.platform().add_window(Window::new(
+    &cx,
+    mk(
+      Box::new(move || if step.get() >= 3 { 40.0 } else { 10.0 }),
+      box_d,
+    ),
+  ));
+  let c = event_loop.platform().add_window(Window::new(
+    &cx,
+    mk(
+      Box::new(move || if step.get() >= 2 { 40.0 } else { 10.0 }),
+      box_c,
+    ),
+  ));
+  let b = event_loop.platform().add_window(Window::new(
+    &cx,
+    mk(
+      Box::new(move || if step.get() >= 1 { 40.0 } else { 10.0 }),
+      box_b,
+    ),
+  ));
+  let a = event_loop.platform().add_window(Window::new(
+    &cx,
+    mk(
+      Box::new(move || if trigger.get() { 40.0 } else { 10.0 }),
+      rect_a,
+    ),
+  ));
+  wait(&mut event_loop, "all panels' first frames", |event_loop| {
+    [a, b, c, d, loader, watcher].into_iter().all(|id| {
+      event_loop
+        .platform()
+        .window_info(id)
+        .is_some_and(|info| info.commits >= 1)
+    })
+  });
+  // Ensure every frame callback is back so `watcher` is free to draw.
+  run_for(&mut event_loop, Duration::from_millis(20));
+  let before = event_loop
+    .platform()
+    .window_info(watcher)
+    .expect("watcher")
+    .commits;
+  trigger.set(true);
+  event_loop
+    .dispatch(Some(Duration::from_millis(0)))
+    .expect("one turn");
+  assert_eq!(status.get_untracked(), ImageStatus::Ready);
+  let after = event_loop
+    .platform()
+    .window_info(watcher)
+    .expect("watcher")
+    .commits;
+  assert!(
+    after > before,
+    "watcher drew in the same turn (commits {before} -> {after})"
   );
   cx.owner().dispose();
 }

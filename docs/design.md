@@ -451,6 +451,13 @@ API rules settled in 0.10, the slanted wallpaper picker:
 - The picker reads `images`, `style` and `open` only in memos named `PanelWindow[<output>].images`, `.style` and `.open`, so a panic in one is logged with that name and the last value stays; an `open` that never gave a value counts as closed. `on_apply` and `on_close` are handlers logged as `PanelWindow[<output>].on_apply` and `.on_close`. Held keys apply and close once.
 - The prelude adds `WallPicker`, `WallPickerStyle` and `WallPickerKeys`.
 
+API rules settled after 0.10.1:
+
+- `PanelWindow::fit_content(bool)` takes a value or a closure (`false` by default). While `true`, any side left at 0 and not anchored to both opposite edges is sized from the panel's content without wiring a `geometry` signal, clamped to 1..=16384 logical pixels; the panel grows and shrinks when its content does, and an unset `exclusive_zone` follows the fitted thickness. A panic in its closure is logged as `PanelWindow[<output>].fit_content` and leaves it off.
+- `Tray::mask_region(region)` takes a value or a closure of `Option<Region>`, forwarding to its row so `Tray` supports `mask_region` like every other widget.
+- A `Transition::delay` in `cx.animate` and `cx.animation` takes the step off the animation clock during its delay and sleeps on the timer instead of ticking frames, as a sequence's hold does; disposing its owner or replacing its target frees the sleeper so it never wakes.
+- `WallPicker` mounts only the cards whose open place lands inside the window plus a one-card buffer on each side, and only the focused or sliding cards hold `focused_width` pictures while resting side cards hold `card_width` pictures. Under `Fit::Cover`, a waiting cached strip of another aspect ratio draws centered without stretching horizontally while the wider decode runs.
+
 ## Process model and reload
 
 Two processes run. The `crabshell` CLI, installed once per machine, is the supervisor. The shell is the user's own compiled binary, which links the `crabshell` library.
@@ -1220,7 +1227,7 @@ Rules settled while building `crabshell-wayland` (0.9 gap fixes):
 - Before a panel's layer surface is made, the panel is laid out at the size its settings ask for, with a side left to the compositor taken from the output's logical size, so a size read from the content's geometry is right in the first configure. A height of 0 that the content's geometry fills in is shown once it does.
 - After a layout that changes a panel's own width or height, the panel takes that size at once and is laid out again, taking at most 4 new sizes, so 5 layouts. The frame drawn at the new size commits the new settings with it. A configure is a hint: each side the panel last sent as non-zero keeps that size, so a configure answering an older resize can't pull it back, and only a side sent as 0 takes the compositor's size. A size still changing after 5 layouts is logged once with the window's path, "a window's size still changed after 5 layouts", until it settles, and goes on at the next pass.
 - A new size, from a configure, a popup's layout or a panel's resize, cuts the masks and the blur region again, and the frame drawn at that size commits them.
-- Whenever `image_sources_changed` says an image's status waits, the platform has the renderer load each window's waiting images, drawn or not, at the window's scale. After the draws and loads, a status that changed runs the reactive flush before the loop sleeps, so effects that read it run in the iteration that loaded the picture.
+- Whenever `image_sources_changed` says an image's status waits, the platform has the renderer load each configured window's waiting images, drawn or not, at the window's scale; unconfigured windows (such as a new popup before its first configure) defer until they configure so no large file decodes at one pixel. After the draws and loads, a status that changed runs the reactive flush and one more layout/draw pass before the loop sleeps, so effects that read it both run and repaint in the iteration that loaded the picture.
 - A lock's `refused` signal turns `true` when the compositor sends `finished` (refused, or ended while `locked` is true) or lacks ext-session-lock-v1, only while the config still wants it locked. It turns `false` once `locked` turns false. A lock that takes never writes it.
 - `Platform::session_locked()` is `true` while any lock is `Asked` or `Locked` or has an `unlock_and_destroy` `wl_display.sync` still in flight, so the shell never claims unlocked before the compositor processes the unlock.
 
@@ -1536,18 +1543,14 @@ Left out, with the reason:
 
 ### Still open
 
-The hand checks are tracked in [issue #2](https://github.com/w0x7y/crabshell/issues/2) and the upstream reports, with their drafts, in [issue #3](https://github.com/w0x7y/crabshell/issues/3).
+Upstream reports, with their drafts, are tracked in [issue #3](https://github.com/w0x7y/crabshell/issues/3). All desktop hand checks (greetd on a real VT, peak meters on real PulseAudio, niri, PipeWire camera in `screencasts()`, and Phase 6's clean-account install) passed on 2026-12-02.
 
-- Hand checks that need the desktop: the greeter example against a real greetd on a real VT, peak meters on a real PulseAudio rather than pipewire-pulse, and Phase 6's clean user account that installs Rust through rustup first.
-- Phase 18's and 19's hand checks passed on 2026-11-19, except niri, which isn't installed here, and a camera left out of `screencasts()`, since this laptop's camera isn't in PipeWire.
 - Phase 18 limits: a temperature sensor that appears after the first sample is listed only once a listed one goes; Russian and Polish `%B` names are the in-date form; and a clipboard image file outlives a crash until the next shell's first `history()`.
 - Phase 19 limits: a PipeWire node's description that changes later isn't seen, and a screen reader can't edit a field or find a character's place on screen.
 - nonstick 0.1.2 frees its own copy of a PAM answer without zeroing it, and no `pam_setcred` runs, so Kerberos tickets aren't refreshed on unlock. Crabshell's crates forbid the `unsafe` a fix of their own would need, so both wait on nonstick.
 - A config-local PAM directory, as Quickshell's `PamContext.configDirectory`, waits on nonstick too: it has no `pam_start_confdir`, and the crates forbid the `unsafe` a call of their own would need. A lock screen's own PAM stack goes in `/etc/pam.d`.
 - An animated full-screen mask region costs about 22 to 25 ms a frame at scale 2, most of it in the tiles a hole's edge crosses.
-- Proposed in 0.9 but not built: an API that sizes a panel from its content without a `geometry` signal, and a plain `Transition::delay` in `cx.animate` that sleeps instead of ticking frames, as a sequence's hold does.
-- 0.9 limits: `Tray` has no `mask_region`, since it isn't built from the widgets' shared methods; a popup made in the turn an image's source changes loads that image at one pixel before its first configure, a wasted decode for a large file; and a status told by the last draw of a loop turn runs its effects before the loop sleeps, but a window those effects change waits for its next wakeup to draw.
-- 0.10 limits: every `WallPicker` card moves while the row slides and while it blooms, so each frame repaints the whole window: about 28 ms at 1080p and scale 1 and 86 ms at scale 2 with 40 cards, measured in release on the maintainer's laptop. Each card shown holds its picture at the focused size, 4.8 MB at scale 2.
+- 0.10 limits: every visible `WallPicker` card moves while the row slides and while it blooms, so each frame repaints the whole window on CPU until a GPU backend lands.
 - cosmic-text 0.19 keeps the leading space on an elided wrapped line. Crabshell works around it until an upgrade fixes it upstream.
 - ttf-parser 0.25.1, which cosmic-text 0.19 pulls in through fontdb 0.23, is marked unmaintained (RUSTSEC-2026-0192). cosmic-text's main branch already moved to fontdb 0.24, which drops it, so the advisory is ignored in `deny.toml` until a cosmic-text release does.
 - Settled limits: window views pair windows by app id and title, the most the protocols give; neither `geometry` nor `mapped_geometry` can say where a window is on its output, which Wayland doesn't tell a client; Hyprland 0.42 and later are supported; and the dashboard's 38.6 MiB with a 1080p wallpaper is no breach of rule 1, whose cap is for the counter bar, since a 1080p picture and its window buffer take about 16 MiB.

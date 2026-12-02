@@ -388,6 +388,9 @@ pub struct Platform {
   /// The ping the renderer's decoding thread wakes the loop with, in the
   /// loop only while pictures are being decoded.
   decodes: Option<RegistrationToken>,
+  /// An unconfigured window still held a Loading watched image at the last
+  /// `load_waiting_images`, so check again once it configures.
+  deferred_image_loads: bool,
   pub(crate) renderer: Renderer,
   /// The icon theme set, for snapshots' renderers.
   icon_theme: Option<String>,
@@ -514,6 +517,7 @@ impl Platform {
       timers: None,
       images: None,
       decodes: None,
+      deferred_image_loads: false,
       renderer: Renderer::new(),
       icon_theme: None,
       text: TextSystem::new(),
@@ -943,13 +947,7 @@ impl Platform {
       if pass > 0 && !self.left_work() {
         break;
       }
-      self.take_popups();
-      self
-        .windows
-        .remove_where(|entry| entry.window.wants_close());
-      self.create_surfaces();
-      self.update_toplevels();
-      self.lay_out_and_draw(&mut drawn);
+      self.run_pass(&mut drawn);
     }
     self.update_focus_grabs();
     self.update_drags();
@@ -957,10 +955,18 @@ impl Platform {
     if self.sync_captures() {
       self.lay_out_and_draw(&mut drawn);
     }
-    // A status the last draws told runs its effects before the loop sleeps.
+    // A status the last draws told runs its effects and paints whatever
+    // they dirtied before the loop sleeps.
     self.load_waiting_images();
     if crabshell_ui::image_status_changed() {
       self.runtime.flush();
+      self.run_pass(&mut drawn);
+      self.update_focus_grabs();
+      self.update_drags();
+      self.load_waiting_images();
+      if crabshell_ui::image_status_changed() {
+        self.runtime.flush();
+      }
     }
     self.paced_captures(&drawn);
     self.sync_text_inputs();
@@ -974,6 +980,18 @@ impl Platform {
     if let Err(error) = self.connection.flush() {
       tracing::warn!(%error, "couldn't flush the Wayland connection");
     }
+  }
+
+  /// One pass of the loop: takes popups, closes windows that asked, makes
+  /// new surfaces, updates toplevels, and lays out and draws.
+  fn run_pass(&mut self, drawn: &mut Vec<WindowId>) {
+    self.take_popups();
+    self
+      .windows
+      .remove_where(|entry| entry.window.wants_close());
+    self.create_surfaces();
+    self.update_toplevels();
+    self.lay_out_and_draw(drawn);
   }
 
   /// One pass over the windows: applies changed settings, lays out what
@@ -1076,18 +1094,33 @@ impl Platform {
   }
 
   /// Once an image with a `status` signal got a new source, loads every
-  /// window's waiting images, drawn or not: one shown only once Ready
-  /// has nothing to draw until it is.
+  /// configured window's waiting images, drawn or not: one shown only once
+  /// Ready has nothing to draw until it is. Unconfigured windows wait for
+  /// their first configure so a new popup doesn't decode a large picture at
+  /// one pixel before its real size and scale are known.
   fn load_waiting_images(&mut self) {
-    if !crabshell_ui::image_sources_changed() {
+    if !crabshell_ui::image_sources_changed() && !self.deferred_image_loads {
       return;
     }
+    self.deferred_image_loads = false;
     for entry in &self.windows.entries {
-      let scale = entry
+      let view = entry.window.view();
+      if !view.has_images() {
+        continue;
+      }
+      let Some(surface) = entry
         .surface
         .as_ref()
-        .map_or(1.0, |surface| surface.frames.scale.factor());
-      self.renderer.load_images(&entry.window.view(), scale);
+        .filter(|surface| surface.frames.pacing.configured())
+      else {
+        if !view.loading_images().is_empty() {
+          self.deferred_image_loads = true;
+        }
+        continue;
+      };
+      self
+        .renderer
+        .load_images(&view, surface.frames.scale.factor());
     }
   }
 

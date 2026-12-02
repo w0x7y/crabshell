@@ -35,7 +35,12 @@ use wayland_protocols::xdg::activation::v1::server::{
   xdg_activation_token_v1::{self, XdgActivationTokenV1},
   xdg_activation_v1::{self, XdgActivationV1},
 };
-use wayland_protocols::xdg::shell::server::xdg_wm_base::XdgWmBase;
+use wayland_protocols::xdg::shell::server::{
+  xdg_popup::XdgPopup,
+  xdg_positioner::{self, XdgPositioner},
+  xdg_surface::{self, XdgSurface},
+  xdg_wm_base::{self, XdgWmBase},
+};
 use wayland_protocols_wlr::layer_shell::v1::server::{
   zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
   zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
@@ -118,6 +123,7 @@ impl Fake {
       outputs: Vec::new(),
       late: Vec::new(),
       surfaces: Vec::new(),
+      popups: Vec::new(),
       touches: Vec::new(),
       pointers: Vec::new(),
       effects: Vec::new(),
@@ -256,6 +262,7 @@ pub struct State {
   late: Vec<WlOutput>,
   /// Every surface, in the order made.
   surfaces: Vec<WlSurface>,
+  popups: Vec<(XdgSurface, XdgPopup, (i32, i32))>,
   touches: Vec<WlTouch>,
   pointers: Vec<WlPointer>,
   effects: Vec<ExtBackgroundEffectManagerV1>,
@@ -348,6 +355,16 @@ impl State {
       }
     }
   }
+
+  /// Configures every pending popup at its requested positioner size.
+  pub fn configure_popups(&mut self) {
+    let pending = std::mem::take(&mut self.popups);
+    for (xdg_surface, popup, (width, height)) in pending {
+      popup.configure(0, 0, width, height);
+      let serial = self.serial();
+      xdg_surface.configure(serial);
+    }
+  }
 }
 
 /// What a surface holds between commits.
@@ -381,12 +398,72 @@ macro_rules! ignore {
 ignore!(
   WlCallback: (),
   WlBuffer: (),
-  XdgWmBase: (),
+  XdgPopup: (),
   WlOutput: (),
   WlTouch: (),
   WlPointer: (),
   ExtWorkspaceGroupHandleV1: (),
 );
+
+impl Dispatch<XdgWmBase, ()> for State {
+  fn request(
+    _: &mut State,
+    _: &Client,
+    _: &XdgWmBase,
+    request: xdg_wm_base::Request,
+    _: &(),
+    _: &DisplayHandle,
+    init: &mut DataInit<'_, State>,
+  ) {
+    match request {
+      xdg_wm_base::Request::CreatePositioner { id } => {
+        init.init(id, Mutex::new((1_i32, 1_i32)));
+      }
+      xdg_wm_base::Request::GetXdgSurface { id, .. } => {
+        init.init(id, ());
+      }
+      _ => {}
+    }
+  }
+}
+
+impl Dispatch<XdgPositioner, Mutex<(i32, i32)>> for State {
+  fn request(
+    _: &mut State,
+    _: &Client,
+    _: &XdgPositioner,
+    request: xdg_positioner::Request,
+    size: &Mutex<(i32, i32)>,
+    _: &DisplayHandle,
+    _: &mut DataInit<'_, State>,
+  ) {
+    if let xdg_positioner::Request::SetSize { width, height } = request {
+      *size.lock().expect("a size") = (width, height);
+    }
+  }
+}
+
+impl Dispatch<XdgSurface, ()> for State {
+  fn request(
+    state: &mut State,
+    _: &Client,
+    xdg_surface: &XdgSurface,
+    request: xdg_surface::Request,
+    _: &(),
+    _: &DisplayHandle,
+    init: &mut DataInit<'_, State>,
+  ) {
+    if let xdg_surface::Request::GetPopup { id, positioner, .. } = request {
+      let popup = init.init(id, ());
+      let size = positioner
+        .data::<Mutex<(i32, i32)>>()
+        .map(|s| *s.lock().expect("a size"))
+        .unwrap_or((1, 1));
+      state.popups.push((xdg_surface.clone(), popup, size));
+      state.log(String::from("popup"));
+    }
+  }
+}
 
 /// Binds a global with no events to send, giving it `()` as its data.
 macro_rules! plain_global {
