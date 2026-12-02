@@ -8,6 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -44,6 +45,34 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 static RUNS: AtomicU32 = AtomicU32::new(0);
 
+/// A copy of the installed `sway` made once per test binary. Copying drops
+/// SwayFX's `cap_sys_nice`, so it never goes realtime and a realtime CPU
+/// limit of 0 (as under T3 Code) can't kill it. `cp` writes it so this
+/// process holds no write handle across another test's fork (ETXTBSY).
+fn sway_binary() -> &'static Path {
+  static SWAY: OnceLock<PathBuf> = OnceLock::new();
+  SWAY.get_or_init(|| {
+    let installed = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+      .map(|bin| bin.join("sway"))
+      .find(|sway| sway.is_file())
+      .expect("sway is installed");
+    let dir = option_env!("CARGO_TARGET_TMPDIR")
+      .map(PathBuf::from)
+      .unwrap_or_else(std::env::temp_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("crabshell-sway-nocaps");
+    let tmp = dir.join(format!("crabshell-sway-nocaps.{}.tmp", std::process::id()));
+    let copied = Command::new("cp").arg(&installed).arg(&tmp).status();
+    assert!(
+      copied.is_ok_and(|status| status.success()),
+      "copy {installed:?} to {tmp:?}"
+    );
+    std::fs::rename(&tmp, &path)
+      .unwrap_or_else(|error| panic!("move {tmp:?} to {path:?}: {error}"));
+    path
+  })
+}
+
 /// A headless Sway with its own runtime directory, so tests running at
 /// once don't meet. It is stopped and its directory removed on drop; if
 /// the test failed, its log is printed first.
@@ -67,7 +96,7 @@ impl Sway {
       panic!(
         "this test process has SWAYSOCK={socket:?}, maybe the desktop's Sway, so no \
                  private Sway starts. Run the suite as\n  env -u SWAYSOCK cargo test -p {} \
-                 --test {target} -- --ignored --test-threads=1",
+                 --test {target} -- --ignored --test-threads=4",
         env!("CARGO_PKG_NAME")
       );
     }
@@ -81,16 +110,7 @@ impl Sway {
       .expect("make the runtime directory private");
     std::fs::write(dir.join("config"), CONFIG).expect("write the Sway config");
     let log = std::fs::File::create(dir.join("sway.log")).expect("create the Sway log");
-    // A copy drops SwayFX's `cap_sys_nice`, so it never goes realtime
-    // and a realtime CPU limit of 0 (as under T3 Code) can't kill it.
-    let installed = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-      .map(|bin| bin.join("sway"))
-      .find(|sway| sway.is_file())
-      .expect("sway is installed");
-    let sway = dir.join("sway");
-    std::fs::copy(&installed, &sway)
-      .unwrap_or_else(|error| panic!("copy {installed:?} to {sway:?}: {error}"));
-    let child = Command::new(&sway)
+    let child = Command::new(sway_binary())
       .arg("-c")
       .arg(dir.join("config"))
       .env_clear()

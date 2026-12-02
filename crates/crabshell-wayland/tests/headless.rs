@@ -5,7 +5,7 @@
 //! `Sway::start()` refuses:
 //!
 //! ```text
-//! env -u SWAYSOCK cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=1
+//! env -u SWAYSOCK cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=4
 //! ```
 
 mod sway;
@@ -61,7 +61,7 @@ fn sway_refuses_to_start_beside_a_swaysock() {
   assert!(!output.status.success(), "Sway started: {printed}");
   assert!(
         printed.contains(
-            "env -u SWAYSOCK cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=1"
+            "env -u SWAYSOCK cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=4"
         ),
         "{printed}"
     );
@@ -2295,14 +2295,59 @@ fn origin(platform: &Platform, popup: WindowId) -> (f32, f32) {
   panic!("{popup:?} isn't open")
 }
 
-/// What this thread logs while the guard lives.
-fn capture_logs() -> (Logs, tracing::subscriber::DefaultGuard) {
+/// What this thread logs while the guard lives, from `level` up.
+fn capture_logs_from(level: tracing::Level) -> (Logs, tracing::subscriber::DefaultGuard) {
+  static GLOBAL: std::sync::Once = std::sync::Once::new();
+  GLOBAL.call_once(|| {
+    let _ = tracing::subscriber::set_global_default(Undecided);
+  });
   let logs = Logs::default();
   let writer = logs.clone();
   let subscriber = tracing_subscriber::fmt()
+    .with_max_level(level)
     .with_writer(move || writer.clone())
     .finish();
   (logs, tracing::subscriber::set_default(subscriber))
+}
+
+/// What this thread logs while the guard lives.
+fn capture_logs() -> (Logs, tracing::subscriber::DefaultGuard) {
+  capture_logs_from(tracing::Level::INFO)
+}
+
+/// Keeps tracing's callsite cache from turning a log line off on a thread
+/// that isn't capturing, so parallel tests see their own logs.
+struct Undecided;
+
+impl tracing::Subscriber for Undecided {
+  fn register_callsite(
+    &self,
+    _: &'static tracing::Metadata<'static>,
+  ) -> tracing::subscriber::Interest {
+    tracing::subscriber::Interest::sometimes()
+  }
+
+  fn max_level_hint(&self) -> Option<tracing::level_filters::LevelFilter> {
+    Some(tracing::level_filters::LevelFilter::TRACE)
+  }
+
+  fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+    false
+  }
+
+  fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+    tracing::span::Id::from_u64(1)
+  }
+
+  fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+  fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+  fn event(&self, _: &tracing::Event<'_>) {}
+
+  fn enter(&self, _: &tracing::span::Id) {}
+
+  fn exit(&self, _: &tracing::span::Id) {}
 }
 
 #[derive(Clone, Default)]
@@ -6116,13 +6161,7 @@ fn a_refresh_while_a_frame_is_on_its_way_takes_a_session_of_its_own() {
   run_until(&mut event_loop, "the first frame", |_| {
     capture.ready().get()
   });
-  let logs = Logs::default();
-  let writer = logs.clone();
-  let subscriber = tracing_subscriber::fmt()
-    .with_max_level(tracing::Level::DEBUG)
-    .with_writer(move || writer.clone())
-    .finish();
-  let _guard = tracing::subscriber::set_default(subscriber);
+  let (logs, _guard) = capture_logs_from(tracing::Level::DEBUG);
   // One sync starts a session for the first refresh; its frame can't
   // have come before the second.
   capture.refresh();
