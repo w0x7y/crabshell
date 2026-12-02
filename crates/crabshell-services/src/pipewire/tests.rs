@@ -306,15 +306,19 @@ impl Peer {
       }
       (2, 1) => {
         let global = fields.uint().unwrap();
-        assert_eq!(
-          fields.text().unwrap(),
-          Some(&b"PipeWire:Interface:Link"[..])
+        let kind = fields.text().unwrap();
+        assert!(
+          matches!(
+            kind,
+            Some(b"PipeWire:Interface:Link" | b"PipeWire:Interface:Node")
+          ),
+          "unexpected bind {kind:?}"
         );
         let _version = fields.uint().unwrap();
         let proxy = fields.uint().unwrap();
         self.binds.push(proxy);
         self.bound.insert(proxy, global);
-        if !self.mute {
+        if !self.mute && kind == Some(&b"PipeWire:Interface:Link"[..]) {
           self.info(proxy);
         }
       }
@@ -375,6 +379,30 @@ impl Peer {
       .collect();
     for proxy in proxies {
       self.info(proxy);
+    }
+  }
+
+  /// Sends a `Node::Info` event for bound node `id` with `change_mask` and
+  /// `props`, as PipeWire does when a node's description or state changes.
+  fn node_info(&mut self, id: u32, change_mask: i64, props: &[(&str, &str)]) {
+    let proxies: Vec<u32> = (self.bound.iter())
+      .filter(|(_, global)| **global == id)
+      .map(|(proxy, _)| *proxy)
+      .collect();
+    let body = structure(&[
+      int(id as i32),
+      int(64),
+      int(64),
+      long(change_mask),
+      int(2),
+      int(2),
+      raw(3, &2u32.to_ne_bytes()),
+      raw(1, &[]),
+      dict(props),
+      structure(&[int(0)]),
+    ]);
+    for proxy in proxies {
+      self.send(proxy, 0, &body);
     }
   }
 
@@ -531,8 +559,8 @@ fn the_graph_shows_once_every_link_has_said_its_state() {
   );
   assert_eq!(
     peer.binds,
-    vec![3, 4, 5],
-    "each link bound, with the next ids"
+    vec![3, 4, 5, 6, 7, 8],
+    "each node and link bound, with the next ids"
   );
 }
 
@@ -640,7 +668,11 @@ fn a_link_changes_state_and_a_removed_ones_id_is_reused() {
   peer.remove(51);
   peer.link(53, (31, 2), (32, 7), 0);
   run(&mut shell, &mut peer);
-  assert_eq!(peer.binds, vec![3, 4, 5, 4], "the id PipeWire gave back");
+  assert_eq!(
+    peer.binds,
+    vec![3, 4, 5, 6, 7, 8, 7],
+    "the id PipeWire gave back"
+  );
   let ids: Vec<_> = (pipewire.links().get_untracked().iter())
     .map(|link| link.id)
     .collect();
@@ -652,6 +684,54 @@ fn a_link_changes_state_and_a_removed_ones_id_is_reused() {
     nodes.iter().map(|node| node.id).collect::<Vec<_>>(),
     [31, 32]
   );
+}
+
+#[test]
+fn a_bound_nodes_description_updates_after_discovery() {
+  let fake = FakePipeWire::new();
+  let (mut shell, pipewire, mut peer) = connect(&fake, graph);
+  // A state-only Node::Info (without PW_NODE_CHANGE_MASK_PROPS) leaves
+  // existing properties alone even with an empty dict.
+  peer.node_info(30, 1 << 2, &[]);
+  run(&mut shell, &mut peer);
+  let speakers = || {
+    pipewire
+      .nodes()
+      .get_untracked()
+      .into_iter()
+      .find(|node| node.id == 30)
+      .expect("speakers node")
+  };
+  assert_eq!(speakers().description, "Speakers");
+
+  // A props update changes description (and preserves name/class).
+  peer.node_info(
+    30,
+    1 << 3,
+    &[
+      ("node.name", "speakers"),
+      ("node.description", "USB DAC"),
+      ("media.class", "Audio/Sink"),
+      ("device.id", "40"),
+    ],
+  );
+  run(&mut shell, &mut peer);
+  assert_eq!(speakers().description, "USB DAC");
+  assert_eq!(speakers().name, "speakers");
+  assert_eq!(speakers().media_class, "Audio/Sink");
+
+  // Clearing node.description falls back to node.nick, then node.name.
+  peer.node_info(
+    30,
+    1 << 3,
+    &[
+      ("node.name", "speakers"),
+      ("node.nick", "Desk"),
+      ("media.class", "Audio/Sink"),
+    ],
+  );
+  run(&mut shell, &mut peer);
+  assert_eq!(speakers().description, "Desk");
 }
 
 #[test]

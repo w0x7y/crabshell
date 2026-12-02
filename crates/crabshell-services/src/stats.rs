@@ -56,8 +56,8 @@ pub struct SystemStats {
   /// Swap free, in bytes.
   pub swap_free: u64,
   /// Each hwmon sensor's temperature, up to 64, except those of a chip
-  /// whose device sleeps. The sensors are listed at the first sample and
-  /// again only once one is gone.
+  /// whose device sleeps. Hot-added chips and sensors appear on the next
+  /// sample without re-reading unchanged chips' labels.
   pub temperatures: Vec<Temperature>,
 }
 
@@ -313,12 +313,15 @@ struct Times {
   total: u64,
 }
 
-/// A hwmon chip's temperature sensors, listed once.
+/// A hwmon chip's temperature sensors, cached by hwmon number.
 struct Chip {
+  number: u32,
+  dir: PathBuf,
+  name: String,
   /// The chip's device's power state, `suspended` while it sleeps.
   runtime_status: PathBuf,
-  /// Each sensor's name and the file holding its reading.
-  sensors: Vec<(String, PathBuf)>,
+  /// Each sensor's number, display name and input file, in number order.
+  sensors: Vec<(u32, String, PathBuf)>,
 }
 
 /// Reads the stats, keeping the last CPU counters for the next sample's
@@ -328,9 +331,9 @@ pub(crate) struct Sampler {
   sys: PathBuf,
   /// Every CPU's counters at the last sample, then each CPU's by number.
   last: Option<(Times, Vec<(u32, Times)>)>,
-  /// The temperature sensors, listed at the first sample and again after
-  /// one was gone.
-  chips: Option<Vec<Chip>>,
+  /// Known hwmon chips in number order; updated in place when chips or
+  /// awake sensors are added or removed.
+  chips: Vec<Chip>,
   /// The problems logged already, by kind or by file.
   logged: HashSet<String>,
   /// A pause before each read, so a test's sensors can be slow.
@@ -347,7 +350,7 @@ impl Sampler {
       proc: proc.to_owned(),
       sys: sys.to_owned(),
       last: None,
-      chips: None,
+      chips: Vec::new(),
       logged: HashSet::new(),
       #[cfg(test)]
       delay: Duration::ZERO,
@@ -459,26 +462,24 @@ impl Sampler {
     }
   }
 
-  /// Reads each listed sensor, except a sleeping chip's, so a sampled
-  /// dGPU isn't woken. A sensor gone has the sensors listed again at the
-  /// next sample.
+  /// Reads each sensor, except a sleeping chip's, so a sampled dGPU isn't
+  /// woken. Hot-added chips and sensors on awake chips are picked up on the
+  /// next sample without re-reading unchanged chips' names or labels.
   fn temperatures(&mut self, stats: &mut SystemStats) {
-    let chips = match self.chips.take() {
-      Some(chips) => chips,
-      None => self.list_sensors(),
-    };
-    let mut gone = false;
-    for chip in &chips {
+    let mut chips = std::mem::take(&mut self.chips);
+    self.sync_chips(&mut chips);
+    for chip in &mut chips {
       let asleep =
         read_capped(&chip.runtime_status).is_ok_and(|status| status.trim() == "suspended");
       if asleep {
         continue;
       }
-      for (name, input) in &chip.sensors {
+      let mut gone = Vec::new();
+      for (index, (_, name, input)) in chip.sensors.iter().enumerate() {
         let text = match read_capped(input) {
           Ok(text) => text,
           Err(error) if error.kind == FileErrorKind::NotFound => {
-            gone = true;
+            gone.push(index);
             continue;
           }
           Err(error) => {
@@ -500,54 +501,94 @@ impl Sampler {
           }
         }
       }
+      for index in gone.into_iter().rev() {
+        chip.sensors.remove(index);
+      }
     }
-    self.chips = (!gone).then_some(chips);
+    self.chips = chips;
   }
 
-  /// The hwmon chips and their temperature sensors, named by the chip's
-  /// name and each sensor's label, in number order, up to
-  /// [`MAX_TEMPERATURES`] sensors.
-  fn list_sensors(&mut self) -> Vec<Chip> {
+  /// Syncs `chips` with `sys/class/hwmon`: drops removed chips, adds new
+  /// chips, and picks up newly added `temp*_input` files on awake chips
+  /// while keeping cached names and labels intact up to [`MAX_TEMPERATURES`].
+  fn sync_chips(&mut self, chips: &mut Vec<Chip>) {
     let class = self.sys.join("class/hwmon");
     let Some(mut numbered) = self.numbered(&class, "hwmon", "") else {
-      return Vec::new();
+      chips.clear();
+      return;
     };
     numbered.sort_unstable();
-    let mut chips = Vec::new();
-    let mut count = 0;
+    let present: HashSet<u32> = numbered.iter().map(|(number, _)| *number).collect();
+    chips.retain(|chip| present.contains(&chip.number));
+    let mut count: usize = chips.iter().map(|chip| chip.sensors.len()).sum();
     for (number, dir) in numbered {
-      let name = read_capped(&dir.join("name"))
-        .ok()
-        .map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| format!("hwmon{number}"));
-      let Some(mut inputs) = self.numbered(&dir, "temp", "_input") else {
-        continue;
-      };
-      inputs.sort_unstable();
-      let mut sensors = Vec::new();
-      for (sensor, input) in inputs {
-        if count == MAX_TEMPERATURES {
-          self.once(
-            "temperatures",
-            "there are over 64 temperatures; the rest are left out",
-          );
-          break;
+      if let Some(chip) = chips.iter_mut().find(|chip| chip.number == number) {
+        let asleep =
+          read_capped(&chip.runtime_status).is_ok_and(|status| status.trim() == "suspended");
+        if asleep {
+          continue;
         }
-        let label = read_capped(&dir.join(format!("temp{sensor}_label")))
+        let Some(mut inputs) = self.numbered(&chip.dir, "temp", "_input") else {
+          continue;
+        };
+        inputs.sort_unstable();
+        let present_sensors: HashSet<u32> = inputs.iter().map(|(sensor, _)| *sensor).collect();
+        let before = chip.sensors.len();
+        chip
+          .sensors
+          .retain(|(sensor, _, _)| present_sensors.contains(sensor));
+        count -= before - chip.sensors.len();
+        for (sensor, input) in inputs {
+          if chip.sensors.iter().any(|(known, _, _)| *known == sensor) {
+            continue;
+          }
+          if count >= MAX_TEMPERATURES {
+            self.once(
+              "temperatures",
+              "there are over 64 temperatures; the rest are left out",
+            );
+            break;
+          }
+          let label = sensor_label(&chip.dir, sensor);
+          chip
+            .sensors
+            .push((sensor, format!("{} {label}", chip.name), input));
+          count += 1;
+        }
+        chip.sensors.sort_unstable_by_key(|(sensor, _, _)| *sensor);
+      } else {
+        let name = read_capped(&dir.join("name"))
           .ok()
-          .map(|label| label.trim().to_owned())
-          .filter(|label| !label.is_empty())
-          .unwrap_or_else(|| format!("temp{sensor}"));
-        sensors.push((format!("{name} {label}"), input));
-        count += 1;
+          .map(|name| name.trim().to_owned())
+          .filter(|name| !name.is_empty())
+          .unwrap_or_else(|| format!("hwmon{number}"));
+        let Some(mut inputs) = self.numbered(&dir, "temp", "_input") else {
+          continue;
+        };
+        inputs.sort_unstable();
+        let mut sensors = Vec::new();
+        for (sensor, input) in inputs {
+          if count >= MAX_TEMPERATURES {
+            self.once(
+              "temperatures",
+              "there are over 64 temperatures; the rest are left out",
+            );
+            break;
+          }
+          let label = sensor_label(&dir, sensor);
+          sensors.push((sensor, format!("{name} {label}"), input));
+          count += 1;
+        }
+        chips.push(Chip {
+          number,
+          runtime_status: dir.join("device/power/runtime_status"),
+          dir,
+          name,
+          sensors,
+        });
       }
-      chips.push(Chip {
-        runtime_status: dir.join("device/power/runtime_status"),
-        sensors,
-      });
     }
-    chips
+    chips.sort_unstable_by_key(|chip| chip.number);
   }
 
   /// The entries in `dir` named `<prefix><number><suffix>`, with their
@@ -614,6 +655,15 @@ fn parse_bytes(value: &str) -> Option<u64> {
     (None, None) => Some(number),
     _ => None,
   }
+}
+
+/// A sensor's label from `temp<sensor>_label`, or `temp<sensor>`.
+fn sensor_label(dir: &Path, sensor: u32) -> String {
+  read_capped(&dir.join(format!("temp{sensor}_label")))
+    .ok()
+    .map(|label| label.trim().to_owned())
+    .filter(|label| !label.is_empty())
+    .unwrap_or_else(|| format!("temp{sensor}"))
 }
 
 /// Up to [`MAX_READ`] of the file at `path`, which must be a regular

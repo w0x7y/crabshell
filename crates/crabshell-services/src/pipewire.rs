@@ -37,11 +37,14 @@ const CLIENT: u32 = 1;
 const REGISTRY: u32 = 2;
 
 /// The interfaces' versions spoken: the core's, sent in its hello, and
-/// the registry's and links'. Core 4 only adds an event this client
+/// the registry's, nodes' and links'. Core 4 only adds an event this client
 /// doesn't read.
 const CORE_VERSION: i32 = 3;
 const REGISTRY_VERSION: i32 = 3;
+const NODE_VERSION: u32 = 3;
 const LINK_VERSION: u32 = 3;
+/// `PW_NODE_CHANGE_MASK_PROPS` from `pipewire/node.h`.
+const NODE_CHANGE_PROPS: i64 = 1 << 3;
 
 const NODE_TYPE: &[u8] = b"PipeWire:Interface:Node";
 const LINK_TYPE: &[u8] = b"PipeWire:Interface:Link";
@@ -256,12 +259,26 @@ struct Connection {
   /// takes a new id only if it is one of those or the next.
   next_id: u32,
   free_ids: Vec<u32>,
-  /// Each bound link's proxy id, to its global id.
-  proxies: HashMap<u32, u32>,
+  /// Each bound node or link proxy id, to its kind and global id.
+  proxies: HashMap<u32, Proxy>,
   graph: Graph,
   opening: Opening,
   /// Whether the cap on objects was logged.
   full: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Proxy {
+  Node(u32),
+  Link(u32),
+}
+
+impl Proxy {
+  fn global(self) -> u32 {
+    match self {
+      Proxy::Node(global) | Proxy::Link(global) => global,
+    }
+  }
 }
 
 /// How far the graph PipeWire gives a new client has come.
@@ -593,40 +610,80 @@ impl Connection {
       // GlobalRemove.
       (REGISTRY, 1) => {
         let global = fields.uint()?;
-        self.graph.nodes.remove(&global);
-        if self.graph.links.remove(&global).is_some() {
-          self.proxies.retain(|_, linked| *linked != global);
+        let removed =
+          self.graph.nodes.remove(&global).is_some() || self.graph.links.remove(&global).is_some();
+        if removed {
+          self.proxies.retain(|_, proxy| proxy.global() != global);
         }
       }
-      // A bound link's info.
-      (proxy, 0) if self.proxies.contains_key(&proxy) => {
-        let global = self.proxies[&proxy];
-        let link = PwLink {
-          id: fields.uint()?,
-          output_node: fields.uint()?,
-          output_port: fields.uint()?,
-          input_node: fields.uint()?,
-          input_port: fields.uint()?,
-          state: {
-            let _change_mask = fields.long()?;
-            state(fields.int()?)?
-          },
-        };
-        if link.id != global {
-          return Err(Bad("a link's info for another link"));
+      // A bound node's or link's info.
+      (proxy, 0) if self.proxies.contains_key(&proxy) => match self.proxies[&proxy] {
+        Proxy::Link(global) => {
+          let link = PwLink {
+            id: fields.uint()?,
+            output_node: fields.uint()?,
+            output_port: fields.uint()?,
+            input_node: fields.uint()?,
+            input_port: fields.uint()?,
+            state: {
+              let _change_mask = fields.long()?;
+              state(fields.int()?)?
+            },
+          };
+          if link.id != global {
+            return Err(Bad("a link's info for another link"));
+          }
+          if let Some(slot) = self.graph.links.get_mut(&global) {
+            *slot = Some(link);
+          }
         }
-        if let Some(slot) = self.graph.links.get_mut(&global) {
-          *slot = Some(link);
+        Proxy::Node(global) => {
+          let info_id = fields.uint()?;
+          if info_id != global {
+            return Err(Bad("a node's info for another node"));
+          }
+          let _max_in = fields.uint()?;
+          let _max_out = fields.uint()?;
+          let change_mask = fields.long()?;
+          let _n_in = fields.uint()?;
+          let _n_out = fields.uint()?;
+          let _state = fields.next()?;
+          let _error = fields.text()?;
+          let props = fields.dict()?;
+          if change_mask & NODE_CHANGE_PROPS != 0
+            && let Some(entry) = self.graph.nodes.get_mut(&global)
+          {
+            update_node(entry, &props);
+          }
         }
-      }
+      },
       // The core's and this client's infos, and what else comes.
       _ => {}
     }
     Ok(())
   }
 
-  /// Takes in a global the registry announced: a node is kept, a link
-  /// bound for its info, and anything else skipped.
+  /// Binds `global` on the registry as `kind` at `version` and records its
+  /// proxy target.
+  fn bind(&mut self, global: u32, kind: &str, version: u32, target: Proxy) {
+    let proxy = self.free_ids.pop().unwrap_or_else(|| {
+      self.next_id += 1;
+      self.next_id - 1
+    });
+    let bind = Builder::default()
+      .uint(global)
+      .string(kind)
+      .uint(version)
+      .uint(proxy);
+    self.send(REGISTRY, 1, bind);
+    self.proxies.insert(proxy, target);
+    if let Opening::Syncing { bound, .. } = &mut self.opening {
+      *bound = true;
+    }
+  }
+
+  /// Takes in a global the registry announced: nodes and links are bound
+  /// for their info, and anything else is skipped.
   fn global(&mut self, global: u32, kind: &[u8], version: u32, props: &[Entry<'_>]) {
     if kind != NODE_TYPE && kind != LINK_TYPE {
       return;
@@ -638,42 +695,73 @@ impl Connection {
       }
       return;
     }
-    let prop = |key: &[u8]| {
-      let found = props.iter().find(|(name, _)| *name == key);
-      found.map(|(_, value)| text(value))
-    };
     if kind == NODE_TYPE {
-      let name = prop(b"node.name").unwrap_or_default();
-      let description = prop(b"node.description")
-        .or_else(|| prop(b"node.nick"))
-        .unwrap_or_else(|| name.clone());
-      let media_class = prop(b"media.class").unwrap_or_default();
-      let node = PwNode {
-        id: global,
-        name,
-        description,
-        is_stream: media_class.starts_with("Stream/"),
-        media_class,
-      };
-      let device = prop(b"device.id").is_some();
-      self.graph.nodes.insert(global, Node { node, device });
-    } else if !known {
-      let proxy = self.free_ids.pop().unwrap_or_else(|| {
-        self.next_id += 1;
-        self.next_id - 1
-      });
-      let bind = Builder::default()
-        .uint(global)
-        .string("PipeWire:Interface:Link")
-        .uint(version.min(LINK_VERSION))
-        .uint(proxy);
-      self.send(REGISTRY, 1, bind);
-      self.proxies.insert(proxy, global);
-      self.graph.links.insert(global, None);
-      if let Opening::Syncing { bound, .. } = &mut self.opening {
-        *bound = true;
+      let node = node_from_props(global, props);
+      self.graph.nodes.insert(global, node);
+      if !known {
+        self.bind(
+          global,
+          "PipeWire:Interface:Node",
+          version.min(NODE_VERSION),
+          Proxy::Node(global),
+        );
       }
+    } else if !known {
+      self.bind(
+        global,
+        "PipeWire:Interface:Link",
+        version.min(LINK_VERSION),
+        Proxy::Link(global),
+      );
+      self.graph.links.insert(global, None);
     }
+  }
+}
+
+fn prop_text(props: &[Entry<'_>], key: &[u8]) -> Option<String> {
+  props
+    .iter()
+    .find(|(name, _)| *name == key)
+    .map(|(_, value)| text(value))
+}
+
+fn node_from_props(global: u32, props: &[Entry<'_>]) -> Node {
+  let name = prop_text(props, b"node.name").unwrap_or_default();
+  let description = prop_text(props, b"node.description")
+    .or_else(|| prop_text(props, b"node.nick"))
+    .unwrap_or_else(|| name.clone());
+  let media_class = prop_text(props, b"media.class").unwrap_or_default();
+  let node = PwNode {
+    id: global,
+    name,
+    description,
+    is_stream: media_class.starts_with("Stream/"),
+    media_class,
+  };
+  let device = prop_text(props, b"device.id").is_some();
+  Node { node, device }
+}
+
+/// Applies updated properties from `Node::Info` to `entry`. A full PipeWire
+/// dict updates every field; a partial dict leaves omitted name/class intact.
+fn update_node(entry: &mut Node, props: &[Entry<'_>]) {
+  let has_name = prop_text(props, b"node.name");
+  if let Some(name) = &has_name {
+    entry.node.name = name.clone();
+    entry.device = prop_text(props, b"device.id").is_some();
+  } else if prop_text(props, b"device.id").is_some() {
+    entry.device = true;
+  }
+  if let Some(description) =
+    prop_text(props, b"node.description").or_else(|| prop_text(props, b"node.nick"))
+  {
+    entry.node.description = description;
+  } else if has_name.is_some() {
+    entry.node.description = entry.node.name.clone();
+  }
+  if let Some(media_class) = prop_text(props, b"media.class") {
+    entry.node.is_stream = media_class.starts_with("Stream/");
+    entry.node.media_class = media_class;
   }
 }
 

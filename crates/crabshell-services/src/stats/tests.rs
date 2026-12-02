@@ -364,7 +364,7 @@ fn cpus_are_matched_by_number_when_one_goes_offline() {
 }
 
 #[test]
-fn sensors_are_listed_once_and_again_when_one_is_gone() {
+fn hot_added_and_removed_sensors_are_seen_without_rereading_unchanged_labels() {
   let dir = TempDir::new();
   let sys = dir.path().join("sys/class/hwmon");
   write(&sys, "hwmon0/name", "first\n");
@@ -375,12 +375,17 @@ fn sensors_are_listed_once_and_again_when_one_is_gone() {
     stats.temperatures.into_iter().map(|t| t.name).collect()
   };
   assert_eq!(named(&mut sampler), ["first temp1"]);
+  // Unchanged sensor keeps its cached label; hot-added chip and sensor appear at once.
   write(&sys, "hwmon0/temp1_label", "renamed\n");
+  write(&sys, "hwmon0/temp2_label", "Added\n");
+  write(&sys, "hwmon0/temp2_input", "1500\n");
   write(&sys, "hwmon1/temp1_input", "2000\n");
-  assert_eq!(named(&mut sampler), ["first temp1"]);
-  // A driver reloaded: the old sensor is gone.
+  assert_eq!(
+    named(&mut sampler),
+    ["first temp1", "first Added", "hwmon1 temp1"]
+  );
+  // A driver unloaded: its chip disappears on the next sample.
   std::fs::remove_dir_all(sys.join("hwmon0")).unwrap();
-  assert_eq!(named(&mut sampler), Vec::<String>::new());
   assert_eq!(named(&mut sampler), ["hwmon1 temp1"]);
 }
 
