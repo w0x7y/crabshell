@@ -8,7 +8,7 @@ use super::ipc::{self, Ask};
 use super::notify::escape;
 use super::policy::{Binary, Exit, Next, Policy};
 use super::watch::relevant;
-use super::{FROM_CRATES_IO, TEMPLATE_MANIFEST, Task, parse, toml_string};
+use super::{FROM_CRATES_IO, TEMPLATE_MANIFEST, Task, Template, parse, toml_string};
 
 fn args(line: &str) -> Vec<String> {
   line.split_whitespace().map(String::from).collect()
@@ -16,13 +16,48 @@ fn args(line: &str) -> Vec<String> {
 
 #[test]
 fn commands_parse_and_anything_else_is_refused() {
-  assert_eq!(parse(&args("init")), Ok(Task::Init { path: None }));
+  assert_eq!(
+    parse(&args("init")),
+    Ok(Task::Init {
+      path: None,
+      template: Template::Sway,
+    })
+  );
   assert_eq!(
     parse(&args("init --path /src/crabshell")),
     Ok(Task::Init {
-      path: Some(PathBuf::from("/src/crabshell"))
+      path: Some(PathBuf::from("/src/crabshell")),
+      template: Template::Sway,
     })
   );
+  assert_eq!(
+    parse(&args("init --template hyprland")),
+    Ok(Task::Init {
+      path: None,
+      template: Template::Hyprland,
+    })
+  );
+  assert_eq!(
+    parse(&args("init --template niri --path /src/crabshell")),
+    Ok(Task::Init {
+      path: Some(PathBuf::from("/src/crabshell")),
+      template: Template::Niri,
+    })
+  );
+  assert_eq!(
+    parse(&args("init --path /src/crabshell --template minimal")),
+    Ok(Task::Init {
+      path: Some(PathBuf::from("/src/crabshell")),
+      template: Template::Minimal,
+    })
+  );
+  assert!(
+    parse(&args("init --template river"))
+      .expect_err("unknown template")
+      .contains("sway, hyprland, niri, minimal")
+  );
+  assert!(parse(&args("init --path /a --path /b")).is_err());
+  assert!(parse(&args("init --template sway --template niri")).is_err());
   assert_eq!(parse(&args("check")), Ok(Task::Check));
   assert_eq!(parse(&args("run")), Ok(Task::Run));
   assert_eq!(

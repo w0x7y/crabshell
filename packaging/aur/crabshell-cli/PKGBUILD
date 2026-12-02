@@ -1,0 +1,58 @@
+# Maintainer: w0x7y <https://github.com/w0x7y/crabshell>
+pkgname=crabshell-cli
+pkgver=0.10.1
+pkgrel=1
+pkgdesc="The crabshell command: creates, checks, runs and calls into a Rust Wayland desktop shell config"
+arch=('x86_64' 'aarch64')
+url="https://github.com/w0x7y/crabshell"
+license=('MIT' 'Apache-2.0')
+# crabshell-cli itself is pure Rust, but `crabshell run` compiles the user's
+# config crate against the toolkit, which links these system libraries.
+depends=(
+  'rust'
+  'pkgconf'
+  'fontconfig'
+  'libpulse'
+  'libxkbcommon'
+  'pam'
+)
+optdepends=(
+  'sway: Sway workspace and IPC service'
+  'hyprland: Hyprland workspace, IPC and layout services'
+  'niri: niri workspace and IPC service'
+  'pipewire-pulse: PulseAudio-compatible audio volume and mixer control'
+  'mako: desktop notifications for config build errors'
+)
+makedepends=('cargo')
+options=('!lto')
+source=("crabshell-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('3a984fe9b689ac44a02d1d78b3865c3a14ee8c12de87901c3618136c3e6b6e51')
+
+prepare() {
+  cd "crabshell-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  local host
+  host="$(rustc -vV | sed -n 's/^host: //p')"
+  cargo fetch --locked --target "$host"
+}
+
+build() {
+  cd "crabshell-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p crabshell-cli
+}
+
+check() {
+  cd "crabshell-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen -p crabshell-cli --bin crabshell
+}
+
+package() {
+  cd "crabshell-$pkgver"
+  install -Dm755 "target/release/crabshell" "$pkgdir/usr/bin/crabshell"
+  install -Dm644 "LICENSE-MIT" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm644 "LICENSE-APACHE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+}

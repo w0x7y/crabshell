@@ -13,7 +13,7 @@ ai agents write the code, the tests and most of the docs, and other agents revie
 you need
 
 ~ rust 1.99 or newer\
-~ sway, hyprland or another compositor with layer-shell, like labwc. the template bar shows sway's workspaces, and the hyprland example hyprland's\
+~ sway, hyprland, niri or another compositor with layer-shell, like labwc\
 ~ linux 5.3 or newer\
 ~ pkg-config, and fontconfig, libpulse, libxkbcommon and libpam with their development files: `pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev` on debian or ubuntu\
 ~ pulseaudio or pipewire-pulse for the volume, a d-bus session bus for the tray, and a notification daemon like mako for build errors
@@ -24,9 +24,9 @@ crabshell init
 crabshell run
 ```
 
-`init` writes a cargo project to `~/.config/crabshell` and never overwrites one. `crabshell init --path <clone>` builds against a clone of this repository instead. the first run compiles the toolkit, which takes a few minutes, then a bar shows up at the top of every monitor with sway's workspaces, the tray, the volume and the clock. stop any other bar first
+`init` writes a cargo project to `~/.config/crabshell` and never overwrites one. pass `--template hyprland`, `--template niri` or `--template minimal` if you aren't on sway (the default is `sway`), and `--path <clone>` to build against a clone of this repository instead. the first run compiles the toolkit, which takes a few minutes, then a bar shows up at the top of every monitor with your workspaces, the tray, the volume and the clock. stop any other bar first
 
-to start it with sway, add `exec ~/.cargo/bin/crabshell run` to your sway config, or give hyprland the same command with `exec-once`. `cargo` has to be on the `PATH` your session starts with
+to start it with sway, add `exec ~/.cargo/bin/crabshell run` to your sway config; hyprland takes `exec-once`, and niri takes `spawn-at-startup`. `cargo` has to be on the `PATH` your session starts with
 
 ### edit it
 

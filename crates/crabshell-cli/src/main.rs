@@ -19,9 +19,11 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: crabshell <command>
 
 commands:
-  init [--path DIR]  create a config in ~/.config/crabshell from the template.
-                     With --path, it builds against the Crabshell checkout at
-                     DIR instead of crates.io
+  init [--template NAME] [--path DIR]
+                     create a config in ~/.config/crabshell from a template
+                     (sway, hyprland, niri, minimal; default sway). With --path,
+                     it builds against the Crabshell checkout at DIR instead of
+                     crates.io
   check              run cargo check on the config and print its errors
   run                build the config and run it, starting it again if it
                      crashes
@@ -31,10 +33,45 @@ commands:
   help               show this
 ";
 
-/// The template's manifest and the bar it starts with: the design doc's
-/// "Writing a config", word for word.
+/// The template's manifest and the bars it starts with. The default (`sway`)
+/// is the design doc's "Writing a config", word for word.
 const TEMPLATE_MANIFEST: &str = include_str!("../template/Cargo.toml.template");
-const TEMPLATE_MAIN: &str = include_str!("../template/src/main.rs");
+const TEMPLATE_SWAY: &str = include_str!("../template/src/main.rs");
+const TEMPLATE_HYPRLAND: &str = include_str!("../template/hyprland.rs");
+const TEMPLATE_NIRI: &str = include_str!("../template/niri.rs");
+const TEMPLATE_MINIMAL: &str = include_str!("../template/minimal.rs");
+
+/// Which starter bar `crabshell init` writes to `src/main.rs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Template {
+  Sway,
+  Hyprland,
+  Niri,
+  Minimal,
+}
+
+impl Template {
+  fn parse(name: &str) -> Result<Template, String> {
+    match name {
+      "sway" => Ok(Template::Sway),
+      "hyprland" => Ok(Template::Hyprland),
+      "niri" => Ok(Template::Niri),
+      "minimal" => Ok(Template::Minimal),
+      _ => Err(format!(
+        "unknown template `{name}`; choose one of: sway, hyprland, niri, minimal"
+      )),
+    }
+  }
+
+  fn source(self) -> &'static str {
+    match self {
+      Template::Sway => TEMPLATE_SWAY,
+      Template::Hyprland => TEMPLATE_HYPRLAND,
+      Template::Niri => TEMPLATE_NIRI,
+      Template::Minimal => TEMPLATE_MINIMAL,
+    }
+  }
+}
 
 /// The template's dependency line, which `--path` replaces. It names this
 /// release, so a version bump that misses the template fails a test.
@@ -49,7 +86,10 @@ const FROM_CRATES_IO: &str = concat!(
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
 enum Task {
-  Init { path: Option<PathBuf> },
+  Init {
+    path: Option<PathBuf>,
+    template: Template,
+  },
   Check,
   Run,
   Ipc(ipc::Ask),
@@ -73,7 +113,7 @@ fn main() -> ExitCode {
     }
   };
   let done = match task {
-    Task::Init { path } => init(path.as_deref()).map(|()| ExitCode::SUCCESS),
+    Task::Init { path, template } => init(path.as_deref(), template).map(|()| ExitCode::SUCCESS),
     Task::Check => check(),
     Task::Run => run(),
     Task::Ipc(ask) => ipc::run(&ask),
@@ -91,10 +131,7 @@ fn main() -> ExitCode {
 fn parse(args: &[String]) -> Result<Task, String> {
   let words: Vec<&str> = args.iter().map(String::as_str).collect();
   match words.as_slice() {
-    ["init"] => Ok(Task::Init { path: None }),
-    ["init", "--path", dir] => Ok(Task::Init {
-      path: Some(PathBuf::from(dir)),
-    }),
+    ["init", rest @ ..] => parse_init(rest, args),
     ["check"] => Ok(Task::Check),
     ["run"] => Ok(Task::Run),
     ["ipc"] => Ok(Task::Ipc(ipc::Ask::List)),
@@ -105,12 +142,34 @@ fn parse(args: &[String]) -> Result<Task, String> {
     })),
     ["help" | "--help" | "-h"] => Ok(Task::Help),
     [] => Err(String::from("no command given")),
-    [
-      "init" | "check" | "run" | "ipc" | "help" | "--help" | "-h",
-      ..,
-    ] => Err(format!("can't make sense of `{}`", args.join(" "))),
+    ["check" | "run" | "ipc" | "help" | "--help" | "-h", ..] => {
+      Err(format!("can't make sense of `{}`", args.join(" ")))
+    }
     [command, ..] => Err(format!("unknown command `{command}`")),
   }
+}
+
+fn parse_init(rest: &[&str], full: &[String]) -> Result<Task, String> {
+  let mut path = None;
+  let mut template = None;
+  let mut i = 0;
+  while i < rest.len() {
+    match rest[i] {
+      "--path" if path.is_none() && i + 1 < rest.len() => {
+        path = Some(PathBuf::from(rest[i + 1]));
+        i += 2;
+      }
+      "--template" if template.is_none() && i + 1 < rest.len() => {
+        template = Some(Template::parse(rest[i + 1])?);
+        i += 2;
+      }
+      _ => return Err(format!("can't make sense of `{}`", full.join(" "))),
+    }
+  }
+  Ok(Task::Init {
+    path,
+    template: template.unwrap_or(Template::Sway),
+  })
 }
 
 /// `$XDG_CONFIG_HOME/crabshell`, or `~/.config/crabshell`.
@@ -137,9 +196,9 @@ fn base_dir(variable: &str, fallback: &str) -> Result<PathBuf, String> {
     .ok_or_else(|| format!("neither ${variable} nor $HOME is set"))
 }
 
-/// Creates the config from the template. Refuses if the directory is
+/// Creates the config from `template`. Refuses if the directory is
 /// there already, so nothing is ever overwritten.
-fn init(path: Option<&Path>) -> Result<(), String> {
+fn init(path: Option<&Path>, template: Template) -> Result<(), String> {
   let dir = config_dir()?;
   if dir.symlink_metadata().is_ok() {
     return Err(format!(
@@ -169,7 +228,7 @@ fn init(path: Option<&Path>) -> Result<(), String> {
   std::fs::create_dir(&dir).map_err(|error| format!("can't create {}: {error}", dir.display()))?;
   let written = std::fs::create_dir(dir.join("src"))
     .and_then(|()| std::fs::write(dir.join("Cargo.toml"), &manifest))
-    .and_then(|()| std::fs::write(dir.join("src").join("main.rs"), TEMPLATE_MAIN));
+    .and_then(|()| std::fs::write(dir.join("src").join("main.rs"), template.source()));
   if let Err(error) = written {
     // A half-made config would block the next try.
     let _ = std::fs::remove_dir_all(&dir);

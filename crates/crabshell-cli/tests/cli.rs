@@ -94,6 +94,28 @@ fn init_with_a_path_builds_against_that_checkout() {
 }
 
 #[test]
+fn init_with_a_template_picks_that_compositors_bar() {
+  for (name, needle) in [
+    ("sway", "cx.sway()"),
+    ("hyprland", "cx.hyprland()"),
+    ("niri", "cx.niri()"),
+    ("minimal", "clicked"),
+  ] {
+    let home = Home::new(&format!("template-{name}"));
+    let done = home.run(&["init", "--template", name]);
+    assert!(done.status.success(), "{name}: {}", text(&done.stderr));
+    let main = std::fs::read_to_string(home.config().join("src/main.rs")).expect("written");
+    assert!(main.contains(needle), "{name} missing `{needle}`:\n{main}");
+  }
+
+  let bad = Home::new("template-bad");
+  let refused = bad.run(&["init", "--template", "unknown"]);
+  assert_eq!(refused.status.code(), Some(2));
+  assert!(text(&refused.stderr).contains("sway, hyprland, niri, minimal"));
+  assert!(!bad.config().exists(), "nothing created");
+}
+
+#[test]
 fn a_relative_xdg_config_home_is_ignored_for_home() {
   let home = Home::new("relative");
   let done = home.run_with(&["init"], "relative/config");
