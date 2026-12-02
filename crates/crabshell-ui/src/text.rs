@@ -22,8 +22,8 @@ use std::sync::Arc;
 use cosmic_text::fontdb::{self, Database, FaceInfo, ID, Query, Source};
 use cosmic_text::{
   Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Command, Ellipsize, EllipsizeHeightLimit, Family,
-  FeatureTag, FontFeatures, FontSystem, LayoutGlyph, LayoutRun, Metrics, Shaping, SwashCache,
-  Weight, Wrap,
+  FeatureTag, FontFeatures, FontSystem, Hinting, LayoutGlyph, LayoutRun, Metrics, Shaping,
+  SwashCache, Weight, Wrap,
 };
 use fontconfig::{CharSet, FC_FAMILY, FC_SLANT, FC_SLANT_ITALIC, FC_WEIGHT, Fontconfig, Pattern};
 use taffy::AvailableSpace;
@@ -31,7 +31,7 @@ use taffy::AvailableSpace;
 use crate::geometry::{Point, Rect};
 use crate::input::LinkHandler;
 use crate::rich::Span;
-use crate::style::{Color, Font, Style, TextAlign};
+use crate::style::{Color, Font, Style, TextAlign, TextHinting};
 use crate::widgets::Elide;
 
 /// The fonts every window measures and draws text with.
@@ -58,6 +58,21 @@ impl TextSystem {
   /// laying a window out.
   pub fn font_system(&self) -> RefMut<'_, FontSystem> {
     RefMut::map(self.fonts(), |fonts| &mut fonts.fonts)
+  }
+
+  /// Sets the default hinting mode for fonts that don't specify one.
+  /// Changing it re-shapes text on the next layout.
+  pub fn set_hinting(&self, hinting: TextHinting) {
+    let mut fonts = self.fonts();
+    if fonts.hinting != hinting {
+      fonts.hinting = hinting;
+      FONTS_ADDED.set(FONTS_ADDED.get() + 1);
+    }
+  }
+
+  /// The default hinting mode.
+  pub fn hinting(&self) -> TextHinting {
+    self.fonts().hinting
   }
 
   /// The fonts, borrowed.
@@ -202,6 +217,8 @@ pub(crate) struct Fonts {
   /// a whole pixel, or `None` if it draws nothing. At most
   /// [`INK_GLYPHS`]; a face ID can be reused once a font is added.
   pub(crate) ink: HashMap<CacheKey, Option<Rect>>,
+  /// Default hinting mode when a `Font` doesn't override it.
+  pub(crate) hinting: TextHinting,
   /// How many outlines and bitmaps ink boxes were worked out from.
   #[cfg(test)]
   pub(crate) glyphs_built: (usize, usize),
@@ -229,6 +246,7 @@ impl Fonts {
       fallback_tried: HashSet::new(),
       bundled: HashMap::new(),
       ink: HashMap::new(),
+      hinting: TextHinting::None,
       #[cfg(test)]
       glyphs_built: (0, 0),
     }
@@ -760,6 +778,8 @@ pub(crate) struct TextNode {
   pub(crate) buffer: Buffer,
   /// The style the buffer was shaped with; `None` until the first layout.
   style: Option<TextStyle>,
+  /// Effective hinting mode the buffer was shaped with.
+  pub(crate) hinting: TextHinting,
   /// [`fonts_added`] when the buffer was shaped.
   fonts_added: u64,
   /// The content, `elide` or `max_lines` changed since the buffer was
@@ -800,6 +820,7 @@ impl TextNode {
         buffer
       },
       style: None,
+      hinting: TextHinting::None,
       fonts_added: 0,
       stale: true,
       origin: Point::default(),
@@ -889,7 +910,12 @@ impl TextNode {
   /// again.
   pub(crate) fn prepare(&mut self, style: impl Into<TextStyle>, text: &mut Fonts) -> bool {
     let style = style.into();
-    if !self.stale && self.style == Some(style) && self.fonts_added == fonts_added() {
+    let hinting = style.font.hinting.unwrap_or(text.hinting);
+    if !self.stale
+      && self.style == Some(style)
+      && self.hinting == hinting
+      && self.fonts_added == fonts_added()
+    {
       return false;
     }
     // The text's own font, then each span's.
@@ -898,6 +924,10 @@ impl TextNode {
       .collect();
     let families: Vec<_> = fonts.iter().map(|font| text.family(font)).collect();
     self.buffer.set_metrics(metrics(&style));
+    self.buffer.set_hinting(match hinting {
+      TextHinting::None => Hinting::Disabled,
+      TextHinting::Normal => Hinting::Enabled,
+    });
     // Words wrap; one too long for a line breaks inside it.
     self.buffer.set_wrap(if self.wraps() {
       Wrap::WordOrGlyph
@@ -932,6 +962,7 @@ impl TextNode {
       })
       .collect();
     self.style = Some(style);
+    self.hinting = hinting;
     self.fonts_added = fonts_added();
     self.stale = false;
     true

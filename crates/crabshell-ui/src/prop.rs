@@ -135,6 +135,8 @@ value_props!(
   ImageTransition,
   Vec<PathBuf>,
   crate::WallPickerStyle,
+  Color,
+  [f32; 4],
 );
 
 impl IntoProp<String> for &str {

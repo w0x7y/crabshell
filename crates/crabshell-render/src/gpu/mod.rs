@@ -25,9 +25,10 @@ use crate::draw::{CanvasError, PixelFormat};
 use crate::icons::Icons;
 
 mod scene;
+mod shader;
 
 /// How many GPU draws an uploaded image blob stays cached before eviction.
-const IMAGE_RECENT: u64 = 16;
+pub(super) const IMAGE_RECENT: u64 = 16;
 
 /// The most font blobs kept cached for Vello glyph runs before clearing.
 const FONT_CACHE_LIMIT: usize = 256;
@@ -80,11 +81,11 @@ struct Target {
 /// Stable GPU image blob keyed by a pixmap's pointer, size, and a quick
 /// content sample so Vello's image atlas hits warm across animated frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct BlobKey {
-  ptr: usize,
-  width: u32,
-  height: u32,
-  sample: u64,
+pub(super) struct BlobKey {
+  pub(super) ptr: usize,
+  pub(super) width: u32,
+  pub(super) height: u32,
+  pub(super) sample: u64,
 }
 
 struct CachedBlob {
@@ -191,6 +192,7 @@ pub(crate) struct GpuRenderer {
   target: Option<Target>,
   scene: Scene,
   cache: GpuCache,
+  shaders: shader::ShaderEngine,
 }
 
 impl GpuRenderer {
@@ -245,6 +247,7 @@ impl GpuRenderer {
       target: None,
       scene: Scene::new(),
       cache: GpuCache::new(),
+      shaders: shader::ShaderEngine::default(),
     })
   }
 
@@ -285,6 +288,12 @@ impl GpuRenderer {
     icons.start_tile((0, 0));
     self.scene.reset();
     let mut fonts = text.font_system();
+    let mut shader_ctx = scene::ShaderCtx {
+      device: &self.device,
+      queue: &self.queue,
+      vello: &mut self.vello,
+      engine: &mut self.shaders,
+    };
     scene::encode(
       &mut self.scene,
       view,
@@ -295,6 +304,7 @@ impl GpuRenderer {
       glyphs,
       icons,
       &mut self.cache,
+      &mut shader_ctx,
     );
     drop(fonts);
 
@@ -303,6 +313,7 @@ impl GpuRenderer {
     icons.repainted(&[(0, 0)]);
     icons.end_frame();
     self.cache.finish_frame();
+    self.shaders.finish_frame(&mut self.vello);
     if glyphs.image_cache.len() > GLYPH_CACHE_LIMIT {
       glyphs.image_cache.clear();
       glyphs.outline_command_cache.clear();
@@ -507,7 +518,7 @@ fn dirty_union(rects: &[PixelRect], width: u32, height: u32) -> Option<PixelRect
 
 /// Fast strided 64-bit FNV-1a sample hash over pixmap bytes so reused
 /// allocations never collide in `GpuCache`.
-fn sample_hash(bytes: &[u8]) -> u64 {
+pub(super) fn sample_hash(bytes: &[u8]) -> u64 {
   let mut h = 0xcbf2_9ce4_8422_2325_u64;
   let len = bytes.len();
   if len == 0 {
@@ -551,7 +562,7 @@ impl Wake for ThreadWake {
 
 /// Polls a one-shot `wgpu` future synchronously without pulling in an async
 /// executor crate.
-fn block_on<F: Future>(fut: F) -> F::Output {
+pub(super) fn block_on<F: Future>(fut: F) -> F::Output {
   let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
   let mut cx = Context::from_waker(&waker);
   let mut fut = pin!(fut);

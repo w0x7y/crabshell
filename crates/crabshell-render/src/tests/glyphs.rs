@@ -220,3 +220,108 @@ fn an_underline_takes_its_place_from_each_glyphs_own_font() {
   assert_ne!(latin[0], snowman[0], "the two fonts place it alike");
   assert_eq!(mixed, [latin[0].clone(), snowman[0].clone()]);
 }
+
+#[test]
+fn normal_hinting_snaps_glyph_positions_to_whole_pixels() {
+  use crabshell_ui::TextHinting;
+
+  let mut scene = Scene::new();
+  let hinted_font = Font::new("sans-serif", 13.0).hinting(TextHinting::Normal);
+  let unhinted = scene.window(
+    scene.panel().child(Text::new("Minimum timing 12:34")),
+    200.0,
+    30.0,
+  );
+  let hinted = scene.window(
+    scene
+      .panel()
+      .child(Text::new("Minimum timing 12:34").style(Style::new().font(hinted_font))),
+    200.0,
+    30.0,
+  );
+
+  let positions = |window: &crabshell_ui::Window| -> Vec<f32> {
+    let view = window.view();
+    let Content::Text(text) = super::node_at(view.root(), &[0]).content() else {
+      panic!("a text node");
+    };
+    text
+      .runs()
+      .flat_map(|run| run.glyphs.iter().map(|g| g.x).collect::<Vec<_>>())
+      .collect()
+  };
+
+  let unhinted_xs = positions(&unhinted);
+  let hinted_xs = positions(&hinted);
+  assert!(
+    unhinted_xs.iter().any(|x| x.fract() != 0.0),
+    "default unhinted layout keeps fractional positions"
+  );
+  assert!(
+    hinted_xs.iter().all(|x| x.fract() == 0.0),
+    "normal hinting snaps every glyph x to a whole pixel: {hinted_xs:?}"
+  );
+
+  // Shell-wide TextSystem::set_hinting updates texts without a per-font override.
+  scene.text.set_hinting(TextHinting::Normal);
+  assert!(unhinted.needs_layout());
+  unhinted.layout(&mut scene.text);
+  let global_xs = positions(&unhinted);
+  assert!(
+    global_xs.iter().all(|x| x.fract() == 0.0),
+    "TextSystem::set_hinting snapped existing text: {global_xs:?}"
+  );
+}
+
+#[test]
+fn subpixel_aa_uses_rgb_on_opaque_1x_and_grayscale_on_transparent_or_2x() {
+  use crabshell_ui::{Color, SubpixelOrder};
+
+  let mut scene = Scene::new();
+  let white = Color::rgb(255, 255, 255);
+  let opaque_panel = scene
+    .panel()
+    .style(Style::new().background(Color::rgb(0x1e, 0x1e, 0x2e)))
+    .child(
+      Row::new()
+        .padding(4, 4)
+        .child(Text::new("Hello World").style(Style::new().color(white))),
+    );
+  let opaque = scene.window(opaque_panel, 140.0, 30.0);
+
+  let clear_panel = scene.panel().child(
+    Row::new()
+      .padding(4, 4)
+      .child(Text::new("Hello World").style(Style::new().color(white))),
+  );
+  let clear = scene.window(clear_panel, 140.0, 30.0);
+
+  // Default grayscale: white text on gray-neutral background stays neutral or matches.
+  scene.renderer.set_subpixel_order(SubpixelOrder::None);
+  let gray_1x = scene.full(&opaque, 1.0);
+  let gray_2x = scene.full(&opaque, 2.0);
+
+  // RGB subpixel on opaque 1x differs from grayscale and from BGR.
+  scene.renderer.set_subpixel_order(SubpixelOrder::Rgb);
+  let rgb_1x = scene.full(&opaque, 1.0);
+  let rgb_2x = scene.full(&opaque, 2.0);
+  let rgb_clear = scene.full(&clear, 1.0);
+
+  scene.renderer.set_subpixel_order(SubpixelOrder::Bgr);
+  let bgr_1x = scene.full(&opaque, 1.0);
+
+  assert_ne!(
+    rgb_1x.pixels, gray_1x.pixels,
+    "RGB subpixel changes 1x opaque pixels"
+  );
+  assert_ne!(rgb_1x.pixels, bgr_1x.pixels, "RGB and BGR subpixel differ");
+  assert_eq!(rgb_2x.pixels, gray_2x.pixels, "2x skips subpixel AA");
+
+  // White text on transparent background never produces colored subpixel fringes.
+  for chunk in rgb_clear.pixels.as_chunks::<4>().0 {
+    assert!(
+      chunk[0] == chunk[1] && chunk[1] == chunk[2],
+      "color fringe on transparent pixel: {chunk:?}"
+    );
+  }
+}

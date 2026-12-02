@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use super::{Counter, Harness, capture_logs, node_at};
 use crate::{
-  Canvas, CanvasOp, Color, Content, Paint, Path, PathCommand, Point, Rect, Row, Size, Stroke,
-  Style, Text, Window,
+  Canvas, CanvasOp, Color, Content, Paint, Path, PathCommand, Point, Rect, Row, ShaderEffect, Size,
+  Stroke, Style, Text, Window,
 };
 
 const RED: Color = Color::rgb(255, 0, 0);
@@ -66,6 +66,66 @@ fn the_paint_runs_once_laid_out_and_again_only_when_its_size_changes() {
     *sizes.borrow(),
     [Size::new(40.0, 20.0), Size::new(60.0, 20.0)]
   );
+}
+
+#[test]
+fn shader_effect_prop_updates_only_paint_and_panics_are_contained_and_disposed() {
+  let mut h = Harness::new();
+  let progress = h.cx.signal(0.1_f32);
+  let boom = h.cx.signal(false);
+  let before = h.runtime.node_count();
+  let panel = h.panel().child(
+    Row::new().child(
+      ShaderEffect::ink_ripple()
+        .progress(move || {
+          if boom.get() {
+            panic!("shader prop exploded");
+          }
+          progress.get()
+        })
+        .style(Style::new().width(50.0).height(30.0)),
+    ),
+  );
+  let window = h.window(panel, 100.0, 40.0);
+  window.take_damage();
+
+  // Changing a shader uniform dirties paint without triggering layout.
+  progress.set(0.5);
+  h.runtime.flush();
+  assert!(
+    !window.needs_layout(),
+    "shader uniform change shouldn't lay out"
+  );
+  assert!(window.has_damage(), "shader uniform change should repaint");
+  window.take_damage();
+
+  // Same value produces no damage and no wakeups.
+  progress.set(0.5);
+  h.runtime.flush();
+  assert!(!window.has_damage());
+  assert!(
+    !crate::animating(),
+    "ShaderEffect must never tick on its own"
+  );
+
+  // Panicking binding is caught, logged with widget path, and shell keeps running.
+  let logs = capture_logs(|| {
+    boom.set(true);
+    h.runtime.flush();
+  });
+  assert!(
+    logs.contains("PanelWindow[DP-1]/Row/ShaderEffect[0].progress"),
+    "expected widget path in panic log: {logs}"
+  );
+
+  drop(window);
+  assert_eq!(
+    h.runtime.node_count(),
+    before,
+    "dropping ShaderEffect window must free every reactive node"
+  );
+  h.cx.owner().dispose();
+  assert_eq!(h.runtime.node_count(), 0);
 }
 
 #[test]

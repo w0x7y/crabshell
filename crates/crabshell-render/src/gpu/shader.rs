@@ -1,0 +1,581 @@
+//! Custom WGSL fragment shader execution on the GPU backend.
+//!
+//! Wraps user-supplied `fn shade(uv: vec2<f32>) -> vec4<f32>` bodies with a
+//! full-screen triangle vertex shader and a fixed bind group layout
+//! (`Uniforms`, `tex0`, `tex1`, `samp`), compiles inside a `wgpu` validation
+//! error scope so invalid WGSL logs once and skips cleanly, and renders into
+//! an `Rgba8Unorm` texture registered directly with Vello (zero extra CPU
+//! readback).
+
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use crabshell_ui::{Color, ShaderView};
+use tiny_skia::Pixmap;
+use vello::peniko::ImageData;
+
+use super::{BlobKey, IMAGE_RECENT, block_on, sample_hash};
+
+/// Maximum WGSL source length accepted from a config (64 KiB).
+const MAX_WGSL_BYTES: usize = 64 * 1024;
+
+/// Maximum compiled shader pipelines kept in memory before clearing.
+const MAX_PIPELINES: usize = 64;
+
+/// Maximum offscreen shader target dimension and total pixels (16 MiB).
+const MAX_SHADER_SIDE: u32 = 4096;
+const MAX_SHADER_PIXELS: u64 = 4_194_304;
+
+/// Maximum cached input textures uploaded for `tex0` / `tex1`.
+const MAX_INPUT_TEXTURES: usize = 32;
+
+/// Uniform buffer size in bytes (`vec2 + 2*f32 + 4*vec4 = 20 f32s = 80 bytes`).
+const UNIFORM_BYTES: usize = 80;
+
+const SHADER_PRELUDE: &str = r#"
+struct Uniforms {
+  resolution: vec2<f32>,
+  time: f32,
+  progress: f32,
+  params: vec4<f32>,
+  params2: vec4<f32>,
+  color: vec4<f32>,
+  color2: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var tex0: texture_2d<f32>;
+@group(0) @binding(2) var tex1: texture_2d<f32>;
+@group(0) @binding(3) var samp: sampler;
+
+struct VsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
+  let x = f32((idx & 1u) * 2u);
+  let y = f32(((idx >> 1u) & 1u) * 2u);
+  var out: VsOut;
+  out.pos = vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+  out.uv = vec2<f32>(x, y);
+  return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+  let c = shade(in.uv);
+  return clamp(c, vec4<f32>(0.0), vec4<f32>(1.0));
+}
+"#;
+
+/// Lazily initialized shared GPU resources for all `ShaderEffect` passes.
+struct SharedResources {
+  bind_layout: wgpu::BindGroupLayout,
+  pipeline_layout: wgpu::PipelineLayout,
+  sampler: wgpu::Sampler,
+  _fallback_tex: wgpu::Texture,
+  fallback_view: wgpu::TextureView,
+}
+
+struct ShaderTarget {
+  width: u32,
+  height: u32,
+  _texture: wgpu::Texture,
+  view: wgpu::TextureView,
+  image: ImageData,
+  uniform: wgpu::Buffer,
+  used: u64,
+}
+
+struct InputTexture {
+  _texture: wgpu::Texture,
+  view: wgpu::TextureView,
+  used: u64,
+}
+
+/// Manages custom WGSL pipelines, offscreen targets registered with Vello,
+/// and uploaded input textures (`tex0` / `tex1`). Allocates nothing until the
+/// first `ShaderEffect` draws.
+#[derive(Default)]
+pub(super) struct ShaderEngine {
+  shared: Option<SharedResources>,
+  /// `Ok(pipeline)` or `Err(())` for invalid WGSL (logged once per source hash).
+  pipelines: HashMap<u64, Result<wgpu::RenderPipeline, ()>>,
+  targets: HashMap<u64, ShaderTarget>,
+  inputs: HashMap<BlobKey, InputTexture>,
+  frame: u64,
+}
+
+impl ShaderEngine {
+  /// Uploads `pixmap` (unpremultiplied to straight RGBA) into a cached `wgpu`
+  /// texture for `tex0` / `tex1` sampling in WGSL.
+  pub(super) fn upload_input(
+    &mut self,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pixmap: &Pixmap,
+  ) -> BlobKey {
+    self.ensure_input(device, queue, pixmap)
+  }
+
+  /// Renders `shader` into a `(width, height)` `Rgba8Unorm` texture registered
+  /// with `vello` and returns its `ImageData` handle, or `None` if the WGSL
+  /// failed validation or dimensions exceed the safety caps.
+  #[allow(clippy::too_many_arguments)]
+  pub(super) fn render(
+    &mut self,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    vello: &mut vello::Renderer,
+    shader: &ShaderView<'_>,
+    (width, height): (u32, u32),
+    key0: Option<BlobKey>,
+    key1: Option<BlobKey>,
+  ) -> Option<ImageData> {
+    if width == 0
+      || height == 0
+      || width > MAX_SHADER_SIDE
+      || height > MAX_SHADER_SIDE
+      || u64::from(width) * u64::from(height) > MAX_SHADER_PIXELS
+    {
+      return None;
+    }
+
+    let hash = hash_wgsl(shader.wgsl);
+    if !self.pipelines.contains_key(&hash) {
+      if self.pipelines.len() >= MAX_PIPELINES {
+        self.pipelines.clear();
+      }
+      let compiled = {
+        let shared = ensure_shared(&mut self.shared, device, queue);
+        compile_pipeline(device, &shared.pipeline_layout, shader.wgsl)
+      };
+      self.pipelines.insert(hash, compiled);
+    }
+    let Ok(pipeline) = self.pipelines.get(&hash)? else {
+      return None;
+    };
+
+    ensure_shared(&mut self.shared, device, queue);
+
+    let frame = self.frame;
+    let needs_alloc = self
+      .targets
+      .get(&shader.id)
+      .is_none_or(|t| t.width != width || t.height != height);
+    if needs_alloc {
+      if let Some(old) = self.targets.remove(&shader.id) {
+        vello.unregister_texture(old.image);
+      }
+      let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("crabshell-shader-target"),
+        size: wgpu::Extent3d {
+          width,
+          height,
+          depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+      });
+      let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+      let image = vello.register_texture(texture.clone());
+      let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("crabshell-shader-uniforms"),
+        size: UNIFORM_BYTES as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+      });
+      self.targets.insert(
+        shader.id,
+        ShaderTarget {
+          width,
+          height,
+          _texture: texture,
+          view,
+          image,
+          uniform,
+          used: frame,
+        },
+      );
+    }
+
+    let target = self.targets.get_mut(&shader.id)?;
+    target.used = frame;
+    let uniform_bytes = pack_uniforms(shader, width, height);
+    queue.write_buffer(&target.uniform, 0, &uniform_bytes);
+
+    let shared = self
+      .shared
+      .as_ref()
+      .expect("shared resources initialized above");
+    let view0 = key0
+      .and_then(|k| self.inputs.get(&k))
+      .map_or(&shared.fallback_view, |t| &t.view);
+    let view1 = key1
+      .and_then(|k| self.inputs.get(&k))
+      .map_or(&shared.fallback_view, |t| &t.view);
+
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+      label: Some("crabshell-shader-bg"),
+      layout: &shared.bind_layout,
+      entries: &[
+        wgpu::BindGroupEntry {
+          binding: 0,
+          resource: target.uniform.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+          binding: 1,
+          resource: wgpu::BindingResource::TextureView(view0),
+        },
+        wgpu::BindGroupEntry {
+          binding: 2,
+          resource: wgpu::BindingResource::TextureView(view1),
+        },
+        wgpu::BindGroupEntry {
+          binding: 3,
+          resource: wgpu::BindingResource::Sampler(&shared.sampler),
+        },
+      ],
+    });
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+      label: Some("crabshell-shader-encoder"),
+    });
+    {
+      let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("crabshell-shader-pass"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+          view: &target.view,
+          depth_slice: None,
+          resolve_target: None,
+          ops: wgpu::Operations {
+            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            store: wgpu::StoreOp::Store,
+          },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+      });
+      pass.set_pipeline(pipeline);
+      pass.set_bind_group(0, &bind_group, &[]);
+      pass.draw(0..3, 0..1);
+    }
+    queue.submit([encoder.finish()]);
+    vello.mark_override_image_dirty(&target.image);
+    Some(target.image.clone())
+  }
+
+  /// Evicts unused shader targets (unregistering them from Vello) and stale
+  /// uploaded input textures.
+  pub(super) fn finish_frame(&mut self, vello: &mut vello::Renderer) {
+    let keep_since = self.frame.saturating_sub(IMAGE_RECENT);
+    let stale: Vec<u64> = self
+      .targets
+      .iter()
+      .filter(|(_, t)| t.used < keep_since)
+      .map(|(&id, _)| id)
+      .collect();
+    for id in stale {
+      if let Some(old) = self.targets.remove(&id) {
+        vello.unregister_texture(old.image);
+      }
+    }
+    self.inputs.retain(|_, tex| tex.used >= keep_since);
+    self.frame = self.frame.wrapping_add(1);
+  }
+
+  /// Uploads `pixmap` (unpremultiplied to straight RGBA) into a cached `wgpu`
+  /// texture for sampling in WGSL.
+  fn ensure_input(
+    &mut self,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pixmap: &Pixmap,
+  ) -> BlobKey {
+    let data = pixmap.data();
+    let key = BlobKey {
+      ptr: data.as_ptr() as usize,
+      width: pixmap.width(),
+      height: pixmap.height(),
+      sample: sample_hash(data),
+    };
+    let frame = self.frame;
+    if let Some(entry) = self.inputs.get_mut(&key) {
+      entry.used = frame;
+      return key;
+    }
+    if self.inputs.len() >= MAX_INPUT_TEXTURES {
+      self.inputs.clear();
+    }
+    let width = pixmap.width();
+    let height = pixmap.height();
+    let straight = unpremultiply(data);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+      label: Some("crabshell-shader-input"),
+      size: wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+      },
+      mip_level_count: 1,
+      sample_count: 1,
+      dimension: wgpu::TextureDimension::D2,
+      format: wgpu::TextureFormat::Rgba8Unorm,
+      usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+      view_formats: &[],
+    });
+    queue.write_texture(
+      wgpu::TexelCopyTextureInfo {
+        texture: &texture,
+        mip_level: 0,
+        origin: wgpu::Origin3d::ZERO,
+        aspect: wgpu::TextureAspect::All,
+      },
+      &straight,
+      wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(width * 4),
+        rows_per_image: Some(height),
+      },
+      wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+      },
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    self.inputs.insert(
+      key,
+      InputTexture {
+        _texture: texture,
+        view,
+        used: frame,
+      },
+    );
+    key
+  }
+}
+
+fn ensure_shared<'a>(
+  slot: &'a mut Option<SharedResources>,
+  device: &wgpu::Device,
+  queue: &wgpu::Queue,
+) -> &'a SharedResources {
+  slot.get_or_insert_with(|| {
+    let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+      label: Some("crabshell-shader-bgl"),
+      entries: &[
+        wgpu::BindGroupLayoutEntry {
+          binding: 0,
+          visibility: wgpu::ShaderStages::FRAGMENT,
+          ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(UNIFORM_BYTES as u64),
+          },
+          count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+          binding: 1,
+          visibility: wgpu::ShaderStages::FRAGMENT,
+          ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+          },
+          count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+          binding: 2,
+          visibility: wgpu::ShaderStages::FRAGMENT,
+          ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+          },
+          count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+          binding: 3,
+          visibility: wgpu::ShaderStages::FRAGMENT,
+          ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+          count: None,
+        },
+      ],
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+      label: Some("crabshell-shader-pl"),
+      bind_group_layouts: &[Some(&bind_layout)],
+      immediate_size: 0,
+    });
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+      label: Some("crabshell-shader-sampler"),
+      address_mode_u: wgpu::AddressMode::ClampToEdge,
+      address_mode_v: wgpu::AddressMode::ClampToEdge,
+      mag_filter: wgpu::FilterMode::Linear,
+      min_filter: wgpu::FilterMode::Linear,
+      ..Default::default()
+    });
+    let fallback_tex = device.create_texture(&wgpu::TextureDescriptor {
+      label: Some("crabshell-shader-empty-tex"),
+      size: wgpu::Extent3d {
+        width: 1,
+        height: 1,
+        depth_or_array_layers: 1,
+      },
+      mip_level_count: 1,
+      sample_count: 1,
+      dimension: wgpu::TextureDimension::D2,
+      format: wgpu::TextureFormat::Rgba8Unorm,
+      usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+      view_formats: &[],
+    });
+    queue.write_texture(
+      wgpu::TexelCopyTextureInfo {
+        texture: &fallback_tex,
+        mip_level: 0,
+        origin: wgpu::Origin3d::ZERO,
+        aspect: wgpu::TextureAspect::All,
+      },
+      &[0, 0, 0, 0],
+      wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(4),
+        rows_per_image: Some(1),
+      },
+      wgpu::Extent3d {
+        width: 1,
+        height: 1,
+        depth_or_array_layers: 1,
+      },
+    );
+    let fallback_view = fallback_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    SharedResources {
+      bind_layout,
+      pipeline_layout,
+      sampler,
+      _fallback_tex: fallback_tex,
+      fallback_view,
+    }
+  })
+}
+
+fn compile_pipeline(
+  device: &wgpu::Device,
+  layout: &wgpu::PipelineLayout,
+  body: &str,
+) -> Result<wgpu::RenderPipeline, ()> {
+  if body.len() > MAX_WGSL_BYTES {
+    tracing::warn!(
+      bytes = body.len(),
+      limit = MAX_WGSL_BYTES,
+      "ShaderEffect WGSL exceeds size limit; skipping"
+    );
+    return Err(());
+  }
+  let source = format!("{SHADER_PRELUDE}\n{body}");
+  let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+  let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    label: Some("crabshell-user-shader"),
+    source: wgpu::ShaderSource::Wgsl(source.into()),
+  });
+  let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    label: Some("crabshell-user-shader-pipeline"),
+    layout: Some(layout),
+    vertex: wgpu::VertexState {
+      module: &module,
+      entry_point: Some("vs_main"),
+      compilation_options: Default::default(),
+      buffers: &[],
+    },
+    fragment: Some(wgpu::FragmentState {
+      module: &module,
+      entry_point: Some("fs_main"),
+      compilation_options: Default::default(),
+      targets: &[Some(wgpu::ColorTargetState {
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        blend: None,
+        write_mask: wgpu::ColorWrites::ALL,
+      })],
+    }),
+    primitive: wgpu::PrimitiveState::default(),
+    depth_stencil: None,
+    multisample: wgpu::MultisampleState::default(),
+    multiview_mask: None,
+    cache: None,
+  });
+  if let Some(error) = block_on(scope.pop()) {
+    tracing::warn!(%error, "ShaderEffect WGSL failed validation; skipping");
+    return Err(());
+  }
+  Ok(pipeline)
+}
+
+fn pack_uniforms(shader: &ShaderView<'_>, width: u32, height: u32) -> [u8; UNIFORM_BYTES] {
+  let color = |c: Color| {
+    [
+      f32::from(c.r) / 255.0,
+      f32::from(c.g) / 255.0,
+      f32::from(c.b) / 255.0,
+      f32::from(c.a) / 255.0,
+    ]
+  };
+  let c1 = color(shader.color);
+  let c2 = color(shader.color2);
+  let floats: [f32; 20] = [
+    width as f32,
+    height as f32,
+    shader.time,
+    shader.progress,
+    shader.params[0],
+    shader.params[1],
+    shader.params[2],
+    shader.params[3],
+    shader.params2[0],
+    shader.params2[1],
+    shader.params2[2],
+    shader.params2[3],
+    c1[0],
+    c1[1],
+    c1[2],
+    c1[3],
+    c2[0],
+    c2[1],
+    c2[2],
+    c2[3],
+  ];
+  let mut bytes = [0u8; UNIFORM_BYTES];
+  for (slot, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
+    *slot = value.to_le_bytes();
+  }
+  bytes
+}
+
+fn unpremultiply(premul: &[u8]) -> Vec<u8> {
+  let mut out = Vec::with_capacity(premul.len());
+  for px in premul.as_chunks::<4>().0 {
+    let a = px[3];
+    if a == 0 || a == 255 {
+      out.extend_from_slice(px);
+    } else {
+      let un = |c: u8| ((u16::from(c) * 255 + u16::from(a) / 2) / u16::from(a)).min(255) as u8;
+      out.extend_from_slice(&[un(px[0]), un(px[1]), un(px[2]), a]);
+    }
+  }
+  out
+}
+
+fn hash_wgsl(source: &str) -> u64 {
+  let mut hasher = DefaultHasher::new();
+  source.hash(&mut hasher);
+  hasher.finish()
+}

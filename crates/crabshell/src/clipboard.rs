@@ -296,29 +296,8 @@ impl History {
   /// directory: files named after a process id that isn't this one and
   /// isn't alive.
   pub(crate) fn sweep(&self) {
-    let Some(entries) = self
-      .dir
-      .as_ref()
-      .and_then(|dir| std::fs::read_dir(dir).ok())
-    else {
-      return;
-    };
-    for entry in entries.filter_map(Result::ok).take(MAX_SWEPT) {
-      let name = entry.file_name();
-      let Some(pid) = name
-        .to_str()
-        .and_then(|name| name.split_once('-'))
-        .and_then(|(pid, _)| pid.parse::<u32>().ok())
-      else {
-        continue;
-      };
-      let gone = pid != std::process::id() && !Path::new("/proc").join(pid.to_string()).exists();
-      if gone && entry.file_type().is_ok_and(|kind| kind.is_file()) {
-        let path = entry.path();
-        if let Err(error) = std::fs::remove_file(&path) {
-          tracing::warn!(path = %path.display(), %error, "can't remove an image a crashed shell left");
-        }
-      }
+    if let Some(dir) = &self.dir {
+      sweep_dir(dir);
     }
   }
 
@@ -345,6 +324,38 @@ impl History {
 impl Drop for History {
   fn drop(&mut self) {
     self.forget_all();
+  }
+}
+
+/// Removes orphaned clipboard images a crashed shell left in
+/// `$XDG_RUNTIME_DIR/crabshell/clipboard`, if that directory exists.
+pub(crate) fn sweep_orphans() {
+  if let Some(dir) = History::default_dir() {
+    sweep_dir(&dir);
+  }
+}
+
+/// Removes files in `dir` named `<pid>-...` whose process is no longer alive.
+pub(crate) fn sweep_dir(dir: &Path) {
+  let Ok(entries) = std::fs::read_dir(dir) else {
+    return;
+  };
+  for entry in entries.filter_map(Result::ok).take(MAX_SWEPT) {
+    let name = entry.file_name();
+    let Some(pid) = name
+      .to_str()
+      .and_then(|name| name.split_once('-'))
+      .and_then(|(pid, _)| pid.parse::<u32>().ok())
+    else {
+      continue;
+    };
+    let gone = pid != std::process::id() && !Path::new("/proc").join(pid.to_string()).exists();
+    if gone && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+      let path = entry.path();
+      if let Err(error) = std::fs::remove_file(&path) {
+        tracing::warn!(path = %path.display(), %error, "can't remove an image a crashed shell left");
+      }
+    }
   }
 }
 

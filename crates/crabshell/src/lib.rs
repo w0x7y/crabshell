@@ -121,9 +121,10 @@ pub mod prelude {
     Justify, Key, KeyEvent, KeyboardFocus, Layer, ListView, Margins, Mask, Menu, MenuEntry,
     MenuToggle, Modifiers, Output, Padding, Paint, PanelWindow, Path, Pen, Point, PointerButton,
     PopupWindow, Radii, Rect, Region, Row, ScreencopyView, ScrollSource, ScrollView, SessionLock,
-    Shadow, Size, Slider, Spacer, Span, Spring, Stack, Step, Stroke, Style, Text, TextAlign,
-    TextArea, TextInput, TextMetrics, Timer, Transition, WallPicker, WallPickerKeys,
-    WallPickerStyle, Wheel, WheelAxis, Widget, parse_markup,
+    ShaderEffect, Shadow, Size, Slider, Spacer, Span, Spring, Stack, Step, Stroke, Style,
+    SubpixelOrder, Text, TextAlign, TextArea, TextHinting, TextInput, TextMetrics, Timer,
+    Transition, WallPicker, WallPickerKeys, WallPickerStyle, Wheel, WheelAxis, Widget,
+    parse_markup,
   };
   pub use crabshell_wayland::{
     OutputInfo, RenderBackend, Toplevel, Windowset, WindowsetProjection,

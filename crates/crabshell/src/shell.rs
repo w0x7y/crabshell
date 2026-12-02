@@ -251,6 +251,7 @@ impl Shell {
     if let Some(backend) = renderer_override {
       event_loop.platform().set_renderer(backend);
     }
+    crate::clipboard::sweep_orphans();
     let runtime = Runtime::current();
     let cx = Cx::new(runtime.new_owner().named("root"));
     // Nothing starts here: each service connects when root first asks.
@@ -1215,6 +1216,16 @@ pub trait ShellExt {
   /// Every window is repainted when the active backend changes.
   fn set_renderer(&self, backend: RenderBackend);
 
+  /// Sets the default text hinting mode for fonts that don't specify one.
+  /// [`TextHinting::Normal`](crabshell_ui::TextHinting::Normal) snaps glyph
+  /// positions to whole pixels for sharper 1x text.
+  fn set_text_hinting(&self, hinting: crabshell_ui::TextHinting);
+
+  /// Sets the subpixel antialiasing layout for 1x CPU text on opaque
+  /// backgrounds. [`SubpixelOrder::Auto`](crabshell_ui::SubpixelOrder::Auto)
+  /// follows each output's `wl_output` subpixel geometry.
+  fn set_subpixel_order(&self, order: crabshell_ui::SubpixelOrder);
+
   /// The file the icon theme resolves `name` to at `size` logical pixels,
   /// through the themes it inherits and `hicolor`, as an [`Icon`](crabshell_ui::Icon) finds
   /// it; `.is_some()` says the theme has the icon. It sees a
@@ -1602,6 +1613,35 @@ impl ShellExt for Cx {
     }
     service.with_platform("set_renderer", move |platform| {
       platform.set_renderer(backend);
+    });
+  }
+
+  fn set_text_hinting(&self, hinting: crabshell_ui::TextHinting) {
+    if let Some(text) = self.service::<crabshell_ui::TextSystem>() {
+      text.set_hinting(hinting);
+    }
+    let Some(service) = self.service::<Service>() else {
+      tracing::error!(
+        ?hinting,
+        "cx.set_text_hinting needs the shell crabshell::run starts"
+      );
+      return;
+    };
+    service.with_platform("set_text_hinting", move |platform| {
+      platform.set_text_hinting(hinting);
+    });
+  }
+
+  fn set_subpixel_order(&self, order: crabshell_ui::SubpixelOrder) {
+    let Some(service) = self.service::<Service>() else {
+      tracing::error!(
+        ?order,
+        "cx.set_subpixel_order needs the shell crabshell::run starts"
+      );
+      return;
+    };
+    service.with_platform("set_subpixel_order", move |platform| {
+      platform.set_subpixel_order(order);
     });
   }
 }

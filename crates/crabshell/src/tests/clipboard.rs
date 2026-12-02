@@ -194,6 +194,11 @@ fn the_first_history_call_removes_images_a_crashed_shell_left() {
   history.sweep();
   assert!(!dead.exists(), "a dead shell's image goes");
   assert!(ours.exists() && init.exists() && other.exists());
+  // `sweep_dir` (called at shell startup) removes orphans without creating a History.
+  std::fs::write(&dead, b"orphan").expect("a dead file");
+  crate::clipboard::sweep_dir(&dir);
+  assert!(!dead.exists(), "startup sweep removes dead shell's image");
+  assert!(ours.exists() && init.exists() && other.exists());
   let _ = std::fs::remove_dir_all(&dir);
 }
 

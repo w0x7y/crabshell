@@ -9,7 +9,7 @@ use crabshell_ui::{
   Affine as UiAffine, CanvasOp, CanvasView, Cap, CaptureView, Color, Content, Fit, Gradient,
   GradientShape, IconView, ImageTransition, ImageView, InputView, Join, Mask, NodeView, Paint,
   Path as UiPath, PathCommand, Point as UiPoint, Radii, Rect, Region, RegionOp, RegionShape,
-  Shadow, Size, Span, Style, TextView, WindowView,
+  ShaderView, Shadow, Size, Span, Style, TextView, WindowView,
 };
 use tiny_skia::{IntRect, Pixmap};
 use vello::kurbo::{
@@ -22,10 +22,18 @@ use vello::peniko::{
 };
 use vello::{Glyph, Scene};
 
-use super::GpuCache;
+use super::{GpuCache, shader::ShaderEngine};
 use crate::damage::PixelRect;
 use crate::draw::{self, BlurredBox, Corners, fit_dash};
 use crate::icons::{Drawn, Icons};
+
+/// GPU resources passed into scene encoding for custom `ShaderEffect` nodes.
+pub(super) struct ShaderCtx<'a> {
+  pub(super) device: &'a wgpu::Device,
+  pub(super) queue: &'a wgpu::Queue,
+  pub(super) vello: &'a mut vello::Renderer,
+  pub(super) engine: &'a mut ShaderEngine,
+}
 
 /// Cubic Bézier handle ratio for a quarter circle.
 const KAPPA: f64 = 0.552_284_8;
@@ -42,6 +50,7 @@ pub(super) fn encode(
   glyphs: &mut SwashCache,
   icons: &mut Icons,
   cache: &mut GpuCache,
+  shaders: &mut ShaderCtx<'_>,
 ) {
   let mut encoder = Encoder {
     scene,
@@ -55,13 +64,14 @@ pub(super) fn encode(
     glyphs,
     icons,
     cache,
+    shaders,
     in_transform: false,
     clip: Some(Rect::new(0.0, 0.0, view.size().width, view.size().height)),
   };
   encoder.node(view.root());
 }
 
-struct Encoder<'a> {
+struct Encoder<'a, 's> {
   scene: &'a mut Scene,
   window: Size,
   width: u32,
@@ -74,11 +84,12 @@ struct Encoder<'a> {
   glyphs: &'a mut SwashCache,
   icons: &'a mut Icons,
   cache: &'a mut GpuCache,
+  shaders: &'a mut ShaderCtx<'s>,
   in_transform: bool,
   clip: Option<Rect>,
 }
 
-impl Encoder<'_> {
+impl Encoder<'_, '_> {
   /// Snaps a logical X coordinate to buffer pixels, clamping the window's
   /// right edge to the buffer's width, matching CPU `Grid::x`.
   fn px_x(&self, x: f32) -> f64 {
@@ -333,6 +344,7 @@ impl Encoder<'_> {
       Content::Capture(capture) => self.capture(&capture),
       Content::Input(input) => self.input(&input),
       Content::Canvas(canvas) => self.canvas(&canvas, style),
+      Content::Shader(shader) => self.shader(&shader, style),
       Content::None => {}
     }
     if node.clips() {
@@ -989,6 +1001,59 @@ impl Encoder<'_> {
     }
   }
 
+  fn shader(&mut self, shader: &ShaderView<'_>, style: &Style) {
+    let Some((area, corners)) = self.box_shape(shader.rect, style) else {
+      return;
+    };
+    let width = area.width().round().max(0.0) as u32;
+    let height = area.height().round().max(0.0) as u32;
+    if width == 0 || height == 0 {
+      return;
+    }
+    let side = width.max(height).max(1);
+    let logical_size = shader.rect.width.max(shader.rect.height).round().max(1.0) as u32;
+    let theme_scale = self.scale.ceil().max(1.0) as u32;
+    let sizes = (side, logical_size, theme_scale);
+    let key0 = shader.image.and_then(|source| {
+      let pixmap = self.icons.get(source, sizes, None)?;
+      Some(
+        self
+          .shaders
+          .engine
+          .upload_input(self.shaders.device, self.shaders.queue, pixmap),
+      )
+    });
+    let key1 = shader.image2.and_then(|source| {
+      let pixmap = self.icons.get(source, sizes, None)?;
+      Some(
+        self
+          .shaders
+          .engine
+          .upload_input(self.shaders.device, self.shaders.queue, pixmap),
+      )
+    });
+    let Some(image) = self.shaders.engine.render(
+      self.shaders.device,
+      self.shaders.queue,
+      self.shaders.vello,
+      shader,
+      (width, height),
+      key0,
+      key1,
+    ) else {
+      return;
+    };
+    let clip_path = rounded_rect_path(area, corners);
+    let brush = Brush::Image(ImageBrush::new(image));
+    self.scene.fill(
+      Fill::NonZero,
+      self.transform,
+      &brush,
+      Some(Affine::translate((area.x0, area.y0))),
+      &clip_path,
+    );
+  }
+
   fn canvas(&mut self, canvas: &CanvasView<'_>, style: &Style) {
     if canvas.ops.is_empty() {
       return;
@@ -1187,6 +1252,7 @@ impl Encoder<'_> {
             .scene
             .draw_glyphs(&font_data)
             .font_size(first.font_size * scale)
+            .hint(text.hinting() == crabshell_ui::TextHinting::Normal)
             .transform(self.transform)
             .glyph_transform(skew)
             .brush(peniko_color)

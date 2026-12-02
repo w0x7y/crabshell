@@ -286,6 +286,7 @@ dependencies = [
  "image-webp",
  "png",
  "resvg",
+ "swash",
  "tiny-skia",
  "tracing",
  "tracing-subscriber",

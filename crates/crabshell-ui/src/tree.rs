@@ -217,6 +217,7 @@ pub(crate) enum NodeKind {
   Image(ImageNode),
   Capture(CaptureNode),
   Canvas(CanvasNode),
+  Shader(crate::shader::ShaderNode),
   // Boxed: its scroll bar's style makes it large.
   Scroll(Box<ScrollNode>),
   Input(Box<InputNode>),
@@ -560,6 +561,7 @@ impl Node {
         | NodeKind::Image(_)
         | NodeKind::Capture(_)
         | NodeKind::Canvas(_)
+        | NodeKind::Shader(_)
         | NodeKind::Input(_)
     ) || style.background.is_some()
       || style.gradient.is_some()
@@ -947,6 +949,7 @@ impl Tree {
       ElementKind::Image(_) => NodeKind::Image(ImageNode::new()),
       ElementKind::Capture(_) => NodeKind::Capture(CaptureNode::new()),
       ElementKind::Canvas(_) => NodeKind::Canvas(CanvasNode::default()),
+      ElementKind::Shader(_) => NodeKind::Shader(crate::shader::ShaderNode::default()),
       ElementKind::Icon(_) => NodeKind::Icon(IconNode {
         source: None,
         fallback: None,
@@ -1247,6 +1250,7 @@ impl Tree {
       ElementKind::Image(props) => self.bind_image(id, props),
       ElementKind::Capture(props) => self.bind_capture(id, props),
       ElementKind::Canvas(paint) => self.bind_canvas(id, paint),
+      ElementKind::Shader(props) => self.bind_shader(id, *props),
       ElementKind::Icon(props) => self.bind_icon(id, props),
       ElementKind::Button(props) => {
         self.bind_opt(id, props.hover_style, "hover_style", |tree, id, value| {

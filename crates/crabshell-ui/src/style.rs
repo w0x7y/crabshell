@@ -360,6 +360,34 @@ impl FontInterner {
 static FONT_FAMILIES: LazyLock<Mutex<FontInterner>> =
   LazyLock::new(|| Mutex::new(FontInterner::new(MAX_INTERNED_FAMILIES)));
 
+/// How glyph positions and stems snap to the pixel grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextHinting {
+  /// Unhinted glyph layout (default). Smooth across fractional scales and
+  /// animations.
+  #[default]
+  None,
+  /// Snaps horizontal glyph positions and advances to whole pixels (and
+  /// enables stem hinting on the GPU backend) for sharper text on 1x
+  /// screens.
+  Normal,
+}
+
+/// Subpixel antialiasing layout for text rendered on the CPU at 1x scale on
+/// opaque backgrounds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SubpixelOrder {
+  /// Grayscale coverage masks (default). Works on any background and scale.
+  #[default]
+  None,
+  /// Follows each output's `wl_output` subpixel geometry and rotation.
+  Auto,
+  /// Horizontal red-green-blue LCD subpixels.
+  Rgb,
+  /// Horizontal blue-green-red LCD subpixels.
+  Bgr,
+}
+
 /// A font: family, size, weight, slant, letter spacing and OpenType
 /// features.
 ///
@@ -388,6 +416,9 @@ pub struct Font {
   pub letter_spacing: f32,
   /// OpenType features turned on or off, in order.
   pub features: &'static [FontFeature],
+  /// Optional per-font hinting override; `None` inherits the shell's
+  /// default from `TextSystem`.
+  pub hinting: Option<TextHinting>,
 }
 
 impl Font {
@@ -403,6 +434,7 @@ impl Font {
       italic: false,
       letter_spacing: 0.0,
       features: &[],
+      hinting: None,
     }
   }
 
@@ -445,6 +477,15 @@ impl Font {
   /// [`FontFeature::TABULAR_NUMBERS`] for digits of one width.
   pub const fn features(self, features: &'static [FontFeature]) -> Font {
     Font { features, ..self }
+  }
+
+  /// The same font with an explicit hinting mode, overriding the shell
+  /// default.
+  pub const fn hinting(self, hinting: TextHinting) -> Font {
+    Font {
+      hinting: Some(hinting),
+      ..self
+    }
   }
 }
 

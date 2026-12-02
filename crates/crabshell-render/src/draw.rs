@@ -10,10 +10,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use cosmic_text::{FontSystem, LayoutGlyph, SwashCache, SwashContent, SwashImage};
+use cosmic_text::{
+  CacheKey, CacheKeyFlags, FontSystem, LayoutGlyph, SwashCache, SwashContent, SwashImage,
+};
 use crabshell_ui::{
   Affine, CaptureView, Color, Content, IconView, ImageView, InputView, NodeView, Radii, Rect,
-  Shadow, Size, Span, Style, TextSystem, TextView, WindowView,
+  Shadow, Size, Span, Style, SubpixelOrder, TextSystem, TextView, WindowView,
 };
 use tiny_skia::{
   FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, PathBuilder, PathSegment, Pixmap,
@@ -117,6 +119,10 @@ pub enum RenderBackend {
 /// caches.
 pub struct Renderer {
   glyphs: SwashCache,
+  /// Lazily allocated cache for optional 1x LCD subpixel masks.
+  subpixel_glyphs: SubpixelCache,
+  /// Subpixel antialiasing layout for 1x CPU text on opaque surfaces.
+  subpixel: SubpixelOrder,
   icons: Icons,
   /// Where each tile is drawn before it is copied into the buffer, kept
   /// between frames.
@@ -135,6 +141,8 @@ pub struct Renderer {
   gpu: Option<crate::gpu::GpuRenderer>,
   /// Logs an unavailable GPU backend once per renderer.
   warned_gpu: bool,
+  /// Logs a `ShaderEffect` drawn on the CPU backend once per renderer.
+  warned_shader_cpu: bool,
 }
 
 /// What drawing has cost so far, for tests to check that a draw stays
@@ -161,6 +169,8 @@ impl Renderer {
   pub fn new() -> Renderer {
     Renderer {
       glyphs: SwashCache::new(),
+      subpixel_glyphs: SubpixelCache::default(),
+      subpixel: SubpixelOrder::None,
       icons: Icons::new(),
       scratch: Vec::new(),
       work: Work::default(),
@@ -170,6 +180,7 @@ impl Renderer {
       #[cfg(feature = "gpu")]
       gpu: None,
       warned_gpu: false,
+      warned_shader_cpu: false,
     }
   }
 
@@ -228,6 +239,18 @@ impl Renderer {
   /// The rendering engine currently in use.
   pub fn backend(&self) -> RenderBackend {
     self.backend
+  }
+
+  /// Sets the subpixel antialiasing layout for 1x CPU text on opaque
+  /// backgrounds. `Auto` behaves as `None` unless resolved per output by
+  /// the Wayland platform.
+  pub fn set_subpixel_order(&mut self, order: SubpixelOrder) {
+    self.subpixel = order;
+  }
+
+  /// The active subpixel antialiasing layout.
+  pub fn subpixel_order(&self) -> SubpixelOrder {
+    self.subpixel
   }
 
   /// The bytes kept layers hold for every window, for tests.
@@ -521,11 +544,14 @@ impl Renderer {
           top: area.y as f32,
         },
         glyphs: &mut self.glyphs,
+        subpixel_glyphs: &mut self.subpixel_glyphs,
+        subpixel: self.subpixel,
         icons: &mut self.icons,
         fonts: &mut fonts,
         work: &mut self.work,
         casts: &mut casts,
         kept: &mut history.kept,
+        warned_shader_cpu: &mut self.warned_shader_cpu,
         clip: Some(Rect::new(0.0, 0.0, view.size().width, view.size().height)),
         extent: [0, 0, width, height],
       };
@@ -538,6 +564,9 @@ impl Renderer {
     if self.glyphs.image_cache.len() > GLYPH_CACHE_LIMIT {
       self.glyphs.image_cache.clear();
       self.glyphs.outline_command_cache.clear();
+    }
+    if self.subpixel_glyphs.images.len() > GLYPH_CACHE_LIMIT {
+      self.subpixel_glyphs.images.clear();
     }
     Ok(plan.report)
   }
@@ -706,6 +735,8 @@ impl Grid {
 struct Painter<'a> {
   grid: Grid,
   glyphs: &'a mut SwashCache,
+  subpixel_glyphs: &'a mut SubpixelCache,
+  subpixel: SubpixelOrder,
   icons: &'a mut Icons,
   fonts: &'a mut FontSystem,
   work: &'a mut Work,
@@ -713,6 +744,8 @@ struct Painter<'a> {
   casts: &'a mut HashMap<CastKey, effects::Cast>,
   /// The window's layers kept from its last draw, for this one.
   kept: &'a mut Kept,
+  /// Logs a `ShaderEffect` on CPU once per renderer.
+  warned_shader_cpu: &'a mut bool,
   /// Where the clipping widgets around what is drawn and the window's
   /// edges let anything show, in logical pixels; `None` inside a
   /// transform, whose coordinates are its own.
@@ -733,11 +766,14 @@ impl Painter<'_> {
     Painter {
       grid,
       glyphs: &mut *self.glyphs,
+      subpixel_glyphs: &mut *self.subpixel_glyphs,
+      subpixel: self.subpixel,
       icons: &mut *self.icons,
       fonts: &mut *self.fonts,
       work: &mut *self.work,
       casts: &mut *self.casts,
       kept: &mut *self.kept,
+      warned_shader_cpu: &mut *self.warned_shader_cpu,
       clip: self.clip,
       extent: self.extent,
     }
@@ -1269,6 +1305,13 @@ impl Painter<'_> {
       Content::Capture(capture) => self.capture(pixmap, &capture),
       Content::Input(input) => self.input(pixmap, &input),
       Content::Canvas(canvas) => self.canvas(pixmap, &canvas, style),
+      Content::Shader(_) => {
+        if !std::mem::replace(self.warned_shader_cpu, true) {
+          tracing::warn!(
+            "ShaderEffect requires RenderBackend::Gpu (--features gpu); rendering style background and children only"
+          );
+        }
+      }
       Content::None => {}
     }
     if node.clips() {
@@ -1891,6 +1934,14 @@ impl Painter<'_> {
         true => text.link_hover_color().or(span.color),
         false => span.color,
       };
+      let use_subpixel = matches!(self.subpixel, SubpixelOrder::Rgb | SubpixelOrder::Bgr)
+        && scale == 1.0
+        && (
+          self.grid.linear.sx,
+          self.grid.linear.ky,
+          self.grid.linear.kx,
+          self.grid.linear.sy,
+        ) == (1.0, 0.0, 0.0, 1.0);
       for glyph in run.glyphs.iter() {
         let span = text.span(run.line_i, glyph);
         let color = text.selected_color(run.line_i, glyph);
@@ -1900,7 +1951,14 @@ impl Painter<'_> {
           continue;
         }
         let physical = glyph.physical((x, baseline), scale);
-        let Some(image) = self.glyphs.get_image(self.fonts, physical.cache_key) else {
+        let Some(image) = (if use_subpixel {
+          self.subpixel_glyphs.get(self.fonts, physical.cache_key)
+        } else {
+          self
+            .glyphs
+            .get_image(self.fonts, physical.cache_key)
+            .as_ref()
+        }) else {
           continue;
         };
         let left = physical.x + image.placement.left;
@@ -1915,8 +1973,18 @@ impl Painter<'_> {
             let rgba = (image.data.as_slice(), premultiplied);
             blend_rgba(pixmap, left, top, width, height, rgba, color.a);
           }
-          // Not requested: there is no subpixel antialiasing.
-          SwashContent::SubpixelMask => {}
+          SwashContent::SubpixelMask => {
+            blend_subpixel_mask(
+              pixmap,
+              left,
+              top,
+              width,
+              height,
+              &image.data,
+              color,
+              self.subpixel == SubpixelOrder::Bgr,
+            );
+          }
         }
       }
       let origin = text.origin().x;
@@ -2724,6 +2792,131 @@ fn blend_mask(
         alpha,
       ];
       *to = over_word(u32::from_le_bytes(*to), u32::from_le_bytes(source)).to_le_bytes();
+    }
+  }
+}
+
+/// Lazily initialized cache of horizontal LCD subpixel glyph masks.
+#[derive(Default)]
+struct SubpixelCache {
+  context: Option<swash::scale::ScaleContext>,
+  images: HashMap<CacheKey, Option<SwashImage>>,
+}
+
+impl SubpixelCache {
+  fn get(&mut self, fonts: &mut FontSystem, key: CacheKey) -> Option<&SwashImage> {
+    if !self.images.contains_key(&key) {
+      let context = self
+        .context
+        .get_or_insert_with(swash::scale::ScaleContext::new);
+      let image = rasterize_subpixel(fonts, context, key);
+      self.images.insert(key, image);
+    }
+    self.images.get(&key).and_then(Option::as_ref)
+  }
+}
+
+fn rasterize_subpixel(
+  fonts: &mut FontSystem,
+  context: &mut swash::scale::ScaleContext,
+  key: CacheKey,
+) -> Option<SwashImage> {
+  use swash::scale::{Render, Source, StrikeWith};
+  use swash::zeno::{Angle, Format, Transform as ZenoTransform, Vector};
+
+  let font = fonts.get_font(key.font_id, key.font_weight)?;
+  let swash_font = font.as_swash();
+  let variable_weight = swash_font
+    .variations()
+    .find_by_tag(swash::Tag::from_be_bytes(*b"wght"));
+  let mut scaler = context
+    .builder(swash_font)
+    .size(f32::from_bits(key.font_size_bits))
+    .hint(!key.flags.contains(CacheKeyFlags::DISABLE_HINTING));
+  if let Some(variation) = variable_weight {
+    scaler = scaler.normalized_coords(swash_font.variations().normalized_coords([(
+      swash::Tag::from_be_bytes(*b"wght"),
+      f32::from(key.font_weight.0).clamp(variation.min_value(), variation.max_value()),
+    )]));
+  }
+  let mut scaler = scaler.build();
+  let offset = if key.flags.contains(CacheKeyFlags::PIXEL_FONT) {
+    Vector::new(key.x_bin.as_float().round(), key.y_bin.as_float().round())
+  } else {
+    Vector::new(key.x_bin.as_float(), key.y_bin.as_float())
+  };
+  Render::new(&[
+    Source::ColorOutline(0),
+    Source::ColorBitmap(StrikeWith::BestFit),
+    Source::Outline,
+  ])
+  .format(Format::Subpixel)
+  .offset(offset)
+  .transform(if key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
+    Some(ZenoTransform::skew(
+      Angle::from_degrees(14.0),
+      Angle::from_degrees(0.0),
+    ))
+  } else {
+    None
+  })
+  .render(&mut scaler, key.glyph_id)
+}
+
+/// Blends an RGBA LCD subpixel mask onto `pixmap`. Opaque destination
+/// pixels (`dst_a == 255`) blend per-channel RGB (or BGR when `bgr`),
+/// while translucent destination pixels fall back to average grayscale
+/// coverage so transparent surfaces never get color fringing.
+#[allow(clippy::too_many_arguments)]
+fn blend_subpixel_mask(
+  pixmap: &mut PixmapMut<'_>,
+  left: i32,
+  top: i32,
+  width: u32,
+  height: u32,
+  mask: &[u8],
+  color: Color,
+  bgr: bool,
+) {
+  if mask.len() < width as usize * height as usize * 4 {
+    return;
+  }
+  let Some((columns, columns_end, rows, rows_end)) = overlap(pixmap, left, top, width, height)
+  else {
+    return;
+  };
+  let stride = pixmap.width() as usize;
+  let data = pixmap.data_mut();
+  for row in rows..rows_end {
+    let y = (i64::from(top) + row as i64) as usize;
+    let x = (i64::from(left) + columns as i64) as usize;
+    let at = (y * stride + x) * 4;
+    let target = data[at..at + (columns_end - columns) * 4]
+      .as_chunks_mut::<4>()
+      .0;
+    let m_start = (row * width as usize + columns) * 4;
+    let m_end = (row * width as usize + columns_end) * 4;
+    let coverage = mask[m_start..m_end].as_chunks::<4>().0;
+    for (to, &[mr, mg, mb, _]) in target.iter_mut().zip(coverage) {
+      let (cr, cg, cb) = if bgr { (mb, mg, mr) } else { (mr, mg, mb) };
+      if to[3] == 255 {
+        let ar = mul(color.a, cr);
+        let ag = mul(color.a, cg);
+        let ab = mul(color.a, cb);
+        to[0] = mul(color.r, ar) + mul(to[0], 255 - ar);
+        to[1] = mul(color.g, ag) + mul(to[1], 255 - ag);
+        to[2] = mul(color.b, ab) + mul(to[2], 255 - ab);
+      } else {
+        let avg = ((u16::from(cr) + u16::from(cg) + u16::from(cb) + 1) / 3) as u8;
+        let alpha = mul(color.a, avg);
+        let source = [
+          mul(color.r, alpha),
+          mul(color.g, alpha),
+          mul(color.b, alpha),
+          alpha,
+        ];
+        *to = over_word(u32::from_le_bytes(*to), u32::from_le_bytes(source)).to_le_bytes();
+      }
     }
   }
 }

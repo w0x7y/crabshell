@@ -104,3 +104,38 @@ fn set_renderer_reaches_the_platform() {
     );
   }
 }
+
+#[test]
+fn text_hinting_and_subpixel_order_reach_the_platform() {
+  let cx = Cx::new(Runtime::current().new_owner());
+  let logs = super::capture_logs(|| {
+    cx.set_text_hinting(TextHinting::Normal);
+    cx.set_subpixel_order(SubpixelOrder::Auto);
+  });
+  assert!(
+    logs.contains("cx.set_text_hinting needs the shell crabshell::run starts"),
+    "{logs}"
+  );
+  assert!(
+    logs.contains("cx.set_subpixel_order needs the shell crabshell::run starts"),
+    "{logs}"
+  );
+  cx.owner().dispose();
+
+  let (_fake, stream) = Fake::start(Globals::default());
+  let connection = Connection::from_socket(stream).expect("a connection");
+  let event_loop = EventLoop::with_connection(connection).expect("the platform starts");
+  let mut shell = Shell::new(event_loop, |cx| {
+    cx.set_text_hinting(TextHinting::Normal);
+    cx.set_subpixel_order(SubpixelOrder::Auto);
+  })
+  .expect("root runs");
+  shell
+    .dispatch(Some(Duration::from_millis(10)))
+    .expect("the connection works");
+  assert_eq!(shell.platform().subpixel_order(), SubpixelOrder::Auto);
+  assert_eq!(
+    shell.platform().text_system().hinting(),
+    TextHinting::Normal
+  );
+}

@@ -127,6 +127,7 @@ fn only_what_differs_is_told_as_a_change() {
     width_mm: 0,
     height_mm: 0,
     transform: UPRIGHT,
+    subpixel: crabshell_ui::SubpixelOrder::None,
   };
   // A `done` that says what was said before changes nothing.
   let same = known.clone();
@@ -168,5 +169,42 @@ fn every_transform_is_a_turn() {
       (2, true),
       (3, true),
     ]
+  );
+}
+
+#[test]
+fn subpixel_order_follows_output_rotation_and_flip() {
+  use crabshell_ui::SubpixelOrder;
+  use smithay_client_toolkit::reexports::client::protocol::wl_output::Subpixel;
+
+  use crate::outputs::subpixel_order;
+
+  assert_eq!(
+    subpixel_order(Subpixel::HorizontalRgb, turn(Transform::Normal)),
+    SubpixelOrder::Rgb
+  );
+  assert_eq!(
+    subpixel_order(Subpixel::HorizontalRgb, turn(Transform::_180)),
+    SubpixelOrder::Bgr
+  );
+  assert_eq!(
+    subpixel_order(Subpixel::HorizontalBgr, turn(Transform::_180)),
+    SubpixelOrder::Rgb
+  );
+  assert_eq!(
+    subpixel_order(Subpixel::HorizontalRgb, turn(Transform::Flipped)),
+    SubpixelOrder::Bgr
+  );
+  assert_eq!(
+    subpixel_order(Subpixel::HorizontalRgb, turn(Transform::Flipped180)),
+    SubpixelOrder::Rgb
+  );
+  assert_eq!(
+    subpixel_order(Subpixel::HorizontalRgb, turn(Transform::_90)),
+    SubpixelOrder::None
+  );
+  assert_eq!(
+    subpixel_order(Subpixel::VerticalRgb, turn(Transform::Normal)),
+    SubpixelOrder::None
   );
 }

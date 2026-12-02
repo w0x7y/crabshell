@@ -36,6 +36,47 @@ fn default_renderer_is_cpu_and_backend_switch_respects_feature() {
   }
 }
 
+#[test]
+fn shader_effect_on_cpu_logs_once_and_renders_style_and_children() {
+  use crabshell_ui::{Color, Row, ShaderEffect, Style};
+
+  let mut scene = super::Scene::new();
+  let panel = scene.panel().child(
+    ShaderEffect::liquid_glass()
+      .style(
+        Style::new()
+          .width(80.0)
+          .height(40.0)
+          .background(Color::rgb(20, 40, 80)),
+      )
+      .child(
+        Row::new().style(
+          Style::new()
+            .width(20.0)
+            .height(20.0)
+            .background(Color::rgb(220, 60, 40)),
+        ),
+      ),
+  );
+  let window = scene.window(panel, 100.0, 60.0);
+  let mut buf = None;
+  let logs = super::capture_logs(|| {
+    buf = Some(scene.full(&window, 1.0));
+    let _ = scene.full(&window, 1.0);
+  });
+  let buf = buf.unwrap();
+  assert_eq!(
+    logs
+      .matches("ShaderEffect requires RenderBackend::Gpu")
+      .count(),
+    1,
+    "CPU warning should log once per renderer: {logs}"
+  );
+  // Child box at top-left and shader background beside it both render cleanly.
+  assert_eq!(buf.pixel(10, 10), [220, 60, 40, 255]);
+  assert_eq!(buf.pixel(50, 20), [20, 40, 80, 255]);
+}
+
 #[cfg(feature = "gpu")]
 mod accelerated {
   use crabshell_ui::{
@@ -543,6 +584,150 @@ mod accelerated {
       "WallPicker focused center card mismatch: cpu={:?} gpu={:?}",
       cpu_buf.pixel(480, 270),
       gpu_buf.pixel(480, 270)
+    );
+  }
+
+  #[test]
+  fn gpu_shader_effect_renders_custom_wgsl_textures_presets_and_handles_invalid_wgsl() {
+    use crabshell_ui::{IconPixels, IconSource, ShaderEffect};
+
+    let mut gpu = gpu_scene();
+
+    // 1. Custom WGSL sampling uniforms, color, and tex0, with rounded corners and a child overlay.
+    // IconPixels uses ARGB32 byte order: [255, 0, 255, 0] is opaque green.
+    let tex_pixels = IconSource::Pixels(IconPixels {
+      width: 2,
+      height: 2,
+      data: std::rc::Rc::from([
+        255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0,
+      ]),
+    });
+    let custom_wgsl = r#"
+      fn shade(uv: vec2<f32>) -> vec4<f32> {
+        let sampled = textureSample(tex0, samp, uv);
+        return vec4<f32>(u.color.r * uv.x, sampled.g * u.params.x, u.progress, 1.0);
+      }
+    "#;
+    let progress = gpu.cx.signal(0.25_f32);
+    let panel = PanelWindow::new(&Output::new("DP-1")).child(
+      ShaderEffect::new(custom_wgsl)
+        .color(Color::rgb(255, 0, 0))
+        .params([0.5, 0.0, 0.0, 0.0])
+        .progress(move || progress.get())
+        .image(Some(tex_pixels))
+        .style(Style::new().width(100.0).height(60.0).radius(12.0))
+        .child(
+          Row::new().style(
+            Style::new()
+              .width(20.0)
+              .height(20.0)
+              .background(Color::rgb(240, 240, 10)),
+          ),
+        ),
+    );
+    let win = gpu.window(panel, 100.0, 60.0);
+    let buf1 = gpu.full(&win, 1.0);
+    // Corner pixel clipped outside radius 12 stays transparent (check bottom-right,
+    // away from the unclipped child at top-left).
+    assert_eq!(
+      buf1.pixel(99, 59)[3],
+      0,
+      "rounded corner should clip shader"
+    );
+    // Child renders on top of shader at (10, 10).
+    assert!(
+      close(buf1.pixel(10, 10), [240, 240, 10, 255], 2),
+      "child should render above shader: {:?}",
+      buf1.pixel(10, 10)
+    );
+    // Shader interior at x=80 (uv.x ~ 0.8), g=0.5 (~128), b=0.25 (~64).
+    let px = buf1.pixel(80, 30);
+    assert!(
+      px[0] > 180 && (115..=140).contains(&px[1]) && (55..=75).contains(&px[2]) && px[3] == 255,
+      "unexpected custom shader pixel: {px:?}"
+    );
+    // Updating reactive progress updates the rendered GPU pixels on next frame.
+    progress.set(0.85);
+    gpu.frame(&win);
+    let buf2 = gpu.full(&win, 1.0);
+    let px2 = buf2.pixel(80, 30);
+    assert!(
+      px2[2] > 200 && px2[2] > px[2] + 100,
+      "reactive progress update did not change shader output: before={px:?} after={px2:?}"
+    );
+
+    // 2. All five built-in presets compile and produce non-empty output without warnings.
+    let presets = PanelWindow::new(&Output::new("DP-1"))
+      .style(Style::new().background(Color::rgb(12, 14, 20)))
+      .child(
+        Row::new()
+          .child(ShaderEffect::liquid_glass().style(Style::new().width(40.0).height(40.0)))
+          .child(
+            ShaderEffect::ink_ripple()
+              .progress(0.4)
+              .style(Style::new().width(40.0).height(40.0)),
+          )
+          .child(
+            ShaderEffect::metallic_sheen()
+              .progress(0.5)
+              .style(Style::new().width(40.0).height(40.0)),
+          )
+          .child(
+            ShaderEffect::phosphor_glow()
+              .time(1.0)
+              .style(Style::new().width(40.0).height(40.0)),
+          )
+          .child(
+            ShaderEffect::audio_ribbon()
+              .time(0.5)
+              .style(Style::new().width(40.0).height(40.0)),
+          ),
+      );
+    let preset_win = gpu.window(presets, 200.0, 40.0);
+    let mut preset_buf = None;
+    let preset_logs = super::super::capture_logs(|| {
+      preset_buf = Some(gpu.full(&preset_win, 1.0));
+    });
+    assert!(
+      !preset_logs.contains("failed validation"),
+      "built-in presets must validate cleanly: {preset_logs}"
+    );
+    let preset_buf = preset_buf.unwrap();
+    for slot in 0..5u32 {
+      let x = slot * 40 + 20;
+      let sample = preset_buf.pixel(x, 20);
+      assert_ne!(
+        sample,
+        [12, 14, 20, 255],
+        "preset {slot} drew nothing over background"
+      );
+    }
+
+    // 3. Invalid WGSL is caught in validation error scope, logged once, and never crashes.
+    let bad_panel = PanelWindow::new(&Output::new("DP-1")).child(
+      ShaderEffect::new("fn shade(uv: vec2<f32>) -> vec4<f32> { this is invalid wgsl }").style(
+        Style::new()
+          .width(40.0)
+          .height(40.0)
+          .background(Color::rgb(30, 60, 90)),
+      ),
+    );
+    let bad_win = gpu.window(bad_panel, 40.0, 40.0);
+    let mut bad_buf = None;
+    let bad_logs = super::super::capture_logs(|| {
+      bad_buf = Some(gpu.full(&bad_win, 1.0));
+      let _ = gpu.full(&bad_win, 1.0);
+    });
+    assert_eq!(
+      bad_logs
+        .matches("ShaderEffect WGSL failed validation")
+        .count(),
+      1,
+      "invalid WGSL should log once per shader hash: {bad_logs}"
+    );
+    assert!(
+      close(bad_buf.unwrap().pixel(20, 20), [30, 60, 90, 255], 2),
+      "fallback style background should still draw when WGSL fails"
     );
   }
 }

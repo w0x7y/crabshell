@@ -73,6 +73,7 @@ pub(crate) enum ElementKind {
   Image(ImageProps),
   Capture(ScreencopyProps),
   Canvas(Box<dyn FnMut(&mut crate::canvas::Pen)>),
+  Shader(Box<crate::shader::ShaderProps>),
   // Boxed: a button's handlers make it the largest by far.
   Button(Box<ButtonProps>),
   // Boxed: its scroll bar's style makes it large.
@@ -113,7 +114,7 @@ pub(crate) enum ElementChild {
 
 /// Turns every child widget into its element, which does the same for its
 /// own children.
-fn describe(children: Vec<Child>) -> Vec<ElementChild> {
+pub(crate) fn describe(children: Vec<Child>) -> Vec<ElementChild> {
   children
     .into_iter()
     .map(|child| match child {
@@ -492,7 +493,7 @@ macro_rules! style_method {
   };
 }
 
-pub(crate) use visibility_methods;
+pub(crate) use {container_methods, style_method, visibility_methods};
 
 /// Defines `Row` and `Column`, which differ only in direction.
 macro_rules! flex_widget {

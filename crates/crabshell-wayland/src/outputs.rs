@@ -2,8 +2,9 @@
 //! with their logical place and size from `xdg-output`, which sctk binds.
 
 use crabshell_render::Turn;
+use crabshell_ui::SubpixelOrder;
 use smithay_client_toolkit::output;
-use smithay_client_toolkit::reexports::client::protocol::wl_output::Transform;
+use smithay_client_toolkit::reexports::client::protocol::wl_output::{Subpixel, Transform};
 
 /// An output the compositor announced, as Quickshell's `ShellScreen`
 /// describes a screen. The compositor tells a change at any time, as when
@@ -46,6 +47,8 @@ pub struct OutputInfo {
   pub height_mm: u32,
   /// How the compositor turns what it shows, from `wl_output.transform`.
   pub transform: Turn,
+  /// Horizontal LCD subpixel layout after `transform`, from `wl_output.subpixel`.
+  pub subpixel: SubpixelOrder,
 }
 
 /// An output's mode.
@@ -88,6 +91,7 @@ pub(crate) fn describe(info: &output::OutputInfo, fractional: bool) -> Option<Ou
     width_mm: millimeters(info.physical_size.0),
     height_mm: millimeters(info.physical_size.1),
     transform,
+    subpixel: subpixel_order(info.subpixel, transform),
   })
 }
 
@@ -178,4 +182,18 @@ pub(crate) fn turn(transform: Transform) -> Turn {
     _ => (0, false),
   };
   Turn { quarters, flipped }
+}
+
+/// Resolves `wl_output.subpixel` and `transform` into the horizontal LCD
+/// subpixel layout for 1x CPU text rendering.
+pub(crate) fn subpixel_order(subpixel: Subpixel, transform: Turn) -> SubpixelOrder {
+  if transform.quarters % 2 == 1 {
+    return SubpixelOrder::None;
+  }
+  let swapped = (transform.quarters == 2) ^ transform.flipped;
+  match (subpixel, swapped) {
+    (Subpixel::HorizontalRgb, false) | (Subpixel::HorizontalBgr, true) => SubpixelOrder::Rgb,
+    (Subpixel::HorizontalBgr, false) | (Subpixel::HorizontalRgb, true) => SubpixelOrder::Bgr,
+    _ => SubpixelOrder::None,
+  }
 }

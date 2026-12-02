@@ -273,6 +273,19 @@ impl<'a> NodeView<'a> {
         ops: &canvas.ops,
         rect: self.node.rect.unwrap_or_default(),
       }),
+      NodeKind::Shader(shader) => Content::Shader(ShaderView {
+        id: u64::from(self.id),
+        rect: self.node.rect.unwrap_or_default(),
+        wgsl: &shader.wgsl,
+        time: shader.time,
+        progress: shader.progress,
+        params: shader.params,
+        params2: shader.params2,
+        color: shader.color,
+        color2: shader.color2,
+        image: shader.image.as_ref(),
+        image2: shader.image2.as_ref(),
+      }),
       _ => Content::None,
     }
   }
@@ -319,6 +332,35 @@ pub enum Content<'a> {
   Input(InputView<'a>),
   /// A canvas's drawing.
   Canvas(CanvasView<'a>),
+  /// A custom WGSL fragment shader.
+  Shader(ShaderView<'a>),
+}
+
+/// A custom WGSL fragment shader, ready to draw into `rect` with its style's
+/// rounded corners.
+pub struct ShaderView<'a> {
+  /// Stable node id for GPU texture reuse across frames.
+  pub id: u64,
+  /// Where: the shader widget's rectangle in logical pixels.
+  pub rect: Rect,
+  /// Fragment body defining `fn shade(uv: vec2<f32>) -> vec4<f32>`.
+  pub wgsl: &'a str,
+  /// Uniform `u.time`.
+  pub time: f32,
+  /// Uniform `u.progress`.
+  pub progress: f32,
+  /// Uniform `u.params`.
+  pub params: [f32; 4],
+  /// Uniform `u.params2`.
+  pub params2: [f32; 4],
+  /// Uniform `u.color`.
+  pub color: Color,
+  /// Uniform `u.color2`.
+  pub color2: Color,
+  /// Optional texture bound as `tex0`.
+  pub image: Option<&'a IconSource>,
+  /// Optional texture bound as `tex1`.
+  pub image2: Option<&'a IconSource>,
 }
 
 /// A canvas's drawing, ready to draw: each op in order, in logical pixels
@@ -391,6 +433,11 @@ impl<'a> TextView<'a> {
   /// one.
   pub fn color(&self) -> Color {
     self.color
+  }
+
+  /// The hinting mode this text was shaped with.
+  pub fn hinting(&self) -> crate::style::TextHinting {
+    self.text.hinting
   }
 
   /// The span of a rich text that `glyph`, on the run of buffer line

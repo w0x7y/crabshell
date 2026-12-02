@@ -394,6 +394,8 @@ pub struct Platform {
   pub(crate) renderer: Renderer,
   /// The icon theme set, for snapshots' renderers.
   icon_theme: Option<String>,
+  /// Configured subpixel antialiasing mode (`Auto` resolves per output).
+  subpixel: crabshell_ui::SubpixelOrder,
   pub(crate) text: TextSystem,
   pub(crate) stats: Stats,
   /// The last ticket [`sync`](Self::sync) handed out, and the last one
@@ -520,6 +522,7 @@ impl Platform {
       deferred_image_loads: false,
       renderer: Renderer::new(),
       icon_theme: None,
+      subpixel: crabshell_ui::SubpixelOrder::None,
       text: TextSystem::new(),
       stats: Stats::default(),
       syncs_sent: 0,
@@ -864,6 +867,11 @@ impl Platform {
     if let Some(theme) = &self.icon_theme {
       renderer.set_icon_theme(theme.clone());
     }
+    renderer.set_subpixel_order(resolve_subpixel(
+      self.subpixel,
+      entry.output.as_ref(),
+      &self.known,
+    ));
     renderer
       .draw(
         &entry.window.view(),
@@ -927,6 +935,44 @@ impl Platform {
   /// The rendering engine currently in use.
   pub fn renderer_backend(&self) -> RenderBackend {
     self.renderer.backend()
+  }
+
+  /// Sets the default text hinting mode for fonts that don't override it.
+  /// Repaints every open window when the mode changes.
+  pub fn set_text_hinting(&mut self, hinting: crabshell_ui::TextHinting) {
+    if self.text.hinting() != hinting {
+      self.text.set_hinting(hinting);
+      for surface in self
+        .windows
+        .entries
+        .iter_mut()
+        .filter_map(|entry| entry.surface.as_mut())
+      {
+        surface.frames.repaint_whole();
+      }
+    }
+  }
+
+  /// Sets the subpixel antialiasing layout for 1x CPU text on opaque
+  /// surfaces. `Auto` follows each output's `wl_output` subpixel geometry.
+  pub fn set_subpixel_order(&mut self, order: crabshell_ui::SubpixelOrder) {
+    if self.subpixel != order {
+      self.subpixel = order;
+      self.renderer.set_subpixel_order(order);
+      for surface in self
+        .windows
+        .entries
+        .iter_mut()
+        .filter_map(|entry| entry.surface.as_mut())
+      {
+        surface.frames.repaint_whole();
+      }
+    }
+  }
+
+  /// The configured subpixel antialiasing layout.
+  pub fn subpixel_order(&self) -> crabshell_ui::SubpixelOrder {
+    self.subpixel
   }
 
   /// The lookup icon names are drawn through, which follows
@@ -1026,6 +1072,8 @@ impl Platform {
       windows,
       pointers,
       renderer,
+      subpixel,
+      known,
       text,
       qh,
       stats,
@@ -1108,6 +1156,7 @@ impl Platform {
       }
       if surface.frames.pacing.should_draw(entry.window.has_damage()) {
         let started = Instant::now();
+        renderer.set_subpixel_order(resolve_subpixel(*subpixel, entry.output.as_ref(), known));
         if surface.draw(&entry.window, renderer, text, shm, qh) {
           stats.commits += 1;
           stats.drawing += started.elapsed();
@@ -1402,3 +1451,17 @@ pub(crate) const SIZE_ROUNDS: usize = 4;
 /// leave work, so a `geometry` feedback that never settles waits for the
 /// next event instead of spinning.
 const PASSES: usize = 4;
+
+/// Resolves `SubpixelOrder::Auto` against the output `window` sits on.
+fn resolve_subpixel(
+  order: crabshell_ui::SubpixelOrder,
+  output: Option<&WlOutput>,
+  known: &[(WlOutput, OutputInfo)],
+) -> crabshell_ui::SubpixelOrder {
+  match order {
+    crabshell_ui::SubpixelOrder::Auto => output
+      .and_then(|wl| known.iter().find(|(k, _)| k == wl))
+      .map_or(crabshell_ui::SubpixelOrder::None, |(_, info)| info.subpixel),
+    other => other,
+  }
+}

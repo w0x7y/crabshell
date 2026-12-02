@@ -320,7 +320,7 @@ impl Tree {
     let style = taffy_style(node, parent, size);
     let child_parent = match node.kind {
       NodeKind::Root => Parent::Window,
-      NodeKind::Stack => Parent::Stack,
+      NodeKind::Stack | NodeKind::Shader(_) => Parent::Stack,
       NodeKind::Grid(_) => Parent::Grid,
       NodeKind::Scroll(_) => Parent::Scroll,
       _ => Parent::Flex,
@@ -952,7 +952,7 @@ fn taffy_style(node: &Node, parent: Parent, size: crate::Size) -> taffy::Style {
         height: gap(grid.row_gap),
       };
     }
-    NodeKind::Stack => style.display = Display::Grid,
+    NodeKind::Stack | NodeKind::Shader(_) => style.display = Display::Grid,
     NodeKind::Scroll(scroll) => {
       // As in CSS, a scroll container isn't held to its content's size.
       if scroll.both {
