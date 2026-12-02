@@ -57,6 +57,7 @@ mod text_styles;
 mod timer;
 mod transform;
 mod two_axes;
+mod views;
 mod visible;
 mod wall_picker;
 mod window;

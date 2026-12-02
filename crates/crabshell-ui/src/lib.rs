@@ -91,6 +91,7 @@ mod text_input;
 mod timer;
 mod tree;
 mod view;
+mod views;
 mod wall_picker;
 mod widgets;
 mod window;
@@ -147,6 +148,7 @@ pub use view::{
   CanvasView, CaptureView, Content, IconView, ImageView, InputView, NodeView, ShaderView, TextView,
   WindowView,
 };
+pub use views::{PathView, SwipeView, TableColumn, TableView};
 pub use wall_picker::{WallPicker, WallPickerKeys, WallPickerStyle};
 pub use widgets::{
   Align, Button, Column, Element, Elide, Fit, Grid, Icon, IconPixels, IconSource, Image,
@@ -162,8 +164,9 @@ pub mod prelude {
     Align, AnimationController, Button, Canvas, Cap, Color, Column, CursorShape, Cx, Drag,
     DragContent, DragPhase, Edge, Elide, Font, FontFeature, Grid, GridView, Icon, IconSource,
     ImageTransition, Join, Justify, Layer, Mask, Menu, Output, Paint, PanelWindow, Path,
-    PathAnimation, Pen, Pinch, PinchPhase, Point, PopupWindow, Radii, Rect, Row, ScrollSource,
-    ShaderEffect, Size, Slider, Spacer, Span, Stack, Stroke, Style, SubpixelOrder, Text, TextAlign,
-    TextHinting, TextMetrics, TextSystem, Timer, Wheel, WheelAxis, Widget, Window, parse_markup,
+    PathAnimation, PathView, Pen, Pinch, PinchPhase, Point, PopupWindow, Radii, Rect, Row,
+    ScrollSource, ShaderEffect, Size, Slider, Spacer, Span, Stack, Stroke, Style, SubpixelOrder,
+    SwipeView, TableColumn, TableView, Text, TextAlign, TextHinting, TextMetrics, TextSystem,
+    Timer, Wheel, WheelAxis, Widget, Window, parse_markup,
   };
 }
