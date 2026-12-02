@@ -45,15 +45,25 @@
             <tr>
               <td><code>crabshell init</code></td>
               <td>
-                Writes the template config to <code>~/.config/crabshell</code>.
-                It refuses if the directory exists.
+                Writes the default Sway template config to
+                <code>~/.config/crabshell</code>. It refuses if the directory
+                exists.
+              </td>
+            </tr>
+            <tr>
+              <td><code>crabshell init --template NAME</code></td>
+              <td>
+                Picks a starter bar: <code>sway</code> (default),
+                <code>hyprland</code>, <code>niri</code> or
+                <code>minimal</code>.
               </td>
             </tr>
             <tr>
               <td><code>crabshell init --path DIR</code></td>
               <td>
-                The same, but the config builds against the Crabshell clone at
-                <code>DIR</code> instead of crates.io.
+                Builds the config against the Crabshell clone at
+                <code>DIR</code> instead of crates.io. Can be combined with
+                <code>--template</code>.
               </td>
             </tr>
             <tr>
@@ -294,6 +304,15 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
               <td>The shell's log level.</td>
             </tr>
             <tr>
+              <td><code>CRABSHELL_RENDERER</code></td>
+              <td>
+                <code>cpu</code> or <code>gpu</code>. Forces the rendering
+                backend at startup, overriding
+                <a href="system.html#renderer"><code>cx.set_renderer</code></a
+                >. GPU requires building with <code>features = ["gpu"]</code>.
+              </td>
+            </tr>
+            <tr>
               <td><code>CARGO</code></td>
               <td>
                 The cargo that <code>run</code> and <code>check</code> call,
@@ -364,8 +383,11 @@ overflow-checks = false</code></pre>
         </p>
         <p>
           The package name is yours, and so is anything under
-          <code>[dependencies]</code>. The config must build exactly one
-          program.
+          <code>[dependencies]</code>. To opt into the
+          <a href="drawing.html#gpu">GPU renderer</a>, change the dependency
+          line to
+          <code>crabshell = { version = "0.10", features = ["gpu"] }</code>. The
+          config must build exactly one program.
         </p>
       </article>
     </main>

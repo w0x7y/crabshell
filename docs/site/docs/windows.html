@@ -73,6 +73,13 @@
               </td>
             </tr>
             <tr>
+              <td><code>fit_content(bool)</code></td>
+              <td>
+                Sizes any side left at 0 and not anchored on both opposite edges
+                from the panel's content. Off by default.
+              </td>
+            </tr>
+            <tr>
               <td><code>exclusive_zone(px)</code></td>
               <td>
                 The space other windows keep clear along the anchored edge. It
@@ -179,33 +186,29 @@
         </table>
         <h3 id="content-size">A panel the size of its content</h3>
         <p>
-          A dropdown can size itself from its content: give its body a
-          <a href="widgets.html#common"><code>geometry</code></a> signal and
-          read it in <code>height</code>. The first frame is already the right
-          size, and when the content grows or shrinks, the panel resizes in the
-          same frame that shows the change.
+          Pass <code>.fit_content(true)</code> to size a panel from its content.
+          Any side left at 0 and not anchored on both opposite edges follows the
+          content as it grows or shrinks, and an unset
+          <code>exclusive_zone</code> follows the fitted thickness.
         </p>
-        <pre><code class="rs">let body = cx.signal(Rect::new(0.0, 0.0, 0.0, 0.0));
-PanelWindow::new(output)
+        <pre><code class="rs">PanelWindow::new(output)
   .anchors(Edge::Top | Edge::Right)
   .width(320)
-  .height(move || (body.get().height + 16.0).ceil() as u32)
+  .fit_content(true)
   .child(
-    Column::new().padding(8, 8).child(
-      Column::new()
-        .geometry(body)
-        .style(Style::new().shrink(0.0))
-        .children_keyed(move || lines.get(), |line: &amp;String| line.clone(), |_cx, line| {
-          Text::new(move || line.get())
-        }),
+    Column::new().padding(8, 8).children_keyed(
+      move || lines.get(),
+      |line: &amp;String| line.clone(),
+      |_cx, line| Text::new(move || line.get()),
     ),
   )</code></pre>
         <p>
-          The 16 is the padding above and below the body. Give the body a shrink
-          of 0, so a panel smaller than its content can't squeeze it, and
-          measure the content, never a widget that fills the window. A side you
-          set keeps its size whatever the compositor sends; only a side left at
-          0 takes the compositor's.
+          For custom math or caps on the size, bind <code>height</code> or
+          <code>width</code> to a child's
+          <a href="widgets.html#common"><code>geometry</code></a> signal
+          instead, with <code>shrink(0.0)</code> on the measured child. Either
+          way, the first frame is already the right size, and a side you set
+          keeps its size whatever the compositor sends.
         </p>
         <h2 id="per-output">One function, every monitor</h2>
         <p>
@@ -699,11 +702,14 @@ WallPicker::new(output, move || walls.get())
           </tbody>
         </table>
         <p>
-          Every card moves while the row slides or blooms, so each of those
-          frames repaints the whole screen: about 28 ms at 1080p and scale 1.
-          The cards are cut with
-          <a href="drawing.html#mask-regions">mask regions</a> made with
-          <code>Region::quad</code>.
+          Only the cards in view plus one on each side are mounted, and resting
+          side cards decode at <code>card_width</code> while focused or sliding
+          cards decode at <code>focused_width</code>. Every visible card moves
+          while the row slides or blooms, so each of those frames repaints the
+          whole screen: about 28 ms at 1080p on the CPU, or about 5 ms with the
+          optional <a href="drawing.html#gpu">GPU renderer</a>. The cards are
+          cut with <a href="drawing.html#mask-regions">mask regions</a> made
+          with <code>Region::quad</code>.
         </p>
       </article>
     </main>

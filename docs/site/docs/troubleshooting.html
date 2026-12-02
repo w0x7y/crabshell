@@ -144,6 +144,14 @@ Row::new()
           installed, and fontconfig picked its closest match.
           <code>fc-match "Inter"</code> shows what a name resolves to.
         </p>
+        <p>
+          <strong>GPU rendering stayed on the CPU.</strong> Check that
+          <code>Cargo.toml</code> enables <code>features = ["gpu"]</code> on
+          <code>crabshell</code>, that <code>CRABSHELL_RENDERER=cpu</code> isn't
+          set, and that a Vulkan driver is available. If a GPU driver
+          misbehaves, start with <code>CRABSHELL_RENDERER=cpu</code> to stay on
+          the CPU without editing your config.
+        </p>
         <h2 id="stopped">A widget stopped updating</h2>
         <p>
           <strong>Its binding panicked.</strong> Find a line like this in the

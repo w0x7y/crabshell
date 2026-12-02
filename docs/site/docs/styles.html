@@ -216,6 +216,15 @@ const BLEND: Color = ACCENT.mix(Color::hex("#f38ba8"), 0.5);</code></pre>
           <code>mix</code> blends each channel, with 0 giving the first color
           and 1 the other.
         </p>
+        <p>
+          For colors read at run time, <code>Color::parse</code> returns an
+          <code>Option&lt;Color&gt;</code>, <code>FromStr</code> returns a
+          <code>ColorParseError</code>, and <code>Display</code> writes
+          <code>#rrggbb</code> or <code>#rrggbbaa</code>.
+          <code>Color</code> also implements serde's <code>Serialize</code> and
+          <code>Deserialize</code>, accepting hex strings or
+          <code>{ r, g, b, a }</code> objects.
+        </p>
         <h2 id="fonts">Fonts</h2>
         <pre><code class="rs">const BODY: Font = Font::new("Inter", 13.0);
 const BOLD: Font = Font::new("Inter", 13.0).weight(700);
@@ -241,6 +250,12 @@ const QUOTE: Font = BODY.italic();</code></pre>
           <code>cx.add_font(include_bytes!("fonts/Inter.ttf"))</code> before the
           first window. The shell uses it for that family, weight and slant
           without asking fontconfig, which also makes the first frame faster.
+        </p>
+        <p>
+          When the family name comes from a file at run time, use
+          <code>Font::named(&amp;family, 13.0)</code>. It interns up to 128
+          distinct names so <code>Font</code> stays <code>Copy</code>, and falls
+          back to <code>sans-serif</code> on bad input or past the cap.
         </p>
         <h2 id="borders">Borders and corners</h2>
         <pre><code class="rs">const CARD: Style = Style::new()
@@ -407,6 +422,35 @@ pub const CHIP_ON: Style = CHIP.background(ACCENT).color(BASE);</code></pre>
           <a href="system.html#quantize-colors"
             ><code>cx.quantize_colors</code></a
           >.
+        </p>
+        <h3 id="live-themes">Editing a theme without rebuilding</h3>
+        <p>
+          Keep a theme struct in a JSON file with
+          <a href="system.html#json-file"><code>cx.json_file</code></a> when you
+          want colors, fonts or sizes to update as soon as the file changes,
+          without a rebuild.
+        </p>
+        <pre><code class="rs">#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Theme {
+  background: Color,
+  text: Color,
+  font: String,
+}
+
+let theme = cx.json_file("/home/me/.config/crabshell/theme.json", Theme::default());
+PanelWindow::new(output).style(move || {
+  theme.with(|t| {
+    Style::new()
+      .background(t.background)
+      .color(t.text)
+      .font(Font::named(&amp;t.font, 13.0))
+  })
+})</code></pre>
+        <p>
+          Malformed JSON logs once and keeps the last valid theme, and nothing
+          wakes while the file is untouched. See the
+          <a href="examples.html#theme">theme example</a> for a full bar.
         </p>
       </article>
     </main>

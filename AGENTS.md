@@ -65,7 +65,7 @@ The most common defect here is a change that works where you tested it and break
 
 ## Verifying
 
-- Before every commit, run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
+- Before every commit, run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. When changing `crabshell-render`, `crabshell-wayland` or `crabshell`, also check `--features gpu` with clippy and tests.
 - Write the test first and watch it fail. Reactive and layout logic get unit tests, drawing gets goldens, and platform behavior gets headless Sway tests.
 - Prove each new test bites: break the line it guards, watch it go red, restore it, then `touch` the restored file so cargo rebuilds it.
 - The Sway-backed tests in each crate's `tests/headless.rs` are `#[ignore]`, and `CRABSHELL_MEASURE=1` makes `measure_the_counter_bar` record the performance numbers. Run them from your shell. Each test starts its own headless Sway from a copy of `sway` in a private runtime dir, with its own sockets, so nothing reaches the desktop Sway:
@@ -113,11 +113,11 @@ Everything runs on one thread: a calloop loop dispatches ready sources, runs `ru
 
 - `crates/crabshell-reactive`: signals, memos, effects, owners and `flush`.
 - `crates/crabshell-ui`: `Cx`, widgets, styles, layout, text, input, focus, scrolling, animation and timers, and the damage each change records.
-- `crates/crabshell-render`: drawing with tiny-skia into shm buffers, damage history, text, icons and images with the decode worker. Goldens are in `tests/golden`.
+- `crates/crabshell-render`: drawing on the CPU with tiny-skia (plus an optional `gpu` feature using vello on wgpu) into shm buffers, damage history, text, icons and images with the decode worker. Goldens are in `tests/golden`.
 - `crates/crabshell-wayland`: the event loop and every Wayland protocol: windows, popups, buffers, scale, input, outputs, the session lock, workspaces, toplevels, the clipboard and Hyprland's protocols (generated from `protocols/hyprland`). Its headless tests and Sway helper are in `tests/`, and a fake compositor in `tests/fake`, used by `tests/protocols.rs`.
 - `crates/crabshell-services`: what configs read from other programs, from Sway, Hyprland, niri, the tray, audio and PipeWire's graph to D-Bus services, logind, the screen reader's AT-SPI, HTTP through curl, processes, files, folders, sockets, PAM, greetd and polkit, with a fake daemon for tests in `testing.rs`.
 - `crates/crabshell`: `run`, `Shell`, `ShellExt`, the prelude and the examples. Its headless tests, goldens and exit-code tests are in `tests/`.
-- `crates/crabshell-cli`: the `crabshell` command (`init`, `check`, `ipc`, and `run` with the supervisor) and the config template in `template/`, which must match the design doc's "Writing a config".
+- `crates/crabshell-cli`: the `crabshell` command (`init`, `check`, `ipc`, and `run` with the supervisor) and the compositor config templates in `template/`, whose default (`sway`) must match the design doc's "Writing a config".
 - `spike/` and `baseline/`: the frozen Phase 0 prototype, the Quickshell bar it was measured against, and `baseline/harness.py`, which measured both.
 
 ## Taste
@@ -128,7 +128,7 @@ Everything runs on one thread: a calloop loop dispatches ready sources, runs `ru
 - Work from specs: the Wayland protocol XML, the freedesktop specs, sway-ipc(7) and the PulseAudio docs. Quickshell is LGPL-3.0, so its source stays unread.
 - One thread means `Rc` and `RefCell`.
 - Children are `Box<dyn Widget>`. Deeply nested `impl Widget` types slow compiles, and compile time is reload time.
-- Drawing stays behind plain functions in `crabshell-render`. A renderer trait waits for a second backend.
+- Drawing stays behind `Renderer` and plain functions in `crabshell-render`, dispatching on `RenderBackend` (`Cpu` by default, optional `Gpu` behind `--features gpu`) without a trait object.
 - If a rule here fights the task, say so and get the maintainer's sign-off before breaking it.
 
 ## Gotchas

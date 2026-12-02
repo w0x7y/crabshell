@@ -6,7 +6,7 @@
     <title>How it works | Crabshell docs</title>
     <meta
       name="description"
-      content="Crabshell&#x27;s design: two processes, one thread, a reactive core, CPU rendering with damage tracking, and the four rules every change is checked against."
+      content="Crabshell&#x27;s design: two processes, one thread, a reactive core, CPU and optional GPU rendering with damage tracking, and the four rules every change is checked against."
     />
     <script>
       try {
@@ -52,7 +52,7 @@
 |                     widgets and layout                                          |
 |                        |                                                        |
 |                        v                                                        |
-|                     drawing, on the CPU, of what changed                        |
+|                     drawing, on the CPU or GPU, of what changed                 |
 |                        |                                                        |
 |                        v                                                        |
 |                     Wayland: windows, buffers, input                            |
@@ -219,8 +219,20 @@
         </p>
         <p>
           A frame of the effects example, with a sliding indicator and a fading
-          hover on a 1920-pixel bar, takes 0.31 ms to draw at scale 1 and 0.54
-          ms at scale 2, under 4% of a frame at 60 Hz.
+          hover on a 1920-pixel bar, takes 0.31 ms to draw on the CPU at scale 1
+          and 0.54 ms at scale 2, under 4% of a frame at 60 Hz.
+        </p>
+        <p>
+          With the optional <code>gpu</code> feature enabled,
+          <a href="drawing.html#gpu"><code>RenderBackend::Gpu</code></a> renders
+          offscreen through <a href="https://docs.rs/vello">vello</a> on
+          <a href="https://docs.rs/wgpu">wgpu</a>, crops to the dirty region's
+          bounds and packs the pixels back into the same shared-memory buffer.
+          That keeps Wayland in pure Rust and every crate free of
+          <code>unsafe</code>, while cutting a 1080p 15-card slanted wallpaper
+          picker from 28 ms on the CPU to about 5 ms on an integrated Radeon GPU
+          (about 53 MiB RSS once Vulkan initializes; 0 bytes added to default
+          CPU builds).
         </p>
         <h2 id="outside-data">Outside data is not trusted</h2>
         <p>
@@ -307,7 +319,7 @@
         <h2 id="numbers">Measured</h2>
         <p>
           From the test suite's measured runs on headless Sway, release builds,
-          one 1920×1080 monitor at scale 1, on 2026-11-22 (v0.9.5).
+          one 1920×1080 monitor at scale 1, on 2026-12-02 (CPU default).
         </p>
         <table>
           <thead>
@@ -319,27 +331,27 @@
           <tbody>
             <tr>
               <td>Counter bar, memory</td>
-              <td>19.7 MiB</td>
+              <td>19.8 MiB</td>
             </tr>
             <tr>
               <td>Counter bar, launch to first frame</td>
-              <td>13.4 ms</td>
+              <td>12.7 ms</td>
             </tr>
             <tr>
               <td>Bar with workspaces, tray, volume and clock, memory</td>
-              <td>22.4 MiB</td>
+              <td>22.2 MiB</td>
             </tr>
             <tr>
               <td>Desktop example, memory</td>
-              <td>22.6 MiB</td>
+              <td>22.5 MiB</td>
             </tr>
             <tr>
               <td>Control center example, memory</td>
-              <td>24.3 MiB</td>
+              <td>24.4 MiB</td>
             </tr>
             <tr>
               <td>Lock screen example, locked, memory</td>
-              <td>27.5 MiB</td>
+              <td>27.7 MiB</td>
             </tr>
             <tr>
               <td>Dashboard example over a 1080p wallpaper, memory</td>
@@ -347,7 +359,7 @@
             </tr>
             <tr>
               <td>System example, sampling its stats every 2 s, memory</td>
-              <td>21.9 MiB</td>
+              <td>22.0 MiB</td>
             </tr>
             <tr>
               <td>
@@ -404,7 +416,10 @@
             </tr>
             <tr>
               <td><code>crabshell-render</code></td>
-              <td>Drawing, damage tracking, glyphs, icons and images.</td>
+              <td>
+                Drawing (CPU default, optional GPU), damage tracking, glyphs,
+                icons and images.
+              </td>
             </tr>
             <tr>
               <td><code>crabshell-wayland</code></td>
@@ -424,7 +439,8 @@
             <tr>
               <td><code>crabshell-cli</code></td>
               <td>
-                The <code>crabshell</code> command and the config template.
+                The <code>crabshell</code> command and the compositor config
+                templates.
               </td>
             </tr>
           </tbody>

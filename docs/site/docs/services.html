@@ -215,9 +215,10 @@ Button::new(Text::new(move || match sink.get() {
           A left click activates an item, or opens its menu when the item is
           only a menu. A right click opens the menu, a middle click is the
           secondary action, and scrolling scrolls the item.
-          <code>icon_size</code> defaults to 16, and
-          <code>menu_style</code> styles the menu's popup. Crabshell runs the
-          tray's watcher itself when nothing else does.
+          <code>icon_size</code> defaults to 16, <code>menu_style</code> styles
+          the menu's popup, and <code>mask_region</code> clips the tray like any
+          other widget. Crabshell runs the tray's watcher itself when nothing
+          else does.
         </p>
         <p>
           For a tray of your own design, <code>cx.tray()</code> gives the data.

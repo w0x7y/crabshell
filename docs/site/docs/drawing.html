@@ -282,10 +282,11 @@ Icon::new(icon).size(20)</code></pre>
         <p>
           Files past 64 KiB, pictures drawn larger than 256 by 256 pixels and
           blurred ones are decoded on a worker thread, so a wallpaper never
-          stalls the shell. Until the picture comes in, the image shows what it
-          showed before, stretched if its size changed. A window's first frame
-          waits up to 250 ms for its pictures, so a wallpaper or a lock screen
-          never shows its background color alone.
+          stalls the shell. Until the picture comes in, the image shows a cached
+          copy of the same file or what it showed before (keeping its aspect
+          ratio under <code>Fit::Cover</code>). A window's first frame waits up
+          to 250 ms for its pictures, so a wallpaper or a lock screen never
+          shows its background color alone.
         </p>
         <h3 id="filters">Filters</h3>
         <pre><code class="rs">// The same album art, blurred and darkened, behind the card.
@@ -465,9 +466,31 @@ Image::new(move || picture.get())
         <p>
           Clicks still land on the whole widget, holes included. Use the
           window's <a href="windows.html#masks"><code>mask</code></a> to let
-          them through. A full-screen picture with a few holes takes about 6 to
-          8 ms a frame at scale 1 and 22 to 25 ms at scale 2, so mask the
-          smallest widget the effect needs.
+          them through. On the CPU, a full-screen picture with a few holes takes
+          about 6 to 8 ms a frame at scale 1 and 22 to 25 ms at scale 2, so mask
+          the smallest widget the effect needs, or turn on the
+          <a href="#gpu">GPU renderer</a>.
+        </p>
+        <h2 id="gpu">GPU rendering</h2>
+        <p>
+          Crabshell draws on the CPU by default to keep memory near 20 MiB. For
+          heavy full-screen masks or a slanted wallpaper picker at high refresh
+          rates, enable the <code>gpu</code> feature in
+          <code>Cargo.toml</code> and call
+          <code>cx.set_renderer(RenderBackend::Gpu)</code> in the root closure.
+        </p>
+        <pre
+          data-file="Cargo.toml"
+        ><code class="toml">crabshell = { version = "0.10", features = ["gpu"] }</code></pre>
+        <pre><code class="rs">crabshell::run(|cx| {
+  cx.set_renderer(RenderBackend::Gpu);
+  cx.per_output(bar);
+});</code></pre>
+        <p>
+          Without the <code>gpu</code> feature, or without a compatible GPU
+          adapter, Crabshell logs a warning and stays on the CPU.
+          <code>CRABSHELL_RENDERER=cpu</code> or <code>gpu</code> overrides the
+          backend at startup.
         </p>
         <h2 id="more">More ways to shape what is drawn</h2>
         <ul>

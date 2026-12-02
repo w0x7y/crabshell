@@ -2,7 +2,7 @@
 
 # crabshell
 
-a rust replacement for quickshell: your whole desktop shell is a rust crate, and every quickshell type has a crabshell counterpart. v0.10.1 is on crates.io, with bars, launchers, lock screens, a wallpaper picker, notifications, the clipboard, http, pipewire's link graph, a screen reader, screen captures, keyframe animation and drawing for sway, hyprland, niri and other wlroots compositors, and reloads that never blank the bar. [the design doc](docs/design.md) has every decision, and [the site](docs/site/index.html) has the full docs
+a rust replacement for quickshell: your whole desktop shell is a rust crate, for sway, hyprland, niri and other wlroots compositors. [the site](docs/site/index.html) has the full docs, and [the design doc](docs/design.md) has every decision
 
 ### ai disclosure
 
@@ -24,13 +24,13 @@ crabshell init
 crabshell run
 ```
 
-`init` writes a cargo project to `~/.config/crabshell` and never overwrites one. pass `--template hyprland`, `--template niri` or `--template minimal` if you aren't on sway (the default is `sway`), and `--path <clone>` to build against a clone of this repository instead. the first run compiles the toolkit, which takes a few minutes, then a bar shows up at the top of every monitor with your workspaces, the tray, the volume and the clock. stop any other bar first
+`init` writes a cargo project to `~/.config/crabshell` and never overwrites one. pass `--template hyprland`, `--template niri` or `--template minimal` if you aren't on sway (the default is `sway`), and `--path <clone>` to build against a clone of this repository instead. prebuilt linux binaries for `crabshell` are attached to each github release, and a nix flake (`flake.nix`) and aur `PKGBUILD` live in the repo; see [packaging/README.md](packaging/README.md). the first run compiles the toolkit, which takes a few minutes, then a bar shows up at the top of every monitor with your workspaces, the tray, the volume and the clock. stop any other bar first
 
 to start it with sway, add `exec ~/.cargo/bin/crabshell run` to your sway config; hyprland takes `exec-once`, and niri takes `spawn-at-startup`. `cargo` has to be on the `PATH` your session starts with
 
 ### edit it
 
-change `~/.config/crabshell/src/main.rs` while `crabshell run` runs. each save rebuilds it and swaps the bar in about a second (or waits until unlock if the session is locked). if the edit doesn't build, the old bar stays and the error shows in the terminal and a notification. a crashing bar restarts, and after three quick crashes `crabshell run` goes back to the last build that worked. `crabshell check` checks a config without running it
+change `~/.config/crabshell/src/main.rs` while `crabshell run` runs. each save rebuilds it and swaps the bar in about a second (or waits until unlock if the session is locked). if the edit doesn't build, the old bar stays and the error shows in the terminal and a notification. a crashing bar restarts, and after three quick crashes `crabshell run` goes back to the last build that worked. `crabshell check` checks a config without running it. for colors, fonts and spacing that update live with no rebuild at all, load a json theme through `cx.json_file` (see the `theme` example)
 
 ### a config
 
@@ -59,7 +59,16 @@ fn bar(cx: &Cx, output: &Output) -> PanelWindow {
 }
 ```
 
-every widget property takes a value or a closure. a closure runs again when a signal it reads changes, and only what changed is redrawn. `per_output` builds windows for every monitor, now and later. the [examples](crates/crabshell/examples/) show the rest. from a clone, `cargo run --release -p crabshell --example launcher` runs one, and so do `counter`, `bar`, `hyprland`, `effects`, `desktop`, `motion`, `control`, `dashboard`, `notes`, `system`, `overview`, `lock` and `greeter`
+every widget property takes a value or a closure. a closure runs again when a signal it reads changes, and only what changed is redrawn. `per_output` builds windows for every monitor, now and later. the [examples](crates/crabshell/examples/) show the rest. from a clone, `cargo run --release -p crabshell --example launcher` runs one, and so do `counter`, `bar`, `hyprland`, `effects`, `desktop`, `motion`, `control`, `dashboard`, `notes`, `system`, `overview`, `theme`, `lock` and `greeter`. to try the optional gpu renderer, add `--features gpu` and `CRABSHELL_RENDERER=gpu`
+
+### features
+
+~ windows: bars, docks, launchers, popups, floating windows, lock screens and greetd greeters\
+~ compositors: sway, hyprland, niri and ext-workspace-v1 workspaces, toplevels and live screen captures\
+~ services: tray, audio and pipewire's link graph, notifications, network, bluetooth, battery, media players, clipboard, http and screen reader support\
+~ drawing and motion: gradients, shadows, masks, canvas, image filters, keyframe and spring animations, and a slanted wallpaper picker\
+~ live updates: reloads that never blank the bar, plus json themes that update with no rebuild\
+~ rendering: ~20 MiB cpu renderer by default, with an optional gpu backend (`--features gpu`)
 
 ### docs
 
@@ -68,14 +77,14 @@ every widget property takes a value or a closure. a closure runs again when a si
 
 ### numbers
 
-on headless sway with one 1920×1080 output, the counter example uses 19.7 MiB and draws its first frame in 13.4 ms, and the v0.1 bar uses 22.4 MiB. neither wakes while idle, except the bar's clock once a minute. on a 1280×720 output, a reload rebuilds a one-line edit in 1.0 s and never leaves the screen without a bar. quickshell drawing the [phase 0 test bar](spike/RESULTS.md) used 125 MiB and took 219 ms to its first frame. the [design doc](docs/design.md#performance-targets) has the latest numbers
+on headless sway with one 1920×1080 output, the counter example uses 19.8 MiB and draws its first frame in 12.7 ms, and the v0.1 bar uses 22.2 MiB. neither wakes while idle, except the bar's clock once a minute. on a 1280×720 output, a reload rebuilds a one-line edit in 1.0 s and never leaves the screen without a bar. quickshell drawing the [phase 0 test bar](spike/RESULTS.md) used 125 MiB and took 219 ms to its first frame. the [design doc](docs/design.md#performance-targets) has the latest numbers
 
 ### crates
 
 ~ [crabshell](crates/crabshell/), `run()`, `per_output`, windows, the session lock, the prelude and the examples\
 ~ [crabshell-reactive](crates/crabshell-reactive/), signals, memos, effects and owners\
 ~ [crabshell-ui](crates/crabshell-ui/), widgets, styles, layout, text and focus\
-~ [crabshell-render](crates/crabshell-render/), drawing on the cpu with tiny-skia, and damage tracking\
+~ [crabshell-render](crates/crabshell-render/), drawing on the cpu with tiny-skia (plus an optional `gpu` feature using vello on wgpu), and damage tracking\
 ~ [crabshell-wayland](crates/crabshell-wayland/), the event loop, windows, input and monitors\
 ~ [crabshell-services](crates/crabshell-services/), workspaces, audio, the tray, d-bus services, programs, files and logins\
 ~ [crabshell-cli](crates/crabshell-cli/), the `crabshell` command: `init`, `check`, `ipc` and `run`\

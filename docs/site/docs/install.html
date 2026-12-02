@@ -41,10 +41,10 @@
           </li>
           <li>
             <strong>A compositor with layer-shell</strong>, such as Sway,
-            Hyprland, niri or labwc. The template bar shows Sway's workspaces.
-            On Hyprland, start from the
-            <a href="examples.html#hyprland">hyprland example</a>, and on niri
-            from <a href="examples.html#system">system</a>.
+            Hyprland, niri or labwc. <code>crabshell init</code> defaults to a
+            Sway bar, and <code>--template hyprland</code>,
+            <code>--template niri</code> and <code>--template minimal</code>
+            start a bar for those instead.
           </li>
           <li><strong>Linux 5.3 or newer.</strong></li>
           <li>
@@ -91,12 +91,21 @@ $ crabshell run</code></pre>
         <ol>
           <li>
             <code>cargo install</code> puts the <code>crabshell</code> command
-            in <code>~/.cargo/bin</code>.
+            in <code>~/.cargo/bin</code>. Prebuilt Linux binaries are also
+            attached to each
+            <a href="https://github.com/w0x7y/crabshell/releases"
+              >GitHub Release</a
+            >, and the repository ships a Nix flake (<code>flake.nix</code>) and
+            an Arch <code>PKGBUILD</code> under
+            <code>packaging/aur/crabshell-cli/</code>.
           </li>
           <li>
             <code>crabshell init</code> writes a Cargo project to
-            <code>~/.config/crabshell</code>. It refuses if that directory
-            exists, so it never overwrites a config.
+            <code>~/.config/crabshell</code>. Pass
+            <code>--template hyprland</code>, <code>--template niri</code> or
+            <code>--template minimal</code> for another starter bar (the default
+            is <code>sway</code>). It refuses if that directory exists, so it
+            never overwrites a config.
           </li>
           <li>
             <code>crabshell run</code> builds the config and starts it. The
@@ -145,15 +154,21 @@ $ crabshell run</code></pre>
         <p>
           Values kept with
           <a href="system.html#persist"><code>cx.persist</code></a> survive each
-          swap. rust-analyzer works in <code>~/.config/crabshell</code> as in
-          any Cargo project.
+          swap. For colors, fonts and spacing you tweak often, keep them in a
+          JSON file read with
+          <a href="styles.html#live-themes"><code>cx.json_file</code></a> and
+          edits apply live with no rebuild. rust-analyzer works in
+          <code>~/.config/crabshell</code> as in any Cargo project.
         </p>
         <h2 id="autostart">Start it with your session</h2>
         <pre><code># Sway: ~/.config/sway/config
 exec ~/.cargo/bin/crabshell run
 
 # Hyprland: ~/.config/hypr/hyprland.conf
-exec-once = ~/.cargo/bin/crabshell run</code></pre>
+exec-once = ~/.cargo/bin/crabshell run
+
+# niri: ~/.config/niri/config.kdl
+spawn-at-startup "~/.cargo/bin/crabshell" "run"</code></pre>
         <p>
           <code>crabshell run</code> calls cargo, so cargo must be on the
           <code>PATH</code> your session starts with. A <code>PATH</code> set

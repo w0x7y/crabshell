@@ -362,7 +362,12 @@ PanelWindow::new(output).height(move || settings.get().bar_height)</code></pre>
           <code>Deserialize</code>, so add
           <code>serde = { version = "1", features = ["derive"] }</code> to your
           <code>Cargo.toml</code>. Plain types such as <code>bool</code>,
-          <code>String</code> and <code>Vec&lt;String&gt;</code> need no derive.
+          <code>String</code>, <code>Color</code> and
+          <code>Vec&lt;String&gt;</code> need no derive. For live theme files,
+          see
+          <a href="styles.html#live-themes"
+            >editing a theme without rebuilding</a
+          >.
         </p>
         <h2 id="persist">State that survives a reload</h2>
         <p>
@@ -521,6 +526,17 @@ Row::new().style(move || Style::new().background(accent.get()))</code></pre>
           draws the fallback when the first icon isn't in the theme.
           <code>cx.icon_path(name, size)</code> gives the file a name resolves
           to, or <code>None</code> when the theme lacks it.
+        </p>
+        <h2 id="renderer">The renderer</h2>
+        <p>
+          <code>cx.set_renderer(RenderBackend::Gpu)</code> switches window
+          drawing from the default CPU renderer to the optional
+          <a href="drawing.html#gpu">GPU renderer</a> when
+          <code>crabshell</code> is built with
+          <code>features = ["gpu"]</code> and a compatible adapter is available.
+          Every window repaints when the active backend changes.
+          <code>CRABSHELL_RENDERER=cpu</code> or <code>gpu</code> in the
+          environment overrides this call.
         </p>
       </article>
     </main>

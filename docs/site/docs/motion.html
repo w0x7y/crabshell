@@ -110,7 +110,11 @@ const LATE: Transition = Transition::new(200).delay(100);</code></pre>
             </tr>
             <tr>
               <td><code>delay(ms)</code></td>
-              <td>Waits before it moves.</td>
+              <td>
+                Waits before it moves. In <code>cx.animate</code> and
+                <code>cx.animation</code>, the shell sleeps through the delay on
+                a timer instead of ticking frames.
+              </td>
             </tr>
             <tr>
               <td><code>alternate()</code></td>

@@ -6,7 +6,7 @@
     <title>Examples | Crabshell docs</title>
     <meta
       name="description"
-      content="Fourteen complete Crabshell shells, each in one file: bars, a launcher, notifications, a control center, a dashboard, a system bar, a lock screen and a greeter."
+      content="Fifteen complete Crabshell shells, each in one file: bars, a launcher, notifications, a control center, a dashboard, a live JSON theme bar, a system bar, a lock screen and a greeter."
     />
     <script>
       try {
@@ -30,16 +30,19 @@
       <article>
         <h1>Examples</h1>
         <p class="lede">
-          Fourteen complete shells, each in one file. Run one from a clone of
-          the repository, then copy what you need into your own config.
+          Fifteen complete shells, each in one file. Run one from a clone of the
+          repository, then copy what you need into your own config.
         </p>
         <pre><code class="sh">$ git clone https://github.com/w0x7y/crabshell
 $ cd crabshell
 $ cargo run --release -p crabshell --example counter</code></pre>
         <p>
           Replace <code>counter</code> with any name below, and stop your own
-          bar first, or the two will stack. The pictures are the test suite's
-          reference screenshots, drawn by Crabshell on a headless Sway.
+          bar first, or the two will stack. To run any example on the optional
+          <a href="drawing.html#gpu">GPU renderer</a>, pass
+          <code>--features gpu</code> and <code>CRABSHELL_RENDERER=gpu</code>.
+          The pictures are the test suite's reference screenshots, drawn by
+          Crabshell on a headless Sway.
         </p>
         <table>
           <thead>
@@ -111,6 +114,11 @@ $ cargo run --release -p crabshell --example counter</code></pre>
               <td><a href="#overview">overview</a></td>
               <td>Applications, open windows with live pictures</td>
               <td>An overview or a dock</td>
+            </tr>
+            <tr>
+              <td><a href="#theme">theme</a></td>
+              <td>Colors, font and radius reloaded live from JSON</td>
+              <td>Live themes without rebuilding</td>
             </tr>
             <tr>
               <td><a href="#lock">lock</a></td>
@@ -448,6 +456,38 @@ $ notify-send "Build finished" "&lt;b&gt;crabshell&lt;/b&gt; passed. See &lt;a h
           on close.
           <a
             href="https://github.com/w0x7y/crabshell/blob/main/crates/crabshell/examples/overview.rs"
+            >Read the source</a
+          >.
+        </p>
+        <h2 id="theme">theme</h2>
+        <figure class="shot">
+          <img
+            src="../img/theme.png"
+            width="720"
+            height="36"
+            alt="A dark mocha bar with a blue mocha pill, a surface pill showing background and accent hex codes, and the font family and output name at the right."
+          />
+        </figure>
+        <p>
+          A bar whose colors, font family, size, radius and height reload live
+          from <code>~/.config/crabshell/theme.json</code> (or the file named by
+          <code>CRABSHELL_THEME</code>) with no Rust rebuild and no restart.
+          Clicking the accent pill toggles between dark and light palettes and
+          writes the change back to disk; malformed JSON logs once and keeps the
+          last valid theme.
+        </p>
+        <pre><code class="sh">$ cargo run --release -p crabshell --example theme
+$ printf '{"name":"crimson","background":"#2b0f18","accent":"#f38ba8","font":"DejaVu Sans"}\n' &gt; ~/.config/crabshell/theme.json</code></pre>
+        <p>
+          It shows <a href="system.html#json-file"><code>cx.json_file</code></a
+          >, <a href="styles.html#colors"><code>Color</code></a> hex
+          serialization,
+          <a href="styles.html#fonts"><code>Font::named</code></a> for runtime
+          font families, and smooth
+          <a href="styles.html#transitions"><code>Style::transition</code></a>
+          fades.
+          <a
+            href="https://github.com/w0x7y/crabshell/blob/main/crates/crabshell/examples/theme.rs"
             >Read the source</a
           >.
         </p>
