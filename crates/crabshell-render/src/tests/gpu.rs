@@ -1,0 +1,548 @@
+//! Tests for the optional GPU backend (`vello` on `wgpu`) and CPU fallback.
+
+use crate::{RenderBackend, Renderer};
+
+#[test]
+fn default_renderer_is_cpu_and_backend_switch_respects_feature() {
+  let renderer = Renderer::new();
+  assert_eq!(renderer.backend(), RenderBackend::Cpu);
+
+  #[cfg(not(feature = "gpu"))]
+  {
+    let mut gpu = None;
+    let logs = super::capture_logs(|| {
+      gpu = Some(Renderer::with_backend(RenderBackend::Gpu));
+    });
+    let gpu = gpu.unwrap();
+    assert_eq!(gpu.backend(), RenderBackend::Cpu);
+    assert!(
+      logs.contains("gpu"),
+      "missing gpu feature should log why it fell back to CPU: {logs:?}"
+    );
+  }
+
+  #[cfg(feature = "gpu")]
+  {
+    let mut renderer = Renderer::with_backend(RenderBackend::Gpu);
+    assert_eq!(
+      renderer.backend(),
+      RenderBackend::Gpu,
+      "expected a Vulkan GPU adapter when built with --features gpu"
+    );
+    assert_eq!(renderer.set_backend(RenderBackend::Cpu), RenderBackend::Cpu);
+    assert_eq!(renderer.backend(), RenderBackend::Cpu);
+    assert_eq!(renderer.set_backend(RenderBackend::Gpu), RenderBackend::Gpu);
+    assert_eq!(renderer.backend(), RenderBackend::Gpu);
+  }
+}
+
+#[cfg(feature = "gpu")]
+mod accelerated {
+  use crabshell_ui::{
+    Align, Canvas as UiCanvas, Color, Cx, Fit, Font, Gradient, Image, Mask, Output, PanelWindow,
+    Path, Point, Region, Row, Shadow, Stack, Stroke, Style, Text,
+  };
+
+  use super::super::{Buffer, Scene, fixture};
+  use crate::{BufferAge, Canvas, DamageHistory, PixelFormat, RenderBackend};
+
+  fn gpu_scene() -> Scene {
+    let mut scene = Scene::new();
+    assert_eq!(
+      scene.renderer.set_backend(RenderBackend::Gpu),
+      RenderBackend::Gpu
+    );
+    scene
+  }
+
+  fn close(a: [u8; 4], b: [u8; 4], tol: u8) -> bool {
+    a.into_iter().zip(b).all(|(x, y)| x.abs_diff(y) <= tol)
+  }
+
+  #[test]
+  fn gpu_draws_boxes_gradients_borders_and_premultiplied_argb8888() {
+    let build = |cx: &Cx| {
+      let _ = cx;
+      PanelWindow::new(&Output::new("DP-1"))
+        .style(Style::new().background(Color::rgba(0x20, 0x40, 0x60, 0x80)))
+        .child(
+          Row::new()
+            .padding(8, 8)
+            .gap(8)
+            .child(
+              Row::new().style(
+                Style::new()
+                  .width(60.0)
+                  .height(40.0)
+                  .radius(8.0)
+                  .background(Color::rgb(0xe0, 0x40, 0x30))
+                  .border(2.0, Color::rgb(0xff, 0xff, 0xff)),
+              ),
+            )
+            .child(
+              Row::new().style(
+                Style::new()
+                  .width(60.0)
+                  .height(40.0)
+                  .gradient(Gradient::linear(
+                    90.0,
+                    Color::rgb(0xff, 0x00, 0x00),
+                    Color::rgb(0x00, 0x00, 0xff),
+                  ))
+                  .border(2.0, Color::rgb(0xee, 0xee, 0x00))
+                  .border_dash(6.0, 4.0),
+              ),
+            )
+            .child(
+              Row::new().style(
+                Style::new()
+                  .width(60.0)
+                  .height(40.0)
+                  .gradient(Gradient::sweep(
+                    0.0,
+                    Color::rgb(0x00, 0xff, 0x00),
+                    Color::rgb(0xff, 0x00, 0xff),
+                  )),
+              ),
+            ),
+        )
+    };
+
+    let mut cpu = Scene::new();
+    let cpu_win = cpu.window(build(&cpu.cx), 220.0, 60.0);
+    let cpu_buf = cpu.full(&cpu_win, 1.0);
+
+    let mut gpu = gpu_scene();
+    let gpu_win = gpu.window(build(&gpu.cx), 220.0, 60.0);
+    let gpu_buf = gpu.full(&gpu_win, 1.0);
+
+    // Translucent background must be premultiplied identically to CPU.
+    let bg_cpu = cpu_buf.pixel(2, 2);
+    let bg_gpu = gpu_buf.pixel(2, 2);
+    assert!(
+      close(bg_cpu, bg_gpu, 2),
+      "background mismatch: cpu={bg_cpu:?} gpu={bg_gpu:?}"
+    );
+    // Solid box interior.
+    assert!(
+      close(cpu_buf.pixel(38, 28), gpu_buf.pixel(38, 28), 2),
+      "solid box mismatch: cpu={:?} gpu={:?}",
+      cpu_buf.pixel(38, 28),
+      gpu_buf.pixel(38, 28)
+    );
+    // Linear gradient left vs right.
+    let left_gpu = gpu_buf.pixel(82, 28);
+    let right_gpu = gpu_buf.pixel(130, 28);
+    assert!(
+      left_gpu[0] > left_gpu[2] && right_gpu[2] > right_gpu[0],
+      "linear gradient should run red -> blue: left={left_gpu:?} right={right_gpu:?}"
+    );
+    assert!(
+      close(cpu_buf.pixel(106, 28), gpu_buf.pixel(106, 28), 4),
+      "linear gradient midpoint mismatch: cpu={:?} gpu={:?}",
+      cpu_buf.pixel(106, 28),
+      gpu_buf.pixel(106, 28)
+    );
+    // Sweep gradient top-right vs top-left should match CPU direction.
+    assert!(
+      close(cpu_buf.pixel(185, 20), gpu_buf.pixel(185, 20), 6),
+      "sweep gradient mismatch: cpu={:?} gpu={:?}",
+      cpu_buf.pixel(185, 20),
+      gpu_buf.pixel(185, 20)
+    );
+
+    // Check PixelFormat::Argb8888 (Wayland BGRA premultiplied order) directly.
+    let mut argb = vec![0_u8; 220 * 60 * 4];
+    gpu
+      .renderer
+      .draw(
+        &gpu_win.view(),
+        &[],
+        &mut gpu.text,
+        &mut DamageHistory::new(),
+        Canvas {
+          pixels: &mut argb,
+          width: 220,
+          height: 60,
+          scale: 1.0,
+          format: PixelFormat::Argb8888,
+          age: &mut BufferAge::default(),
+        },
+      )
+      .expect("draw argb");
+    let at = (2 * 220 + 2) * 4;
+    let bgra = [argb[at], argb[at + 1], argb[at + 2], argb[at + 3]];
+    assert!(
+      close(bgra, [bg_gpu[2], bg_gpu[1], bg_gpu[0], bg_gpu[3]], 1),
+      "ARGB8888 should swap R and B channels: bgra={bgra:?} rgba={bg_gpu:?}"
+    );
+  }
+
+  #[test]
+  fn gpu_draws_shadows_clips_transforms_and_opacity() {
+    let build = || {
+      PanelWindow::new(&Output::new("DP-1"))
+        .style(Style::new().background(Color::rgb(0x18, 0x1a, 0x22)))
+        .child(
+          Stack::new()
+            .style(Style::new().width(240.0).height(120.0))
+            .child(
+              // Outer blurred shadow + inset shadow + rounded clip.
+              Row::new()
+                .style(
+                  Style::new()
+                    .left(20.0)
+                    .top(20.0)
+                    .width(80.0)
+                    .height(60.0)
+                    .radius(12.0)
+                    .background(Color::rgb(0x30, 0x60, 0xa0))
+                    .shadow(Shadow::new(0.0, 6.0, 12.0, Color::rgba(0, 0, 0, 180)).cut_out())
+                    .clip(true),
+                )
+                .child(
+                  Row::new().style(
+                    Style::new()
+                      .width(80.0)
+                      .height(60.0)
+                      .background(Color::rgb(0x40, 0x80, 0xc0))
+                      .shadow(Shadow::new(0.0, 2.0, 6.0, Color::rgba(0, 0, 0, 160)).inset()),
+                  ),
+                ),
+            )
+            .child(
+              // Transformed + translucent card.
+              Row::new().style(
+                Style::new()
+                  .left(130.0)
+                  .top(30.0)
+                  .width(60.0)
+                  .height(40.0)
+                  .background(Color::rgb(0xfa, 0x80, 0x20))
+                  .opacity(0.5)
+                  .translate(10.0, 5.0),
+              ),
+            ),
+        )
+    };
+
+    let mut cpu = Scene::new();
+    let cpu_win = cpu.window(build(), 240.0, 120.0);
+    let cpu_buf = cpu.full(&cpu_win, 1.0);
+
+    let mut gpu = gpu_scene();
+    let gpu_win = gpu.window(build(), 240.0, 120.0);
+    let gpu_buf = gpu.full(&gpu_win, 1.0);
+
+    // Shadow pixel below the card should be darker than the plain background.
+    let shadow_gpu = gpu_buf.pixel(60, 84);
+    let plain_gpu = gpu_buf.pixel(2, 2);
+    assert!(
+      shadow_gpu[0] < plain_gpu[0] && shadow_gpu[2] < plain_gpu[2],
+      "blurred drop shadow should darken below the card: shadow={shadow_gpu:?} bg={plain_gpu:?}"
+    );
+    // Transformed + 50% opacity card lands at (140..200, 35..75) and blends over bg.
+    let card_cpu = cpu_buf.pixel(170, 55);
+    let card_gpu = gpu_buf.pixel(170, 55);
+    assert!(
+      close(card_cpu, card_gpu, 4),
+      "transformed translucent card mismatch: cpu={card_cpu:?} gpu={card_gpu:?}"
+    );
+    // Outside the translated card's original box (left=132, top=32) stays background.
+    assert!(close(gpu_buf.pixel(132, 32), plain_gpu, 2));
+  }
+
+  #[test]
+  fn gpu_draws_masks_and_boolean_mask_regions() {
+    let quad = Region::quad([(20.0, 0.0), (80.0, 0.0), (60.0, 60.0), (0.0, 60.0)]);
+    let punched = Region::rect(0, 0, 80, 60).subtract(Region::rect(20, 15, 40, 30).radius(6.0));
+    let build = move || {
+      PanelWindow::new(&Output::new("DP-1"))
+        .style(Style::new().background(Color::rgb(0x10, 0x10, 0x14)))
+        .child(
+          Row::new()
+            .gap(10)
+            .padding(10, 10)
+            // Slanted quad card (like WallPicker).
+            .child(
+              Row::new()
+                .style(
+                  Style::new()
+                    .width(80.0)
+                    .height(60.0)
+                    .background(Color::rgb(0x30, 0xd0, 0x80)),
+                )
+                .mask_region(Some(quad.clone())),
+            )
+            // Subtracted hole mask region (like workspace bloom).
+            .child(
+              Row::new()
+                .style(
+                  Style::new()
+                    .width(80.0)
+                    .height(60.0)
+                    .background(Color::rgb(0xd0, 0x50, 0x90)),
+                )
+                .mask_region(Some(punched.clone())),
+            )
+            // Style::mask(Mask::gradient) fading left -> right.
+            .child(
+              Row::new().style(
+                Style::new()
+                  .width(60.0)
+                  .height(60.0)
+                  .background(Color::rgb(0x40, 0x90, 0xf0))
+                  .mask(Mask::gradient(Gradient::linear(
+                    90.0,
+                    Color::rgba(255, 255, 255, 0),
+                    Color::rgba(255, 255, 255, 255),
+                  ))),
+              ),
+            ),
+        )
+    };
+
+    let mut cpu = Scene::new();
+    let cpu_win = cpu.window(build(), 260.0, 80.0);
+    let cpu_buf = cpu.full(&cpu_win, 1.0);
+
+    let mut gpu = gpu_scene();
+    let gpu_win = gpu.window(build(), 260.0, 80.0);
+    let gpu_buf = gpu.full(&gpu_win, 1.0);
+
+    // Slanted quad: top-left corner (12, 12) is outside quad -> bg; center (50, 40) is green.
+    assert!(close(gpu_buf.pixel(12, 12), cpu_buf.pixel(12, 12), 3));
+    assert!(close(gpu_buf.pixel(50, 40), cpu_buf.pixel(50, 40), 3));
+    // Subtracted hole: border (105, 15) is pink; inside hole (140, 40) is dark bg!
+    assert!(
+      close(gpu_buf.pixel(105, 15), cpu_buf.pixel(105, 15), 3),
+      "outer frame of subtracted region mismatch: gpu={:?} cpu={:?}",
+      gpu_buf.pixel(105, 15),
+      cpu_buf.pixel(105, 15)
+    );
+    assert!(
+      close(gpu_buf.pixel(140, 40), cpu_buf.pixel(140, 40), 3),
+      "punched hole of subtracted region should show bg: gpu={:?} cpu={:?}",
+      gpu_buf.pixel(140, 40),
+      cpu_buf.pixel(140, 40)
+    );
+    // Gradient mask: right side brighter blue than left side.
+    let left_m = gpu_buf.pixel(194, 40);
+    let right_m = gpu_buf.pixel(245, 40);
+    assert!(
+      right_m[2] > left_m[2] + 100,
+      "gradient mask should fade in from left to right: left={left_m:?} right={right_m:?}"
+    );
+  }
+
+  #[test]
+  fn gpu_draws_canvas_text_and_images() {
+    let icon_path = fixture("stripes.png");
+    let build = move || {
+      PanelWindow::new(&Output::new("DP-1"))
+        .style(
+          Style::new()
+            .background(Color::rgb(0x18, 0x18, 0x20))
+            .color(Color::rgb(0xf0, 0xf0, 0xf8)),
+        )
+        .child(
+          Row::new()
+            .padding(8, 8)
+            .gap(10)
+            .align(Align::Center)
+            .child(
+              UiCanvas::new(|pen| {
+                let size = pen.size();
+                let ring = Path::new().arc(
+                  Point::new(size.width / 2.0, size.height / 2.0),
+                  14.0,
+                  0.0,
+                  360.0,
+                );
+                pen.stroke(&ring, &Stroke::new(4.0, Color::rgb(0x40, 0xe0, 0x90)));
+              })
+              .style(Style::new().width(40.0).height(40.0)),
+            )
+            .child(
+              Text::new("Hello GPU").style(
+                Style::new()
+                  .font(Font::new("sans-serif", 16.0))
+                  .underline(true),
+              ),
+            )
+            .child(
+              Image::new(icon_path.clone())
+                .width(32)
+                .height(32)
+                .fit(Fit::Cover),
+            ),
+        )
+    };
+
+    let mut cpu = Scene::new();
+    let cpu_win = cpu.window(build(), 240.0, 56.0);
+    let cpu_buf = cpu.full(&cpu_win, 1.0);
+
+    let mut gpu = gpu_scene();
+    let win = gpu.window(build(), 240.0, 56.0);
+    let buf = gpu.full(&win, 1.0);
+    let bg = buf.pixel(1, 1);
+
+    // Canvas ring drew green pixels inside (8..48, 8..48).
+    let has_green = (8..48).any(|y| {
+      (8..48).any(|x| {
+        let p = buf.pixel(x, y);
+        p[1] > 180 && p[0] < 100
+      })
+    });
+    assert!(has_green, "canvas stroke ring should render green pixels");
+
+    // Text drew bright glyph pixels inside (58..170, 8..48).
+    let buf_ref = &buf;
+    let bright_text_pixels = (8..48)
+      .flat_map(|y| (58..170).map(move |x| buf_ref.pixel(x, y)))
+      .filter(|p| p[0] > 150 && p[1] > 150 && p[2] > 150)
+      .count();
+    assert!(
+      bright_text_pixels > 40,
+      "expected rendered text pixels on GPU, found {bright_text_pixels}"
+    );
+
+    // Image fixture matches CPU pixels inside the image slot.
+    let view = win.view();
+    let img_node = crate::tests::node_at(view.root(), &[0, 2]);
+    let img_rect = img_node.rect();
+    let cx = (img_rect.x + img_rect.width / 2.0) as u32;
+    let cy = (img_rect.y + img_rect.height / 2.0) as u32;
+    let cpu_px = cpu_buf.pixel(cx, cy);
+    let gpu_px = buf.pixel(cx, cy);
+    assert_ne!(
+      gpu_px, bg,
+      "image fixture stripes.png should draw over background"
+    );
+    assert!(
+      close(cpu_px, gpu_px, 4),
+      "image pixel mismatch: cpu={cpu_px:?} gpu={gpu_px:?}"
+    );
+  }
+
+  #[test]
+  fn gpu_partial_damage_repaint_matches_full_draw_across_scales() {
+    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+      let mut gpu = gpu_scene();
+      let lit = gpu.cx.signal(false);
+      let panel = PanelWindow::new(&Output::new("DP-1"))
+        .style(Style::new().background(Color::rgb(0x1e, 0x1e, 0x2e)))
+        .child(
+          Row::new()
+            .padding(6, 6)
+            .gap(8)
+            .child(Row::new().style(move || {
+              Style::new()
+                .width(40.0)
+                .height(24.0)
+                .radius(6.0)
+                .background(if lit.get() {
+                  Color::rgb(0x80, 0xe0, 0x60)
+                } else {
+                  Color::rgb(0x45, 0x47, 0x5a)
+                })
+            }))
+            .child(
+              Row::new().style(
+                Style::new()
+                  .width(40.0)
+                  .height(24.0)
+                  .radius(6.0)
+                  .background(Color::rgb(0x7a, 0xa4, 0xe4)),
+              ),
+            ),
+        );
+      let window = gpu.window(panel, 120.0, 36.0);
+      let mut history = DamageHistory::new();
+      let mut incremental = Buffer::new(&window, scale);
+      let first = gpu.draw(&window, &mut history, &mut incremental);
+      assert_eq!(first.len(), 1);
+
+      // Flip only the first pill: GPU must repaint the dirty rect cleanly.
+      lit.set(true);
+      gpu.frame(&window);
+      let report = gpu.draw(&window, &mut history, &mut incremental);
+      assert!(
+        !report.is_empty(),
+        "changing the pill color should report damage at scale {scale}"
+      );
+
+      let fresh = gpu.full(&window, scale);
+      let max_diff = incremental
+        .pixels
+        .iter()
+        .zip(&fresh.pixels)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap_or(0);
+      assert!(
+        max_diff <= 2,
+        "partial GPU repaint drifted from full draw at scale {scale}: max_diff={max_diff}"
+      );
+    }
+  }
+
+  #[test]
+  fn gpu_draws_wall_picker_slanted_cards() {
+    use crabshell_ui::WallPicker;
+
+    let pics = vec![
+      fixture("stripes.png"),
+      fixture("bands.png"),
+      fixture("swatches.png"),
+    ];
+    let build = |cx: &Cx| {
+      let open = cx.signal(true);
+      let shown = cx.signal(false);
+      let pics = pics.clone();
+      WallPicker::new(&Output::new("DP-1"), move || pics.clone())
+        .open(move || open.get())
+        .shown(shown)
+        .window(cx)
+    };
+
+    let t0 = std::time::Instant::now();
+    let mut cpu = Scene::new();
+    let cpu_panel = build(&cpu.cx);
+    let cpu_win = cpu.window(cpu_panel, 960.0, 540.0);
+    // WallPicker's bloom starts once its stage has a layout, then finishes over open transition.
+    crabshell_ui::advance_animations(t0 + std::time::Duration::from_millis(16));
+    cpu.frame(&cpu_win);
+    crabshell_ui::advance_animations(t0 + std::time::Duration::from_secs(2));
+    cpu.frame(&cpu_win);
+    let cpu_buf = cpu.full(&cpu_win, 1.0);
+
+    let mut gpu = gpu_scene();
+    let gpu_panel = build(&gpu.cx);
+    let gpu_win = gpu.window(gpu_panel, 960.0, 540.0);
+    crabshell_ui::advance_animations(t0 + std::time::Duration::from_secs(3));
+    gpu.frame(&gpu_win);
+    crabshell_ui::advance_animations(t0 + std::time::Duration::from_secs(5));
+    gpu.frame(&gpu_win);
+    let gpu_buf = gpu.full(&gpu_win, 1.0);
+
+    // Focused center card and backdrop pixels must agree with CPU (and not be empty!).
+    assert!(
+      cpu_buf.pixel(10, 10)[3] > 200,
+      "WallPicker backdrop should be visible"
+    );
+    assert!(
+      close(cpu_buf.pixel(10, 10), gpu_buf.pixel(10, 10), 2),
+      "WallPicker backdrop mismatch: cpu={:?} gpu={:?}",
+      cpu_buf.pixel(10, 10),
+      gpu_buf.pixel(10, 10)
+    );
+    assert!(
+      close(cpu_buf.pixel(480, 270), gpu_buf.pixel(480, 270), 4),
+      "WallPicker focused center card mismatch: cpu={:?} gpu={:?}",
+      cpu_buf.pixel(480, 270),
+      gpu_buf.pixel(480, 270)
+    );
+  }
+}

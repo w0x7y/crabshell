@@ -35,6 +35,8 @@ pub(crate) use kept::Kept;
 use kept::{Area, Layer, Seen, Want};
 #[cfg(test)]
 pub(crate) use kept::{KEPT_LIMIT, PATCHES};
+#[cfg(feature = "gpu")]
+pub(crate) use transition::draw as draw_transition;
 
 /// The side of a tile, in buffer pixels. tiny-skia cuts a curve where it
 /// leaves the pixmap, which changes the antialiasing beside the cut, so
@@ -98,6 +100,19 @@ pub struct Canvas<'a> {
   pub age: &'a mut BufferAge,
 }
 
+/// Which rendering engine draws a window's pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RenderBackend {
+  /// Draws on the CPU with `tiny-skia`: lowest idle RSS (~20 MiB) and
+  /// fastest startup. The default.
+  #[default]
+  Cpu,
+  /// Draws on the GPU with `vello` on `wgpu` when built with the `gpu`
+  /// feature and a compatible adapter is available; falls back to
+  /// [`Cpu`](Self::Cpu) otherwise.
+  Gpu,
+}
+
 /// Draws windows. One serves every window; it holds the glyph and icon
 /// caches.
 pub struct Renderer {
@@ -112,6 +127,14 @@ pub struct Renderer {
   kept: Arc<AtomicU64>,
   /// Counts icon theme changes, which no kept layer outlives.
   theme: u64,
+  /// Active rendering engine.
+  backend: RenderBackend,
+  /// GPU renderer state, initialized lazily when [`RenderBackend::Gpu`] is
+  /// chosen and built with the `gpu` feature.
+  #[cfg(feature = "gpu")]
+  gpu: Option<crate::gpu::GpuRenderer>,
+  /// Logs an unavailable GPU backend once per renderer.
+  warned_gpu: bool,
 }
 
 /// What drawing has cost so far, for tests to check that a draw stays
@@ -134,7 +157,7 @@ struct Work {
 
 impl Renderer {
   /// A renderer with empty caches, looking icons up in the `hicolor`
-  /// theme.
+  /// theme, using the default CPU backend.
   pub fn new() -> Renderer {
     Renderer {
       glyphs: SwashCache::new(),
@@ -143,7 +166,68 @@ impl Renderer {
       work: Work::default(),
       kept: Arc::default(),
       theme: 0,
+      backend: RenderBackend::Cpu,
+      #[cfg(feature = "gpu")]
+      gpu: None,
+      warned_gpu: false,
     }
+  }
+
+  /// A renderer initialized with `backend`. Asking for [`RenderBackend::Gpu`]
+  /// without the `gpu` Cargo feature, or when no compatible GPU adapter is
+  /// available, logs once and falls back to [`RenderBackend::Cpu`].
+  pub fn with_backend(backend: RenderBackend) -> Renderer {
+    let mut renderer = Renderer::new();
+    renderer.set_backend(backend);
+    renderer
+  }
+
+  /// Switches the active rendering engine and returns the backend in use
+  /// (falling back to [`RenderBackend::Cpu`] if GPU rendering is unavailable).
+  pub fn set_backend(&mut self, backend: RenderBackend) -> RenderBackend {
+    match backend {
+      RenderBackend::Cpu => {
+        self.backend = RenderBackend::Cpu;
+      }
+      RenderBackend::Gpu => {
+        #[cfg(feature = "gpu")]
+        {
+          if self.gpu.is_none() {
+            match crate::gpu::GpuRenderer::try_new() {
+              Ok(gpu) => self.gpu = Some(gpu),
+              Err(error) => {
+                if !self.warned_gpu {
+                  self.warned_gpu = true;
+                  tracing::warn!(
+                    %error,
+                    "GPU renderer unavailable; falling back to CPU"
+                  );
+                }
+                self.backend = RenderBackend::Cpu;
+                return self.backend;
+              }
+            }
+          }
+          self.backend = RenderBackend::Gpu;
+        }
+        #[cfg(not(feature = "gpu"))]
+        {
+          if !self.warned_gpu {
+            self.warned_gpu = true;
+            tracing::warn!(
+              "RenderBackend::Gpu requested without the `gpu` feature enabled; falling back to CPU"
+            );
+          }
+          self.backend = RenderBackend::Cpu;
+        }
+      }
+    }
+    self.backend
+  }
+
+  /// The rendering engine currently in use.
+  pub fn backend(&self) -> RenderBackend {
+    self.backend
   }
 
   /// The bytes kept layers hold for every window, for tests.
@@ -364,6 +448,24 @@ impl Renderer {
       format,
       age,
     } = canvas;
+    #[cfg(feature = "gpu")]
+    if self.backend == RenderBackend::Gpu
+      && let Some(gpu) = self.gpu.as_mut()
+    {
+      return gpu.draw(
+        view,
+        damage,
+        text,
+        &mut self.glyphs,
+        &mut self.icons,
+        history,
+        pixels,
+        (width, height),
+        scale,
+        format,
+        age,
+      );
+    }
     if pixels.len() as u64 != u64::from(width) * u64::from(height) * 4
       || !(scale.is_finite() && scale > 0.0)
     {
@@ -2188,7 +2290,7 @@ fn fill(pixmap: &mut PixmapMut<'_>, path: PathBuilder, color: Color, rule: FillR
 }
 
 /// Each corner's radius in pixels, from the top left clockwise.
-type Corners = [f32; 4];
+pub(crate) type Corners = [f32; 4];
 
 /// Dashes `path`, `length` pixels long, by `on` and `off` stretched so a
 /// whole number of them fits, each centered on a multiple of the period
@@ -2229,7 +2331,7 @@ fn corner(rect: tiny_skia::Rect, corners: Corners, index: usize) -> [tiny_skia::
 /// `corners` for a shadow's shape grown by `spread` pixels, or shrunk by
 /// a negative one. As in CSS, a corner smaller than the spread grows by
 /// less, so a square box keeps square corners.
-fn spread_corners(corners: Corners, spread: f32) -> Corners {
+pub(crate) fn spread_corners(corners: Corners, spread: f32) -> Corners {
   corners.map(|radius| {
     if spread > 0.0 && radius < spread {
       radius + spread * (1.0 + (radius / spread - 1.0).powi(3))
@@ -2254,7 +2356,7 @@ fn fit(
 }
 
 /// `corners` for a shape `by` pixels inside the edge.
-fn inset(corners: Corners, by: f32) -> Corners {
+pub(crate) fn inset(corners: Corners, by: f32) -> Corners {
   corners.map(|radius| (radius - by).max(0.0))
 }
 
@@ -2635,7 +2737,7 @@ const SAMPLES: usize = 8;
 /// Near a corner, each row's span is blurred across and the rows are
 /// summed over eight samples of the Gaussian down. Each corner has its
 /// own radius; the largest says where the corners' rows begin.
-struct BlurredBox {
+pub(crate) struct BlurredBox {
   middle: (f32, f32),
   half: (f32, f32),
   corners: Corners,
@@ -2647,7 +2749,7 @@ struct BlurredBox {
 }
 
 impl BlurredBox {
-  fn new(shape: tiny_skia::Rect, corners: Corners, sigma: f32) -> BlurredBox {
+  pub(crate) fn new(shape: tiny_skia::Rect, corners: Corners, sigma: f32) -> BlurredBox {
     let step = 6.0 * sigma / SAMPLES as f32;
     let whole = (0..SAMPLES)
       .map(|sample| gaussian(step * (sample as f32 + 0.5) - 3.0 * sigma, sigma) * step)
@@ -2667,7 +2769,7 @@ impl BlurredBox {
 
   /// Pushes the coverage at each of `xs` on the row at `y`, out of 255,
   /// onto `mask`.
-  fn row(&self, y: f32, xs: impl Iterator<Item = f32>, mask: &mut Vec<u8>) {
+  pub(crate) fn row(&self, y: f32, xs: impl Iterator<Item = f32>, mask: &mut Vec<u8>) {
     let y = y - self.middle.1;
     let (half_width, half_height) = self.half;
     let reach = 3.0 * self.sigma;

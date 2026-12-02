@@ -10,6 +10,9 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+gpu = ["dep:vello", "dep:wgpu"]
+
 [dependencies]
 cosmic-text.workspace = true
 crabshell-ui.workspace = true
@@ -20,6 +23,8 @@ image-webp.workspace = true
 resvg.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
+vello = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Tests build windows to draw, and capture log lines.

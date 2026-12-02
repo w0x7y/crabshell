@@ -69,6 +69,8 @@ mod colors;
 mod damage;
 mod draw;
 mod filters;
+#[cfg(feature = "gpu")]
+mod gpu;
 mod icons;
 mod images;
 mod theme;
@@ -80,6 +82,6 @@ mod tests;
 pub use capture::{Turn, capture_frame, frame_size};
 pub use colors::quantize_colors;
 pub use damage::{BufferAge, DamageHistory, PixelRect};
-pub use draw::{Canvas, CanvasError, PixelFormat, Renderer};
+pub use draw::{Canvas, CanvasError, PixelFormat, RenderBackend, Renderer};
 pub use icons::DEFAULT_THEME as DEFAULT_ICON_THEME;
 pub use theme::IconLookup;

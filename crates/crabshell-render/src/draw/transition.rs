@@ -52,7 +52,7 @@ pub(super) fn blit_within(
 /// Draws `to` coming in over `from`, both placed at `left`, `top`, `t` of
 /// the way, as `kind` says. A `from` of `None`, or of another size, comes
 /// in from nothing.
-pub(super) fn draw(
+pub(crate) fn draw(
   pixmap: &mut PixmapMut<'_>,
   (left, top): (i32, i32),
   from: Option<&Pixmap>,

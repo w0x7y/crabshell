@@ -21,6 +21,7 @@ mod effects;
 mod filters;
 mod glyphs;
 mod golden;
+mod gpu;
 mod icons;
 mod images;
 mod kept;
