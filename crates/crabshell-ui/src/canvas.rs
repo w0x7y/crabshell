@@ -229,9 +229,236 @@ impl Path {
     &self.commands
   }
 
+  /// Total arc length of the path in logical pixels. Curves and arcs are
+  /// flattened into chords; non-finite points are skipped.
+  pub fn length(&self) -> f32 {
+    self.sampled().length()
+  }
+
+  /// The point at fraction `t` (clamped to `0.0..=1.0`) of the path's total
+  /// arc length, or `None` if the path has no finite points.
+  pub fn sample(&self, t: f32) -> Option<Point> {
+    self.sampled().sample(t).map(|(point, _)| point)
+  }
+
+  /// Tangent direction in degrees clockwise from 3 o'clock (matching
+  /// [`Style::rotate`](crate::Style::rotate)) at fraction `t` of the path's
+  /// arc length, or `None` if the path has no finite points.
+  pub fn tangent(&self, t: f32) -> Option<f32> {
+    self.sampled().sample(t).map(|(_, angle)| angle)
+  }
+
+  /// Flattens the path once for repeated arc-length sampling in
+  /// [`PathAnimation`](crate::PathAnimation) and `PathView`.
+  pub(crate) fn sampled(&self) -> SampledPath {
+    SampledPath::from_path(self)
+  }
+
   fn with(mut self, command: PathCommand) -> Path {
     self.commands.push(command);
     self
+  }
+}
+
+/// One straight chord of a flattened [`Path`] with cumulative distance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Chord {
+  from: Point,
+  to: Point,
+  start_dist: f32,
+  end_dist: f32,
+  angle: f32,
+}
+
+/// An arc-length parameterized copy of a [`Path`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SampledPath {
+  chords: Vec<Chord>,
+  total: f32,
+  first: Option<Point>,
+}
+
+impl SampledPath {
+  pub(crate) fn from_path(path: &Path) -> SampledPath {
+    let finite_pt = |p: Point| p.x.is_finite() && p.y.is_finite();
+    let mut chords = Vec::new();
+    let mut total = 0.0_f32;
+    let mut first = None;
+    let mut at: Option<Point> = None;
+    let mut start = Point::default();
+
+    let mut push_line = |from: Point, to: Point| {
+      if !finite_pt(from) || !finite_pt(to) {
+        return;
+      }
+      let dx = to.x - from.x;
+      let dy = to.y - from.y;
+      let len = dx.hypot(dy);
+      if len > 1e-6 && len.is_finite() {
+        let start_dist = total;
+        total += len;
+        chords.push(Chord {
+          from,
+          to,
+          start_dist,
+          end_dist: total,
+          angle: dy.atan2(dx).to_degrees(),
+        });
+      }
+    };
+
+    for &command in &path.commands {
+      match command {
+        PathCommand::MoveTo(p) => {
+          if finite_pt(p) {
+            first.get_or_insert(p);
+            at = Some(p);
+            start = p;
+          }
+        }
+        PathCommand::LineTo(to) => {
+          if finite_pt(to) {
+            if let Some(from) = at {
+              push_line(from, to);
+            } else {
+              first.get_or_insert(to);
+              start = to;
+            }
+            at = Some(to);
+          }
+        }
+        PathCommand::QuadTo { control, to } => {
+          if finite_pt(control) && finite_pt(to) {
+            let p0 = at.unwrap_or_else(|| {
+              first.get_or_insert(control);
+              start = control;
+              control
+            });
+            const STEPS: usize = 16;
+            let mut prev = p0;
+            for i in 1..=STEPS {
+              let u = i as f32 / STEPS as f32;
+              let r = 1.0 - u;
+              let next = Point::new(
+                r * r * p0.x + 2.0 * r * u * control.x + u * u * to.x,
+                r * r * p0.y + 2.0 * r * u * control.y + u * u * to.y,
+              );
+              push_line(prev, next);
+              prev = next;
+            }
+            at = Some(to);
+          }
+        }
+        PathCommand::CubicTo {
+          first: c1,
+          second: c2,
+          to,
+        } => {
+          if finite_pt(c1) && finite_pt(c2) && finite_pt(to) {
+            let p0 = at.unwrap_or_else(|| {
+              first.get_or_insert(c1);
+              start = c1;
+              c1
+            });
+            const STEPS: usize = 24;
+            let mut prev = p0;
+            for i in 1..=STEPS {
+              let u = i as f32 / STEPS as f32;
+              let r = 1.0 - u;
+              let r2 = r * r;
+              let u2 = u * u;
+              let next = Point::new(
+                r2 * r * p0.x + 3.0 * r2 * u * c1.x + 3.0 * r * u2 * c2.x + u2 * u * to.x,
+                r2 * r * p0.y + 3.0 * r2 * u * c1.y + 3.0 * r * u2 * c2.y + u2 * u * to.y,
+              );
+              push_line(prev, next);
+              prev = next;
+            }
+            at = Some(to);
+          }
+        }
+        PathCommand::Arc {
+          center,
+          radius,
+          start: from_deg,
+          sweep,
+        } => {
+          if finite_pt(center)
+            && radius.is_finite()
+            && radius >= 0.0
+            && from_deg.is_finite()
+            && sweep.is_finite()
+          {
+            let sweep = sweep.clamp(-360.0, 360.0);
+            let arc_pt = |deg: f32| {
+              let (sin, cos) = deg.to_radians().sin_cos();
+              Point::new(center.x + radius * cos, center.y + radius * sin)
+            };
+            let p0 = arc_pt(from_deg);
+            if let Some(prev) = at {
+              push_line(prev, p0);
+            } else {
+              first.get_or_insert(p0);
+              start = p0;
+            }
+            if radius > 0.0 && sweep != 0.0 {
+              let steps = ((sweep.abs() / 6.0).ceil() as usize).clamp(4, 72);
+              let mut prev = p0;
+              for i in 1..=steps {
+                let next = arc_pt(from_deg + sweep * (i as f32 / steps as f32));
+                push_line(prev, next);
+                prev = next;
+              }
+              at = Some(arc_pt(from_deg + sweep));
+            } else {
+              at = Some(p0);
+            }
+          }
+        }
+        PathCommand::Close => {
+          if let Some(prev) = at {
+            push_line(prev, start);
+            at = Some(start);
+          }
+        }
+      }
+    }
+
+    SampledPath {
+      chords,
+      total,
+      first,
+    }
+  }
+
+  pub(crate) fn length(&self) -> f32 {
+    self.total
+  }
+
+  /// Point and tangent angle (degrees clockwise from +x) at fraction `t`.
+  pub(crate) fn sample(&self, t: f32) -> Option<(Point, f32)> {
+    let first = self.first?;
+    if self.chords.is_empty() || self.total <= 0.0 {
+      return Some((first, 0.0));
+    }
+    let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
+    let target = t * self.total;
+    let idx = self
+      .chords
+      .partition_point(|chord| chord.end_dist < target)
+      .min(self.chords.len() - 1);
+    let chord = self.chords[idx];
+    let span = chord.end_dist - chord.start_dist;
+    let u = if span > 0.0 {
+      ((target - chord.start_dist) / span).clamp(0.0, 1.0)
+    } else {
+      0.0
+    };
+    let point = Point::new(
+      chord.from.x + (chord.to.x - chord.from.x) * u,
+      chord.from.y + (chord.to.y - chord.from.y) * u,
+    );
+    Some((point, chord.angle))
   }
 }
 

@@ -1435,3 +1435,164 @@ mod fades {
     Harness::new()
   }
 }
+
+#[test]
+fn elastic_and_bounce_easings_hit_ends_and_oscillate() {
+  let curves = [
+    Easing::InElastic,
+    Easing::OutElastic,
+    Easing::InOutElastic,
+    Easing::InBounce,
+    Easing::OutBounce,
+    Easing::InOutBounce,
+  ];
+  for easing in curves {
+    assert_eq!(easing.value_at(0.0), 0.0, "{easing:?} at 0");
+    assert_eq!(easing.value_at(1.0), 1.0, "{easing:?} at 1");
+    assert_eq!(easing.value_at(-1.0), 0.0, "{easing:?} clamped low");
+    assert_eq!(easing.value_at(2.0), 1.0, "{easing:?} clamped high");
+    assert_eq!(easing.value_at(f32::NAN), 1.0, "{easing:?} NaN");
+    for step in 1..20 {
+      let t = step as f32 / 20.0;
+      assert!(easing.value_at(t).is_finite(), "{easing:?} at {t}");
+    }
+  }
+  // Elastic overshoots past 1 at its first peak (t = 0.15 -> ~1.35) and
+  // rebounds below 1 at its first trough (t = 0.3 -> 0.875).
+  assert!(Easing::OutElastic.value_at(0.15) > 1.3);
+  assert!(Easing::OutElastic.value_at(0.3) < 1.0);
+  assert!(Easing::InElastic.value_at(0.85) < -0.3);
+  assert!(Easing::InElastic.value_at(0.7) > 0.0);
+  assert!(close(Easing::InOutElastic.value_at(0.5), 0.5));
+  // Bounce stays inside [0, 1] and rebounds.
+  for step in 1..100 {
+    let t = step as f32 / 100.0;
+    let y = Easing::OutBounce.value_at(t);
+    assert!((0.0..=1.0).contains(&y), "OutBounce at {t}: {y}");
+  }
+  // OutBounce reaches 1 around t = 1/2.75 then dips below 1 before bouncing back.
+  assert!(Easing::OutBounce.value_at(0.365) > 0.98);
+  assert!(Easing::OutBounce.value_at(0.55) < 0.8);
+  assert!(close(Easing::InOutBounce.value_at(0.5), 0.5));
+}
+
+#[test]
+fn animation_controller_plays_pauses_resumes_reverses_seeks_and_sleeps() {
+  let h = Harness::new();
+  let start_nodes = h.runtime.node_count();
+  let child_cx = h.cx.child();
+  let ctrl = child_cx.animation_controller(Transition::new(200).easing(Easing::Linear));
+  assert!(!animating());
+  assert_eq!(ctrl.progress().get_untracked(), 0.0);
+  assert_eq!(ctrl.value().get_untracked(), 0.0);
+  assert!(!ctrl.running().get_untracked());
+
+  // Seek while paused updates immediately and keeps the clock idle.
+  ctrl.seek(0.25);
+  assert!(!animating());
+  assert!(close(ctrl.progress().get_untracked(), 0.25));
+  assert!(close(ctrl.at(10.0_f32, 50.0_f32), 20.0));
+
+  // Play forward from 0.25 -> 1.0 takes 150 ms.
+  ctrl.play();
+  assert!(animating());
+  assert!(ctrl.running().get_untracked());
+  let t0 = Instant::now();
+  assert!(advance_animations(t0));
+  assert!(advance_animations(t0 + Duration::from_millis(75)));
+  assert!(close(ctrl.progress().get_untracked(), 0.625));
+
+  // Pause removes it from the clock immediately with zero extra wakeups.
+  ctrl.pause();
+  assert!(!animating());
+  assert!(!ctrl.running().get_untracked());
+  let paused_at = ctrl.progress().get_untracked();
+
+  // Resume finishes the remaining 0.375 (75 ms).
+  ctrl.resume();
+  assert!(animating());
+  let t1 = t0 + Duration::from_millis(500);
+  assert!(advance_animations(t1));
+  assert!(close(ctrl.progress().get_untracked(), paused_at));
+  assert!(!advance_animations(t1 + Duration::from_millis(80)));
+  assert!(!animating());
+  assert_eq!(ctrl.progress().get_untracked(), 1.0);
+  assert!(!ctrl.running().get_untracked());
+
+  // Reverse from 1.0 goes down to 0.0.
+  ctrl.reverse();
+  let t2 = t1 + Duration::from_millis(200);
+  assert!(advance_animations(t2));
+  assert!(advance_animations(t2 + Duration::from_millis(100)));
+  assert!(close(ctrl.progress().get_untracked(), 0.5));
+
+  // Stop resets to 0 and immediately clears the clock.
+  ctrl.stop();
+  assert!(!animating());
+  assert_eq!(ctrl.progress().get_untracked(), 0.0);
+  assert_eq!(ctrl.value().get_untracked(), 0.0);
+  assert!(!ctrl.running().get_untracked());
+
+  // Disposal frees every reactive node it created.
+  child_cx.owner().dispose();
+  assert_eq!(h.runtime.node_count(), start_nodes);
+}
+
+#[test]
+fn path_animation_follows_path_handles_panics_and_disposes() {
+  use crate::{Path, Point};
+
+  let h = Harness::new();
+  let start_nodes = h.runtime.node_count();
+  let child_cx = h.cx.child();
+  let goal = child_cx.signal(0.0_f32);
+  let path = Path::new()
+    .move_to(Point::new(0.0, 0.0))
+    .line_to(Point::new(100.0, 0.0))
+    .line_to(Point::new(100.0, 100.0));
+  let anim = child_cx.path_animation(
+    path,
+    move || goal.get(),
+    Transition::new(200).easing(Easing::Linear),
+  );
+  h.runtime.flush();
+  assert_eq!(anim.point().get_untracked(), Point::new(0.0, 0.0));
+  assert!(close(anim.angle().get_untracked(), 0.0));
+  assert!(!animating());
+
+  goal.set(1.0);
+  h.runtime.flush();
+  let t0 = Instant::now();
+  assert!(advance_animations(t0));
+  // Halfway along the 200px L-path is the corner (100, 0).
+  assert!(advance_animations(t0 + Duration::from_millis(100)));
+  let mid = anim.point().get_untracked();
+  assert!((mid.x - 100.0).abs() < 0.5 && mid.y.abs() < 0.5, "{mid:?}");
+  // Three-quarters along is (100, 50), heading down (+90 deg).
+  assert!(advance_animations(t0 + Duration::from_millis(150)));
+  let q3 = anim.point().get_untracked();
+  assert!(
+    (q3.x - 100.0).abs() < 0.5 && (q3.y - 50.0).abs() < 0.5,
+    "{q3:?}"
+  );
+  assert!((anim.angle().get_untracked() - 90.0).abs() < 0.5);
+  assert!(!advance_animations(t0 + Duration::from_millis(200)));
+  assert_eq!(anim.point().get_untracked(), Point::new(100.0, 100.0));
+  assert!(!animating());
+
+  // A panicking path closure is caught and logged without crashing.
+  let bad_cx = h.cx.child();
+  let bad = bad_cx.path_animation(
+    || -> Path { panic!("boom path") },
+    || 0.5_f32,
+    Transition::new(100),
+  );
+  let logs = capture_logs(|| {
+    assert_eq!(bad.point().get_untracked(), Point::default());
+  });
+  assert!(logs.contains("boom path"), "{logs}");
+
+  bad_cx.owner().dispose();
+  child_cx.owner().dispose();
+  assert_eq!(h.runtime.node_count(), start_nodes);
+}

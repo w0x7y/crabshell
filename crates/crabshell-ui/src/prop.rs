@@ -110,6 +110,7 @@ macro_rules! value_props {
 value_props!(
   bool,
   u32,
+  usize,
   i32,
   f32,
   String,
@@ -122,6 +123,7 @@ value_props!(
   Margins,
   KeyboardFocus,
   PathBuf,
+  crate::canvas::Path,
   Fit,
   (u32, u32),
   Adjust,

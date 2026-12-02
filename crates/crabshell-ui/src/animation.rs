@@ -7,8 +7,9 @@ use std::panic::{self, AssertUnwindSafe};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crabshell_reactive::{Owner, ReadSignal, Signal, untrack};
+use crabshell_reactive::{Memo, Owner, ReadSignal, Signal, untrack};
 
+use crate::canvas::{Path, SampledPath};
 use crate::cx::Cx;
 use crate::geometry::Point;
 use crate::input::panic_message;
@@ -71,6 +72,18 @@ pub enum Easing {
   OutBack,
   /// Pulls back at the start and runs past the end.
   InOutBack,
+  /// Pulls back with a damped oscillation before launching forward.
+  InElastic,
+  /// Springs past the end and settles with a damped oscillation.
+  OutElastic,
+  /// Oscillates at both ends.
+  InOutElastic,
+  /// Bounces a few times before climbing to the end.
+  InBounce,
+  /// Lands at the end and bounces back into place.
+  OutBounce,
+  /// Bounces at both the start and the end.
+  InOutBounce,
   /// A cubic Bézier from (0, 0) to (1, 1) through the control points
   /// `(x1, y1)` and `(x2, y2)`, as CSS's `cubic-bezier`. The x values are
   /// kept within 0 to 1.
@@ -146,9 +159,47 @@ impl Easing {
       Easing::InOutBack => {
         ((2.0 * t - 2.0).powi(2) * ((C2 + 1.0) * (2.0 * t - 2.0) + C2) + 2.0) / 2.0
       }
+      Easing::InElastic => {
+        let c4 = 2.0 * PI / 3.0;
+        -2_f32.powf(10.0 * t - 10.0) * ((t * 10.0 - 10.75) * c4).sin()
+      }
+      Easing::OutElastic => {
+        let c4 = 2.0 * PI / 3.0;
+        2_f32.powf(-10.0 * t) * ((t * 10.0 - 0.75) * c4).sin() + 1.0
+      }
+      Easing::InOutElastic if t < 0.5 => {
+        let c5 = 2.0 * PI / 4.5;
+        -(2_f32.powf(20.0 * t - 10.0) * ((20.0 * t - 11.125) * c5).sin()) / 2.0
+      }
+      Easing::InOutElastic => {
+        let c5 = 2.0 * PI / 4.5;
+        (2_f32.powf(-20.0 * t + 10.0) * ((20.0 * t - 11.125) * c5).sin()) / 2.0 + 1.0
+      }
+      Easing::InBounce => 1.0 - out_bounce(1.0 - t),
+      Easing::OutBounce => out_bounce(t),
+      Easing::InOutBounce if t < 0.5 => (1.0 - out_bounce(1.0 - 2.0 * t)) / 2.0,
+      Easing::InOutBounce => (1.0 + out_bounce(2.0 * t - 1.0)) / 2.0,
       Easing::Bezier(x1, y1, x2, y2) => bezier(t, (0.0, 0.0), [x1, y1, x2, y2, 1.0, 1.0]),
       Easing::Spline(segments) => spline(t, segments),
     }
+  }
+}
+
+/// Robert Penner's easeOutBounce, landing cleanly at 0 and 1.
+fn out_bounce(t: f32) -> f32 {
+  const N1: f32 = 7.5625;
+  const D1: f32 = 2.75;
+  if t < 1.0 / D1 {
+    N1 * t * t
+  } else if t < 2.0 / D1 {
+    let x = t - 1.5 / D1;
+    N1 * x * x + 0.75
+  } else if t < 2.5 / D1 {
+    let x = t - 2.25 / D1;
+    N1 * x * x + 0.9375
+  } else {
+    let x = t - 2.625 / D1;
+    N1 * x * x + 0.984_375
   }
 }
 
@@ -472,8 +523,10 @@ impl Animate for Color {
 /// runs.
 type Tick = Box<dyn FnMut(Instant) -> bool>;
 
-/// A step on the clock, named for log lines and counted in its item.
-type Running = (Rc<str>, Option<Busy>, Tick);
+/// A step on the clock, named for log lines, counted in its item, and
+/// optionally tagged by a play generation so `cancel_play` can drop it
+/// immediately without waiting for the next tick.
+type Running = (Rc<str>, Option<Busy>, Option<(Rc<Cell<u64>>, u64)>, Tick);
 
 /// How many animations run inside one item of a list with an exit, and
 /// the item around it, so a leaving item knows when everything in it has
@@ -544,7 +597,43 @@ thread_local! {
 /// Starts `step`, named `label` for log lines and counted in `busy`'s
 /// item, at the next [`advance_animations`].
 pub(crate) fn start(label: Rc<str>, busy: Option<Busy>, step: Tick) {
-  RUNNING.with(|running| running.borrow_mut().push((label, busy, step)));
+  start_tagged(label, busy, None, step);
+}
+
+/// Starts `step` with an optional `(generation, id)` tag so [`cancel_play`]
+/// can remove it from the clock immediately.
+fn start_tagged(
+  label: Rc<str>,
+  busy: Option<Busy>,
+  play: Option<(Rc<Cell<u64>>, u64)>,
+  step: Tick,
+) {
+  RUNNING.with(|running| running.borrow_mut().push((label, busy, play, step)));
+}
+
+/// Bumps `generation` and immediately drops any running or sleeping steps
+/// tagged with it, so pausing or stopping an animation leaves `animating()`
+/// false right away with no extra frame wakeup.
+fn cancel_play(generation: &Rc<Cell<u64>>) -> u64 {
+  let next = generation.get().wrapping_add(1);
+  generation.set(next);
+  let dropped: Vec<Running> = RUNNING.with(|running| {
+    let mut running = running.borrow_mut();
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *running)
+      .into_iter()
+      .partition(|(_, _, play, _)| play.as_ref().is_some_and(|(cell, id)| cell.get() != *id));
+    *running = kept;
+    gone
+  });
+  for (label, busy, _, step) in dropped {
+    drop(busy);
+    drop_isolated(&label, step);
+  }
+  sweep_asleep();
+  if !animating() {
+    LAST_TICK.with(|last| last.set(None));
+  }
+  next
 }
 
 /// A pause a step asked for: until when, the owner whose going frees it,
@@ -588,7 +677,7 @@ fn sweep_asleep() {
     gone
   });
   for Sleeper {
-    running: (label, busy, step),
+    running: (label, busy, _, step),
     ..
   } in gone
   {
@@ -690,16 +779,16 @@ pub fn advance_animations(now: Instant) -> bool {
   judge_watches();
   let steps = RUNNING.with(|running| std::mem::take(&mut *running.borrow_mut()));
   let mut kept = Vec::with_capacity(steps.len());
-  for (label, busy, mut step) in steps {
+  for (label, busy, play, mut step) in steps {
     let ran = panic::catch_unwind(AssertUnwindSafe(|| step(now)));
     let sleep = SLEEP.with(Cell::take);
     match ran {
       Ok(true) => match sleep {
         Some(nap) => {
-          let running = (label, busy, step);
+          let running = (label, busy, play, step);
           ASLEEP.with(|asleep| asleep.borrow_mut().push(Sleeper { nap, running }));
         }
-        None => kept.push((label, busy, step)),
+        None => kept.push((label, busy, play, step)),
       },
       Ok(false) => drop_isolated(&label, step),
       Err(payload) => {
@@ -788,6 +877,256 @@ impl<T> Animation<T> {
   /// so read its trigger too if what follows must run after it.
   pub fn running(&self) -> ReadSignal<bool> {
     self.running
+  }
+}
+
+/// A point moving along a [`Path`], from [`Cx::path_animation`]: a `Copy`
+/// handle to the current point, tangent angle in degrees, progress, and
+/// whether it is moving.
+#[derive(Clone, Copy)]
+pub struct PathAnimation {
+  point: Memo<Point>,
+  angle: Memo<f32>,
+  progress: ReadSignal<f32>,
+  running: ReadSignal<bool>,
+}
+
+impl PathAnimation {
+  /// The current point along the path, in logical pixels.
+  pub fn point(&self) -> Memo<Point> {
+    self.point
+  }
+
+  /// The path's tangent angle at [`point`](Self::point), in degrees
+  /// clockwise from 3 o'clock (matching [`Style::rotate`](crate::Style::rotate)).
+  pub fn angle(&self) -> Memo<f32> {
+    self.angle
+  }
+
+  /// The animated fraction along the path, from 0 to 1.
+  pub fn progress(&self) -> ReadSignal<f32> {
+    self.progress
+  }
+
+  /// Whether the point is currently moving toward its target.
+  pub fn running(&self) -> ReadSignal<bool> {
+    self.running
+  }
+}
+
+/// Internal state of an [`AnimationController`], stored inside a reactive
+/// `Signal` under the creating `Cx`'s owner so the handle stays `Copy` and
+/// frees with its owner.
+struct ControllerState {
+  label: Rc<str>,
+  transition: Transition,
+  owner: Owner,
+  activity: Option<Rc<Activity>>,
+  generation: Rc<Cell<u64>>,
+  forward: bool,
+}
+
+/// A manually controlled timeline from 0 to 1 over a [`Transition`], from
+/// [`Cx::animation_controller`]: play, reverse, pause, resume, stop and seek.
+///
+/// The handle is `Copy` and frees with its context. While paused or stopped,
+/// nothing stays on the animation clock, so the shell sleeps.
+#[derive(Clone, Copy)]
+pub struct AnimationController {
+  state: Signal<ControllerState>,
+  progress: Signal<f32>,
+  value: Signal<f32>,
+  running: Signal<bool>,
+}
+
+impl AnimationController {
+  /// Starts playing forward toward 1.0. If already at 1.0, restarts from 0.0.
+  pub fn play(&self) {
+    let at = untrack(|| self.progress.try_get()).unwrap_or(0.0);
+    let from = if at >= 1.0 { 0.0 } else { at };
+    self.start_motion(true, from, true);
+  }
+
+  /// Starts playing backward toward 0.0. If already at 0.0, restarts from 1.0.
+  pub fn reverse(&self) {
+    let at = untrack(|| self.progress.try_get()).unwrap_or(0.0);
+    let from = if at <= 0.0 { 1.0 } else { at };
+    self.start_motion(false, from, true);
+  }
+
+  /// Pauses where it is and takes it off the animation clock immediately.
+  pub fn pause(&self) {
+    untrack(|| {
+      self.state.try_with(|s| {
+        cancel_play(&s.generation);
+      });
+    });
+    set_changed(self.running, false);
+  }
+
+  /// Continues in the last direction from the current progress if paused.
+  pub fn resume(&self) {
+    let Some((forward, running, at)) = untrack(|| {
+      let forward = self.state.try_with(|s| s.forward)?;
+      let running = self.running.try_get()?;
+      let at = self.progress.try_get()?;
+      Some((forward, running, at))
+    }) else {
+      return;
+    };
+    if running || (forward && at >= 1.0) || (!forward && at <= 0.0) {
+      return;
+    }
+    self.start_motion(forward, at, false);
+  }
+
+  /// Stops immediately and resets progress and value to 0.0.
+  pub fn stop(&self) {
+    untrack(|| {
+      self.state.try_update(|s| {
+        cancel_play(&s.generation);
+        s.forward = true;
+      });
+    });
+    set_changed(self.progress, 0.0);
+    set_changed(self.value, 0.0);
+    set_changed(self.running, false);
+  }
+
+  /// Jumps directly to `progress` (clamped to `0.0..=1.0`). If playing,
+  /// continues from the new spot; if paused or stopped, wakes nothing.
+  pub fn seek(&self, progress: f32) {
+    let t = if progress.is_nan() {
+      0.0
+    } else {
+      progress.clamp(0.0, 1.0)
+    };
+    let Some((easing, forward, was_running)) = untrack(|| {
+      let (easing, forward) = self.state.try_with(|s| (s.transition.easing, s.forward))?;
+      let running = self.running.try_get()?;
+      Some((easing, forward, running))
+    }) else {
+      return;
+    };
+    set_changed(self.progress, t);
+    set_changed(self.value, easing.value_at(t));
+    if was_running {
+      if (forward && t >= 1.0) || (!forward && t <= 0.0) {
+        self.pause();
+      } else {
+        self.start_motion(forward, t, false);
+      }
+    }
+  }
+
+  /// Linear progress from 0.0 to 1.0.
+  pub fn progress(&self) -> ReadSignal<f32> {
+    self.progress.read_only()
+  }
+
+  /// Eased value from the transition's [`Easing`].
+  pub fn value(&self) -> ReadSignal<f32> {
+    self.value.read_only()
+  }
+
+  /// Whether the controller is currently advancing on the animation clock.
+  pub fn running(&self) -> ReadSignal<bool> {
+    self.running.read_only()
+  }
+
+  /// Interpolates between `from` and `to` using the current eased
+  /// [`value`](Self::value), subscribing any reactive reader to it.
+  pub fn at<T: Animate>(&self, from: T, to: T) -> T {
+    from.lerp(&to, self.value.get())
+  }
+
+  fn start_motion(&self, forward: bool, from: f32, use_delay: bool) {
+    let Some((label, transition, owner, activity, generation, current)) = untrack(|| {
+      let mut info = None;
+      self.state.try_update(|s| {
+        if s.owner.is_disposed() {
+          return;
+        }
+        s.forward = forward;
+        let current = cancel_play(&s.generation);
+        info = Some((
+          Rc::clone(&s.label),
+          s.transition,
+          s.owner,
+          s.activity.clone(),
+          Rc::clone(&s.generation),
+          current,
+        ));
+      });
+      info
+    }) else {
+      return;
+    };
+
+    let target = if forward { 1.0_f32 } else { 0.0_f32 };
+    let delay_ms = if use_delay { transition.delay } else { 0 };
+    set_changed(self.progress, from);
+    set_changed(self.value, transition.easing.value_at(from));
+
+    if transition.ms == 0 && delay_ms == 0 {
+      set_changed(self.progress, target);
+      set_changed(self.value, transition.easing.value_at(target));
+      set_changed(self.running, false);
+      return;
+    }
+
+    let remaining = (target - from).abs();
+    if remaining <= 0.0 && delay_ms == 0 {
+      set_changed(self.running, false);
+      return;
+    }
+
+    set_changed(self.running, true);
+    let progress = self.progress;
+    let value = self.value;
+    let running = self.running;
+    let duration_ms = f64::from(transition.ms) * f64::from(remaining);
+    let mut started = start_time();
+    let tag = (Rc::clone(&generation), current);
+    start_tagged(
+      label,
+      activity.as_ref().map(Busy::new),
+      Some(tag),
+      Box::new(move |now| {
+        if generation.get() != current || owner.is_disposed() {
+          return false;
+        }
+        let begun = *started.get_or_insert(now);
+        let delay = Duration::from_millis(u64::from(delay_ms));
+        let Some(past) = now.saturating_duration_since(begun).checked_sub(delay) else {
+          sleep_until(Nap {
+            deadline: begun + delay,
+            owner,
+            play: (Rc::clone(&generation), current),
+          });
+          return true;
+        };
+        let (t, ended) = if duration_ms <= 0.0 {
+          (target, true)
+        } else {
+          let frac = (past.as_secs_f64() * 1000.0 / duration_ms).clamp(0.0, 1.0) as f32;
+          if frac >= 1.0 {
+            (target, true)
+          } else if forward {
+            (from + (1.0 - from) * frac, false)
+          } else {
+            (from - from * frac, false)
+          }
+        };
+        let eased = transition.easing.value_at(t);
+        set_changed(progress, t);
+        set_changed(value, eased);
+        if ended {
+          set_changed(running, false);
+        }
+        !ended
+      }),
+    );
   }
 }
 
@@ -1332,6 +1671,71 @@ impl Cx {
       }
     });
     animation
+  }
+
+  /// A manually controlled animation from 0 to 1 over `transition`: call
+  /// [`play`](AnimationController::play), [`reverse`](AnimationController::reverse),
+  /// [`pause`](AnimationController::pause), [`resume`](AnimationController::resume),
+  /// [`stop`](AnimationController::stop) or [`seek`](AnimationController::seek).
+  ///
+  /// Starts paused at 0.0 and wakes nothing until played.
+  #[track_caller]
+  pub fn animation_controller(&self, transition: Transition) -> AnimationController {
+    let label: Rc<str> = format!(
+      "cx.animation_controller at {}",
+      std::panic::Location::caller()
+    )
+    .into();
+    let state = self.signal(ControllerState {
+      label,
+      transition,
+      owner: self.owner(),
+      activity: self.activity.clone(),
+      generation: Rc::new(Cell::new(0)),
+      forward: true,
+    });
+    AnimationController {
+      state,
+      progress: self.signal(0.0_f32),
+      value: self.signal(0.0_f32),
+      running: self.signal(false),
+    }
+  }
+
+  /// Follows `target` (0.0 to 1.0) along `path` over `transition`, exposing
+  /// the interpolated [`Point`] and tangent angle in degrees.
+  ///
+  /// `path` takes a [`Path`] value or a closure returning one. A panic in
+  /// `path` or `target` is logged with this call's place and leaves the
+  /// position safe.
+  #[track_caller]
+  pub fn path_animation(
+    &self,
+    path: impl IntoProp<Path>,
+    target: impl FnMut() -> f32 + 'static,
+    transition: impl IntoProp<Transition>,
+  ) -> PathAnimation {
+    let label: Rc<str> = format!("cx.path_animation at {}", std::panic::Location::caller()).into();
+    let anim = self.follow("cx.path_animation", target, transition);
+    let path = path.into_prop().shared();
+    let sampled = self.memo(move || {
+      guarded(&label, &*path)
+        .map(|p| p.sampled())
+        .unwrap_or_else(SampledPath::default)
+    });
+    let progress = anim.value();
+    let sample = self.memo(move || {
+      let t = progress.get();
+      sampled
+        .with(|p| p.sample(t))
+        .unwrap_or((Point::default(), 0.0))
+    });
+    PathAnimation {
+      point: self.memo(move || sample.get().0),
+      angle: self.memo(move || sample.get().1),
+      progress,
+      running: anim.running(),
+    }
   }
 
   /// The state [`Cx::sequence`], [`Cx::sequence_now`] and

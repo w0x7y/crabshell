@@ -103,7 +103,8 @@ pub use access::{
   AccessEvent, AccessId, AccessNode, AccessRole, AccessText, AccessValue, Accessibility,
 };
 pub use animation::{
-  Animate, Animation, Easing, Spring, Step, Transition, advance_animations, animating,
+  Animate, Animation, AnimationController, Easing, PathAnimation, Spring, Step, Transition,
+  advance_animations, animating,
 };
 pub use canvas::{Canvas, CanvasOp, Cap, Join, Paint, Path, PathCommand, Pen, Stroke};
 pub use capture::Capture;
@@ -156,11 +157,11 @@ pub use window::{
 /// What a bar's code needs, in one `use`.
 pub mod prelude {
   pub use crate::{
-    Align, Button, Canvas, Cap, Color, Column, CursorShape, Cx, Drag, DragContent, DragPhase, Edge,
-    Elide, Font, FontFeature, Grid, GridView, Icon, IconSource, ImageTransition, Join, Justify,
-    Layer, Mask, Menu, Output, Paint, PanelWindow, Path, Pen, Point, PopupWindow, Radii, Rect, Row,
-    ScrollSource, ShaderEffect, Size, Slider, Spacer, Span, Stack, Stroke, Style, SubpixelOrder,
-    Text, TextAlign, TextHinting, TextMetrics, TextSystem, Timer, Wheel, WheelAxis, Widget, Window,
-    parse_markup,
+    Align, AnimationController, Button, Canvas, Cap, Color, Column, CursorShape, Cx, Drag,
+    DragContent, DragPhase, Edge, Elide, Font, FontFeature, Grid, GridView, Icon, IconSource,
+    ImageTransition, Join, Justify, Layer, Mask, Menu, Output, Paint, PanelWindow, Path,
+    PathAnimation, Pen, Point, PopupWindow, Radii, Rect, Row, ScrollSource, ShaderEffect, Size,
+    Slider, Spacer, Span, Stack, Stroke, Style, SubpixelOrder, Text, TextAlign, TextHinting,
+    TextMetrics, TextSystem, Timer, Wheel, WheelAxis, Widget, Window, parse_markup,
   };
 }

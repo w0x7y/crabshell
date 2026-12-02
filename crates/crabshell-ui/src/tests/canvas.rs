@@ -367,3 +367,52 @@ fn a_dropped_canvas_frees_everything_it_made() {
   assert_eq!(h.runtime.node_count(), before);
   assert!(before > empty);
 }
+
+#[test]
+fn path_length_sample_and_tangent_cover_lines_curves_arcs_and_empty() {
+  assert_eq!(Path::new().length(), 0.0);
+  assert_eq!(Path::new().sample(0.5), None);
+  assert_eq!(Path::new().tangent(0.5), None);
+
+  // Single MoveTo has length 0 and samples at that point.
+  let dot = Path::new().move_to(Point::new(7.0, 9.0));
+  assert_eq!(dot.length(), 0.0);
+  assert_eq!(dot.sample(0.5), Some(Point::new(7.0, 9.0)));
+
+  // Straight horizontal line.
+  let line = Path::new()
+    .move_to(Point::new(10.0, 20.0))
+    .line_to(Point::new(110.0, 20.0));
+  assert!((line.length() - 100.0).abs() < 0.01);
+  let p = line.sample(0.25).expect("point");
+  assert!((p.x - 35.0).abs() < 0.01 && (p.y - 20.0).abs() < 0.01);
+  assert!((line.tangent(0.25).expect("angle") - 0.0).abs() < 0.01);
+
+  // Circle of radius 50: circumference ~ 100*pi, quarter-way is bottom (50, 100).
+  let circle = Path::circle(Point::new(50.0, 50.0), 50.0);
+  let expected_len = 2.0 * std::f32::consts::PI * 50.0;
+  assert!(
+    (circle.length() - expected_len).abs() < 1.0,
+    "got {}",
+    circle.length()
+  );
+  let bottom = circle.sample(0.25).expect("bottom");
+  assert!(
+    (bottom.x - 50.0).abs() < 1.0 && (bottom.y - 100.0).abs() < 1.0,
+    "{bottom:?}"
+  );
+
+  // Quadratic and cubic curves stay finite and land on their endpoints.
+  let curve = Path::new()
+    .move_to(Point::new(0.0, 0.0))
+    .quad_to(Point::new(50.0, 100.0), Point::new(100.0, 0.0))
+    .cubic_to(
+      Point::new(130.0, -50.0),
+      Point::new(170.0, 50.0),
+      Point::new(200.0, 0.0),
+    );
+  assert!(curve.length() > 200.0);
+  assert_eq!(curve.sample(0.0), Some(Point::new(0.0, 0.0)));
+  let end = curve.sample(1.0).expect("end");
+  assert!((end.x - 200.0).abs() < 0.01 && end.y.abs() < 0.01);
+}
