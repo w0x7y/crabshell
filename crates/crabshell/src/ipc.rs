@@ -28,7 +28,10 @@ pub(crate) type Handler = dyn Fn(&[String]) -> Result<String, String>;
 
 /// How long a connection stays open, to send its request and read the
 /// reply.
+#[cfg(not(test))]
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(test)]
+pub(crate) const TIMEOUT: Duration = Duration::from_millis(400);
 
 /// How long the listener rests after an error that leaves a connection
 /// waiting, such as running out of file descriptors.

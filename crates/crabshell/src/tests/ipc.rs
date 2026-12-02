@@ -357,14 +357,17 @@ fn an_idle_socket_wakes_nothing() {
   server.register("bar", "hide", says(""));
   // One call opens a connection and its timer, and closes both.
   assert_eq!(server.ask(&call("bar", "hide")), ok(""));
-  let slept = server.sleep(Duration::from_secs(6));
-  assert!(slept >= Duration::from_millis(5500), "woke after {slept:?}");
+  let slept = server.sleep(ipc::TIMEOUT + Duration::from_millis(200));
+  assert!(
+    slept >= ipc::TIMEOUT + Duration::from_millis(100),
+    "woke after {slept:?}"
+  );
   // A connection waiting for its request doesn't spin either.
   let _waiting = server.connect();
   server.turn();
   server.turn();
-  let slept = server.sleep(Duration::from_secs(1));
-  assert!(slept >= Duration::from_millis(900), "woke after {slept:?}");
+  let slept = server.sleep(Duration::from_millis(200));
+  assert!(slept >= Duration::from_millis(150), "woke after {slept:?}");
 }
 
 #[test]

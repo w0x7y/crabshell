@@ -68,11 +68,11 @@ The most common defect here is a change that works where you tested it and break
 - Before every commit, run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. When changing `crabshell-render`, `crabshell-wayland` or `crabshell`, also check `--features gpu` with clippy and tests.
 - Write the test first and watch it fail. Reactive and layout logic get unit tests, drawing gets goldens, and platform behavior gets headless Sway tests.
 - Prove each new test bites: break the line it guards, watch it go red, restore it, then `touch` the restored file so cargo rebuilds it.
-- The Sway-backed tests in each crate's `tests/headless.rs` are `#[ignore]`, and `CRABSHELL_MEASURE=1` makes `measure_the_counter_bar` record the performance numbers. Run them from your shell. Each test starts its own headless Sway from a copy of `sway` in a private runtime dir, with its own sockets, so nothing reaches the desktop Sway:
+- The Sway-backed tests in each crate's `tests/headless.rs` are `#[ignore]`, and `CRABSHELL_MEASURE=1` makes `measure_the_counter_bar` record `counter` and `bar` (`CRABSHELL_MEASURE=all` measures every example). Run them from your shell. Each test starts its own headless Sway from a copy of `sway` in a private runtime dir, with its own sockets, so nothing reaches the desktop Sway:
 
   ```sh
-  env -u SWAYSOCK cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=1
-  env -u SWAYSOCK cargo test -p crabshell --test headless -- --ignored --test-threads=1
+  env -u SWAYSOCK cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=4
+  env -u SWAYSOCK cargo test -p crabshell --test headless -- --ignored --test-threads=4
   env -u SWAYSOCK cargo test -p crabshell-services --lib sway::tests::headless -- --ignored --test-threads=1
   env -u SWAYSOCK cargo test -p crabshell-cli --test exit_check -- --ignored --nocapture
   env -u SWAYSOCK CRABSHELL_MEASURE=1 cargo test -p crabshell --test headless measure_the_counter_bar -- --ignored

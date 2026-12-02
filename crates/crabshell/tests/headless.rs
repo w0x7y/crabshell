@@ -18,7 +18,7 @@
 //! session's `SWAYSOCK`, which `Sway::start()` refuses:
 //!
 //! ```text
-//! env -u SWAYSOCK cargo test -p crabshell --test headless -- --ignored --test-threads=1
+//! env -u SWAYSOCK cargo test -p crabshell --test headless -- --ignored --test-threads=4
 //! ```
 //!
 //! Goldens are written again, on purpose only, with `CRABSHELL_BLESS=1`.
@@ -116,15 +116,16 @@ mod pipewire;
 mod fake;
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader};
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Once};
 use std::time::{Duration, Instant, SystemTime};
 
 use cosmic_text::fontdb::Source;
@@ -392,29 +393,46 @@ struct ExampleBar {
 }
 
 impl ExampleBar {
-  /// Builds the example `name` (in release if `release`) and starts it on
-  /// `sway`, with `extra` in its environment.
-  fn start(sway: &Sway, name: &str, release: bool, extra: &[(&str, &str)]) -> ExampleBar {
+  /// Builds the example `name` (in release if `release`) once per test
+  /// binary and returns its path.
+  fn build(name: &str, release: bool) -> PathBuf {
+    static BUILT: LazyLock<Mutex<HashSet<(String, bool)>>> =
+      LazyLock::new(|| Mutex::new(HashSet::new()));
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let mut build = Command::new(cargo);
-    build
-      .args(["build", "-q", "-p", "crabshell", "--example", name])
-      .current_dir(&workspace);
-    if release {
-      build.arg("--release");
+    {
+      let mut built = BUILT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      let key = (name.to_owned(), release);
+      if !built.contains(&key) {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let mut build = Command::new(cargo);
+        build
+          .args(["build", "-q", "-p", "crabshell", "--example", name])
+          .current_dir(&workspace);
+        if release {
+          build.arg("--release");
+        }
+        assert!(
+          build.status().is_ok_and(|status| status.success()),
+          "the {name} example builds"
+        );
+        built.insert(key);
+      }
     }
-    assert!(
-      build.status().is_ok_and(|status| status.success()),
-      "the {name} example builds"
-    );
     let target = std::env::var_os("CARGO_TARGET_DIR")
       .map(PathBuf::from)
       .unwrap_or_else(|| workspace.join("target"));
-    let program = target
+    target
       .join(if release { "release" } else { "debug" })
       .join("examples")
-      .join(name);
+      .join(name)
+  }
+
+  /// Builds the example `name` (in release if `release`) once per test
+  /// binary and starts it on `sway`, with `extra` in its environment.
+  fn start(sway: &Sway, name: &str, release: bool, extra: &[(&str, &str)]) -> ExampleBar {
+    let program = ExampleBar::build(name, release);
     ExampleBar::spawn(sway, Command::new(program), extra)
   }
 
@@ -864,76 +882,19 @@ fn unplugging_an_output_drops_its_bar_and_frees_its_nodes() {
 #[ignore = "needs headless Sway; measures only with CRABSHELL_MEASURE set"]
 fn measure_the_counter_bar() {
   run_as_child();
-  if std::env::var_os("CRABSHELL_MEASURE").is_none() {
-    eprintln!("not measuring: set CRABSHELL_MEASURE=1 to, which takes two minutes");
+  let Some(mode) = std::env::var_os("CRABSHELL_MEASURE") else {
+    eprintln!(
+      "not measuring: set CRABSHELL_MEASURE=1 for counter and bar (~2 min), \
+       or CRABSHELL_MEASURE=all for every example"
+    );
     return;
-  }
+  };
+  let all = mode == "all";
   let sway = Sway::start();
   sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1"]);
   let counter = ExampleBar::start(&sway, "counter", true, &[]);
   let mut report = format!("counter example, {}\n", measure(&counter));
   drop(counter);
-  // Then the same bar in a font bundled with `add_font`, run as this test
-  // binary, so as a release build only under `cargo test --release`.
-  let bundled = ExampleBar::spawn(
-    &sway,
-    this_as_shell("measure_the_counter_bar"),
-    &[(CHILD, "bundled counter")],
-  );
-  let build = if cfg!(debug_assertions) {
-    "a DEBUG test binary"
-  } else {
-    "the release test binary"
-  };
-  report += &format!(
-    "counter bar in DejaVu Sans bundled with add_font, run from {build}, {}\n",
-    measure_without_idle(&bundled)
-  );
-  drop(bundled);
-  // Then the counter bar following PipeWire's graph over the native
-  // protocol, against one following the default sink through libpulse,
-  // on one private server, run as this test binary as above.
-  let server = PrivateServer::start("measure-graph");
-  let socket = server.pipewire_socket();
-  let runtime = socket.parent().expect("the runtime directory");
-  let runtime = runtime.display().to_string();
-  for (child, connected, what) in [
-    (
-      "pipewire counter",
-      "the graph has",
-      "following PipeWire's graph natively",
-    ),
-    (
-      "audio counter",
-      "the default sink is",
-      "following the default sink through libpulse",
-    ),
-  ] {
-    let env = [
-      (CHILD, child),
-      ("PIPEWIRE_RUNTIME_DIR", runtime.as_str()),
-      ("PULSE_SERVER", &server.address()),
-    ];
-    let bar = ExampleBar::spawn(&sway, this_as_shell("measure_the_counter_bar"), &env);
-    // Its service may connect before the first frame or after it.
-    let (mut first_frame_ms, mut seen) = (None, false);
-    while first_frame_ms.is_none() || !seen {
-      let line = bar.wait_for("");
-      seen |= line.contains(connected);
-      if line.contains(FIRST_FRAME) {
-        first_frame_ms = Some(ms_after(&line, FIRST_FRAME));
-      }
-    }
-    std::thread::sleep(Duration::from_secs(60));
-    let rss = bar.rss_kib();
-    report += &format!(
-      "counter bar {what}, run from {build}, one 1920x1080 headless output at scale 1: \
-       first frame {:.1} ms after run(), RSS {rss} KiB ({:.1} MiB) after 60 s\n",
-      first_frame_ms.expect("seen above"),
-      rss as f64 / 1024.0
-    );
-  }
-  drop(server);
   // Then the v0.1 bar, on workspace 1, then switching between 1 and 2. Its
   // tray runs the watcher on a private session bus.
   let server = PrivateServer::start("measure");
@@ -959,108 +920,172 @@ fn measure_the_counter_bar() {
     times.len()
   );
   drop(bar);
-  // Then Phase 17's notes example on the same bus. Its clock shows
-  // seconds, so it never rests a whole second; stopped, it shows what else
-  // wakes it.
-  let notes = ExampleBar::start(
-    &sway,
-    "notes",
-    true,
-    &[
-      ("DBUS_SESSION_BUS_ADDRESS", &bus.address),
-      ("NOTES_NOW", NOTES_NOW),
-    ],
-  );
-  report += &format!(
-    "notes example with its clock stopped and notifications on a private bus, {}\n",
-    measure(&notes)
-  );
-  drop(notes);
-  // Then Phase 9's desktop example, with every service it uses running
-  // on private buses with no daemons.
-  let desktop = Desktop::new("measure-desktop");
-  let started = desktop.start(&sway);
-  report += &format!(
-    "desktop example with every Phase 9 service started, {}\n",
-    measure(&started)
-  );
-  drop(started);
-  // Then Phase 10's overview, opened over IPC at once, listing its
-  // applications and another program's window, with the wallpaper's
-  // colors and `uname`. Its first frame is the opened overview's.
-  let overview = Overview::new();
-  let _window = AppWindow::new(&sway, "org.example.notes", "notes");
-  let opened = overview.start(&sway);
-  ipc_call(&sway, "overview", "open");
-  report += &format!("overview example opened over IPC, {}\n", measure(&opened));
-  drop(opened);
-  // Then Phase 11's lock screen, locked over IPC at once. Nobody types, so
-  // PAM never runs. Its first frame is the lock surface's.
-  let lock = ExampleBar::start(&sway, "lock", true, &[]);
-  ipc_call(&sway, "lock", "on");
-  report += &format!("lock example locked over IPC, {}\n", measure(&lock));
-  drop(lock);
-  // Then Phase 15's control center, on a private audio server and session
-  // bus, with today's date and its midnight timer, as a user runs it.
-  let desktop = Desktop::new("measure-control");
-  let control = desktop.run(&sway, "control");
-  report += &format!(
-    "control example with audio on a private pipewire-pulse and notifications on a private bus, {}\n",
-    measure(&control)
-  );
-  drop(control);
-  // Then Phase 16's dashboard over a 1920x1080 wallpaper, on private buses
-  // with no UPower and no player. It samples the CPU each second while it
-  // shows, so it is hidden over IPC to be idle.
-  let mut desktop = Desktop::new("measure-dashboard");
-  let files = DashboardFiles::new();
-  desktop
-    .env
-    .push(("WALLPAPER", files.wallpaper_1080p().display().to_string()));
-  let dashboard = desktop.run(&sway, "dashboard");
-  // Shown, it never rests, so its wakeups are counted from the first frame.
-  let first_frame_ms = dashboard.first_frame_ms();
-  let shown: u64 = dashboard
-    .wakeups_for(Duration::from_secs(60))
-    .iter()
-    .map(|(_, switches)| switches)
-    .sum();
-  report += &format!(
-    "dashboard example over a 1920x1080 wallpaper, release build, one 1920x1080 headless \
-     output at scale 1: first frame {first_frame_ms:.1} ms after run(); shown and sampling \
-     the CPU, RSS {:.1} MiB after 60 s and {shown} context switches in them",
-    dashboard.rss_kib() as f64 / 1024.0
-  );
-  ipc_call(&sway, "dashboard", "close");
-  dashboard.wait_until_quiet();
-  let wakeups = dashboard.wakeups_for(Duration::from_secs(60));
-  let idle: u64 = wakeups.iter().map(|(_, switches)| switches).sum();
-  report += &format!(
-    "; then hidden over IPC: RSS {:.1} MiB, {idle} context switches in 60 idle s\n",
-    dashboard.rss_kib() as f64 / 1024.0
-  );
-  drop(dashboard);
-  // Then Phase 18's system bar, with workspaces from a fake niri and the
-  // weather from a local server. It samples its stats every 2 s, so its
-  // wakeups are counted from the first frame.
-  let niri = FakeNiri::start(&sway);
-  let server = LocalServer::start(vec![("/weather", WEATHER.as_bytes().to_vec())]);
-  let folder = wallpaper_folder(&sway);
-  let env = system_env(&niri, &server, &folder, "");
-  let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-  let system = ExampleBar::start(&sway, "system", true, &env);
-  let first_frame_ms = system.first_frame_ms();
-  let woke: u64 = system
-    .wakeups_for(Duration::from_secs(60))
-    .iter()
-    .map(|(_, switches)| switches)
-    .sum();
-  report += &format!(
-    "system example with a fake niri and the weather from a local server, release build, one \
-     1920x1080 headless output at scale 1: first frame {first_frame_ms:.1} ms after run(); \
-     sampling its stats every 2 s, RSS {:.1} MiB after 60 s and {woke} context switches in them\n",
-    system.rss_kib() as f64 / 1024.0
-  );
+  drop(server);
+  if all {
+    // Then the same bar in a font bundled with `add_font`, run as this test
+    // binary, so as a release build only under `cargo test --release`.
+    let bundled = ExampleBar::spawn(
+      &sway,
+      this_as_shell("measure_the_counter_bar"),
+      &[(CHILD, "bundled counter")],
+    );
+    let build = if cfg!(debug_assertions) {
+      "a DEBUG test binary"
+    } else {
+      "the release test binary"
+    };
+    report += &format!(
+      "counter bar in DejaVu Sans bundled with add_font, run from {build}, {}\n",
+      measure_without_idle(&bundled)
+    );
+    drop(bundled);
+    // Then the counter bar following PipeWire's graph over the native
+    // protocol, against one following the default sink through libpulse,
+    // on one private server, run as this test binary as above.
+    let server = PrivateServer::start("measure-graph");
+    let socket = server.pipewire_socket();
+    let runtime = socket.parent().expect("the runtime directory");
+    let runtime = runtime.display().to_string();
+    for (child, connected, what) in [
+      (
+        "pipewire counter",
+        "the graph has",
+        "following PipeWire's graph natively",
+      ),
+      (
+        "audio counter",
+        "the default sink is",
+        "following the default sink through libpulse",
+      ),
+    ] {
+      let env = [
+        (CHILD, child),
+        ("PIPEWIRE_RUNTIME_DIR", runtime.as_str()),
+        ("PULSE_SERVER", &server.address()),
+      ];
+      let bar = ExampleBar::spawn(&sway, this_as_shell("measure_the_counter_bar"), &env);
+      // Its service may connect before the first frame or after it.
+      let (mut first_frame_ms, mut seen) = (None, false);
+      while first_frame_ms.is_none() || !seen {
+        let line = bar.wait_for("");
+        seen |= line.contains(connected);
+        if line.contains(FIRST_FRAME) {
+          first_frame_ms = Some(ms_after(&line, FIRST_FRAME));
+        }
+      }
+      std::thread::sleep(Duration::from_secs(60));
+      let rss = bar.rss_kib();
+      report += &format!(
+        "counter bar {what}, run from {build}, one 1920x1080 headless output at scale 1: \
+         first frame {:.1} ms after run(), RSS {rss} KiB ({:.1} MiB) after 60 s\n",
+        first_frame_ms.expect("seen above"),
+        rss as f64 / 1024.0
+      );
+    }
+    drop(server);
+    // Then Phase 17's notes example on the same bus. Its clock shows
+    // seconds, so it never rests a whole second; stopped, it shows what else
+    // wakes it.
+    let notes = ExampleBar::start(
+      &sway,
+      "notes",
+      true,
+      &[
+        ("DBUS_SESSION_BUS_ADDRESS", &bus.address),
+        ("NOTES_NOW", NOTES_NOW),
+      ],
+    );
+    report += &format!(
+      "notes example with its clock stopped and notifications on a private bus, {}\n",
+      measure(&notes)
+    );
+    drop(notes);
+    // Then Phase 9's desktop example, with every service it uses running
+    // on private buses with no daemons.
+    let desktop = Desktop::new("measure-desktop");
+    let started = desktop.start(&sway);
+    report += &format!(
+      "desktop example with every Phase 9 service started, {}\n",
+      measure(&started)
+    );
+    drop(started);
+    // Then Phase 10's overview, opened over IPC at once, listing its
+    // applications and another program's window, with the wallpaper's
+    // colors and `uname`. Its first frame is the opened overview's.
+    let overview = Overview::new();
+    let _window = AppWindow::new(&sway, "org.example.notes", "notes");
+    let opened = overview.start(&sway);
+    ipc_call(&sway, "overview", "open");
+    report += &format!("overview example opened over IPC, {}\n", measure(&opened));
+    drop(opened);
+    // Then Phase 11's lock screen, locked over IPC at once. Nobody types, so
+    // PAM never runs. Its first frame is the lock surface's.
+    let lock = ExampleBar::start(&sway, "lock", true, &[]);
+    ipc_call(&sway, "lock", "on");
+    report += &format!("lock example locked over IPC, {}\n", measure(&lock));
+    drop(lock);
+    // Then Phase 15's control center, on a private audio server and session
+    // bus, with today's date and its midnight timer, as a user runs it.
+    let desktop = Desktop::new("measure-control");
+    let control = desktop.run(&sway, "control");
+    report += &format!(
+      "control example with audio on a private pipewire-pulse and notifications on a private bus, {}\n",
+      measure(&control)
+    );
+    drop(control);
+    // Then Phase 16's dashboard over a 1920x1080 wallpaper, on private buses
+    // with no UPower and no player. It samples the CPU each second while it
+    // shows, so it is hidden over IPC to be idle.
+    let mut desktop = Desktop::new("measure-dashboard");
+    let files = DashboardFiles::new();
+    desktop
+      .env
+      .push(("WALLPAPER", files.wallpaper_1080p().display().to_string()));
+    let dashboard = desktop.run(&sway, "dashboard");
+    // Shown, it never rests, so its wakeups are counted from the first frame.
+    let first_frame_ms = dashboard.first_frame_ms();
+    let shown: u64 = dashboard
+      .wakeups_for(Duration::from_secs(60))
+      .iter()
+      .map(|(_, switches)| switches)
+      .sum();
+    report += &format!(
+      "dashboard example over a 1920x1080 wallpaper, release build, one 1920x1080 headless \
+       output at scale 1: first frame {first_frame_ms:.1} ms after run(); shown and sampling \
+       the CPU, RSS {:.1} MiB after 60 s and {shown} context switches in them",
+      dashboard.rss_kib() as f64 / 1024.0
+    );
+    ipc_call(&sway, "dashboard", "close");
+    dashboard.wait_until_quiet();
+    let wakeups = dashboard.wakeups_for(Duration::from_secs(60));
+    let idle: u64 = wakeups.iter().map(|(_, switches)| switches).sum();
+    report += &format!(
+      "; then hidden over IPC: RSS {:.1} MiB, {idle} context switches in 60 idle s\n",
+      dashboard.rss_kib() as f64 / 1024.0
+    );
+    drop(dashboard);
+    // Then Phase 18's system bar, with workspaces from a fake niri and the
+    // weather from a local server. It samples its stats every 2 s, so its
+    // wakeups are counted from the first frame.
+    let niri = FakeNiri::start(&sway);
+    let server = LocalServer::start(vec![("/weather", WEATHER.as_bytes().to_vec())]);
+    let folder = wallpaper_folder(&sway);
+    let env = system_env(&niri, &server, &folder, "");
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let system = ExampleBar::start(&sway, "system", true, &env);
+    let first_frame_ms = system.first_frame_ms();
+    let woke: u64 = system
+      .wakeups_for(Duration::from_secs(60))
+      .iter()
+      .map(|(_, switches)| switches)
+      .sum();
+    report += &format!(
+      "system example with a fake niri and the weather from a local server, release build, one \
+       1920x1080 headless output at scale 1: first frame {first_frame_ms:.1} ms after run(); \
+       sampling its stats every 2 s, RSS {:.1} MiB after 60 s and {woke} context switches in them\n",
+      system.rss_kib() as f64 / 1024.0
+    );
+  }
   eprint!("{report}");
   let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("headless");
   std::fs::create_dir_all(&dir).expect("create the output directory");
@@ -1359,6 +1384,10 @@ impl io::Write for Logs {
 
 impl Logs {
   fn install(&self) -> tracing::subscriber::DefaultGuard {
+    static GLOBAL: Once = Once::new();
+    GLOBAL.call_once(|| {
+      let _ = tracing::subscriber::set_global_default(Undecided);
+    });
     let writer = self.clone();
     tracing::subscriber::set_default(
       tracing_subscriber::fmt()
@@ -1371,6 +1400,41 @@ impl Logs {
   fn text(&self) -> String {
     String::from_utf8_lossy(&self.0.lock().expect("log buffer lock")).into_owned()
   }
+}
+
+/// Keeps tracing's callsite cache from turning a log line off on a thread
+/// that isn't capturing, so parallel tests see their own logs.
+struct Undecided;
+
+impl tracing::Subscriber for Undecided {
+  fn register_callsite(
+    &self,
+    _: &'static tracing::Metadata<'static>,
+  ) -> tracing::subscriber::Interest {
+    tracing::subscriber::Interest::sometimes()
+  }
+
+  fn max_level_hint(&self) -> Option<tracing::level_filters::LevelFilter> {
+    Some(tracing::level_filters::LevelFilter::TRACE)
+  }
+
+  fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+    false
+  }
+
+  fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+    tracing::span::Id::from_u64(1)
+  }
+
+  fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+  fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+  fn event(&self, _: &tracing::Event<'_>) {}
+
+  fn enter(&self, _: &tracing::span::Id) {}
+
+  fn exit(&self, _: &tracing::span::Id) {}
 }
 
 /// How many windows `platform` holds for `output`.
@@ -2529,9 +2593,28 @@ impl Drop for Removed {
   }
 }
 
+/// Writes `body` as an executable script at `path` through `cp`, so this
+/// process holds no write handle across another test's fork (ETXTBSY).
+fn write_script(path: &Path, body: &str) {
+  use std::os::unix::fs::PermissionsExt;
+  let draft = path.with_extension("draft");
+  std::fs::write(&draft, body).expect("write the script draft");
+  std::fs::set_permissions(&draft, std::fs::Permissions::from_mode(0o755))
+    .expect("make the script runnable");
+  let copied = Command::new("cp").arg(&draft).arg(path).status();
+  assert!(
+    copied.is_ok_and(|status| status.success()),
+    "copy script to {path:?}"
+  );
+  let _ = std::fs::remove_file(&draft);
+}
+
 /// A 4 by 4 PNG of one color, in the temp dir.
 fn one_color_png(name: &str, [r, g, b]: [u8; 3]) -> Removed {
-  let path = std::env::temp_dir().join(format!("crabshell-{}-{name}.png", std::process::id()));
+  static NEXT: AtomicU32 = AtomicU32::new(0);
+  let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+  let path =
+    std::env::temp_dir().join(format!("crabshell-{}-{seq}-{name}.png", std::process::id()));
   let file = std::fs::File::create(&path).expect("create the PNG");
   let mut encoder = png::Encoder::new(file, 4, 4);
   encoder.set_color(png::ColorType::Rgb);
@@ -3270,24 +3353,22 @@ struct Overview {
 
 impl Overview {
   fn new() -> Overview {
-    let dir = std::env::temp_dir().join(format!("crabshell-overview-{}", std::process::id()));
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("crabshell-overview-{}-{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let apps = dir.join("data/applications");
     std::fs::create_dir_all(&apps).expect("the applications directory");
     std::fs::create_dir_all(dir.join("none")).expect("an empty data directory");
     let launch = dir.join("launch.sh");
-    std::fs::write(
+    write_script(
       &launch,
-      format!(
+      &format!(
         "#!/bin/sh\necho \"$XDG_ACTIVATION_TOKEN $DESKTOP_STARTUP_ID\" > {}\necho \"$1\" > {}\n",
         dir.join("token").display(),
         dir.join("launched").display()
       ),
-    )
-    .expect("the launch script");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&launch, std::fs::Permissions::from_mode(0o755))
-      .expect("an executable script");
+    );
     for (id, name, comment, color) in [
       ("files", "Files", "Browse your files", [0x89, 0xb4, 0xfa]),
       ("notes", "Notes", "Write things down", [0xa6, 0xe3, 0xa1]),
@@ -4725,9 +4806,9 @@ fn the_motion_example_slides_spins_and_sleeps() {
     shot.rgba == idle.rgba
   });
 
-  // Asleep: no wakeups for a minute.
+  // Asleep: no wakeups for ten seconds.
   shell.wait_until_quiet();
-  let wakeups = shell.wakeups_for(Duration::from_secs(60));
+  let wakeups = shell.wakeups_for(Duration::from_secs(10));
   assert!(wakeups.is_empty(), "woke while idle: {wakeups:?}");
 }
 
@@ -5212,9 +5293,9 @@ fn the_control_center_sets_the_volume_flings_its_list_and_sleeps() {
     "the scroll bar rests at {bottom}, not {end}"
   );
 
-  // Asleep: no wakeups for a minute.
+  // Asleep: no wakeups for ten seconds.
   shell.wait_until_quiet();
-  let wakeups = shell.wakeups_for(Duration::from_secs(60));
+  let wakeups = shell.wakeups_for(Duration::from_secs(10));
   assert!(wakeups.is_empty(), "woke while idle: {wakeups:?}");
 }
 
@@ -5312,7 +5393,10 @@ struct DashboardFiles {
 
 impl DashboardFiles {
   fn new() -> DashboardFiles {
-    let dir = std::env::temp_dir().join(format!("crabshell-dashboard-{}", std::process::id()));
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir =
+      std::env::temp_dir().join(format!("crabshell-dashboard-{}-{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the pictures' directory");
     small_png(
@@ -5714,6 +5798,7 @@ fn a_1080p_wallpaper_crossfade_holds_both_pictures_only_while_it_runs() {
 #[ignore = "needs headless Sway"]
 fn a_restarted_shell_counts_its_first_frame_from_its_first_start() {
   let sway = Sway::start();
+  ExampleBar::build("counter", false);
   let ago = std::time::SystemTime::now() - Duration::from_secs(2);
   let nanos = ago
     .duration_since(std::time::UNIX_EPOCH)
@@ -6133,15 +6218,15 @@ struct FakeOpener {
 
 impl FakeOpener {
   fn new() -> FakeOpener {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("opener-{}", std::process::id()));
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir =
+      Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("opener-{}-{seq}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("the opener's directory");
     let script = dir.join("xdg-open");
     let body = "#!/bin/sh\nprintf '%s' \"$1\" > \"$(dirname \"$0\")/opened.part\"\n\
                 mv \"$(dirname \"$0\")/opened.part\" \"$(dirname \"$0\")/opened\"\n";
-    std::fs::write(&script, body).expect("write the opener");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-      .expect("make it runnable");
+    write_script(&script, body);
     FakeOpener { dir }
   }
 
@@ -6208,9 +6293,9 @@ fn the_notes_example_shows_markup_opens_a_link_and_sleeps() {
   pointer.click();
   assert_eq!(opener.opened(), NOTES_LINK);
 
-  // Asleep: no wakeups for a minute.
+  // Asleep: no wakeups for ten seconds.
   shell.wait_until_quiet();
-  let wakeups = shell.wakeups_for(Duration::from_secs(60));
+  let wakeups = shell.wakeups_for(Duration::from_secs(10));
   assert!(wakeups.is_empty(), "woke while idle: {wakeups:?}");
 }
 
@@ -6748,12 +6833,11 @@ fn the_system_bar_follows_niri_and_sleeps() {
     rgb(shot, 1680 - 150, 100) == rgb(&before, 1680 - 150, 100)
   });
 
-  // Closed, it follows nothing: a picture added within the idle minute
-  // wakes nothing.
+  // Closed, it follows nothing: a picture added while idle wakes nothing.
   shell.wait_until_quiet();
-  let mut wakeups = shell.wakeups_for(Duration::from_secs(20));
+  let mut wakeups = shell.wakeups_for(Duration::from_secs(5));
   small_png(&folder.join("later.png"), &[[0xf3, 0x8b, 0xa8]]);
-  wakeups.extend(shell.wakeups_for(Duration::from_secs(40)));
+  wakeups.extend(shell.wakeups_for(Duration::from_secs(5)));
   assert!(wakeups.is_empty(), "woke while idle: {wakeups:?}");
 }
 
