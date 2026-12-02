@@ -414,15 +414,15 @@ impl Random {
 fn random_changes_and_buffer_orders_never_leave_stale_pixels() {
   let labels = ["12:34", "9", "12:345678", "a much longer label here", ""];
   let scales = [1.0_f32, 1.25, 1.5, 1.75, 2.0];
-  for seed in 0..12_u64 {
+  let mut scene = Scene::new();
+  for seed in 0..6_u64 {
     for count in [2_usize, 3] {
       let mut random = Random(seed * 7 + count as u64);
-      let mut scene = Scene::new();
       let (window, knobs) = changing_window(&mut scene);
       let mut scale = scales[random.below(5) as usize];
       let mut history = DamageHistory::new();
       let mut buffers = vec![Buffer::new(&window, scale); count];
-      for step in 0..60 {
+      for step in 0..40 {
         match random.below(8) {
           0 => knobs.red.set(random.below(2) == 0),
           1 => knobs

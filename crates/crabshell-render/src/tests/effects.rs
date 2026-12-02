@@ -627,35 +627,36 @@ fn a_large_shadow_is_cast_in_cells_that_agree_with_a_full_draw() {
   );
   let row = Row::new().padding(20, 20).align(Align::Start).child(card);
   let window = scene.window(scene.panel().child(row), 640.0, 640.0);
-  let full = scene.full(&window, 2.0);
+  let mut history = DamageHistory::new();
+  let mut buffer = Buffer::new(&window, 2.0);
+  let mut paint = |buffer: &mut Buffer, damage: &[crabshell_ui::Rect]| {
+    scene
+      .renderer
+      .draw(
+        &window.view(),
+        damage,
+        &mut scene.text,
+        &mut history,
+        Canvas {
+          pixels: &mut buffer.pixels,
+          width: buffer.width,
+          height: buffer.height,
+          scale: 2.0,
+          format: PixelFormat::Abgr8888,
+          age: &mut buffer.age,
+        },
+      )
+      .expect("the test's canvas fits");
+  };
+  paint(&mut buffer, &[]);
+  let full = buffer.pixels.clone();
   // Repaints down the round left edge, each casting the cells it needs,
   // agree with the full draw, which cast them all.
   for y in (0..640).step_by(70) {
-    let mut history = DamageHistory::new();
-    let mut buffer = full.clone();
-    buffer.age = crate::BufferAge::default();
-    for damage in [
-      Vec::new(),
-      vec![crabshell_ui::Rect::new(0.0, y as f32, 40.0, 8.0)],
-    ] {
-      scene
-        .renderer
-        .draw(
-          &window.view(),
-          &damage,
-          &mut scene.text,
-          &mut history,
-          Canvas {
-            pixels: &mut buffer.pixels,
-            width: buffer.width,
-            height: buffer.height,
-            scale: 2.0,
-            format: PixelFormat::Abgr8888,
-            age: &mut buffer.age,
-          },
-        )
-        .expect("the test's canvas fits");
-    }
-    assert!(buffer.pixels == full.pixels, "a repaint at y {y}");
+    paint(
+      &mut buffer,
+      &[crabshell_ui::Rect::new(0.0, y as f32, 40.0, 8.0)],
+    );
+    assert!(buffer.pixels == full, "a repaint at y {y}");
   }
 }

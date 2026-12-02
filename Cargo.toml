@@ -82,3 +82,10 @@ crabshell-render = { version = "=0.10.1", path = "crates/crabshell-render" }
 crabshell-services = { version = "=0.10.1", path = "crates/crabshell-services" }
 crabshell-ui = { version = "=0.10.1", path = "crates/crabshell-ui" }
 crabshell-wayland = { version = "=0.10.1", path = "crates/crabshell-wayland" }
+
+# Dependencies build optimized so tests and dev shells render at full speed,
+# while workspace crates stay unoptimized for fast incremental rebuilds.
+[profile.dev.package."*"]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false

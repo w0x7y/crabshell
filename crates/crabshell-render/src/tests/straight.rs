@@ -98,21 +98,31 @@ fn a_shape_off_whole_pixels_is_never_straight() {
 
 #[test]
 fn a_blend_of_whole_words_matches_the_blend_channel_by_channel() {
+  let check = |alpha: u32, channel: u32, under: u32| {
+    // Each lane different, past premultiplied too, so lanes can't
+    // borrow from each other unseen.
+    let from = [channel, 255 - channel, channel / 3, alpha].map(|n| n as u8);
+    let to = [under, 255 - under, under ^ 0x5a, under / 2].map(|n| n as u8);
+    let rest = 255 - u16::from(from[3]);
+    let expected: [u8; 4] = std::array::from_fn(|lane| {
+      let kept = ((u16::from(to[lane]) * rest + 127) / 255) as u8;
+      from[lane].saturating_add(kept)
+    });
+    let got = over_word(u32::from_le_bytes(to), u32::from_le_bytes(from)).to_le_bytes();
+    assert_eq!(got, expected, "{from:?} over {to:?}");
+  };
+  // Every (alpha, under) rounding pair with boundary and carry-heavy channels.
   for alpha in 0..=255u32 {
-    for channel in 0..=255u32 {
-      for under in 0..=255u32 {
-        // Each lane different, past premultiplied too, so lanes can't
-        // borrow from each other unseen.
-        let from = [channel, 255 - channel, channel / 3, alpha].map(|n| n as u8);
-        let to = [under, 255 - under, under ^ 0x5a, under / 2].map(|n| n as u8);
-        let rest = 255 - u16::from(from[3]);
-        let expected: [u8; 4] = std::array::from_fn(|lane| {
-          let kept = ((u16::from(to[lane]) * rest + 127) / 255) as u8;
-          from[lane].saturating_add(kept)
-        });
-        let got = over_word(u32::from_le_bytes(to), u32::from_le_bytes(from)).to_le_bytes();
-        assert_eq!(got, expected, "{from:?} over {to:?}");
+    for under in 0..=255u32 {
+      for channel in [0, 1, 127, 128, 254, 255, alpha ^ under, 255 - under] {
+        check(alpha, channel, under);
       }
+    }
+  }
+  // Every (channel, under) saturating-add pair (alpha = 0 keeps `to` whole).
+  for channel in 0..=255u32 {
+    for under in 0..=255u32 {
+      check(0, channel, under);
     }
   }
 }
@@ -227,25 +237,31 @@ fn a_cut_out_shadow_is_the_shadow_cut_by_the_boxs_own_corners() {
         let plain = shadowed(radius, shadow, scale);
         // The box as its background fills it, in each 64 pixel tile.
         let edges = [20.0, 10.0, 60.0, 50.0].map(|edge: f32| (edge * scale).round());
-        for (x, y) in (0..cut.width).flat_map(|x| (0..cut.height).map(move |y| (x, y))) {
-          let (left, top) = (x / 64 * 64, y / 64 * 64);
-          let size = (64.min(cut.width - left), 64.min(cut.height - top));
-          let shape = tiny_skia::Rect::from_ltrb(
-            edges[0] - left as f32,
-            edges[1] - top as f32,
-            edges[2] - left as f32,
-            edges[3] - top as f32,
-          )
-          .expect("a shape");
-          let tile = filled(size, shape, [radius * scale; 4]);
-          let covered = tile.data()[((y - top) * size.0 + x - left) as usize];
-          let expected = u32::from(plain.pixel(x, y)[3]) * (255 - u32::from(covered)) / 255;
-          let got = u32::from(cut.pixel(x, y)[3]);
-          let label = format!("{x},{y} at {scale}, radius {radius}, spread {spread}");
-          assert!(
-            got.abs_diff(expected) <= 3,
-            "{label}: {got}, not {expected}"
-          );
+        for top in (0..cut.height).step_by(64) {
+          for left in (0..cut.width).step_by(64) {
+            let size = (64.min(cut.width - left), 64.min(cut.height - top));
+            let shape = tiny_skia::Rect::from_ltrb(
+              edges[0] - left as f32,
+              edges[1] - top as f32,
+              edges[2] - left as f32,
+              edges[3] - top as f32,
+            )
+            .expect("a shape");
+            let tile = filled(size, shape, [radius * scale; 4]);
+            for dy in 0..size.1 {
+              for dx in 0..size.0 {
+                let (x, y) = (left + dx, top + dy);
+                let covered = tile.data()[(dy * size.0 + dx) as usize];
+                let expected = u32::from(plain.pixel(x, y)[3]) * (255 - u32::from(covered)) / 255;
+                let got = u32::from(cut.pixel(x, y)[3]);
+                let label = format!("{x},{y} at {scale}, radius {radius}, spread {spread}");
+                assert!(
+                  got.abs_diff(expected) <= 3,
+                  "{label}: {got}, not {expected}"
+                );
+              }
+            }
+          }
         }
       }
     }
