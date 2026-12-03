@@ -108,7 +108,7 @@ pub mod prelude {
     PeakTarget, PerformanceDegradation, PlaybackStatus, Player, PolkitAgent, PowerDevice,
     PowerProfile, PowerProfiles, Precision, Process, SavedConnection, ServicesExt, Sink, Socket,
     SocketServer, Sway, SwayEvent, SwayEventKind, SwayOutput, SystemStats, Temperature, Timeout,
-    Tray, TrayCategory, TrayHost, TrayItem, TrayMenu, TrayStatus, UPower, Urgency, WifiMode,
+    Tray, TrayCategory, TrayHost, TrayItem, TrayMenu, TrayStatus, UPower, Urgency, Video, WifiMode,
     WifiNetwork, WifiSecurity, Workspace,
   };
   pub use crabshell_services::{Backlight, Brightness, Logind};

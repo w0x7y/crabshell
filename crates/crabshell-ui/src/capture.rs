@@ -135,6 +135,31 @@ impl Capture {
   pub(crate) fn frame(&self) -> Option<CaptureFrame> {
     self.frame.try_get().flatten()
   }
+
+  /// A capture fed by another crate (such as `crabshell-services`'s
+  /// `Video` widget) rather than compositor screencopy. It is never added
+  /// to the platform's capture table, so the compositor is never asked for
+  /// a frame.
+  #[doc(hidden)]
+  pub fn external(cx: &Cx) -> Capture {
+    Capture {
+      source: cx.signal(None),
+      frame: cx.signal(None),
+      ready: cx.signal(false),
+      asked: cx.signal(None),
+    }
+  }
+
+  /// Replaces the frame shown by views of this external capture, or clears
+  /// it when `None`.
+  #[doc(hidden)]
+  pub fn set_frame(&self, frame: Option<CaptureFrame>) {
+    let has_frame = frame.is_some();
+    self.frame.try_set(frame);
+    if untrack(|| self.ready.try_get()) != Some(has_frame) {
+      self.ready.try_set(has_frame);
+    }
+  }
 }
 
 /// The captures waiting for a frame, for the platform: the number each

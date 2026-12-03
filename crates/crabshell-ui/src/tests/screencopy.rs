@@ -498,3 +498,44 @@ fn a_dropped_view_of_either_kind_is_reported() {
   assert_eq!(dropped, [of.min(new), of.max(new)]);
   assert!(dropped_captures().is_empty(), "each told once");
 }
+
+#[test]
+fn external_capture_updates_views_without_requesting_screencopy() {
+  let _ = wanted_captures();
+  let mut h = Harness::new();
+  let external = crate::Capture::external(&h.cx);
+  let window = h.window(
+    h.panel().child(
+      Row::new().child(ScreencopyView::of(external).style(Style::new().width(16.0).height(9.0))),
+    ),
+    64.0,
+    64.0,
+  );
+  h.frame(&window);
+
+  assert!(
+    wanted_captures().is_empty(),
+    "external capture asks no compositor"
+  );
+  assert!(
+    window.captures().is_empty(),
+    "view of external capture asks no compositor"
+  );
+  assert!(!external.ready().get());
+  assert_eq!(shown(&window, &[0, 0]), None);
+
+  let _ = window.take_damage();
+  external.set_frame(Some(frame(120)));
+  h.frame(&window);
+  assert!(external.ready().get());
+  assert_eq!(shown(&window, &[0, 0]), Some(frame(120)));
+  assert!(
+    !window.take_damage().is_empty(),
+    "pushing a frame marks the view dirty"
+  );
+
+  external.set_frame(None);
+  h.frame(&window);
+  assert!(!external.ready().get());
+  assert_eq!(shown(&window, &[0, 0]), None);
+}

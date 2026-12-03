@@ -48,6 +48,7 @@ mod sway;
 #[cfg(test)]
 mod testing;
 mod tray;
+mod video;
 mod watch;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -110,6 +111,7 @@ pub use sway::{Sway, SwayEvent, SwayEventKind, SwayOutput, Workspace};
 pub use tray::{
   MenuEntry, MenuToggle, Tray, TrayCategory, TrayHost, TrayItem, TrayMenu, TrayStatus,
 };
+pub use video::Video;
 
 /// Makes the services reachable from `cx` and every context made from it.
 /// The shell calls this once, with its root context and its event loop.
@@ -151,6 +153,7 @@ fn provide_with<D: 'static>(cx: &Cx, handle: &LoopHandle<'static, D>, config: Co
   let logind = cx.provide(logind::Service::new(Rc::clone(&shared)));
   cx.provide(brightness::Service::new(Rc::clone(&shared), logind));
   cx.provide(a11y::Service::new(Rc::clone(&shared)));
+  cx.provide(video::Service::new(Rc::clone(&shared)));
 }
 
 /// Lets the services ask the compositor for activation tokens for the
@@ -181,6 +184,7 @@ pub fn stop_programs(cx: &Cx) {
   }
   process::stop_all(cx);
   http::stop_all(cx);
+  video::stop_all(cx);
 }
 
 /// What the services keep across a reload, for the shell to save: the
@@ -1011,6 +1015,8 @@ struct Config {
   polkit_users_limit: Duration,
   /// The `curl` that `cx.http_get` and `cx.cover_art` run.
   curl: PathBuf,
+  /// The `ffmpeg` that [`Video`] runs.
+  ffmpeg: PathBuf,
   /// Where `cx.cover_art` keeps what it downloads. `None` for no cache.
   art_cache: Option<PathBuf>,
   /// Where the backlights are, `/sys/class/backlight`.
@@ -1075,6 +1081,7 @@ impl Config {
       polkit_users: Arc::new(user_name),
       polkit_users_limit: polkit::USERS_LIMIT,
       curl: PathBuf::from("curl"),
+      ffmpeg: PathBuf::from("ffmpeg"),
       art_cache: http::art::cache_dir(),
       backlight: PathBuf::from("/sys/class/backlight"),
       proc: PathBuf::from("/proc"),

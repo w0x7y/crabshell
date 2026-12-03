@@ -137,6 +137,7 @@ pub(crate) fn offline() -> Config {
     polkit_users_limit: crate::polkit::USERS_LIMIT,
     pam: Arc::new(FakePam::default()),
     curl: PathBuf::from("curl"),
+    ffmpeg: PathBuf::from("ffmpeg"),
     art_cache: None,
     backlight: PathBuf::from("/nonexistent/crabshell-backlight"),
     proc: PathBuf::from("/nonexistent/crabshell-proc"),

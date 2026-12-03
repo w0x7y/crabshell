@@ -6,7 +6,7 @@
     <title>Drawing and images | Crabshell docs</title>
     <meta
       name="description"
-      content="Draw paths, arcs and graphs on a Canvas, and show icons, images, animated GIFs and wallpapers with filters and transitions."
+      content="Draw paths, arcs and graphs on a Canvas, show icons, images, animated GIFs and Video clips, and run custom WGSL shaders."
     />
     <script>
       try {
@@ -30,9 +30,9 @@
       <article>
         <h1>Drawing and images</h1>
         <p class="lede">
-          Styles cover boxes and text. For paths, pictures and shaders there are
-          four widgets: <code>Canvas</code>, <code>Icon</code>,
-          <code>Image</code> and <code>ShaderEffect</code>.
+          Styles cover boxes and text. For paths, pictures, video and shaders
+          there are five widgets: <code>Canvas</code>, <code>Icon</code>,
+          <code>Image</code>, <code>Video</code> and <code>ShaderEffect</code>.
         </p>
         <h2 id="canvas">Canvas</h2>
         <p>
@@ -446,6 +446,90 @@ Image::new(move || wallpaper.get()).transition(ImageTransition::crossfade(FADE))
           crossfades to a new one. A crossfade holds two decoded pictures for
           its length, and waits at its start until the new one is decoded. A
           source that can't be loaded ends the transition at once.
+        </p>
+        <h2 id="video">Video</h2>
+        <p>
+          <code>Video::new(path)</code> plays local video files
+          (<code>.mp4</code>, <code>.webm</code>, <code>.mkv</code>,
+          <code>.mov</code> or <code>.gif</code>) directly inside cards, lock
+          screens or previews by streaming decoded frames from an external
+          <code>ffmpeg</code> process. No LGPL libraries are linked, and a shell
+          that never mounts a <code>Video</code> starts nothing.
+        </p>
+        <pre><code class="rs">Video::new("/path/to/clip.mp4")
+  .width(320)
+  .height(180)
+  .fit(Fit::Cover)
+  .playing(move || active.get())
+  .looping(true)
+  .fps(30)
+  .style(Style::new().radius(8.0))</code></pre>
+        <table>
+          <thead>
+            <tr>
+              <th>Method</th>
+              <th>What it does</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>width(px)</code>, <code>height(px)</code></td>
+              <td>
+                Size in logical pixels (or let <code>style</code> size it).
+              </td>
+            </tr>
+            <tr>
+              <td><code>fit(Fit)</code></td>
+              <td>
+                <code>Fill</code> (default), <code>Contain</code> (transparent
+                letterbox) or <code>Cover</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>playing(bool)</code></td>
+              <td>
+                Plays while <code>true</code> (default). Turning it
+                <code>false</code> stops <code>ffmpeg</code> at once, keeping
+                the last frame and waking nothing.
+              </td>
+            </tr>
+            <tr>
+              <td><code>looping(bool)</code></td>
+              <td>
+                Loops continuously while <code>true</code> (default). When
+                <code>false</code>, stops cleanly at the last frame.
+              </td>
+            </tr>
+            <tr>
+              <td><code>fps(n)</code></td>
+              <td>Caps decoded frame rate (default 30, clamped to 1..=60).</td>
+            </tr>
+            <tr>
+              <td><code>decode_size(Option&lt;(u32, u32)&gt;)</code></td>
+              <td>
+                Overrides decoded frame pixels; <code>None</code> (default) uses
+                the laid-out box size, capped at 4096 a side and 16 MiB per
+                frame.
+              </td>
+            </tr>
+            <tr>
+              <td><code>visible(bool)</code>, <code>mask_region(...)</code></td>
+              <td>
+                Hiding the widget also stops <code>ffmpeg</code> until it is
+                shown again. Rounded corners in <code>style</code> clip the
+                frame automatically.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          An empty path stops <code>ffmpeg</code> and clears the frame. If
+          <code>ffmpeg</code> is not installed or the file cannot be decoded,
+          the error is logged once and the shell keeps running. For full-screen
+          video wallpapers alongside static images and GIFs, see the
+          <a href="windows.html#wall-picker-video"
+            ><code>mpvpaper</code> + <code>swww</code> recipe</a
+          >.
         </p>
         <h2 id="mask-regions">Mask regions</h2>
         <p>

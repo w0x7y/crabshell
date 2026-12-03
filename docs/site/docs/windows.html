@@ -713,6 +713,50 @@ WallPicker::new(output, move || walls.get())
           cut with <a href="drawing.html#mask-regions">mask regions</a> made
           with <code>Region::quad</code>.
         </p>
+        <h3 id="wall-picker-video">
+          Static, GIF and video wallpapers together
+        </h3>
+        <p>
+          To mix static images, animated GIFs and video wallpapers from one
+          picker, route <code>on_apply</code> to <code>mpvpaper</code> for video
+          files and <code>swww</code> for images and GIFs. Pass a still
+          thumbnail image in <code>WallPicker</code>'s list for each video
+          entry, and use <code>cx.exec_detached</code> so neither daemon blocks
+          the shell:
+        </p>
+        <pre><code class="rs">fn apply_wallpaper(cx: &amp;Cx, output: &amp;str, path: &amp;std::path::Path) {
+  let is_video = path
+    .extension()
+    .and_then(|ext| ext.to_str())
+    .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "webm" | "mkv"));
+  let file = path.to_string_lossy().into_owned();
+  if is_video {
+    cx.exec_detached([
+      "sh",
+      "-c",
+      "pkill -x mpvpaper; exec mpvpaper -o '--loop --no-audio' \"$1\" \"$2\"",
+      "sh",
+      output,
+      &amp;file,
+    ]);
+  } else {
+    cx.exec_detached(["pkill", "-x", "mpvpaper"]);
+    cx.exec_detached([
+      "swww",
+      "img",
+      "-o",
+      output,
+      "--transition-type",
+      "grow",
+      &amp;file,
+    ]);
+  }
+}</code></pre>
+        <p>
+          If you want video playback directly inside a card, lock screen or
+          picker preview instead of on the compositor background layer, use the
+          <a href="drawing.html#video"><code>Video</code></a> widget.
+        </p>
       </article>
     </main>
   </body>
