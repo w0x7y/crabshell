@@ -1,6 +1,6 @@
 pkgbase = crabshell-cli
 	pkgdesc = The crabshell command: creates, checks, runs and calls into a Rust Wayland desktop shell config
-	pkgver = 0.10.1
+	pkgver = 0.12.0
 	pkgrel = 1
 	url = https://github.com/w0x7y/crabshell
 	arch = x86_64
@@ -19,8 +19,9 @@ pkgbase = crabshell-cli
 	optdepends = niri: niri workspace and IPC service
 	optdepends = pipewire-pulse: PulseAudio-compatible audio volume and mixer control
 	optdepends = mako: desktop notifications for config build errors
+	optdepends = ffmpeg: optional Video widget playback
 	options = !lto
-	source = crabshell-0.10.1.tar.gz::https://github.com/w0x7y/crabshell/archive/refs/tags/v0.10.1.tar.gz
-	sha256sums = 3a984fe9b689ac44a02d1d78b3865c3a14ee8c12de87901c3618136c3e6b6e51
+	source = crabshell-0.12.0.tar.gz::https://github.com/w0x7y/crabshell/archive/refs/tags/v0.12.0.tar.gz
+	sha256sums = fc801e05b1a3726fa640eec973a24f412218c2802463580260564d3de7d5ad28
 
 pkgname = crabshell-cli
