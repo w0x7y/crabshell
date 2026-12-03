@@ -115,7 +115,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "0.10"
+crabshell = "0.11"
 
 [profile.dev]
 opt-level = 1
@@ -451,7 +451,7 @@ API rules settled in 0.10, the slanted wallpaper picker:
 - The picker reads `images`, `style` and `open` only in memos named `PanelWindow[<output>].images`, `.style` and `.open`, so a panic in one is logged with that name and the last value stays; an `open` that never gave a value counts as closed. `on_apply` and `on_close` are handlers logged as `PanelWindow[<output>].on_apply` and `.on_close`. Held keys apply and close once.
 - The prelude adds `WallPicker`, `WallPickerStyle` and `WallPickerKeys`.
 
-API rules settled after 0.10.1:
+API rules settled in 0.11:
 
 - `PanelWindow::fit_content(bool)` takes a value or a closure (`false` by default). While `true`, any side left at 0 and not anchored to both opposite edges is sized from the panel's content without wiring a `geometry` signal, clamped to 1..=16384 logical pixels; the panel grows and shrinks when its content does, and an unset `exclusive_zone` follows the fitted thickness. A panic in its closure is logged as `PanelWindow[<output>].fit_content` and leaves it off.
 - `Tray::mask_region(region)` takes a value or a closure of `Option<Region>`, forwarding to its row so `Tray` supports `mask_region` like every other widget.
@@ -843,7 +843,7 @@ Rules settled while building `crabshell-ui` (0.10, the wall picker):
 - A click goes to the card whose slanted shape holds the pointer, the one nearest the focus where they overlap, as drawing puts it on top; a card's box alone doesn't count.
 - The bloom follows `open` from 0 once the stage has a size, so it starts with the first drawn frame. Every card's middle is moved toward the row's middle by `bloom` times what is left of it, and fades by it; at 1 a card has no opacity, so it takes no layer of its own beyond its mask's.
 
-Rules settled while building `crabshell-ui` (after 0.10.1):
+Rules settled while building `crabshell-ui` (0.11):
 
 - `PanelWindow::fit_content(bool)` measures the root tree along any unset non-stretched axis and updates the window's logical size in place (`1..=16384`), keeping an unset `exclusive_zone` matched to the fitted thickness.
 - `Transition::delay` in `cx.animate` and `cx.animation` parks the waiting animation on the timer queue instead of ticking the animation clock during its delay, freeing the timer if the target changes or its owner is disposed.
@@ -1025,7 +1025,7 @@ Rules settled while building `crabshell-render` (0.10, the wall picker):
 - A quad's corners are rounded to whole buffer pixels as a box's edges are, so a quad sharing an edge with a box meets it, but never pulled in to the window's edge as a box's right and bottom are, which would bend a slanted side past the window.
 - A convex quad that holds all four corners of a layer covers it whole, so a tile inside a card is drawn with no mask, as a rectangle's is; a quad whose bounds miss the layer covers none of it.
 
-Rules settled while building `crabshell-render` (after 0.10.1):
+Rules settled while building `crabshell-render` (0.11):
 
 - Under `Fit::Cover`, when a waiting cached picture has a different aspect ratio from the target box (such as a `WallPicker` card widening from `card_width` to `focused_width`), the waiting blit preserves its aspect ratio and centers the crop instead of stretching horizontally while the wider decode runs.
 - The optional GPU backend (`--features gpu`, `vello 0.12.0` + `wgpu 30.0.2`, 100% `#![forbid(unsafe_code)]`) renders offscreen through `vello::Renderer::render_to_texture` (`AaSupport::area_only()`), runs a WGSL compute pass to premultiply Vello's unpremultiplied `rgba8unorm` output and pack tightly into `Argb8888` or `Abgr8888`, and copies into the existing `Canvas::pixels` (`wl_shm`) buffer. That keeps pure-Rust Wayland, SwayFX blur, fractional scaling and `grim` screenshots working without `unsafe` or `libwayland-client`.
@@ -1262,7 +1262,7 @@ Rules settled while building `crabshell-wayland` (0.9.7, the workspace switch):
 
 - Animations advance at frame callbacks: a dispatch that brought one moves the animation clock to that moment before the flush, so each frame draws the time the compositor asked for it. The animation timer is put off to a frame and a half after each such step and fires only when no callback comes, as for an animation that draws nothing; it leaves the loop when the animations end. This replaces Phase 8's timer that fired once a frame, which drifted against vblank and repeated a frame at each wrap.
 
-Rules settled while building `crabshell-wayland` (after 0.10.1):
+Rules settled while building `crabshell-wayland` (0.11):
 
 - `Platform::set_renderer(backend)` switches the renderer backend and returns the active backend (`RenderBackend::Cpu` when GPU rendering isn't compiled in or no adapter is available). Every shown surface is repainted whole only when the active backend actually changes. `Platform::snapshot` keeps its own CPU `Renderer::new()` as a reference renderer without initializing a second GPU device.
 
@@ -1606,6 +1606,10 @@ The gaps found porting a Quickshell config shipped as 0.9. Against 0.8:
 ### Breaking changes in 0.10
 
 `RegionShape` has a new `Quad` variant, which breaks an exhaustive `match` over it in a renderer of one's own. Everything else in 0.10 is new: `Region::quad` and the `WallPicker`.
+
+### Breaking changes in 0.11
+
+New public fields break struct literals that don't use `..Style::new()`, `..Font::new(...)` or exhaustive patterns: `Style` adds `perspective`, `rotate_x`, `rotate_y`, `translate_z` and `transform_3d`; `Font` adds `hinting`; and `OutputInfo` adds `subpixel`. Everything else in 0.11 is new: the optional GPU renderer (`--features gpu`, `cx.set_renderer`), custom WGSL `ShaderEffect` widgets and presets, `TextHinting` and 1x LCD `SubpixelOrder`, `PanelWindow::fit_content`, `Tray::mask_region`, live JSON themes (`Color::parse` / serde and `Font::named`), `AnimationController`, `PathAnimation`, `Easing::{Elastic, Bounce}`, `Button::on_pinch`, `SwipeView`, `PathView`, `TableView`, `Matrix4`, `Video` (via external `ffmpeg`) and `crabshell init --template` (`sway`, `hyprland`, `niri`, `minimal`).
 
 ## Rules for AI agents
 
