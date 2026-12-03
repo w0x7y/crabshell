@@ -19,8 +19,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji dbus tzdata
-      - name: Install libpulse for audio, libxkbcommon for the keyboard and libpam for passwords
-        run: sudo apt-get install -y --no-install-recommends libpulse-dev libxkbcommon-dev libpam0g-dev
+      - name: Install libpulse for audio, libxkbcommon for the keyboard, libpam for passwords and ffmpeg for Video tests
+        run: sudo apt-get install -y --no-install-recommends libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg
       # Ubuntu builds DejaVu itself, with other underline metrics than the
       # official 2.37 release the goldens were drawn with, so that replaces it
       - name: Install the DejaVu release the goldens were drawn with

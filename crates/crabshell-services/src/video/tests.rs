@@ -74,6 +74,24 @@ fn proc_exists(pid: u32) -> bool {
   Path::new(&format!("/proc/{pid}")).exists()
 }
 
+fn ffmpeg_installed() -> bool {
+  let found = Command::new("ffmpeg").arg("-version").output().is_ok();
+  if !found {
+    eprintln!("ffmpeg isn't installed; skipping");
+  }
+  found
+}
+
+/// Writes an executable fake `ffmpeg` script with the given shell body.
+fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+  let script = dir.join(name);
+  fs::write(&script, body).expect("write script");
+  let mut perms = fs::metadata(&script).expect("stat script").permissions();
+  perms.set_mode(0o755);
+  fs::set_permissions(&script, perms).expect("chmod script");
+  script
+}
+
 #[test]
 fn clamp_frame_size_caps_dimensions_and_preserves_aspect_ratio() {
   assert_eq!(clamp_frame_size(0, 100), None);
@@ -107,6 +125,9 @@ fn premultiply_rgba_handles_opaque_transparent_and_translucent() {
 
 #[test]
 fn plays_a_real_mp4_via_ffmpeg_and_decodes_expected_pixels() {
+  if !ffmpeg_installed() {
+    return;
+  }
   let dir = TempDir::new();
   let clip = dir.path().join("red.mp4");
   let status = Command::new("ffmpeg")
@@ -394,15 +415,23 @@ fn missing_ffmpeg_and_corrupt_file_log_once_and_keep_running() {
   let wakeups = shell.run_until(Instant::now() + Duration::from_millis(200));
   assert_eq!(wakeups, 1, "missing ffmpeg wakes nothing");
 
-  // Real ffmpeg with corrupt non-video file.
+  // Failing ffmpeg process (non-zero exit with stderr) logs once and stays idle.
   let dir = TempDir::new();
+  let failing = write_script(
+    dir.path(),
+    "failing-ffmpeg",
+    "#!/bin/sh\necho 'invalid video data' >&2\nexit 1\n",
+  );
   let bad = dir.path().join("not-a-video.mp4");
   fs::write(&bad, b"this is definitely not an mp4").expect("write garbage");
-  let mut shell = Harness::new(offline());
+  let mut shell = Harness::new(Config {
+    ffmpeg: failing,
+    ..offline()
+  });
   let logs = capture_logs(|| {
     let _window = mount(
       &shell,
-      Video::new(bad)
+      Video::new(bad.clone())
         .decode_size(Some((16, 16)))
         .looping(false)
         .width(16)
@@ -411,11 +440,33 @@ fn missing_ffmpeg_and_corrupt_file_log_once_and_keep_running() {
     shell.settle();
   });
   assert!(
-    logs.contains("ffmpeg failed"),
-    "corrupt file logged: {logs}"
+    logs.contains("ffmpeg failed: invalid video data"),
+    "failing ffmpeg logged: {logs}"
   );
   let wakeups = shell.run_until(Instant::now() + Duration::from_millis(200));
-  assert_eq!(wakeups, 1, "corrupt file wakes nothing");
+  assert_eq!(wakeups, 1, "failing ffmpeg wakes nothing");
+
+  // Also test real ffmpeg on a corrupt file when installed.
+  if ffmpeg_installed() {
+    let mut shell = Harness::new(offline());
+    let logs = capture_logs(|| {
+      let _window = mount(
+        &shell,
+        Video::new(bad)
+          .decode_size(Some((16, 16)))
+          .looping(false)
+          .width(16)
+          .height(16),
+      );
+      shell.settle();
+    });
+    assert!(
+      logs.contains("ffmpeg failed"),
+      "corrupt file logged: {logs}"
+    );
+    let wakeups = shell.run_until(Instant::now() + Duration::from_millis(200));
+    assert_eq!(wakeups, 1, "corrupt file wakes nothing");
+  }
 }
 
 #[test]
