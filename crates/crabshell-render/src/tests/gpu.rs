@@ -798,4 +798,143 @@ mod accelerated {
       "too many CPU vs GPU 3D pixel differences: {big_diffs}"
     );
   }
+
+  #[test]
+  fn gpu_preserves_cached_images_across_solid_only_frames() {
+    use crabshell_ui::{CaptureFrame, CaptureSource, Icon, IconPixels, IconSource, ScreencopyView};
+
+    let mut gpu = gpu_scene();
+
+    // Window 1: draws an Image, an Icon (ARGB32 red), and a ScreencopyView
+    // (RGBA blue) so every GPU image-atlas consumer is verified together.
+    let red_icon = IconSource::Pixels(IconPixels {
+      width: 16,
+      height: 16,
+      data: std::rc::Rc::from([255, 255, 0, 0].repeat(16 * 16)),
+    });
+    let img_panel = PanelWindow::new(&Output::new("DP-1"))
+      .style(Style::new().background(Color::rgb(0x10, 0x10, 0x14)))
+      .child(
+        Row::new()
+          .gap(4)
+          .child(
+            Image::new(fixture("stripes.png"))
+              .width(32)
+              .height(32)
+              .fit(Fit::Cover),
+          )
+          .child(Icon::new(red_icon).size(16))
+          .child(
+            ScreencopyView::new(CaptureSource::Output(String::from("DP-1")))
+              .style(Style::new().width(24.0).height(24.0)),
+          ),
+      );
+    let img_win = gpu.window(img_panel, 96.0, 48.0);
+    let cap_id = img_win.captures()[0].id;
+    img_win.show_capture(
+      cap_id,
+      CaptureFrame {
+        width: 8,
+        height: 8,
+        logical_width: 8,
+        logical_height: 8,
+        rgba: std::rc::Rc::from([0, 40, 240, 255].repeat(64)),
+      },
+    );
+    gpu.frame(&img_win);
+
+    let first = gpu.full(&img_win, 1.0);
+    let view = img_win.view();
+    let center = |path: &[usize]| {
+      let r = crate::tests::node_at(view.root(), path).rect();
+      ((r.x + r.width / 2.0) as u32, (r.y + r.height / 2.0) as u32)
+    };
+    let (ix, iy) = center(&[0, 0]);
+    let (kx, ky) = center(&[0, 1]);
+    let (cx, cy) = center(&[0, 2]);
+    let bg = first.pixel(90, 44);
+    let first_img = first.pixel(ix, iy);
+    let first_icon = first.pixel(kx, ky);
+    let first_cap = first.pixel(cx, cy);
+    assert_ne!(first_img, bg, "first draw must render the image");
+    assert!(
+      first_icon[0] > 240 && first_icon[1] < 10,
+      "first draw must render the red icon: {first_icon:?}"
+    );
+    assert!(
+      first_cap[2] > 220 && first_cap[0] < 10,
+      "first draw must render the blue capture: {first_cap:?}"
+    );
+
+    // Window 2: solid paths only (no images, no gradients, no text) - hits
+    // Vello's `resolve_solid_paths_only` path, which must NOT wipe Vello's
+    // persistent image atlas while `ImageCache` keeps entries resident.
+    let solid_panel = PanelWindow::new(&Output::new("DP-1"))
+      .style(Style::new().background(Color::rgb(0x20, 0x24, 0x2c)))
+      .child(
+        Row::new().style(
+          Style::new()
+            .width(20.0)
+            .height(20.0)
+            .background(Color::rgb(0x40, 0x60, 0x90)),
+        ),
+      );
+    let solid_win = gpu.window(solid_panel, 48.0, 48.0);
+    let _ = gpu.full(&solid_win, 1.0);
+
+    // Window 1 redrawn with the exact same cached ImageData must still render
+    // all three (Image, Icon, and ScreencopyView).
+    let second = gpu.full(&img_win, 1.0);
+    assert_eq!(
+      second.pixel(ix, iy),
+      first_img,
+      "cached image vanished after an interleaved solid-only GPU frame"
+    );
+    assert_eq!(
+      second.pixel(kx, ky),
+      first_icon,
+      "cached icon vanished after an interleaved solid-only GPU frame"
+    );
+    assert_eq!(
+      second.pixel(cx, cy),
+      first_cap,
+      "cached capture vanished after an interleaved solid-only GPU frame"
+    );
+
+    // Also verify an animated 3D solid-only subtree (changing tilt across frames
+    // exercises grow-only projective targets AND solid-only `sub_scene` atlas safety).
+    let angle = gpu.cx.signal(18.0_f32);
+    let proj_panel = PanelWindow::new(&Output::new("DP-1"))
+      .style(Style::new().background(Color::rgb(0x10, 0x10, 0x14)))
+      .child(Row::new().style(move || {
+        Style::new()
+          .width(32.0)
+          .height(32.0)
+          .background(Color::rgb(0x90, 0x40, 0x60))
+          .perspective(400.0)
+          .rotate_x(angle.get())
+      }));
+    let proj_win = gpu.window(proj_panel, 64.0, 64.0);
+    let _ = gpu.full(&proj_win, 1.0);
+    angle.set(6.0);
+    gpu.frame(&proj_win);
+    let _ = gpu.full(&proj_win, 1.0);
+
+    let third = gpu.full(&img_win, 1.0);
+    assert_eq!(
+      third.pixel(ix, iy),
+      first_img,
+      "cached image vanished after a 3D solid-only GPU frame"
+    );
+    assert_eq!(
+      third.pixel(kx, ky),
+      first_icon,
+      "cached icon vanished after a 3D solid-only GPU frame"
+    );
+    assert_eq!(
+      third.pixel(cx, cy),
+      first_cap,
+      "cached capture vanished after a 3D solid-only GPU frame"
+    );
+  }
 }

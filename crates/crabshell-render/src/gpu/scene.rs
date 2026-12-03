@@ -262,7 +262,7 @@ impl Encoder<'_, '_> {
       self.shaders.queue,
       self.shaders.vello,
       node.path(),
-      &sub_scene,
+      &mut sub_scene,
       (src_w, src_h),
       (dst_w, dst_h),
       [dst_left, dst_top, src_left, src_top],

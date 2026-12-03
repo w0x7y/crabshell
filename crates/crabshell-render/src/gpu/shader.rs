@@ -16,7 +16,7 @@ use tiny_skia::Pixmap;
 use vello::peniko::{Color as PenikoColor, ImageData};
 use vello::{AaConfig, RenderParams, Scene};
 
-use super::{BlobKey, IMAGE_RECENT, block_on, sample_hash};
+use super::{BlobKey, IMAGE_RECENT, block_on, preserve_image_atlas, sample_hash};
 
 /// Maximum WGSL source length accepted from a config (64 KiB).
 const MAX_WGSL_BYTES: usize = 64 * 1024;
@@ -34,6 +34,9 @@ const MAX_INPUT_TEXTURES: usize = 32;
 /// Uniform buffer size in bytes (`vec2 + 2*f32 + 4*vec4 = 20 f32s = 80 bytes`).
 const UNIFORM_BYTES: usize = 80;
 
+/// Uniform buffer size for `ProjUniforms` (`6 * vec4<f32> = 96 bytes`).
+const PROJ_UNIFORM_BYTES: usize = 96;
+
 /// Built-in WGSL shader that warps a Vello-rendered subtree texture by an
 /// inverse 3x3 planar homography with premultiplied bilinear filtering.
 const PROJECTIVE_WGSL: &str = r#"
@@ -43,6 +46,7 @@ struct ProjUniforms {
   inv2: vec4<f32>,
   origins: vec4<f32>, // dst_left, dst_top, src_left, src_top
   scales: vec4<f32>,  // scale, layer_scale, opacity, 0
+  bounds: vec4<f32>,  // src_w, src_h, dst_w, dst_h
 };
 
 @group(0) @binding(0) var<uniform> p: ProjUniforms;
@@ -65,6 +69,9 @@ fn fetch_premul(ix: i32, iy: i32, dims: vec2<i32>) -> vec4<f32> {
 
 @fragment
 fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  if (pos.x >= p.bounds.z || pos.y >= p.bounds.w) {
+    return vec4<f32>(0.0);
+  }
   let lx = (p.origins.x + pos.x) / p.scales.x;
   let ly = (p.origins.y + pos.y) / p.scales.x;
   let w = p.inv2.x * lx + p.inv2.y * ly + p.inv2.z;
@@ -75,7 +82,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let uy = (p.inv1.x * lx + p.inv1.y * ly + p.inv1.z) / w;
   let sx = ux * p.scales.y - p.origins.z - 0.5;
   let sy = uy * p.scales.y - p.origins.w - 0.5;
-  let dims = vec2<i32>(textureDimensions(src_tex));
+  let dims = vec2<i32>(i32(p.bounds.x), i32(p.bounds.y));
   if (sx <= -1.0 || sy <= -1.0 || sx >= f32(dims.x) || sy >= f32(dims.y)) {
     return vec4<f32>(0.0);
   }
@@ -370,7 +377,7 @@ impl ShaderEngine {
     queue: &wgpu::Queue,
     vello: &mut vello::Renderer,
     path: &str,
-    sub_scene: &Scene,
+    sub_scene: &mut Scene,
     (src_w, src_h): (u32, u32),
     (dst_w, dst_h): (u32, u32),
     origins: [f32; 4],
@@ -389,19 +396,35 @@ impl ShaderEngine {
     }
     let key = hash_wgsl(path);
     let frame = self.frame;
-    let needs_alloc = self
-      .proj_targets
-      .get(&key)
-      .is_none_or(|t| t.src_size != (src_w, src_h) || t.dst_size != (dst_w, dst_h));
+    let needs_alloc = self.proj_targets.get(&key).is_none_or(|t| {
+      src_w > t.src_size.0 || src_h > t.src_size.1 || dst_w > t.dst_size.0 || dst_h > t.dst_size.1
+    });
     if needs_alloc {
-      if let Some(old) = self.proj_targets.remove(&key) {
-        vello.unregister_texture(old.dst_image);
-      }
+      let prev = self.proj_targets.remove(&key);
+      let (prev_src, prev_dst) = match prev {
+        Some(old) => {
+          let sizes = (old.src_size, old.dst_size);
+          vello.unregister_texture(old.dst_image);
+          sizes
+        }
+        None => ((0, 0), (0, 0)),
+      };
+      let grow = |need: (u32, u32), prev: (u32, u32)| -> (u32, u32) {
+        let w = need.0.max(prev.0).next_multiple_of(64).min(MAX_SHADER_SIDE);
+        let h = need.1.max(prev.1).next_multiple_of(64).min(MAX_SHADER_SIDE);
+        if u64::from(w) * u64::from(h) <= MAX_SHADER_PIXELS {
+          (w, h)
+        } else {
+          need
+        }
+      };
+      let (alloc_src_w, alloc_src_h) = grow((src_w, src_h), prev_src);
+      let (alloc_dst_w, alloc_dst_h) = grow((dst_w, dst_h), prev_dst);
       let src_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("crabshell-proj-src"),
         size: wgpu::Extent3d {
-          width: src_w,
-          height: src_h,
+          width: alloc_src_w,
+          height: alloc_src_h,
           depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -415,8 +438,8 @@ impl ShaderEngine {
       let dst_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("crabshell-proj-dst"),
         size: wgpu::Extent3d {
-          width: dst_w,
-          height: dst_h,
+          width: alloc_dst_w,
+          height: alloc_dst_h,
           depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -430,17 +453,17 @@ impl ShaderEngine {
       let dst_image = vello.register_texture(dst_tex.clone());
       let uniform = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("crabshell-proj-uniforms"),
-        size: UNIFORM_BYTES as u64,
+        size: PROJ_UNIFORM_BYTES as u64,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
       });
       self.proj_targets.insert(
         key,
         ProjectiveTarget {
-          src_size: (src_w, src_h),
+          src_size: (alloc_src_w, alloc_src_h),
           _src_tex: src_tex,
           src_view,
-          dst_size: (dst_w, dst_h),
+          dst_size: (alloc_dst_w, alloc_dst_h),
           _dst_tex: dst_tex,
           dst_view,
           dst_image,
@@ -460,7 +483,7 @@ impl ShaderEngine {
             ty: wgpu::BindingType::Buffer {
               ty: wgpu::BufferBindingType::Uniform,
               has_dynamic_offset: false,
-              min_binding_size: wgpu::BufferSize::new(UNIFORM_BYTES as u64),
+              min_binding_size: wgpu::BufferSize::new(PROJ_UNIFORM_BYTES as u64),
             },
             count: None,
           },
@@ -518,6 +541,7 @@ impl ShaderEngine {
 
     let target = self.proj_targets.get_mut(&key)?;
     target.used = frame;
+    preserve_image_atlas(sub_scene);
     if let Err(error) = vello.render_to_texture(
       device,
       queue,
@@ -535,7 +559,7 @@ impl ShaderEngine {
     }
 
     let m = inv.m;
-    let floats: [f32; 20] = [
+    let floats: [f32; 24] = [
       m[0][0],
       m[0][1],
       m[0][2],
@@ -556,8 +580,12 @@ impl ShaderEngine {
       layer_scale,
       opacity,
       0.0,
+      src_w as f32,
+      src_h as f32,
+      dst_w as f32,
+      dst_h as f32,
     ];
-    let mut bytes = [0u8; UNIFORM_BYTES];
+    let mut bytes = [0u8; PROJ_UNIFORM_BYTES];
     for (slot, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
       *slot = value.to_le_bytes();
     }

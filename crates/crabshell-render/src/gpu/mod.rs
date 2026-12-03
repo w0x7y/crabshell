@@ -28,7 +28,27 @@ mod scene;
 mod shader;
 
 /// How many GPU draws an uploaded image blob stays cached before eviction.
-pub(super) const IMAGE_RECENT: u64 = 16;
+pub(super) const IMAGE_RECENT: u64 = 64;
+
+/// Workaround for Vello 0.12's `resolve_solid_paths_only` early return:
+/// a scene with no patches (no text, gradients, or images) returns an empty
+/// `0x0` `Images::default()`, causing `vello` to free and replace its
+/// persistent GPU image atlas with a `1x1` texture while its `ImageCache`
+/// keeps previously uploaded entries marked non-dirty. Adding a 0-alpha
+/// gradient patch keeps the atlas alive with zero visual output.
+pub(super) fn preserve_image_atlas(scene: &mut Scene) {
+  if scene.encoding().resources.patches.is_empty() {
+    let clear = vello::peniko::Gradient::new_linear((0.0, 0.0), (1.0, 0.0))
+      .with_stops([Color::TRANSPARENT, Color::TRANSPARENT]);
+    scene.fill(
+      vello::peniko::Fill::NonZero,
+      vello::kurbo::Affine::IDENTITY,
+      &clear,
+      None,
+      &vello::kurbo::Rect::new(0.0, 0.0, 1.0, 1.0),
+    );
+  }
+}
 
 /// The most font blobs kept cached for Vello glyph runs before clearing.
 const FONT_CACHE_LIMIT: usize = 256;
@@ -337,6 +357,7 @@ impl GpuRenderer {
       .as_ref()
       .expect("ensure_target allocates a target for non-empty dirty rects");
 
+    preserve_image_atlas(&mut self.scene);
     if let Err(error) = self.vello.render_to_texture(
       &self.device,
       &self.queue,
