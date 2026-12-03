@@ -106,7 +106,7 @@ pub use socket::Socket;
 pub use socket_server::SocketServer;
 #[doc(hidden)]
 pub use spawn::{FIRST_START, shell_tunables};
-pub use stats::{SystemStats, Temperature};
+pub use stats::{GpuStats, NetworkThroughput, SystemStats, Temperature};
 pub use sway::{Sway, SwayEvent, SwayEventKind, SwayOutput, Workspace};
 pub use tray::{
   MenuEntry, MenuToggle, Tray, TrayCategory, TrayHost, TrayItem, TrayMenu, TrayStatus,
@@ -448,8 +448,8 @@ pub trait ServicesExt {
   /// only when the folder changes.
   fn folder_view(&self, path: impl IntoProp<PathBuf>) -> FolderView;
 
-  /// CPU, memory and temperature stats, sampled at once and then every
-  /// `period`, at least 250 ms, from `/proc` and `/sys/class/hwmon`. Each
+  /// CPU, memory, temperature, network throughput, and GPU stats,
+  /// sampled at once and then every `period`, at least 250 ms. Each
   /// call samples on its own timer, which goes with this context, so
   /// stats wake the shell only while a context that shows them lives.
   /// Call it once, above `per_output`, and share the signal. The signal

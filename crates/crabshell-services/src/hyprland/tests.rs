@@ -186,6 +186,9 @@ fn expected_toplevels() -> Vec<HyprlandToplevel> {
   vec![
     HyprlandToplevel {
       address: "0x5a1".to_owned(),
+      stable_id: None,
+      at: Some([0, 30]),
+      size: Some([2560, 1410]),
       class: "kitty".to_owned(),
       title: "vim".to_owned(),
       workspace: "1".to_owned(),
@@ -197,6 +200,9 @@ fn expected_toplevels() -> Vec<HyprlandToplevel> {
     },
     HyprlandToplevel {
       address: "0x5b2".to_owned(),
+      stable_id: None,
+      at: Some([0, 0]),
+      size: Some([2560, 1440]),
       class: "firefox".to_owned(),
       title: "Crabshell".to_owned(),
       workspace: "3".to_owned(),
@@ -221,6 +227,85 @@ fn connect(fake: &FakeHyprland) -> (Harness, Hyprland, UnixStream) {
   let read = || workspaces.get_untracked() == expected_workspaces();
   shell.retry_until("the lists", read, |_| {});
   (shell, hyprland, events)
+}
+
+#[test]
+fn submap_is_read_once_then_follows_events_without_waking_when_idle() {
+  let fake = FakeHyprland::new();
+  let (mut shell, hyprland, mut events) = connect(&fake);
+  let submap = hyprland.submap();
+  assert_eq!(submap.get_untracked(), None);
+  assert_eq!(hyprland.submap(), submap);
+  assert_eq!(fake.answer(&[("submap", "resize\n")]), ["submap"]);
+  run(&mut shell);
+  assert_eq!(submap.get_untracked().as_deref(), Some("resize"));
+
+  events.write_all(b"submap>>move\n").expect("a submap");
+  run(&mut shell);
+  assert_eq!(submap.get_untracked().as_deref(), Some("move"));
+  events.write_all(b"submap>>\n").expect("the default submap");
+  run(&mut shell);
+  assert_eq!(submap.get_untracked(), None);
+  assert!(fake.requests().is_empty());
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(500)),
+    1
+  );
+}
+
+#[test]
+fn a_submap_event_wins_over_an_old_reply_and_reconnect_reads_again() {
+  let fake = FakeHyprland::new();
+  let (mut shell, hyprland, mut events) = connect(&fake);
+  let submap = hyprland.submap();
+  let held = fake.requests().pop().expect("the initial read");
+  events.write_all(b"submap>>move\n").expect("a submap");
+  run(&mut shell);
+  held.answer("resize\n");
+  run(&mut shell);
+  assert_eq!(submap.get_untracked().as_deref(), Some("move"));
+
+  drop(events);
+  run(&mut shell);
+  let events = fake.events();
+  let mut answers = replies();
+  answers.push(("submap", "launch\n"));
+  let requests = fake.answer(&answers);
+  assert!(requests.iter().any(|request| request == "submap"));
+  run(&mut shell);
+  assert_eq!(submap.get_untracked().as_deref(), Some("launch"));
+
+  drop(events);
+  run(&mut shell);
+  assert_eq!(submap.get_untracked(), None);
+  assert!(fake.requests().is_empty());
+}
+
+#[test]
+fn a_hyprland_client_exposes_capture_identity_and_logical_geometry() {
+  let fake = FakeHyprland::new();
+  let (mut shell, hyprland, mut events) = connect(&fake);
+  let clients = CLIENTS
+    .replacen(
+      r#""address":"0x5a1""#,
+      r#""address":"0x5a1","stableId":"abc123""#,
+      1,
+    )
+    .replacen(r#""at":[0,30]"#, r#""at":[-1280,30]"#, 1)
+    .replace(r#","at":[0,0]"#, "");
+  events
+    .write_all(b"openwindow>>5a1,1,kitty,vim\n")
+    .expect("a window");
+  run(&mut shell);
+  fake.answer(&[("j/workspaces", WORKSPACES), ("j/clients", &clients)]);
+  run(&mut shell);
+  let list = hyprland.toplevels().get_untracked();
+  assert_eq!(list[0].stable_id.as_deref(), Some("abc123"));
+  assert_eq!(list[0].at, Some([-1280, 30]));
+  assert_eq!(list[0].size, Some([2560, 1410]));
+  assert_eq!(list[1].stable_id, None);
+  assert_eq!(list[1].at, None);
+  assert_eq!(list[1].size, Some([2560, 1440]));
 }
 
 #[test]

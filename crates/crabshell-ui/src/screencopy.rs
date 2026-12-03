@@ -13,6 +13,7 @@ use crate::geometry::{Affine, Rect, Size};
 use crate::prop::{IntoProp, Prop};
 use crate::style::Style;
 use crate::tree::{Change, NodeId, NodeKind, Tree, borrow, replace};
+use crate::view::CaptureView;
 use crate::widgets::{Common, Element, ElementKind, Fit, Widget, visibility_methods};
 use crate::window::Window;
 
@@ -25,13 +26,12 @@ static NEXT_VIEW: AtomicU64 = AtomicU64::new(0);
 const MAX_DROPPED: usize = 4096;
 
 thread_local! {
-  /// The ids of views dropped since [`dropped_captures`] last ran.
+  /// The ids whose cached capture pixels should be released.
   static DROPPED: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The ids of screencopy views removed, or in windows dropped, since the
-/// last call, of either kind, so the platform can have the renderer let
-/// go of the frames and copies it kept for them.
+/// The ids of screencopy views and shader inputs cleared or removed since
+/// the last call, so the renderer can let go of their frames and copies.
 #[doc(hidden)]
 pub fn dropped_captures() -> Vec<u64> {
   DROPPED.with(|dropped| std::mem::take(&mut *dropped.borrow_mut()))
@@ -50,6 +50,9 @@ pub enum CaptureSource {
   Output(String),
   /// The window of this id: a `Toplevel::id` from `cx.toplevels()`.
   Toplevel(u64),
+  /// The exact Wayland toplevel identifier. On Hyprland 0.57 this is
+  /// the `stable_id` from `cx.hyprland().toplevels()`.
+  ToplevelIdentifier(String),
 }
 
 pub(crate) struct ScreencopyProps {
@@ -210,8 +213,12 @@ impl CaptureFrame {
   /// or not finite, or pixels that don't fill the frame's size.
   #[doc(hidden)]
   pub fn drawn_part(&self, crop: Option<Rect>) -> Option<[u32; 4]> {
-    let pixels = u64::from(self.width) * u64::from(self.height) * 4;
-    if self.width == 0 || self.height == 0 || self.rgba.len() as u64 != pixels {
+    let pixels = u64::from(self.width) * u64::from(self.height);
+    if self.width == 0
+      || self.height == 0
+      || !self.rgba.len().is_multiple_of(4)
+      || (self.rgba.len() / 4) as u64 != pixels
+    {
       return None;
     }
     let Some(crop) = crop else {
@@ -282,6 +289,12 @@ pub(crate) enum Seen {
 
 impl Drop for CaptureNode {
   fn drop(&mut self) {
+    self.forget_pixels();
+  }
+}
+
+impl CaptureNode {
+  fn forget_pixels(&self) {
     // At thread exit the list may be gone already; nobody is left to ask.
     let _ = DROPPED.try_with(|dropped| {
       let mut dropped = dropped.borrow_mut();
@@ -290,9 +303,7 @@ impl Drop for CaptureNode {
       }
     });
   }
-}
 
-impl CaptureNode {
   pub(crate) fn new() -> CaptureNode {
     CaptureNode {
       id: next_id(),
@@ -307,6 +318,16 @@ impl CaptureNode {
     }
   }
 
+  pub(crate) fn view(&self, rect: Rect) -> Option<CaptureView<'_>> {
+    Some(CaptureView {
+      id: self.id,
+      frame: self.frame.as_ref()?,
+      rect,
+      fit: self.fit,
+      crop: self.crop,
+    })
+  }
+
   /// The view left its window: a `shown` it wrote `true` reads `false`.
   pub(crate) fn gone(&self) {
     if let Some(shown) = self.shown {
@@ -316,9 +337,12 @@ impl CaptureNode {
 
   /// Shows `frame`, and returns whether that changed what shows. A new
   /// picture isn't on screen until a commit draws it.
-  fn show(&mut self, frame: Option<CaptureFrame>) -> bool {
+  pub(crate) fn show(&mut self, frame: Option<CaptureFrame>) -> bool {
     if self.frame == frame {
       return false;
+    }
+    if frame.is_none() {
+      self.forget_pixels();
     }
     self.frame = frame;
     if self.seen == Seen::Shown

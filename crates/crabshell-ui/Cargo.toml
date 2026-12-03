@@ -11,7 +11,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-cosmic-text.workspace = true
+frus-cosmic-text.workspace = true
 crabshell-reactive.workspace = true
 fontconfig.workspace = true
 serde.workspace = true

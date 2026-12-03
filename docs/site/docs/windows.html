@@ -243,11 +243,12 @@
           <code>cx.outputs()</code> is a
           <code>ReadSignal&lt;Vec&lt;OutputInfo&gt;&gt;</code> of every monitor,
           kept current. Each has <code>name</code>, <code>description</code>,
-          <code>make</code>, <code>model</code>, the <code>mode</code> with its
-          <code>width</code>, <code>height</code> and <code>refresh_mhz</code>,
-          the whole <code>scale</code>, the
-          <code>fractional_scale</code> windows draw at, the logical
-          <code>x</code>, <code>y</code>, <code>width</code> and
+          <code>make</code>, <code>model</code>, and <code>mode</code>, an
+          <code>Option&lt;Mode&gt;</code>. A mode has pixel
+          <code>width</code> and <code>height</code> and
+          <code>refresh_mhz</code> in millihertz. An output also has the whole
+          <code>scale</code>, the <code>fractional_scale</code> windows draw at,
+          the logical <code>x</code>, <code>y</code>, <code>width</code> and
           <code>height</code>, <code>width_mm</code>, <code>height_mm</code> and
           <code>transform</code>.
         </p>

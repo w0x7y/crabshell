@@ -1,4 +1,4 @@
-//! CPU, memory and temperature stats from procfs and sysfs, whose files
+//! System stats from procfs and sysfs, whose files
 //! change without an inotify event, so they are sampled on a timer that
 //! lives only while a config shows them. The reads run on a thread of
 //! their own, as some sensors take 100 ms to answer.
@@ -33,6 +33,8 @@ const MIN_PERIOD: Duration = Duration::from_millis(250);
 const MAX_PERIOD: Duration = Duration::from_secs(u32::MAX as u64);
 const MAX_CPUS: usize = 256;
 const MAX_TEMPERATURES: usize = 64;
+const MAX_INTERFACES: usize = 256;
+const MAX_GPUS: usize = 32;
 /// The most read from one file.
 const MAX_READ: u64 = 64 * 1024;
 /// The most entries looked at in one sysfs directory.
@@ -59,6 +61,10 @@ pub struct SystemStats {
   /// whose device sleeps. Hot-added chips and sensors appear on the next
   /// sample without re-reading unchanged chips' labels.
   pub temperatures: Vec<Temperature>,
+  /// Per-interface traffic rates, in interface name order, up to 256.
+  pub network: Vec<NetworkThroughput>,
+  /// DRM cards in card number order, up to 32.
+  pub gpus: Vec<GpuStats>,
 }
 
 /// A temperature sensor's reading, from [`SystemStats::temperatures`].
@@ -71,6 +77,32 @@ pub struct Temperature {
   pub celsius: f32,
 }
 
+/// One network interface's throughput between samples.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NetworkThroughput {
+  /// The interface name, such as `wlan0`.
+  pub interface: String,
+  /// Received bytes per second. `None` until two samples are available
+  /// or if the counter went backwards.
+  pub rx_bytes_per_second: Option<f64>,
+  /// Transmitted bytes per second, with the same rules as receive rate.
+  pub tx_bytes_per_second: Option<f64>,
+}
+
+/// One DRM card's driver-provided metrics, absent while it sleeps or
+/// when they are unavailable. The kernel's AMDGPU metrics are supported.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuStats {
+  /// The DRM card name, such as `card0`.
+  pub card: String,
+  /// The busy share, from 0 to 1.
+  pub load: Option<f32>,
+  /// VRAM in use, in bytes.
+  pub vram_used: Option<u64>,
+  /// VRAM capacity, in bytes.
+  pub vram_total: Option<u64>,
+}
+
 /// What `cx.system_stats` needs from the shell: the loop and the roots,
 /// and the one thread that samples while any context shows stats.
 pub(crate) struct Service {
@@ -79,9 +111,6 @@ pub(crate) struct Service {
   live: RefCell<HashMap<u64, Live>>,
   next: Cell<u64>,
   worker: RefCell<Option<Worker>>,
-  /// Whether the worker couldn't start, so samples are read on the loop
-  /// thread instead.
-  inline: Cell<bool>,
   /// How many samples were asked for, for the tests.
   #[cfg(test)]
   requests: Cell<usize>,
@@ -115,7 +144,6 @@ impl Service {
       live: RefCell::default(),
       next: Cell::new(0),
       worker: RefCell::new(None),
-      inline: Cell::new(false),
       #[cfg(test)]
       requests: Cell::new(0),
       #[cfg(test)]
@@ -125,44 +153,32 @@ impl Service {
 
   /// Hands sampler `id` to the worker, starting it if none runs. A
   /// sampler still reading is skipped, not queued.
-  fn request(self: &Rc<Self>, id: u64) {
+  fn request(self: &Rc<Self>, id: u64) -> bool {
     let taken = self
       .live
       .borrow_mut()
       .get_mut(&id)
       .and_then(|live| live.sampler.take());
     let Some(sampler) = taken else {
-      return;
+      return true;
     };
     #[cfg(test)]
     self.requests.set(self.requests.get() + 1);
-    if self.worker.borrow().is_none() && !self.inline.get() {
-      let worker = self.start();
-      self.inline.set(worker.is_none());
-      self.worker.replace(worker);
+    if self.worker.borrow().is_none() {
+      let Some(worker) = self.start() else {
+        return false;
+      };
+      self.worker.replace(Some(worker));
     }
-    if self.inline.get() {
-      let mut sampler = sampler;
-      let stats = sample_caught(&mut sampler);
-      return self.answered(id, sampler, stats);
-    }
-    let unsent = match self.worker.borrow().as_ref() {
-      Some(worker) => worker
-        .requests
-        .send((id, sampler))
-        .err()
-        .map(|error| error.0.1),
-      None => Some(sampler),
-    };
-    if let Some(sampler) = unsent
-      && let Some(live) = self.live.borrow_mut().get_mut(&id)
-    {
-      live.sampler = Some(sampler);
-    }
+    self
+      .worker
+      .borrow()
+      .as_ref()
+      .is_some_and(|worker| worker.requests.send((id, sampler)).is_ok())
   }
 
   /// The worker, answering on a channel in the loop. `None`, logged, if
-  /// either couldn't start; samples are read on the loop thread then.
+  /// either couldn't start.
   fn start(self: &Rc<Self>) -> Option<Worker> {
     let (answers, channel) = calloop::channel::channel::<Answer>();
     let weak = Rc::downgrade(self);
@@ -192,7 +208,7 @@ impl Service {
         thread,
       }),
       Err(error) => {
-        tracing::warn!(%error, "couldn't start the stats' thread, so they are read on the loop thread");
+        tracing::warn!(%error, "couldn't start the stats' thread; sampling stopped");
         event_loop.remove(token);
         None
       }
@@ -256,15 +272,21 @@ pub(crate) fn system_stats(cx: &Cx, period: Duration) -> ReadSignal<SystemStats>
     sampler: Some(sampler),
   };
   service.live.borrow_mut().insert(id, live);
-  service.request(id);
+  if !service.request(id) {
+    service.live.borrow_mut().remove(&id);
+    return stats.read_only();
+  }
   let period = period.clamp(MIN_PERIOD, MAX_PERIOD);
   let weak = Rc::downgrade(&service);
   let tick = Box::new(move || {
     let Some(service) = weak.upgrade() else {
       return TimeoutAction::Drop;
     };
-    service.request(id);
-    TimeoutAction::ToDuration(period)
+    if service.request(id) {
+      TimeoutAction::ToDuration(period)
+    } else {
+      TimeoutAction::Drop
+    }
   });
   let timer = event_loop.insert_timer(Instant::now() + period, tick);
   cx.owner().signal(Unschedule { service, id, timer });
@@ -324,13 +346,17 @@ struct Chip {
   sensors: Vec<(u32, String, PathBuf)>,
 }
 
-/// Reads the stats, keeping the last CPU counters for the next sample's
-/// share. It moves to the worker for each read and back with the result.
+type NetworkCounters = HashMap<String, (u64, u64)>;
+
+/// Keeps the last counters for the next sample's rates. It moves to the
+/// worker for each read and back with the result.
 pub(crate) struct Sampler {
   proc: PathBuf,
   sys: PathBuf,
   /// Every CPU's counters at the last sample, then each CPU's by number.
   last: Option<(Times, Vec<(u32, Times)>)>,
+  last_network: Option<(Instant, NetworkCounters)>,
+  non_waking_gpu_load: Option<bool>,
   /// Known hwmon chips in number order; updated in place when chips or
   /// awake sensors are added or removed.
   chips: Vec<Chip>,
@@ -350,6 +376,8 @@ impl Sampler {
       proc: proc.to_owned(),
       sys: sys.to_owned(),
       last: None,
+      last_network: None,
+      non_waking_gpu_load: None,
       chips: Vec::new(),
       logged: HashSet::new(),
       #[cfg(test)]
@@ -372,6 +400,8 @@ impl Sampler {
     self.cpu(&mut stats);
     self.memory(&mut stats);
     self.temperatures(&mut stats);
+    self.network(&mut stats, Instant::now());
+    self.gpus(&mut stats);
     stats
   }
 
@@ -383,8 +413,13 @@ impl Sampler {
   }
 
   fn read(&mut self, path: &Path) -> Option<String> {
+    self.read_file(path, false)
+  }
+
+  fn read_file(&mut self, path: &Path, optional: bool) -> Option<String> {
     match read_capped(path) {
       Ok(text) => Some(text),
+      Err(error) if optional && error.kind == FileErrorKind::NotFound => None,
       Err(error) => {
         let path = path.display().to_string();
         let detail = format!("can't read {path}: {}", error.message);
@@ -460,6 +495,114 @@ impl Sampler {
         ),
       }
     }
+  }
+
+  fn network(&mut self, stats: &mut SystemStats, now: Instant) {
+    let previous = self.last_network.take();
+    let Some(text) = self.read_file(&self.proc.join("net/dev"), true) else {
+      return;
+    };
+    let mut current = HashMap::new();
+    for line in text.lines().skip(2) {
+      let Some((name, rx, tx)) = network_counters(line) else {
+        self.once(
+          "network line",
+          format_args!("a network line doesn't parse: {line:.80}"),
+        );
+        continue;
+      };
+      if current.len() == MAX_INTERFACES {
+        self.once(
+          "network interfaces",
+          "there are over 256 network interfaces",
+        );
+        break;
+      }
+      current.insert(name.to_owned(), (rx, tx));
+    }
+    for (interface, &(rx, tx)) in &current {
+      let (rx_rate, tx_rate) = previous
+        .as_ref()
+        .and_then(|(then, counters)| {
+          let &(last_rx, last_tx) = counters.get(interface)?;
+          let seconds = now.checked_duration_since(*then)?.as_secs_f64();
+          (seconds > 0.0).then(|| {
+            (
+              rx.checked_sub(last_rx).map(|delta| delta as f64 / seconds),
+              tx.checked_sub(last_tx).map(|delta| delta as f64 / seconds),
+            )
+          })
+        })
+        .unwrap_or_default();
+      stats.network.push(NetworkThroughput {
+        interface: interface.clone(),
+        rx_bytes_per_second: rx_rate,
+        tx_bytes_per_second: tx_rate,
+      });
+    }
+    stats
+      .network
+      .sort_unstable_by(|a, b| a.interface.cmp(&b.interface));
+    self.last_network = Some((now, current));
+  }
+
+  fn gpus(&mut self, stats: &mut SystemStats) {
+    let class = self.sys.join("class/drm");
+    let Some(mut cards) = self.numbered(&class, "card", "") else {
+      return;
+    };
+    cards.sort_unstable();
+    if cards.len() > MAX_GPUS {
+      self.once("gpu cards", "there are over 32 DRM cards");
+    }
+    for (number, dir) in cards.into_iter().take(MAX_GPUS) {
+      let device = dir.join("device");
+      let active = self
+        .read_file(&device.join("power/runtime_status"), true)
+        .is_some_and(|status| status.trim() == "active");
+      let mut gpu = GpuStats {
+        card: format!("card{number}"),
+        load: None,
+        vram_used: None,
+        vram_total: None,
+      };
+      if active {
+        // AMDGPU before Linux 6.13 could resume a card to read its load.
+        let non_waking = *self.non_waking_gpu_load.get_or_insert_with(|| {
+          read_capped(&self.proc.join("sys/kernel/osrelease"))
+            .is_ok_and(|release| kernel_has_non_waking_gpu_load(&release))
+        });
+        if non_waking
+          || self
+            .read_file(&device.join("power/control"), true)
+            .is_some_and(|setting| setting.trim() == "on")
+        {
+          gpu.load = self
+            .gpu_metric(&device.join("gpu_busy_percent"), 100)
+            .map(|percent| percent as f32 / 100.0);
+        }
+        gpu.vram_used = self.gpu_metric(&device.join("mem_info_vram_used"), u64::MAX);
+        gpu.vram_total = self.gpu_metric(&device.join("mem_info_vram_total"), u64::MAX);
+      }
+      stats.gpus.push(gpu);
+    }
+  }
+
+  fn gpu_metric(&mut self, path: &Path, max: u64) -> Option<u64> {
+    let text = self.read_file(path, true)?;
+    let value = text
+      .trim()
+      .parse::<u64>()
+      .ok()
+      .filter(|&value| value <= max);
+    if value.is_none() {
+      let path = path.display().to_string();
+      self.once(
+        &path,
+        format_args!("{path} doesn't hold a valid GPU reading"),
+      );
+    }
+    value
   }
 
   /// Reads each sensor, except a sleeping chip's, so a sampled dGPU isn't
@@ -634,6 +777,23 @@ fn parse_times<'a>(words: impl Iterator<Item = &'a str>) -> Option<Times> {
     busy: total.checked_sub(idle)?,
     total,
   })
+}
+
+/// `/proc/net/dev` has eight receive columns followed by eight transmit columns.
+fn network_counters(line: &str) -> Option<(&str, u64, u64)> {
+  let (name, counters) = line.rsplit_once(':')?;
+  let name = name.trim();
+  let mut words = counters.split_ascii_whitespace();
+  let rx = words.next()?.parse().ok()?;
+  let tx = words.nth(7)?.parse().ok()?;
+  (!name.is_empty() && name.len() < 16).then_some((name, rx, tx))
+}
+
+fn kernel_has_non_waking_gpu_load(release: &str) -> bool {
+  let mut parts = release.trim().split(['.', '-']);
+  let major = parts.next().and_then(|part| part.parse::<u32>().ok());
+  let minor = parts.next().and_then(|part| part.parse::<u32>().ok());
+  major.zip(minor).is_some_and(|version| version >= (6, 13))
 }
 
 /// The share of `now`'s time since `then` that was busy, from 0 to 1.

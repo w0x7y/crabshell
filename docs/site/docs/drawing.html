@@ -572,7 +572,7 @@ Image::new(move || picture.get())
         </p>
         <pre
           data-file="Cargo.toml"
-        ><code class="toml">crabshell = { version = "0.11", features = ["gpu"] }</code></pre>
+        ><code class="toml">crabshell = { version = "0.12", features = ["gpu"] }</code></pre>
         <pre><code class="rs">crabshell::run(|cx| {
   cx.set_renderer(RenderBackend::Gpu);
   cx.per_output(bar);
@@ -593,7 +593,8 @@ Image::new(move || picture.get())
           <code>progress</code>, <code>params</code>, <code>params2</code>,
           <code>color</code>, <code>color2</code>) and optional
           <code>tex0</code> / <code>tex1</code> textures bound with
-          <code>image</code> and <code>image2</code>.
+          <code>image</code> and <code>image2</code>. Both take a value or a
+          closure of <code>Option&lt;IconSource&gt;</code>.
         </p>
         <pre><code class="rs">let glass = ShaderEffect::liquid_glass()
   .style(Style::new().radius(14.0).padding(8, 12))
@@ -605,6 +606,22 @@ let custom = ShaderEffect::new(
    }",
 )
 .progress(move || progress.get());</code></pre>
+        <p>
+          To refract a snapshot, give <code>tex0</code> the latest frame of an
+          explicit capture. <code>capture_crop</code> uses logical pixels in the
+          source. If the capture has no drawable pixels, <code>image</code> is
+          the fallback for <code>tex0</code>. Disposing the capture's context
+          clears the frame.
+        </p>
+        <pre><code class="rs">let screen = cx.capture(CaptureSource::Output(output.name()));
+ShaderEffect::liquid_glass()
+  .capture(move || screen.frame())
+  .capture_crop(Some(Rect::new(20.0, 20.0, 360.0, 90.0)))</code></pre>
+        <p>
+          The compositor must allow the capture. A screen capture includes the
+          shell's visible windows. Hide the glass before calling
+          <code>screen.refresh()</code> if it should stay out of the picture.
+        </p>
         <p>
           Five presets are built in: <code>ShaderEffect::liquid_glass()</code>,
           <code>ink_ripple()</code>, <code>metallic_sheen()</code>,

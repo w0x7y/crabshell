@@ -18,9 +18,9 @@ thread_local! {
 
 /// One captured frame of an output or a window, made by
 /// [`Cx::capture`], for [`ScreencopyView::of`](crate::ScreencopyView::of)
-/// views to show. It is a `Copy` handle, like a signal, and goes with the
-/// context that made it. Calls on a capture whose context is gone do
-/// nothing.
+/// or [`ShaderEffect::capture`](crate::ShaderEffect::capture) to show. It
+/// is a `Copy` handle, like a signal, and goes with the context that made
+/// it. Calls on a capture whose context is gone do nothing.
 ///
 /// Every view of it shows the same frame, and none of them captures
 /// anything itself, so a frame shown whole and cut into pieces is taken
@@ -70,7 +70,7 @@ impl Cx {
   pub fn capture(&self, source: impl IntoProp<CaptureSource>) -> Capture {
     let capture = Capture {
       source: self.signal(None),
-      frame: self.signal(None),
+      frame: self.signal(None).notify_on_dispose(),
       ready: self.signal(false),
       asked: self.signal(None),
     };
@@ -131,8 +131,11 @@ impl Capture {
     self.asked.try_set(Some(next_id()));
   }
 
-  /// The frame its views show, for their bindings.
-  pub(crate) fn frame(&self) -> Option<CaptureFrame> {
+  /// Returns the most recent frame, tracking changes in a binding. While
+  /// refreshing it returns the old frame. Before the first frame or after
+  /// disposal it returns `None`. Disposal also updates surviving bindings.
+  /// The pixel storage is shared.
+  pub fn frame(&self) -> Option<CaptureFrame> {
     self.frame.try_get().flatten()
   }
 
@@ -144,7 +147,7 @@ impl Capture {
   pub fn external(cx: &Cx) -> Capture {
     Capture {
       source: cx.signal(None),
-      frame: cx.signal(None),
+      frame: cx.signal(None).notify_on_dispose(),
       ready: cx.signal(false),
       asked: cx.signal(None),
     }

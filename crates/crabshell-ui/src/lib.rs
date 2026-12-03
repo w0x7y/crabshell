@@ -137,8 +137,8 @@ pub use scroll::{ListView, ScrollView};
 pub use shader::ShaderEffect;
 pub use slider::Slider;
 pub use style::{
-  Border, Color, ColorParseError, Font, FontFeature, Gradient, GradientShape, Mask, Padding, Radii,
-  Shadow, Style, SubpixelOrder, TextAlign, TextHinting,
+  Border, Color, ColorParseError, Font, FontAxis, FontFeature, Gradient, GradientShape, Mask,
+  Padding, Radii, Shadow, Style, SubpixelOrder, TextAlign, TextHinting,
 };
 pub use text::{TextMetrics, TextRun, TextSystem};
 pub use text_area::TextArea;
@@ -162,11 +162,11 @@ pub use window::{
 pub mod prelude {
   pub use crate::{
     Align, AnimationController, Button, Canvas, Cap, Color, Column, CursorShape, Cx, Drag,
-    DragContent, DragPhase, Edge, Elide, Font, FontFeature, Grid, GridView, Icon, IconSource,
-    ImageTransition, Join, Justify, Layer, Mask, Matrix4, Menu, Output, Paint, PanelWindow, Path,
-    PathAnimation, PathView, Pen, Pinch, PinchPhase, Point, PopupWindow, Radii, Rect, Row,
-    ScrollSource, ShaderEffect, Size, Slider, Spacer, Span, Stack, Stroke, Style, SubpixelOrder,
-    SwipeView, TableColumn, TableView, Text, TextAlign, TextHinting, TextMetrics, TextSystem,
-    Timer, Wheel, WheelAxis, Widget, Window, parse_markup,
+    DragContent, DragPhase, Edge, Elide, Font, FontAxis, FontFeature, Grid, GridView, Icon,
+    IconSource, ImageTransition, Join, Justify, Layer, Mask, Matrix4, Menu, Output, Paint,
+    PanelWindow, Path, PathAnimation, PathView, Pen, Pinch, PinchPhase, Point, PopupWindow, Radii,
+    Rect, Row, ScrollSource, ShaderEffect, Size, Slider, Spacer, Span, Stack, Stroke, Style,
+    SubpixelOrder, SwipeView, TableColumn, TableView, Text, TextAlign, TextHinting, TextMetrics,
+    TextSystem, Timer, Wheel, WheelAxis, Widget, Window, parse_markup,
   };
 }

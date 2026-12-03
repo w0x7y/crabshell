@@ -710,11 +710,31 @@ impl Tree {
   }
 
   /// `id`'s shown children in the order they are drawn, and so found by
-  /// the pointer last first: by their style's `z`, lowest first, and in
-  /// child order where it is equal.
+  /// the pointer last first: by their style's `z`, lowest first, then by
+  /// center depth if asked, and in child order where those are equal.
   pub(crate) fn drawn_children(&self, id: NodeId) -> Vec<NodeId> {
     let mut children = self.taffy.children(id).unwrap_or_default();
     children.retain(|&child| self.node(child).is_some_and(|node| node.visible));
+    if self
+      .node(id)
+      .is_some_and(|node| node.shown_style().depth_sort == Some(true))
+    {
+      let mut levels: Vec<_> = children
+        .iter()
+        .filter_map(|&child| {
+          let node = self.node(child)?;
+          let z = node.effective_style().z.unwrap_or(0);
+          let depth = node
+            .rect
+            .map_or(0.0, |rect| node.shown_style().center_depth(rect));
+          Some((child, z, depth))
+        })
+        .collect();
+      levels.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)));
+      children.clear();
+      children.extend(levels.into_iter().map(|(child, _, _)| child));
+      return children;
+    }
     // A stable sort keeps child order for equal z.
     children.sort_by_cached_key(|&child| {
       self

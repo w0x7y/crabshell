@@ -49,6 +49,14 @@ impl<T: 'static> Signal<T> {
     }
   }
 
+  /// Queues surviving dependents when the signal's owner is disposed.
+  /// Read the signal with `try_get` or `try_with` in those dependents.
+  #[doc(hidden)]
+  pub fn notify_on_dispose(self) -> Self {
+    runtime::notify_on_dispose(self.id);
+    self
+  }
+
   /// Returns a clone of the value. Inside a memo or effect, this makes it
   /// depend on the signal.
   ///

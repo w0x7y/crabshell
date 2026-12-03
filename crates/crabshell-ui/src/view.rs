@@ -153,7 +153,8 @@ impl<'a> NodeView<'a> {
   }
 
   /// The children, in drawing order: by their style's `z`, lowest
-  /// first, and in child order where it is equal.
+  /// first, then by center depth if the parent enables it, and in child
+  /// order where those are equal.
   pub fn children(&self) -> impl Iterator<Item = NodeView<'a>> + 'a {
     let tree = self.tree;
     tree
@@ -266,16 +267,9 @@ impl<'a> NodeView<'a> {
         }),
         None => Content::None,
       },
-      NodeKind::Capture(capture) => match &capture.frame {
-        Some(frame) => Content::Capture(CaptureView {
-          id: capture.id,
-          frame,
-          rect: self.node.content,
-          fit: capture.fit,
-          crop: capture.crop,
-        }),
-        None => Content::None,
-      },
+      NodeKind::Capture(capture) => capture
+        .view(self.node.content)
+        .map_or(Content::None, Content::Capture),
       NodeKind::Canvas(canvas) => Content::Canvas(CanvasView {
         ops: &canvas.ops,
         rect: self.node.rect.unwrap_or_default(),
@@ -292,6 +286,10 @@ impl<'a> NodeView<'a> {
         color2: shader.color2,
         image: shader.image.as_ref(),
         image2: shader.image2.as_ref(),
+        capture: shader
+          .capture
+          .as_ref()
+          .and_then(|capture| capture.view(self.node.rect.unwrap_or_default())),
       }),
       _ => Content::None,
     }
@@ -368,6 +366,8 @@ pub struct ShaderView<'a> {
   pub image: Option<&'a IconSource>,
   /// Optional texture bound as `tex1`.
   pub image2: Option<&'a IconSource>,
+  /// Optional captured texture bound as `tex0` ahead of `image`.
+  pub capture: Option<CaptureView<'a>>,
 }
 
 /// A canvas's drawing, ready to draw: each op in order, in logical pixels
@@ -536,7 +536,7 @@ pub struct ImageView<'a> {
   pub leaving: Option<(&'a IconSource, f32)>,
 }
 
-/// A screencopy view's frame, ready to draw.
+/// A screencopy view's or shader input's frame, ready to draw.
 pub struct CaptureView<'a> {
   /// Names the view, so a cache can keep its frame scaled to its box.
   pub id: u64,

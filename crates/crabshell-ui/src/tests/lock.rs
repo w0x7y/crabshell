@@ -173,7 +173,7 @@ fn on_key_gets_the_keys_a_surfaces_field_left() {
   let lock = Lock::new(
     &h.cx,
     SessionLock::new()
-      .surface(move |_, _| TextInput::new(typed).focus(true))
+      .surface(move |_, _| TextInput::new(typed).password(true).focus(true))
       .on_key(move |_, event| {
         record.borrow_mut().push(event.key.clone());
         if event.key == Key::Escape {
@@ -190,6 +190,94 @@ fn on_key_gets_the_keys_a_surfaces_field_left() {
   window.key(&key(Key::Escape, None));
   assert_eq!(*seen.borrow(), [Key::Escape], "the field took the a");
   assert_eq!(typed.get_untracked(), "", "Escape cleared it");
+}
+
+#[test]
+fn observe_keys_sees_presses_and_repeats_before_the_password_field() {
+  let mut h = Harness::new();
+  let typed = h.cx.signal(String::new());
+  let seen = Rc::new(RefCell::new(Vec::new()));
+  let record = Rc::clone(&seen);
+  let lock = Lock::new(
+    &h.cx,
+    SessionLock::new()
+      .surface(move |_, _| TextInput::new(typed).password(true).focus(true))
+      .observe_keys(move |_, event| {
+        record
+          .borrow_mut()
+          .push((event.clone(), typed.get_untracked()));
+      }),
+  );
+  let window = lock.surface(&Output::new("DP-1")).expect("the lock lives");
+  window.set_size(Size::new(300.0, 40.0));
+  h.frame(&window);
+  window.keyboard_enter();
+  let press = key(Key::Character('a'), Some("a"));
+  let repeat = KeyEvent {
+    repeat: true,
+    ..press.clone()
+  };
+  let shift = KeyEvent {
+    modifiers: Modifiers {
+      shift: true,
+      ..Modifiers::default()
+    },
+    ..key(Key::Other(0xffe1), None)
+  };
+  window.key(&shift);
+  window.key(&press);
+  window.key(&repeat);
+  assert_eq!(
+    *seen.borrow(),
+    [
+      (shift, String::new()),
+      (press, String::new()),
+      (repeat, String::from("a"))
+    ]
+  );
+  assert_eq!(typed.get_untracked(), "aa");
+}
+
+#[test]
+fn a_panicking_key_observer_is_disabled_only_on_its_surface() {
+  let mut h = Harness::new();
+  let typed = h.cx.signal(String::new());
+  let seen = h.cx.signal(0);
+  let lock = Lock::new(
+    &h.cx,
+    SessionLock::new()
+      .surface(move |_, _| TextInput::new(typed).password(true).focus(true))
+      .observe_keys(move |_, event| {
+        if event.key == Key::Character('a') {
+          panic!("observation failure");
+        }
+        seen.update(|n| *n += 1);
+      }),
+  );
+  let surfaces: Vec<_> = ["DP-1", "DP-2"]
+    .into_iter()
+    .map(|name| {
+      let window = lock.surface(&Output::new(name)).expect("the lock lives");
+      window.set_size(Size::new(300.0, 40.0));
+      h.frame(&window);
+      window.keyboard_enter();
+      window
+    })
+    .collect();
+  let logs = capture_logs(|| {
+    surfaces[0].key(&key(Key::Character('a'), Some("a")));
+  });
+  assert!(
+    logs.contains(
+      "handler SessionLock[DP-1].observe_keys panicked and is disabled: observation failure"
+    ),
+    "{logs}"
+  );
+  assert_eq!(typed.get_untracked(), "a", "the field still types");
+  surfaces[0].key(&key(Key::Escape, None));
+  assert_eq!(seen.get_untracked(), 0);
+  surfaces[1].key(&key(Key::Escape, None));
+  assert_eq!(seen.get_untracked(), 1);
 }
 
 #[test]

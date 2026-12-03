@@ -111,6 +111,12 @@ pub struct HyprlandToplevel {
   /// `children_keyed`, and what a dispatcher names it by, as
   /// `address:0x55d4c8a3b0c0`.
   pub address: String,
+  /// The matching `ext-foreign-toplevel-list-v1` identifier, if supplied.
+  pub stable_id: Option<String>,
+  /// The window's global x and y in logical pixels, if supplied.
+  pub at: Option<[i32; 2]>,
+  /// The window's width and height in logical pixels, if supplied.
+  pub size: Option<[i32; 2]>,
   /// Its class, the app id.
   pub class: String,
   /// Its title.
@@ -164,6 +170,7 @@ pub struct Hyprland {
   workspaces: ReadSignal<Vec<HyprlandWorkspace>>,
   monitors: ReadSignal<Vec<HyprlandMonitor>>,
   toplevels: ReadSignal<Vec<HyprlandToplevel>>,
+  submap: ReadSignal<Option<String>>,
 }
 
 impl Hyprland {
@@ -239,6 +246,21 @@ impl Hyprland {
   pub fn toplevels(&self) -> ReadSignal<Vec<HyprlandToplevel>> {
     self.toplevels
   }
+
+  /// The current named keybind submap. `None` is the default submap or
+  /// an unknown state. Older Hyprland versions may only report changes.
+  pub fn submap(&self) -> ReadSignal<Option<String>> {
+    if let Some(service) = &self.service {
+      let mut state = service.state.borrow_mut();
+      if let Some(state) = state.as_mut()
+        && state.submap_version.is_none()
+      {
+        state.submap_version = Some(0);
+        service.read_submap(state);
+      }
+    }
+    self.submap
+  }
 }
 
 /// `cx.hyprland()`.
@@ -254,15 +276,27 @@ pub(crate) fn hyprland(cx: &Cx) -> Hyprland {
       workspaces: cx.signal(Vec::new()).read_only(),
       monitors: cx.signal(Vec::new()).read_only(),
       toplevels: cx.signal(Vec::new()).read_only(),
+      submap: cx.signal(None).read_only(),
     };
   };
-  let (workspaces, monitors, toplevels) = service.start();
+  service.start();
+  let (workspaces, monitors, toplevels, submap) = {
+    let state = service.state.borrow();
+    let state = state.as_ref().expect("invariant: started above");
+    (
+      state.workspaces,
+      state.monitors,
+      state.toplevels,
+      state.submap,
+    )
+  };
   Hyprland {
     service: Some(service),
     owner: cx.owner(),
     workspaces: workspaces.read_only(),
     monitors: monitors.read_only(),
     toplevels: toplevels.read_only(),
+    submap: submap.read_only(),
   }
 }
 
@@ -323,12 +357,6 @@ enum Reading {
   Stale,
 }
 
-type Lists = (
-  Signal<Vec<HyprlandWorkspace>>,
-  Signal<Vec<HyprlandMonitor>>,
-  Signal<Vec<HyprlandToplevel>>,
-);
-
 /// The one Hyprland connection of a shell, started on first use.
 pub(crate) struct Service {
   shared: Rc<Shared>,
@@ -339,6 +367,9 @@ struct State {
   workspaces: Signal<Vec<HyprlandWorkspace>>,
   monitors: Signal<Vec<HyprlandMonitor>>,
   toplevels: Signal<Vec<HyprlandToplevel>>,
+  submap: Signal<Option<String>>,
+  /// Starts with the first watch. An event invalidates earlier replies.
+  submap_version: Option<u64>,
   /// The event socket, while it is open.
   events: Option<Events>,
   /// By [`Query`].
@@ -415,6 +446,7 @@ enum Sent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Asked {
   List(Query),
+  Submap(u64),
   Status,
   Dispatch,
 }
@@ -471,14 +503,16 @@ impl Service {
     }
   }
 
-  /// The lists, connecting to Hyprland if this is the first ask.
-  fn start(self: &Rc<Self>) -> Lists {
+  /// Connects to Hyprland on the first ask.
+  fn start(self: &Rc<Self>) {
     if self.state.borrow().is_none() {
       let root = &self.shared.root;
       *self.state.borrow_mut() = Some(State {
         workspaces: root.signal(Vec::new()),
         monitors: root.signal(Vec::new()),
         toplevels: root.signal(Vec::new()),
+        submap: root.signal(None),
+        submap_version: None,
         events: None,
         reading: [Reading::Idle; 4],
         burst_of: [None; 4],
@@ -509,9 +543,6 @@ impl Service {
         }
       }
     }
-    let state = self.state.borrow();
-    let state = state.as_ref().expect("invariant: started above");
-    (state.workspaces, state.monitors, state.toplevels)
   }
 
   /// Opens the event socket, then reads every list, so no change between
@@ -552,7 +583,21 @@ impl Service {
     for query in Query::ALL {
       self.read(state, query, burst);
     }
+    self.read_submap(state);
     true
+  }
+
+  fn read_submap(self: &Rc<Self>, state: &mut State) {
+    if let Some(version) = &mut state.submap_version
+      && state.events.is_some()
+    {
+      *version += 1;
+      let asked = Asked::Submap(*version);
+      state
+        .queued
+        .retain(|(asked, _)| !matches!(asked, Asked::Submap(_)));
+      self.request(state, "submap", asked);
+    }
   }
 
   /// Reads `query`'s list, or once more after the read under way.
@@ -673,7 +718,7 @@ impl Service {
             state.status_asked = false;
             state.focusing.clear();
           }
-          Asked::Dispatch => {}
+          Asked::Dispatch | Asked::Submap(_) => {}
         },
       }
     }
@@ -803,6 +848,17 @@ impl Service {
       for &query in Query::after(name) {
         stale[query as usize] = true;
       }
+      if name == "submap" {
+        if data.chars().any(char::is_control) {
+          tracing::warn!("Hyprland's submap event contains a control character");
+        } else {
+          if let Some(version) = &mut state.submap_version {
+            *version += 1;
+          }
+          let submap = (!data.is_empty()).then(|| cut(data.to_owned()));
+          set_changed(state.submap, submap);
+        }
+      }
       // Events name a window without JSON's `0x`.
       let address = || format!("0x{data}");
       urgency |= match name {
@@ -908,6 +964,27 @@ impl Service {
     self.send_queued(state);
     let query = match request.asked {
       Asked::List(query) => query,
+      Asked::Submap(version) => {
+        if state.submap_version != Some(version) {
+          return;
+        }
+        let reply = std::str::from_utf8(&request.reply)
+          .ok()
+          .map(|text| text.strip_suffix('\n').unwrap_or(text));
+        match reply {
+          Some(text) if failed.is_none() && !text.chars().any(char::is_control) => {
+            if text == "unknown request" {
+              tracing::debug!("Hyprland can only report submap changes");
+              set_changed(state.submap, None);
+            } else {
+              let name = (!matches!(text, "" | "default")).then(|| cut(text.to_owned()));
+              set_changed(state.submap, name);
+            }
+          }
+          _ => tracing::warn!(failed, "Hyprland's submap reply was dropped"),
+        }
+        return;
+      }
       Asked::Dispatch => {
         let reply = String::from_utf8_lossy(&request.reply);
         if failed.is_some() || reply.trim() != "ok" {
@@ -1005,6 +1082,7 @@ impl Service {
     state.raw = Raw::default();
     state.urgent.clear();
     state.show();
+    set_changed(state.submap, None);
   }
 
   /// Closes every connection for good, once the lists are gone.
@@ -1148,6 +1226,9 @@ impl State {
     });
     let toplevels = raw.windows.iter().map(|window| HyprlandToplevel {
       address: window.address.clone(),
+      stable_id: window.stable_id.clone(),
+      at: window.at,
+      size: window.size,
       class: window.class.clone(),
       title: window.title.clone(),
       workspace: window.workspace.name.clone(),
@@ -1289,6 +1370,10 @@ impl RawMonitor {
 struct RawWindow {
   #[serde(deserialize_with = "text")]
   address: String,
+  #[serde(default, rename = "stableId", deserialize_with = "stable_id")]
+  stable_id: Option<String>,
+  at: Option<[i32; 2]>,
+  size: Option<[i32; 2]>,
   #[serde(deserialize_with = "text")]
   class: String,
   #[serde(deserialize_with = "text")]
@@ -1331,6 +1416,13 @@ fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> 
 
 fn some_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
   text(deserializer).map(Some)
+}
+
+fn stable_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+  let id = Option::<String>::deserialize(deserializer)?;
+  Ok(id.filter(|id| {
+    !id.is_empty() && id.len() <= MAX_TEXT && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+  }))
 }
 
 /// A non-blocking connection to the Unix socket at `path`, made without

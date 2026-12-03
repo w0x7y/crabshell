@@ -118,6 +118,7 @@ enum Kind {
   /// `value` is an `Rc<RefCell<Option<T>>>` that always holds `Some`.
   Signal {
     value: Rc<dyn Any>,
+    notify_on_dispose: bool,
   },
   /// `value` is an `Rc<RefCell<Option<T>>>`, `None` until the first
   /// computation succeeds.
@@ -358,7 +359,25 @@ pub(crate) fn create_owner(parent: Option<NodeId>) -> NodeId {
 
 #[track_caller]
 pub(crate) fn create_signal(owner: NodeId, value: Rc<dyn Any>) -> NodeId {
-  create(Some(owner), Kind::Signal { value }, None)
+  create(
+    Some(owner),
+    Kind::Signal {
+      value,
+      notify_on_dispose: false,
+    },
+    None,
+  )
+}
+
+pub(crate) fn notify_on_dispose(id: NodeId) {
+  try_graph(|g| {
+    if let Some(Kind::Signal {
+      notify_on_dispose, ..
+    }) = g.nodes.get_mut(id).map(|node| &mut node.kind)
+    {
+      *notify_on_dispose = true;
+    }
+  });
 }
 
 #[track_caller]
@@ -485,7 +504,7 @@ pub(crate) fn read<T: 'static, R>(
   let found = try_graph(|g| {
     let node = g.nodes.get(id)?;
     match &node.kind {
-      Kind::Signal { value } => Some((Rc::clone(value), false, false)),
+      Kind::Signal { value, .. } => Some((Rc::clone(value), false, false)),
       // A memo whose closure is out of its node (and not because it was
       // disabled) is computing right now.
       Kind::Memo { value } => Some((
@@ -575,7 +594,7 @@ pub(crate) fn write<T: 'static, R>(
 ) -> Result<R, Missing> {
   let found = try_graph(|g| {
     let value = match g.nodes.get(id).map(|node| &node.kind) {
-      Some(Kind::Signal { value }) => Some(Rc::clone(value)),
+      Some(Kind::Signal { value, .. }) => Some(Rc::clone(value)),
       _ => None,
     };
     (value, g.memo_running())
@@ -653,6 +672,15 @@ pub(crate) fn dispose(owner: NodeId) {
     let mut removed = Vec::new();
     let mut stack = vec![owner];
     while let Some(id) = stack.pop() {
+      if matches!(
+        g.nodes.get(id).map(|node| &node.kind),
+        Some(Kind::Signal {
+          notify_on_dispose: true,
+          ..
+        })
+      ) {
+        mark_subscribers(g, id, State::Dirty);
+      }
       let Some(node) = g.nodes.remove(id) else {
         continue;
       };

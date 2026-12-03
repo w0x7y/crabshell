@@ -12,6 +12,143 @@ use crate::{
 
 const RED: Color = Color::rgb(255, 0, 0);
 
+#[test]
+fn shader_releases_capture_from_a_disposed_context() {
+  use crate::{Capture, CaptureFrame, dropped_captures};
+
+  let mut h = Harness::new();
+  let before = h.runtime.node_count();
+  let source = h.cx.child();
+  let capture = Capture::external(&source);
+  let rgba: Rc<[u8]> = Rc::from([255, 0, 0, 255]);
+  capture.set_frame(Some(CaptureFrame {
+    width: 1,
+    height: 1,
+    logical_width: 1,
+    logical_height: 1,
+    rgba: Rc::clone(&rgba),
+  }));
+  let frame = h.cx.memo(move || capture.frame());
+  let window = h.window(
+    h.panel().child(
+      ShaderEffect::liquid_glass()
+        .capture(move || frame.get())
+        .style(Style::new().width(20.0).height(20.0)),
+    ),
+    40.0,
+    40.0,
+  );
+  let input_id = || {
+    let view = window.view();
+    let Content::Shader(shader) = node_at(view.root(), &[0]).content() else {
+      panic!("expected a shader");
+    };
+    shader.capture.map(|input| input.id)
+  };
+  let id = input_id().expect("the shader shows the frame");
+  window.take_damage();
+  dropped_captures();
+
+  source.owner().dispose();
+  h.runtime.flush();
+  assert_eq!(input_id(), None);
+  assert!(window.has_damage());
+  assert!(!window.needs_layout());
+  assert_eq!(dropped_captures(), [id]);
+  assert_eq!(Rc::strong_count(&rgba), 1);
+  drop(window);
+  assert_eq!(h.runtime.node_count(), before + 1, "only the memo remains");
+}
+
+#[test]
+fn shader_capture_is_paint_only_and_panicking_binding_keeps_the_last_frame() {
+  use crate::{Capture, CaptureFrame, dropped_captures, wanted_captures};
+
+  let mut h = Harness::new();
+  let capture = Capture::external(&h.cx);
+  let boom = h.cx.signal(false);
+  let crop_boom = h.cx.signal(false);
+  let crop = h.cx.signal(None);
+  let before = h.runtime.node_count();
+  let window = h.window(
+    h.panel().child(
+      ShaderEffect::liquid_glass()
+        .capture(move || {
+          assert!(!boom.get(), "capture binding panicked");
+          capture.frame()
+        })
+        .capture_crop(move || {
+          assert!(!crop_boom.get(), "crop binding panicked");
+          crop.get()
+        })
+        .style(Style::new().width(50.0).height(30.0)),
+    ),
+    100.0,
+    40.0,
+  );
+  window.take_damage();
+
+  let shown = || {
+    let view = window.view();
+    let Content::Shader(shader) = node_at(view.root(), &[0]).content() else {
+      panic!("expected a shader");
+    };
+    shader
+      .capture
+      .map(|input| (input.frame.clone(), input.crop))
+  };
+  assert_eq!(shown(), None);
+  let frame = CaptureFrame {
+    width: 2,
+    height: 1,
+    logical_width: 2,
+    logical_height: 1,
+    rgba: Rc::from([255, 0, 0, 255, 0, 0, 255, 255]),
+  };
+  capture.set_frame(Some(frame.clone()));
+  h.runtime.flush();
+  assert_eq!(shown(), Some((frame.clone(), None)));
+  assert!(!window.needs_layout());
+  let bounds = node_at(window.view().root(), &[0]).bounds();
+  assert_eq!(window.take_damage(), [bounds]);
+  capture.set_frame(Some(frame.clone()));
+  h.runtime.flush();
+  assert!(!window.has_damage(), "identical pixels stay asleep");
+  assert!(wanted_captures().is_empty());
+  assert!(window.captures().is_empty());
+  assert!(!crate::animating());
+
+  let area = Some(Rect::new(1.0, 0.0, 1.0, 1.0));
+  let logs = capture_logs(|| {
+    boom.set(true);
+    crop.set(area);
+    h.runtime.flush();
+  });
+  assert!(
+    logs.contains("PanelWindow[DP-1]/ShaderEffect.capture"),
+    "{logs}"
+  );
+  assert_eq!(shown(), Some((frame.clone(), area)));
+  assert!(window.has_damage(), "the crop binding still repaints");
+  assert!(!window.needs_layout());
+  window.take_damage();
+  let logs = capture_logs(|| {
+    crop_boom.set(true);
+    h.runtime.flush();
+  });
+  assert!(
+    logs.contains("PanelWindow[DP-1]/ShaderEffect.capture_crop"),
+    "{logs}"
+  );
+  assert_eq!(shown(), Some((frame, area)));
+  assert!(!window.has_damage());
+
+  dropped_captures();
+  drop(window);
+  assert_eq!(dropped_captures().len(), 1);
+  assert_eq!(h.runtime.node_count(), before);
+}
+
 /// What the canvas at `path` drew at its last good run.
 fn ops(window: &Window, path: &[usize]) -> Vec<CanvasOp> {
   match node_at(window.view().root(), path).content() {

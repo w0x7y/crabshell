@@ -11,7 +11,7 @@ use crabshell_ui::{
   Path as UiPath, PathCommand, Point as UiPoint, Projective, Radii, Rect, Region, RegionOp,
   RegionShape, ShaderView, Shadow, Size, Span, Style, TextView, WindowView,
 };
-use tiny_skia::{IntRect, Pixmap};
+use tiny_skia::Pixmap;
 use vello::kurbo::{
   Affine, BezPath, Cap as KurboCap, Circle, Ellipse, Join as KurboJoin, Point, Rect as KurboRect,
   Stroke as KurboStroke,
@@ -1086,39 +1086,37 @@ impl Encoder<'_, '_> {
     };
     let width = area.width().round().max(0.0) as u32;
     let height = area.height().round().max(0.0) as u32;
-    if width == 0 || height == 0 {
+    if !ShaderEngine::supports_size((width, height)) {
       return;
     }
     let side = width.max(height).max(1);
     let logical_size = shader.rect.width.max(shader.rect.height).round().max(1.0) as u32;
     let theme_scale = self.scale.ceil().max(1.0) as u32;
     let sizes = (side, logical_size, theme_scale);
-    let key0 = shader.image.and_then(|source| {
-      let pixmap = self.icons.get(source, sizes, None)?;
-      Some(
-        self
-          .shaders
-          .engine
-          .upload_input(self.shaders.device, self.shaders.queue, pixmap),
-      )
+    let input0 = shader.capture.as_ref().and_then(|capture| {
+      let pixels = self.icons.capture(capture, (width, height), false)?;
+      Some(self.shaders.engine.upload_capture(
+        self.shaders.device,
+        self.shaders.queue,
+        capture.id,
+        pixels,
+      ))
     });
-    let key1 = shader.image2.and_then(|source| {
-      let pixmap = self.icons.get(source, sizes, None)?;
-      Some(
-        self
-          .shaders
-          .engine
-          .upload_input(self.shaders.device, self.shaders.queue, pixmap),
-      )
+    let input0 = input0.or_else(|| {
+      shader
+        .image
+        .and_then(|source| self.shader_image(source, sizes))
     });
+    let input1 = shader
+      .image2
+      .and_then(|source| self.shader_image(source, sizes));
     let Some(image) = self.shaders.engine.render(
       self.shaders.device,
       self.shaders.queue,
       self.shaders.vello,
       shader,
       (width, height),
-      key0,
-      key1,
+      [input0.as_ref(), input1.as_ref()],
     ) else {
       return;
     };
@@ -1131,6 +1129,20 @@ impl Encoder<'_, '_> {
       Some(Affine::translate((area.x0, area.y0))),
       &clip_path,
     );
+  }
+
+  fn shader_image(
+    &mut self,
+    source: &crabshell_ui::IconSource,
+    sizes: (u32, u32, u32),
+  ) -> Option<wgpu::TextureView> {
+    let pixmap = self.icons.get(source, sizes, None)?;
+    Some(
+      self
+        .shaders
+        .engine
+        .upload_input(self.shaders.device, self.shaders.queue, pixmap),
+    )
   }
 
   fn canvas(&mut self, canvas: &CanvasView<'_>, style: &Style) {
@@ -1285,7 +1297,7 @@ impl Encoder<'_, '_> {
           .unwrap_or(text.color())
       };
 
-      // Group contiguous glyphs sharing font, weight, size, italic flag, and color.
+      // Group contiguous glyphs sharing a font instance, size, italic flag and color.
       let mut idx = 0;
       while idx < run.glyphs.len() {
         let first = &run.glyphs[idx];
@@ -1296,12 +1308,14 @@ impl Encoder<'_, '_> {
           if (
             g.font_id,
             g.font_weight,
+            g.font_variations,
             g.font_size.to_bits(),
             g.cache_key_flags,
             glyph_color(g),
           ) == (
             first.font_id,
             first.font_weight,
+            first.font_variations,
             first.font_size.to_bits(),
             first.cache_key_flags,
             color,
@@ -1317,6 +1331,18 @@ impl Encoder<'_, '_> {
           continue;
         }
         if let Some(font_data) = self.cache.font(self.fonts, first.font_id) {
+          let coords: Vec<_> = self
+            .fonts
+            .get_font_instance(first.font_id, first.font_weight, first.font_variations)
+            .map(|font| {
+              font
+                .shaper()
+                .coords()
+                .iter()
+                .map(|coord| coord.to_bits())
+                .collect()
+            })
+            .unwrap_or_default();
           let skew = first
             .cache_key_flags
             .contains(CacheKeyFlags::FAKE_ITALIC)
@@ -1330,6 +1356,7 @@ impl Encoder<'_, '_> {
           self
             .scene
             .draw_glyphs(&font_data)
+            .normalized_coords(&coords)
             .font_size(first.font_size * scale)
             .hint(text.hinting() == crabshell_ui::TextHinting::Normal)
             .transform(self.transform)
@@ -1422,13 +1449,18 @@ impl Encoder<'_, '_> {
     color: Color,
   ) {
     let same_font = |a: &LayoutGlyph, b: &LayoutGlyph| {
-      (a.font_id, a.font_weight, a.font_size) == (b.font_id, b.font_weight, b.font_size)
+      (a.font_id, a.font_weight, a.font_size, a.font_variations)
+        == (b.font_id, b.font_weight, b.font_size, b.font_variations)
     };
     for batch in glyphs.chunk_by(same_font) {
       let Some(first) = batch.first() else {
         continue;
       };
-      let Some(font) = self.fonts.get_font(first.font_id, first.font_weight) else {
+      let Some(font) =
+        self
+          .fonts
+          .get_font_instance(first.font_id, first.font_weight, first.font_variations)
+      else {
         continue;
       };
       let metrics = font.metrics();
@@ -1563,20 +1595,8 @@ impl Encoder<'_, '_> {
     if !(w >= 1.0 && h >= 1.0) {
       return;
     }
-    let frame = capture.frame;
-    let Some([left, top, part_width, part_height]) = frame.drawn_part(capture.crop) else {
-      return;
-    };
-    let crop = capture.crop.and_then(|_| {
-      let sides = [left, top, part_width, part_height].map(|side| side as i32);
-      IntRect::from_xywh(sides[0], sides[1], part_width, part_height)
-    });
-    if let Some(pixels) =
-      self
-        .icons
-        .capture(capture.id, frame, (w as u32, h as u32), capture.fit, crop)
-    {
-      let img = self.cache.image(pixels);
+    if let Some(pixels) = self.icons.capture(capture, (w as u32, h as u32), true) {
+      let img = self.cache.image(&pixels.pixmap);
       let x = f64::from((capture.rect.x * self.scale).round());
       let y = f64::from((capture.rect.y * self.scale).round());
       self.scene.draw_image(

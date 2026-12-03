@@ -113,6 +113,23 @@ fn buffers(event_loop: &mut EventLoop, id: WindowId) -> usize {
   info.expect("the window").buffers
 }
 
+#[test]
+fn a_capture_identifier_selects_the_exact_window_even_when_titles_match() {
+  use crabshell_ui::CaptureSource;
+
+  let (fake, mut event_loop) = connect(Globals {
+    capture_toplevels: true,
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  cx.capture(CaptureSource::ToplevelIdentifier("b".into()));
+  cx.capture(CaptureSource::ToplevelIdentifier("missing".into()));
+  wait(&mut event_loop, "the named capture", |_| {
+    fake.log().iter().any(|line| line.starts_with("capture "))
+  });
+  assert_eq!(fake.log(), ["capture b"]);
+}
+
 /// At 60 Hz each frame of an animation is drawn when the compositor's
 /// frame callback comes, at the time it came: a clock of its own would
 /// drift across the vblanks, drawing some times a frame late and showing

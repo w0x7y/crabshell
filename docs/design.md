@@ -115,7 +115,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "0.11"
+crabshell = "0.12"
 
 [profile.dev]
 opt-level = 1
@@ -388,7 +388,7 @@ API rules settled in Phase 18, system and outside data:
 - `cx.clipboard()`'s `text()` follows every copy through `ext-data-control-v1`, whatever has the keyboard, and is `None` for a copy a password manager marks secret. `history()` keeps copies from its first call, newest first, at most 100 and 32 MiB, never a secret. An image entry is a `0600` file under `$XDG_RUNTIME_DIR/crabshell/clipboard`; orphaned files from dead PIDs are swept at shell startup too.
 - A selection in a `TextInput`, `TextArea` or selectable `Text` becomes the primary selection, except a password's, and a middle click in a field pastes it at the click.
 - `cx.folder_view(path)` lists one level, hidden entries included, sorted by name ignoring case, at most 10,000, and reads again 50 ms after a change.
-- `cx.system_stats(period)` samples every `period`, at least 250 ms, on a timer that lives with the asking context. Each call samples on its own, so call it once above `per_output`. Reads run on a thread of their own, so a value starts empty and fills a moment later, and each sample wakes the loop twice. CPU use comes from the second sample, and `cpus` lists the online CPUs by number.
+- `cx.system_stats(period)` samples every `period`, at least 250 ms, on a timer that lives with the asking context. Each call samples on its own, so call it once above `per_output`. Reads run on a thread of their own, so a value starts empty and fills a moment later, and each sample wakes the loop twice. CPU use comes from the second sample, and `cpus` lists the online CPUs by number. Each reading in `temperatures` has a `name` with the chip and sensor label and `celsius` in degrees Celsius.
 - `Icon::fallback(source)` draws when the icon's own source can't be found or loaded. `cx.icon_path(name, size)` finds a file as `Icon` does, so `.is_some()` is Quickshell's `hasThemeIcon`. It isn't reactive, but sees `cx.set_icon_theme` at once.
 - `cx.locale()` gives the date names of `LC_ALL`, else `LC_TIME`, else `LANG`, read once from glibc through `locale -k LC_TIME`, and English until then or for a locale that isn't installed. `strftime` fills `%a %A %b %h %B %p` from it, and `^` uppercases a name. `months` is the form used inside a date; a calendar header takes `months_standalone`.
 - `cx.audio().play_sound(path)` plays a PCM or float WAV file once as an event sound, and up to 4 wait for the audio connection. The shell's own sounds aren't in `streams()`.
@@ -413,6 +413,7 @@ API rules settled in 0.9, from porting a Quickshell config:
 - `TextInput` and `TextArea` take `max_length(n)` and `read_only(on)`. A limit cuts typing, pastes and input-method text between graphemes, and cuts text set from outside, writing the cut text back to the signal. While read-only, keys that would edit go on to the window's `on_key`; the caret, selection, Ctrl+C and `on_accept` still work, and input methods don't see the field.
 - `selection_color(color)` and `selected_text_color(color)` color a field's selection and its selected text; `None` keeps the defaults, the text's color at a third of its alpha and the text's own color.
 - `SessionLock::on_key(handler)` gets the keys a lock surface's focused field or button left, as `PanelWindow::on_key` does; Escape clearing the password is the usual one.
+- `SessionLock::observe_keys(|cx, key| ...)` sees presses and repeats delivered to a lock surface before its focused widget, including a password field. It leaves the event for normal dispatch. Use it to animate feedback and never log typed keys.
 - A panel's `width` or `height` may read a child's `geometry`, as in `.height(move || (body.get().height + 16.0).ceil() as u32)`. The panel is laid out at the size it asks for before it is shown, and again whenever that size changes, so its first frame and every later one are drawn at the content's size. Give that child `Style::new().shrink(0.0)`, so a panel smaller than its content can't squeeze it. A side a panel sends as non-zero keeps that size through any configure; only a side sent as 0 takes the compositor's.
 - `cx.notifications().on_notification(handler)` hears each notification as it arrives or is replaced, before `popups()` shows it, while the asking context lives; `hide_popup` inside it keeps it out of the popups, for do not disturb. `set_default_timeout(duration)` sets what `Timeout::Default` means, 5 s until set, for popups that arrive after it. `hold_popup(id, held)` stops a popup's countdown, as for the pointer over it, and `popup_time_left(id)` gives the time left and the whole timeout for a countdown bar; it isn't a signal, so a binding that `cx.frames` ticks reads it.
 - `DesktopEntry::command` is what `launch` runs, the program then its arguments, with field codes filled in as for a launch with no files, or empty for an `Exec` that can't be split.
@@ -468,6 +469,14 @@ API rules settled in 0.11:
 - `Style` adds `const` paint-only 3D fields `perspective`, `rotate_x`, `rotate_y`, `translate_z` and `transform_3d(Matrix4)`, producing a planar `Projective` homography rendered with inverse-homography bilinear sampling on CPU (cached once per frame across tiles) and a WGSL projective pass on GPU (`--features gpu`). Pointer hit-testing maps back through `Projective::invert()`.
 - `Video::new(source)` (in `crabshell-services`, re-exported in the prelude) plays local video files (`.mp4`, `.webm`, `.mkv`, `.mov`, `.gif`) inside a widget box by streaming raw RGBA frames from an external `ffmpeg` process (zero LGPL linking, zero wakeups when unused, paused, hidden or finished). It supports `width`, `height`, `fit`, `playing`, `looping`, `fps` (default 30, clamped `1..=60`), `decode_size` (capped at 4096 a side and 16 MiB per frame), `style`, `visible`, `geometry`, `mapped_geometry`, `accessible_name` and `mask_region`. User closures run inside `catch_unwind` (logged as `Video.<prop>`), missing `ffmpeg` or unreadable files log once without retrying, and every `ffmpeg` process group stops when its owner drops or the shell exits.
 - The prelude adds `ColorParseError`, `RenderBackend`, `TextHinting`, `SubpixelOrder`, `ShaderEffect`, `AnimationController`, `PathAnimation`, `Pinch`, `PinchPhase`, `SwipeView`, `PathView`, `TableColumn`, `TableView`, `Matrix4` and `Video`.
+
+API rules settled in 0.12:
+
+- `Font::axes(&'static [FontAxis])` sets custom variation axes and keeps `Font` a `Copy` value. Use `FontAxis::new(*b"opsz", 24.0)` for optical size. Unknown axes are ignored by the face. Set `wght` with `Font::weight`.
+- `cx.hyprland().submap()` gives a signal for the named keybind submap, or `None` for the default or when unknown. A Hyprland window's optional `stable_id` can go straight into `CaptureSource::ToplevelIdentifier(id)`. When the compositor gives `at` and `size`, subtract its monitor's logical origin from `at` to place the window on that monitor.
+- `SystemStats::network` gives `NetworkThroughput` in bytes per second, after two samples. `gpus` gives `GpuStats` with optional busy share and VRAM bytes. The default sampler leaves sleeping GPUs asleep.
+- `ShaderEffect::capture(move || capture.frame())` uses an explicit screenshot for `tex0` and follows new `refresh()` results. `capture_crop` takes the source's logical rectangle. Both take a value or a closure. `image` is a fallback and `image2` stays in `tex1`. An output capture includes the shell's visible windows.
+- `Style::depth_sort(true)` orders overlapping child planes of equal `z` by their transformed center depth. The nearest draws and hits last. Each child draws as one plane, so intersecting cards need a different layout.
 
 ## Process model and reload
 
@@ -597,6 +606,7 @@ Added after the Phase 1 review on 2026-11-10:
 - `flush()` repeats rounds until nothing is queued. An effect created during a flush first runs later in that same flush; otherwise a new effect first runs at the next flush.
 - At thread exit, once the runtime is torn down, every handle acts as disposed: `set()`, `update()` and `dispose()` do nothing, and `try_get()` returns `None`.
 - `owner.is_disposed()` says whether an owner was disposed, itself or with its parent, so a handle can refuse quietly without making a node to find out (Phase 12).
+- Capture frame signals opt in to notifying surviving readers on disposal. Those readers use `try_get()` so they clear the frame when its owner goes away.
 
 More required tests:
 
@@ -817,6 +827,7 @@ Rules settled while building `crabshell-ui` (0.9 gap fixes):
 - A read-only field refuses edits in `Edit::key`, `Window::paste`, `commit_text`, `delete_around` and `set_preedit`, and turning it on drops the preedit. Ctrl+X in a field that can't copy, such as a password, does nothing, as Ctrl+C does. A screen reader sees it as not editable on its next read; no state-change event is sent.
 - A field's selected text color is chosen per glyph, by where the glyph starts, over span and link colors. Underlines, strikethroughs and the caret keep the text's color. Only a focused field shows its selection, so only it recolors glyphs.
 - Each lock surface wraps `on_key` in its own handler, so a panic disables it on that surface only, logged as `SessionLock[DP-1].on_key`.
+- Each surface also isolates `observe_keys`, which runs before the focused widget with the tree borrow released. A panic logs the surface path and leaves normal key dispatch running.
 - A slider's `limit` caps every write from a drag, the wheel, the keys or a screen reader. `None`, NaN or a limit past the end is the end, and one under the start is the start. A value set from outside past the limit shows where it is, and the next move from there lands at or under it.
 - The wheel and the arrow keys move a slider by `wheel_step`, or by its step without one, or a twentieth of the range without either. With a step, the wheel step is rounded to a whole number of steps, at least one, half away from zero. A drag still snaps to the step, and a screen reader's increment is the wheel step.
 - A button's `pressed` signal turns `true` at a left press or touch on it and `false` at the release. It also turns `false` when the pointer leaves the window, a scroll view takes the drag, the button is turned off, hidden or removed, or its window is dropped. The button's own drag keeps it `true`, a press on a button inside it holds that one instead, and it is written only on a change.
@@ -849,6 +860,7 @@ Rules settled while building `crabshell-ui` (0.11):
 - `Transition::delay` in `cx.animate` and `cx.animation` parks the waiting animation on the timer queue instead of ticking the animation clock during its delay, freeing the timer if the target changes or its owner is disposed.
 - `WallPicker` virtualizes its strip to the cards whose open rectangle overlaps the window plus one card on each side, and decodes resting side cards at `card_width` while focused or sliding cards decode at `focused_width`.
 - `Color::parse` (`const fn`), `Display`, `FromStr` and `Serialize`/`Deserialize` accept `#rrggbb` / `#rrggbbaa` hex strings or `{ r, g, b, a? }` objects while preserving `Color::hex`'s compile-time panic messages. `Font::named` interns runtime strings into a `LazyLock<Mutex<FontInterner>>` capped at 128 distinct families and 256 bytes each, rejecting empty or control-character strings and falling back to `"sans-serif"`.
+- A font keeps its axis settings in a static slice. At most 32 entries are considered, finite values only, with the last one winning for a repeated tag. The text system admits 128 nonempty family, weight, slant and settings combinations. New combinations past the cap use default axes.
 
 ## Rendering
 
@@ -878,7 +890,7 @@ v0.1 draws on the CPU with `tiny-skia`, straight into shared-memory buffers, and
 
 ### Text
 
-- `cosmic-text` shapes and lays out text, and rasterizes glyphs through `swash` with its own glyph cache.
+- `frus-cosmic-text` (a cosmic-text fork) shapes, lays out and rasterizes variable fonts with their axis settings. Both renderers use the coordinates it shaped with. It uses `swash` for bitmap glyphs.
 - Don't scan every system font at startup. On a machine with thousands of font files, that alone could miss the 100 ms startup target. Resolve the families the config names through fontconfig and load only those files into `cosmic-text`'s font database. Missing glyphs use fontconfig's fallback list. Fonts a config bundles with `cx.add_font` are read from its bytes, and a family they provide at the weight and slant asked for skips fontconfig. In Phase 0, fontconfig's startup took about 15 of the 17.7 ms to first frame, and its cache files held about 4 MiB of memory.
 - Glyphs are drawn as grayscale alpha masks by default. `TextHinting::Normal` snaps horizontal glyph positions and advances to whole pixels (and enables Vello hinting on GPU). `SubpixelOrder::Rgb`, `Bgr` or `Auto` enables horizontal LCD subpixel rasterization through `swash` on untransformed 1x CPU surfaces over opaque pixels, falling back to grayscale on translucent pixels to avoid color fringing.
 
@@ -1033,6 +1045,7 @@ Rules settled while building `crabshell-render` (0.11):
 - Without `--features gpu` or without a compatible GPU adapter, `Renderer::with_backend` and `Renderer::set_backend(RenderBackend::Gpu)` log a warning and stay on `RenderBackend::Cpu`.
 - Horizontal LCD subpixel masks (`SubpixelOrder::Rgb` / `Bgr`, or `Auto` resolved per output in `crabshell-wayland`) rasterize lazily through `swash::scale::ScaleContext` (0 bytes allocated while off, capped at 2,048 cached glyphs) only on untransformed 1x CPU surfaces over opaque pixels (`dst_a == 255`); translucent pixels fall back to average grayscale coverage to prevent color fringing. On GPU, `TextHinting::Normal` passes `.hint(true)` to Vello's glyph draw.
 - `ShaderEffect` compiles user WGSL (capped at 64 KiB, pipeline cache capped at 64, offscreen targets capped at 4096 px a side and 16 MiB) inside a `wgpu` validation error scope so invalid shaders log once and skip cleanly. Offscreen `Rgba8Unorm` shader targets register directly with Vello via `register_texture` / `mark_override_image_dirty` and unregister after 16 unused frames, avoiding extra CPU readbacks.
+- Shader capture inputs share screencopy's frame size limits and keep one scaled frame and GPU upload per shader. A changed frame or crop repaints the widget. Clearing the frame or dropping the widget releases its capture cache.
 
 ## Wayland platform
 
@@ -1175,6 +1188,7 @@ Rules settled while building `crabshell-wayland` (Phase 10):
 - A session with no live view ends after its frame. While one is live, the next frame is asked for once a window that showed the last one drew it, so frames come no faster than they show and nothing comes while those windows can't draw. A frame the same as before asks again at once, which the compositor answers only when the source changes. A live view that joins a session waiting for its windows to draw asks for the next frame at once, since those windows may be hidden and never draw; the compositor answers once the source changes. A session stops waiting for a window with no view of it. A view whose box outgrows its frame, or a higher scale, starts the session again.
 - `buffer_constraints` starts a new session; any other failure is tried again once. A stopped source ends the session and keeps the last frame; an output announced again gets a new session.
 - Window views pair an `ext_foreign_toplevel_handle_v1` with the wlr toplevel of the same app id and title, oldest unpaired first, freeing a pair whose wlr toplevel went. Two windows with the same app id and title may swap; the two protocols share no identifier, so that is the protocols' limit.
+- `CaptureSource::ToplevelIdentifier` instead names an ext toplevel directly and waits for its first `done`. It needs no wlr toplevel list. Hyprland 0.57's IPC `stableId` gives the same identifier.
 
 Rules settled while building `crabshell-wayland` (Phase 11):
 
@@ -1410,6 +1424,7 @@ Rules settled while building `crabshell-services` (Phase 12):
 - Hyprland: `j/status` is read once, at the first `focus_workspace`. A `configProvider` of `lua` means a switch is `hl.dsp.focus({ workspace = "…" })`, with backslash and quote escaped and control characters written as `\ddd`; `hyprlang`, or `unknown request` from Hyprland before 0.55, means `workspace …`. Any other reply is logged and read as the old syntax. Switches wait for the answer, at most 64, and go if it can't be asked.
 - Hyprland: workspace references match by id when both have one, otherwise by the `address` 0.57 added, and named workspaces sort first. A shown special workspace is active, and focused on the focused monitor. `fullscreen` is a flag in older Hyprland and a mode later, where 2 is fullscreen and 1 maximized. Hyprland 0.42 and later are supported; on 0.41 and older, from 2024, a maximized window counts as fullscreen. Urgency comes only from `urgent` events and ends on that window's `activewindowv2` or `closewindow`.
 - Hyprland: a reply over 8 MiB, or one that isn't JSON, is logged and the last list kept, and an entry that doesn't parse is left out. Texts are cut to 4 KiB at a character, at most 4096 entries per list and 4096 urgent windows are kept, and event lines past 1 MiB are dropped. A dispatch over 8 KiB isn't sent, and any reply but `ok` is logged. Handlers run after the event's reads are sent, with nothing borrowed, inside `catch_unwind`, and one that panics is logged and not called again.
+- Hyprland asks for the current submap on first use and after reconnect. A `submap` event takes precedence over an earlier reply. Older versions may only report changes.
 - Hyprland is tested against a fake Hyprland built from its docs and its BSD-3 source; on 2026-11-15 its IPC also passed a hand check on Hyprland 0.57.2 with a Lua config.
 
 Rules settled while building `crabshell-services` (Phase 13):
@@ -1444,6 +1459,7 @@ Rules settled while building `crabshell-services` (Phase 18):
 - niri: one connection sends `"EventStream"` and keeps the lists as niri-ipc's `EventStreamState` does. Unknown events are skipped. A stream that closes is opened once more, and lost for good if it closes again before an event past niri's opening state, or on a line over 1 MiB. Texts are cut to 4 KiB and lists to 4096. Each action is one JSON line on a connection of its own, at most 8 KiB and 64 waiting. niri is GPL, so its IPC was read as a spec only and the tests use a fake niri.
 - Folders are watched with the shared directory mask, so a write shows once its file is closed. A folder reached through a link isn't followed when its target is removed and made again, as with a file.
 - Stats are read on one thread, started with the first sampler and ended with the last, since an NVMe sensor can take 100 ms to answer. A tick while a read runs is skipped, and a panic there is logged and gives an empty sample. They read regular files only, 64 KiB each, and count guest time in user time. Sensors are synced against `/sys/class/hwmon` on each sample (keeping cached labels on unchanged sensors and discovering hot-added chips or sensors on awake chips), and a chip whose `runtime_status` is `suspended` isn't read, so a sleeping GPU stays asleep.
+- The same worker samples up to 256 interfaces from `/proc/net/dev` and up to 32 DRM cards from sysfs. It skips GPU reads unless the card is active. Before Linux 6.13, AMD GPU load is only read when runtime suspend is disabled. The default sampler runs no GPU tools.
 - Locale: one `locale -k LC_TIME` run with `LC_ALL` set, on a thread, its output capped at 64 KiB.
 - Sound: WAV is parsed in-house, PCM U8, S16, S24, S32 and F32, 1 to 8 channels, up to 16 MiB, unknown chunks skipped. A stream plays with `media.role` `event` and goes once drained.
 
@@ -1479,7 +1495,7 @@ One Cargo workspace with seven crates. Each crate owns one area, so an agent can
 | Crate                | Owns                                                                                                                                                                                                                                                                                  | Depends on           | Main external crates                                                                                                                              |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `crabshell-reactive` | Signals, memos, effects, owners, flush                                                                                                                                                                                                                                                | none                 | `slotmap`                                                                                                                                         |
-| `crabshell-ui`       | `Cx`, widgets, styles, layout, text layout, hit testing, focus, invalidation                                                                                                                                                                                                          | reactive             | `taffy`, `cosmic-text`, `fontconfig`, `unicode-segmentation`, `serde`                                                                             |
+| `crabshell-ui`       | `Cx`, widgets, styles, layout, text layout, hit testing, focus, invalidation                                                                                                                                                                                                          | reactive             | `taffy`, `frus-cosmic-text`, `fontconfig`, `unicode-segmentation`, `serde`                                                                        |
 | `crabshell-render`   | Drawing into pixmaps (CPU default, optional GPU), damage tracking, glyphs, icons, images                                                                                                                                                                                              | ui                   | `tiny-skia`, `resvg`, `png`, `swash`, `zune-jpeg`, `gif`, `image-webp`; optional (`gpu` feature): `vello`, `wgpu`                                 |
 | `crabshell-wayland`  | Event loop, windows, popups, outputs, pointer, keyboard, text input, clipboard, primary selection, data control, shm buffers, idle, toplevels, session lock, workspaces, shortcut inhibitors, global shortcuts, focus grabs                                                           | reactive, ui, render | `smithay-client-toolkit` (with `xkbcommon`), `calloop`, `wayland-protocols`, `wayland-protocols-wlr`, `wayland-scanner`, `wayland-server` (tests) |
 | `crabshell-services` | Workspaces, tray, audio, clock, power, Bluetooth, network, media players, notifications, desktop entries, programs, files, folders, sockets, PAM, greetd, polkit, Hyprland, niri, logind, brightness, HTTP, system stats, locale, PipeWire's graph, the screen reader                 | reactive, ui         | `zbus`, `serde_json`, `libpulse-binding`, `jiff`, `calloop`, `serde`, `inotify`, `rustix`, `nonstick`, `nix`                                      |
@@ -1491,6 +1507,7 @@ One Cargo workspace with seven crates. Each crate owns one area, so an agent can
 ### Dependency policy
 
 - Pin every external version once, in the workspace `Cargo.toml` under `[workspace.dependencies]`.
+- `frus-cosmic-text` 0.6.0 (MIT or Apache-2.0) adds variable axes across shaping and glyph caches while keeping the `cosmic_text` library name. The frozen Phase 0 spike still uses upstream cosmic-text 0.19.
 - Add a crate only when it saves more than about 200 lines or implements a protocol or file format. Add it to the table above first.
 - `nix` 0.31.3 (MIT), with only its `user` feature, looks users up by uid through NSS with a safe `getpwuid_r`, and is the version calloop already uses. `wayland-server` (MIT) builds the fake compositor the wayland and `crabshell` tests run against, and is a dev-dependency only.
 - Rust crates must be MIT, Apache-2.0, BSD, ISC, Zlib or Unicode licensed. `cargo deny check licenses advisories` enforces this with `deny.toml`, in CI on every push, and fails on a security advisory against any dependency unless `deny.toml` ignores it with a reason.
@@ -1502,18 +1519,18 @@ One Cargo workspace with seven crates. Each crate owns one area, so an agent can
 
 The baseline is Quickshell running the same bar, with workspaces, tray, volume and clock, on the same machine and output. Use Quickshell's `Quickshell.I3` module for workspaces, and check that it connects to Sway's socket. Don't compare against numbers found online.
 
-| Metric                                          | Target                                                     | Measured                                                                     | How to measure                                                      |
-| ----------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Idle memory (RSS), v0.1 bar on one 1080p output | 30 MB or less, and at most a quarter of Quickshell's       | 22.3 MiB, 18% of Quickshell's 125.2 MiB; the counter example 19.8 MiB        | `ps -o rss= -p <pid>` after 60 s idle                               |
-| Idle wakeups                                    | 1 per minute with a minute clock and nothing else changing | The bar: 2 context switches at the minute boundary, none between. Counter: 0 | `perf stat -e 'syscalls:sys_exit_epoll_wait' -p <pid> -- sleep 300` |
-| Startup to first frame                          | 100 ms or less                                             | 12.8 ms for the counter, counted from the first start                        | The shell logs the time from `main` to its first committed buffer   |
-| Workspace switch to screen                      | Within one frame, 16 ms at 60 Hz                           | Median 0.6 ms, slowest 0.8 ms                                                | The shell logs the time from the IPC event to the commit            |
-| Rebuild after a one-line edit                   | 10 s or less                                               | 1.0 s                                                                        | The supervisor logs each build's duration                           |
-| Time a reload leaves the screen without a bar   | 200 ms or less                                             | None: 107 screenshots through a reload all show it                           | The CLI's exit check screenshots the private Sway through a reload  |
-| Back after `kill -9`                            | 2 s or less                                                | 1.03 s                                                                       | `crates/crabshell-cli/tests/exit_check.rs`                          |
-| Supervisor RSS with the shell up                | No target                                                  | 5.6 MiB                                                                      | `ps -o rss= -p <pid>`                                               |
+| Metric                                          | Target                                                     | Measured                                                              | How to measure                                                      |
+| ----------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Idle memory (RSS), v0.1 bar on one 1080p output | 30 MB or less, and at most a quarter of Quickshell's       | 22.6 MiB, 18% of Quickshell's 125.2 MiB; the counter example 19.7 MiB | `ps -o rss= -p <pid>` after 60 s idle                               |
+| Idle wakeups                                    | 1 per minute with a minute clock and nothing else changing | The bar wakes at the minute boundary only. Counter: 0                 | `perf stat -e 'syscalls:sys_exit_epoll_wait' -p <pid> -- sleep 300` |
+| Startup to first frame                          | 100 ms or less                                             | 21.9 ms for the counter, counted from the first start                 | The shell logs the time from `main` to its first committed buffer   |
+| Workspace switch to screen                      | Within one frame, 16 ms at 60 Hz                           | Median 0.4 ms, slowest 0.4 ms                                         | The shell logs the time from the IPC event to the commit            |
+| Rebuild after a one-line edit                   | 10 s or less                                               | 1.0 s                                                                 | The supervisor logs each build's duration                           |
+| Time a reload leaves the screen without a bar   | 200 ms or less                                             | None: 112 screenshots through a reload all show it                    | The CLI's exit check screenshots the private Sway through a reload  |
+| Back after `kill -9`                            | 2 s or less                                                | 1.026 s                                                               | `crates/crabshell-cli/tests/exit_check.rs`                          |
+| Supervisor RSS with the shell up                | No target                                                  | 4.2 MiB                                                               | `ps -o rss= -p <pid>`                                               |
 
-Memory, wakeup, first-frame and workspace-switch rows measured on 2026-12-03 in release builds on headless Sway (post-0.10.1 Tier 3 and Tier 4, CPU default); the last four rows on 2026-11-18, after Phase 19. With `--features gpu` and `RenderBackend::Gpu` active on an AMD Radeon integrated GPU (RADV REMBRANDT), RSS is ~52.7 MiB and a 1080p 15-card slanted `WallPicker` renders in 4.9 ms (0 bytes / 0 ms added to default CPU builds). The counter's 19.8 MiB is essentially unchanged from 19.7 MiB at 0.9.5 (19.5 MiB at 0.8.2; 18.0 MiB at 0.7, before reading whether a screen reader is on). The memory, wakeup, first-frame and workspace-switch rows come from `measure_the_counter_bar` on one 1920×1080 output at scale 1. The last four rows are the template bar under `crabshell run`, from the CLI's exit check. Phase 0 was the go/no-go gate: the spike used 13.2 MiB against Quickshell 0.3.2's 125.2 MiB for the same bar, with the full data in `spike/RESULTS.md`.
+Memory, wakeup, first-frame and workspace-switch rows measured on 2026-12-03 in release builds on headless Sway (0.12, CPU default). The last four rows are from that day's supervisor exit check. With `--features gpu` and `RenderBackend::Gpu` active on an AMD Radeon integrated GPU (RADV REMBRANDT), RSS is ~52.7 MiB and a 1080p 15-card slanted `WallPicker` renders in 4.9 ms (0 bytes / 0 ms added to default CPU builds). The counter uses 19.7 MiB (19.8 MiB at 0.11.1, 19.7 MiB at 0.9.5, 19.5 MiB at 0.8.2, 18.0 MiB at 0.7 before reading whether a screen reader is on). The memory, wakeup, first-frame and workspace-switch rows come from `measure_the_counter_bar` on one 1920×1080 output at scale 1. The exit check uses the template bar under `crabshell run`. Phase 0 was the go/no-go gate: the spike used 13.2 MiB against Quickshell 0.3.2's 125.2 MiB for the same bar, with the full data in `spike/RESULTS.md`.
 
 This table holds the latest numbers. A change that moves one updates its row; older runs are in git history.
 
@@ -1568,7 +1585,6 @@ Left out, with the reason:
 - In-process video libraries (`MediaPlayer`, `VideoOutput`). Linking ffmpeg or GStreamer pulls LGPL C libraries disallowed by the permissive license policy. Out-of-process `Video` (via an external `ffmpeg` subprocess, like `curl` for HTTP) covers video playback inside cards, lock screens and previews, while `mpvpaper` (plus `swww` for static images and GIFs) covers full-screen desktop video wallpapers.
 - A separate render or animation thread. It would break the single-threaded `Rc`/`RefCell` model, and `--features gpu` already renders heavy 1080p scenes in ~4.9 ms.
 - What a Rust config already has. `States` and `PropertyChanges` are an enum and a `match`. `Qt.callLater` is the coalescing each flush does. `ListModel`, `DelegateModel` and `ObjectModel` are a signal holding a `Vec`. `layer.enabled` is what opacity and clipping already do. `WebSocket`, `Qt.labs.settings`, `qsTr`, `Qt.md5` and `StandardPaths` are crates and std. `Qt.openUrlExternally` is `xdg-open` through `exec_detached`. Controls' `Switch`, `CheckBox`, `ComboBox`, `TabBar` and `StackView` are a `Button`, `PopupWindow`, `Menu` or `children_keyed` with styles.
-- Variable-font axes other than weight, such as Material Symbols' fill, since cosmic-text 0.19 sets only the weight axis.
 
 ### Still open
 
@@ -1578,8 +1594,9 @@ Upstream reports, with their drafts, are tracked in [issue #3](https://github.co
 - nonstick 0.1.2 frees its own copy of a PAM answer without zeroing it, and no `pam_setcred` runs, so Kerberos tickets aren't refreshed on unlock. Crabshell's crates forbid the `unsafe` a fix of their own would need, so both wait on nonstick.
 - A config-local PAM directory, as Quickshell's `PamContext.configDirectory`, waits on nonstick too: it has no `pam_start_confdir`, and the crates forbid the `unsafe` a call of their own would need. A lock screen's own PAM stack goes in `/etc/pam.d`.
 - On the default CPU backend, an animated full-screen mask region costs about 22 to 25 ms a frame at scale 2, and a 1080p `WallPicker` slide or bloom repaints the whole window in about 28 ms. Opting into `--features gpu` (`cx.set_renderer(RenderBackend::Gpu)`) cuts the 1080p `WallPicker` to ~4.9 ms (~17.9 ms at 4K 2×).
-- cosmic-text 0.19 (still the latest release as of 2026-12-02) keeps the leading space on an elided wrapped line, and pulls in unmaintained `ttf-parser 0.25.1` (`RUSTSEC-2026-0192`) via `fontdb 0.23`. `cosmic-text`'s `main` branch already fixed both (`fontdb 0.24` and PR #535); Crabshell keeps its workaround and `deny.toml` ignore until the next `cosmic-text` release ships.
-- Settled limits: window views pair windows by app id and title, the most the protocols give; neither `geometry` nor `mapped_geometry` can say where a window is on its output, which Wayland doesn't tell a client; Hyprland 0.42 and later are supported; and the dashboard's 38.6 MiB with a 1080p wallpaper is no breach of rule 1, whose cap is for the counter bar, since a 1080p picture and its window buffer take about 16 MiB.
+- The text shaper still needs Crabshell's leading-space fix on elided lines and still uses `fontdb 0.23` with unmaintained `ttf-parser 0.25.1` (`RUSTSEC-2026-0192`). Upstream cosmic-text fixed these on `main` through PR #535 and `fontdb 0.24`.
+- Settled limits: wlr window views pair by app id and title. Hyprland 0.57 gives exact capture IDs and window geometry through IPC. Wayland doesn't give clients output-relative positions for their own windows. Hyprland 0.42 and later are supported. The dashboard uses 38.6 MiB with a 1080p wallpaper, which takes about 16 MiB with its window buffer. The 30 MB cap is for the counter bar.
+- Output captures include the shell itself. The compositor can blur what is behind a panel, but it cannot give `ShaderEffect` a live texture of the layers under it. The GPU backend still presents through `wl_shm`. A direct buffer path needs safe GPU ownership transfer to the compositor as well as export and synchronization.
 - Crabshell has no wrapper widgets, since a `Stack` or `Button` with a padded style covers `WrapperItem`, `WrapperRectangle` and `WrapperMouseArea`, and `Style::clip` covers `ClippingRectangle`.
 
 ### Breaking changes in 0.9
@@ -1591,17 +1608,17 @@ The gaps found porting a Quickshell config shipped as 0.9. Against 0.8:
 - `max_length` writes a cut value back to its signal.
 - `CaptureRequest::size` is infinite for a view with a crop, which asks for the source's whole frame.
 
-0.9.1 fixes a layout bug: an absolute child with `right` or `bottom`, or two opposite insets, inside a parent smaller than the window now sits in that parent's padding box, where 0.9 and earlier measured from the window.
+  0.9.1 fixes a layout bug: an absolute child with `right` or `bottom`, or two opposite insets, inside a parent smaller than the window now sits in that parent's padding box, where 0.9 and earlier measured from the window.
 
-0.9.4 adds a public `decode_size` field to `ImageFilters`, which breaks struct literals that don't use `..ImageFilters::default()`.
+  0.9.4 adds a public `decode_size` field to `ImageFilters`, which breaks struct literals that don't use `..ImageFilters::default()`.
 
-0.9.5 fixes a layout crash in taffy 0.15.1's rounding pass when a container becomes empty or hidden after holding absolute children by rounding layouts in place in `place`, and speeds up layered and masked animations (kept layers from the first moving frame, large buffer reuse within a draw, straight-edge mask skipping, and word and byte blending).
+  0.9.5 fixes a layout crash in taffy 0.15.1's rounding pass when a container becomes empty or hidden after holding absolute children by rounding layouts in place in `place`, and speeds up layered and masked animations (kept layers from the first moving frame, large buffer reuse within a draw, straight-edge mask skipping, and word and byte blending).
 
-0.9.6 defers `crabshell run` hot reloads while the shell holds an `ext-session-lock` session lock, resuming the pending rebuild and handoff once the compositor confirms unlock.
+  0.9.6 defers `crabshell run` hot reloads while the shell holds an `ext-session-lock` session lock, resuming the pending rebuild and handoff once the compositor confirms unlock.
 
-0.9.7 advances animations at frame callbacks instead of a free-running timer, makes every easing exact at 0 and 1, and keeps cropped screencopy views and images revealed at a new scale from stalling at fractional scales.
+  0.9.7 advances animations at frame callbacks instead of a free-running timer, makes every easing exact at 0 and 1, and keeps cropped screencopy views and images revealed at a new scale from stalling at fractional scales.
 
-0.9.8 follows symlinks when reading an image's file extension, draws a cached copy of an image's new source while its new size decodes instead of showing the slot's previous picture, and decodes smaller files ahead of large ones on the image worker.
+  0.9.8 follows symlinks when reading an image's file extension, draws a cached copy of an image's new source while its new size decodes instead of showing the slot's previous picture, and decodes smaller files ahead of large ones on the image worker.
 
 ### Breaking changes in 0.10
 
@@ -1610,6 +1627,14 @@ The gaps found porting a Quickshell config shipped as 0.9. Against 0.8:
 ### Breaking changes in 0.11
 
 New public fields break struct literals that don't use `..Style::new()`, `..Font::new(...)` or exhaustive patterns: `Style` adds `perspective`, `rotate_x`, `rotate_y`, `translate_z` and `transform_3d`; `Font` adds `hinting`; and `OutputInfo` adds `subpixel`. Everything else in 0.11 is new: the optional GPU renderer (`--features gpu`, `cx.set_renderer`), custom WGSL `ShaderEffect` widgets and presets, `TextHinting` and 1x LCD `SubpixelOrder`, `PanelWindow::fit_content`, `Tray::mask_region`, live JSON themes (`Color::parse` / serde and `Font::named`), `AnimationController`, `PathAnimation`, `Easing::{Elastic, Bounce}`, `Button::on_pinch`, `SwipeView`, `PathView`, `TableView`, `Matrix4`, `Video` (via external `ffmpeg`) and `crabshell init --template` (`sway`, `hyprland`, `niri`, `minimal`).
+
+### Breaking changes in 0.12
+
+Struct literals need new fields in `SystemStats` (`network`, `gpus`), `HyprlandToplevel` (`stable_id`, `at`, `size`), `Font` (`axes`), `Style` (`depth_sort`) and the render-facing `ShaderView` (`capture`). Existing constructors and builders keep their defaults.
+
+`CaptureSource` adds `ToplevelIdentifier`. Exhaustive matches need to handle it.
+
+Custom renderers that name `cosmic_text` types from `TextSystem`, `TextView` or `TextRun` need the `frus-cosmic-text` package, which adds variable font axis support. The Rust library name stays `cosmic_text`.
 
 ## Rules for AI agents
 

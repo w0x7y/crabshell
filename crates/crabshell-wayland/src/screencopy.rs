@@ -345,7 +345,7 @@ impl Platform {
           (None, request)
         }),
     );
-    // A view of a capture captures nothing, so only its drop tells of it.
+    // Shared capture consumers report cleared frames independently of requests.
     let dropped = crabshell_ui::dropped_captures();
     if !dropped.is_empty() {
       self.renderer.forget_captures(&dropped);
@@ -511,6 +511,9 @@ impl Platform {
         Some(Target::Output(output.clone()))
       }
       CaptureSource::Toplevel(id) => self.toplevel_handle(*id).map(Target::Toplevel),
+      CaptureSource::ToplevelIdentifier(identifier) => self
+        .toplevel_handle_by_identifier(identifier)
+        .map(Target::Toplevel),
       _ => None,
     }
   }

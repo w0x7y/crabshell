@@ -176,6 +176,49 @@ fn the_pointer_finds_the_highest_z_first() {
 }
 
 #[test]
+fn depth_sorted_children_draw_and_hit_the_nearest_plane_last() {
+  let mut h = Harness::new();
+  let depth = h.cx.signal(10.0);
+  let (near, far) = (Counter::default(), Counter::default());
+  let (n, f) = (near.clone(), far.clone());
+  let stack = Stack::new()
+    .style(Style::new().depth_sort(true))
+    .child(
+      Button::new(Icon::new("moving").size(20))
+        .style(move || Style::new().perspective(400.0).translate_z(depth.get()))
+        .on_click(move |_| n.hit()),
+    )
+    .child(
+      Button::new(Icon::new("fixed").size(20))
+        .style(Style::new().rotate_x(5.0))
+        .on_click(move |_| f.hit()),
+    );
+  let window = h.window(h.panel().child(stack), 200.0, 30.0);
+  let last = || {
+    node_at(window.view().root(), &[0])
+      .children()
+      .last()
+      .expect("a front child")
+      .path()
+      .to_owned()
+  };
+  let click = || {
+    window.pointer_motion(Point::new(10.0, 10.0));
+    window.pointer_button(PointerButton::Left, true);
+    window.pointer_button(PointerButton::Left, false);
+  };
+  assert!(last().ends_with("Button[0]"));
+  click();
+  window.take_damage();
+  depth.set(-10.0);
+  h.frame(&window);
+  assert!(!window.take_damage().is_empty());
+  assert!(last().ends_with("Button[1]"));
+  click();
+  assert_eq!((near.get(), far.get()), (1, 1));
+}
+
+#[test]
 fn a_z_change_repaints_without_a_layout() {
   let mut h = Harness::new();
   let z = h.cx.signal(0);

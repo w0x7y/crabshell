@@ -218,7 +218,19 @@ let toplevels = hyprland.toplevels();</code></pre>
                 <code>address</code>, <code>class</code>, <code>title</code>,
                 <code>workspace</code>, <code>monitor</code>,
                 <code>floating</code>, <code>fullscreen</code>,
-                <code>focused</code> and <code>urgent</code>.
+                <code>focused</code> and <code>urgent</code>. When given,
+                <code>at</code> and <code>size</code> give the window's position
+                and size in logical pixels. Subtract its monitor's
+                <code>x</code> and <code>y</code> for the position on that
+                monitor.
+              </td>
+            </tr>
+            <tr>
+              <td><code>submap()</code></td>
+              <td>
+                A signal with the current named keybind submap, or
+                <code>None</code>
+                for the default or if Hyprland hasn't reported it.
               </td>
             </tr>
             <tr>
@@ -423,7 +435,11 @@ Row::new().children_keyed(
               <td>
                 <code>CaptureSource::Output(name)</code> for a monitor or
                 <code>CaptureSource::Toplevel(id)</code> for a window, with an
-                id from <code>cx.toplevels()</code>.
+                id from <code>cx.toplevels()</code>. On Hyprland 0.57, use
+                <code>CaptureSource::ToplevelIdentifier(id)</code> with the
+                window's <code>stable_id</code> from
+                <code>cx.hyprland().toplevels()</code> to select it exactly,
+                even when titles match.
               </td>
             </tr>
             <tr>
@@ -520,6 +536,8 @@ cx.effect(move || {
     open.update(|open| *open = !*open);
   }
 });</code></pre>
+        <pre><code class="lua">-- hyprland.lua
+hl.bind("SUPER + D", hl.dsp.global("crabshell:launcher"))</code></pre>
         <pre><code># hyprland.conf
 bind = SUPER, D, global, crabshell:launcher</code></pre>
         <p>

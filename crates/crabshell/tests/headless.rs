@@ -6395,6 +6395,7 @@ fn pinned_stats() -> SystemStats {
         celsius: 52.4,
       },
     ],
+    ..SystemStats::default()
   }
 }
 

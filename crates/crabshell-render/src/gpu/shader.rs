@@ -17,6 +17,7 @@ use vello::peniko::{Color as PenikoColor, ImageData};
 use vello::{AaConfig, RenderParams, Scene};
 
 use super::{BlobKey, IMAGE_RECENT, block_on, preserve_image_atlas, sample_hash};
+use crate::icons::CapturePixels;
 
 /// Maximum WGSL source length accepted from a config (64 KiB).
 const MAX_WGSL_BYTES: usize = 64 * 1024;
@@ -166,6 +167,13 @@ struct InputTexture {
   _texture: wgpu::Texture,
   view: wgpu::TextureView,
   used: u64,
+  revision: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum InputKey {
+  Image(BlobKey),
+  Capture(u64),
 }
 
 /// Lazily initialized pipeline for 3D projective warping.
@@ -196,7 +204,7 @@ pub(super) struct ShaderEngine {
   /// `Ok(pipeline)` or `Err(())` for invalid WGSL (logged once per source hash).
   pipelines: HashMap<u64, Result<wgpu::RenderPipeline, ()>>,
   targets: HashMap<u64, ShaderTarget>,
-  inputs: HashMap<BlobKey, InputTexture>,
+  inputs: HashMap<InputKey, InputTexture>,
   proj_pipeline: Option<ProjectivePipeline>,
   proj_targets: HashMap<u64, ProjectiveTarget>,
   frame: u64,
@@ -210,14 +218,51 @@ impl ShaderEngine {
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     pixmap: &Pixmap,
-  ) -> BlobKey {
-    self.ensure_input(device, queue, pixmap)
+  ) -> wgpu::TextureView {
+    let data = pixmap.data();
+    let key = InputKey::Image(BlobKey {
+      ptr: data.as_ptr() as usize,
+      width: pixmap.width(),
+      height: pixmap.height(),
+      sample: sample_hash(data),
+    });
+    self.ensure_input(device, queue, pixmap, key, 0)
+  }
+
+  pub(super) fn upload_capture(
+    &mut self,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    id: u64,
+    pixels: &CapturePixels,
+  ) -> wgpu::TextureView {
+    // Replacing the previous upload prevents live frames piling up in the cache.
+    self.ensure_input(
+      device,
+      queue,
+      &pixels.pixmap,
+      InputKey::Capture(id),
+      pixels.revision,
+    )
+  }
+
+  pub(super) fn forget_captures(&mut self, gone: &[u64]) {
+    for &id in gone {
+      self.inputs.remove(&InputKey::Capture(id));
+    }
+  }
+
+  pub(super) fn supports_size((width, height): (u32, u32)) -> bool {
+    width != 0
+      && height != 0
+      && width <= MAX_SHADER_SIDE
+      && height <= MAX_SHADER_SIDE
+      && u64::from(width) * u64::from(height) <= MAX_SHADER_PIXELS
   }
 
   /// Renders `shader` into a `(width, height)` `Rgba8Unorm` texture registered
-  /// with `vello` and returns its `ImageData` handle, or `None` if the WGSL
-  /// failed validation or dimensions exceed the safety caps.
-  #[allow(clippy::too_many_arguments)]
+  /// with `vello`, at a size accepted by `supports_size`. Returns its
+  /// `ImageData` handle, or `None` if the WGSL failed validation.
   pub(super) fn render(
     &mut self,
     device: &wgpu::Device,
@@ -225,18 +270,8 @@ impl ShaderEngine {
     vello: &mut vello::Renderer,
     shader: &ShaderView<'_>,
     (width, height): (u32, u32),
-    key0: Option<BlobKey>,
-    key1: Option<BlobKey>,
+    [input0, input1]: [Option<&wgpu::TextureView>; 2],
   ) -> Option<ImageData> {
-    if width == 0
-      || height == 0
-      || width > MAX_SHADER_SIDE
-      || height > MAX_SHADER_SIDE
-      || u64::from(width) * u64::from(height) > MAX_SHADER_PIXELS
-    {
-      return None;
-    }
-
     let hash = hash_wgsl(shader.wgsl);
     if !self.pipelines.contains_key(&hash) {
       if self.pipelines.len() >= MAX_PIPELINES {
@@ -308,12 +343,8 @@ impl ShaderEngine {
       .shared
       .as_ref()
       .expect("shared resources initialized above");
-    let view0 = key0
-      .and_then(|k| self.inputs.get(&k))
-      .map_or(&shared.fallback_view, |t| &t.view);
-    let view1 = key1
-      .and_then(|k| self.inputs.get(&k))
-      .map_or(&shared.fallback_view, |t| &t.view);
+    let view0 = input0.unwrap_or(&shared.fallback_view);
+    let view1 = input1.unwrap_or(&shared.fallback_view);
 
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
       label: Some("crabshell-shader-bg"),
@@ -671,20 +702,18 @@ impl ShaderEngine {
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     pixmap: &Pixmap,
-  ) -> BlobKey {
+    key: InputKey,
+    revision: u64,
+  ) -> wgpu::TextureView {
     let data = pixmap.data();
-    let key = BlobKey {
-      ptr: data.as_ptr() as usize,
-      width: pixmap.width(),
-      height: pixmap.height(),
-      sample: sample_hash(data),
-    };
     let frame = self.frame;
-    if let Some(entry) = self.inputs.get_mut(&key) {
+    if let Some(entry) = self.inputs.get_mut(&key)
+      && entry.revision == revision
+    {
       entry.used = frame;
-      return key;
+      return entry.view.clone();
     }
-    if self.inputs.len() >= MAX_INPUT_TEXTURES {
+    if self.inputs.len() >= MAX_INPUT_TEXTURES && !self.inputs.contains_key(&key) {
       self.inputs.clear();
     }
     let width = pixmap.width();
@@ -728,11 +757,12 @@ impl ShaderEngine {
       key,
       InputTexture {
         _texture: texture,
-        view,
+        view: view.clone(),
         used: frame,
+        revision,
       },
     );
-    key
+    view
   }
 }
 

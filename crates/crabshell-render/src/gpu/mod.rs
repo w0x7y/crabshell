@@ -35,7 +35,8 @@ pub(super) const IMAGE_RECENT: u64 = 64;
 /// `0x0` `Images::default()`, causing `vello` to free and replace its
 /// persistent GPU image atlas with a `1x1` texture while its `ImageCache`
 /// keeps previously uploaded entries marked non-dirty. Adding a 0-alpha
-/// gradient patch keeps the atlas alive with zero visual output.
+/// gradient patch keeps the atlas alive with zero visual output. Remove
+/// when upgrading to a Vello release that includes linebender/vello#2090.
 pub(super) fn preserve_image_atlas(scene: &mut Scene) {
   if scene.encoding().resources.patches.is_empty() {
     let clear = vello::peniko::Gradient::new_linear((0.0, 0.0), (1.0, 0.0))
@@ -269,6 +270,10 @@ impl GpuRenderer {
       cache: GpuCache::new(),
       shaders: shader::ShaderEngine::default(),
     })
+  }
+
+  pub(crate) fn forget_captures(&mut self, gone: &[u64]) {
+    self.shaders.forget_captures(gone);
   }
 
   /// Draws `view`'s dirty area into `pixels` and returns the areas to report

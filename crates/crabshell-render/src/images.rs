@@ -23,7 +23,7 @@ pub(crate) const MAX_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_SVG_BYTES: u64 = 4 * 1024 * 1024;
 
 /// The widest and tallest image decoded, in pixels.
-const MAX_SIDE: u32 = 8192;
+pub(crate) const MAX_SIDE: u32 = 8192;
 
 /// The most pixels an image may have: a 6K picture, 96 MiB decoded.
 pub(crate) const MAX_PIXELS: u64 = 24_000_000;

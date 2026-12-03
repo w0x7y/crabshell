@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use crabshell_ui::{
-  CaptureFrame, Color, Fit, IconPixels, IconSource, ImageFilters, ImageStatus, ImageTransition,
+  CaptureView, Color, Fit, IconPixels, IconSource, ImageFilters, ImageStatus, ImageTransition,
   ImageView,
 };
 use resvg::usvg;
@@ -73,6 +73,8 @@ pub(crate) struct Icons {
   /// Each screencopy view's frame, scaled to its box: one a view, replaced
   /// when its frame or box changes.
   captures: HashMap<u64, Capture>,
+  #[cfg(feature = "gpu")]
+  capture_revision: u64,
   /// Each animated image's place in its GIF, by image id.
   playbacks: HashMap<u64, Playback>,
   /// What each image with a transition shows, by image id.
@@ -228,13 +230,20 @@ impl Playback {
 struct Capture {
   /// The frame scaled, by its shared allocation.
   frame: Shared,
+  source_size: (u32, u32),
   width: u32,
   height: u32,
   fit: Fit,
   crop: Option<IntRect>,
   /// `None` if the frame couldn't be scaled; drawn as nothing.
-  pixmap: Option<Pixmap>,
+  pixmap: Option<CapturePixels>,
   used: u64,
+}
+
+pub(crate) struct CapturePixels {
+  pub(crate) pixmap: Pixmap,
+  #[cfg(feature = "gpu")]
+  pub(crate) revision: u64,
 }
 
 /// What an icon was rasterized from, and at what size.
@@ -385,6 +394,8 @@ impl Icons {
       rasterized: 0,
       lookups: 0,
       captures: HashMap::new(),
+      #[cfg(feature = "gpu")]
+      capture_revision: 0,
       playbacks: HashMap::new(),
       transitions: HashMap::new(),
       modified: HashMap::new(),
@@ -1328,20 +1339,56 @@ impl Icons {
     moved
   }
 
-  /// View `view`'s `frame` scaled to `width` by `height` pixels as `fit`
-  /// says. Each view keeps one, scaled again when its frame or box
-  /// changes. `None` if the frame's pixels don't fit its size.
+  /// The drawable part of a capture, scaled to the box in pixels. Each
+  /// view keeps one copy, scaled again when its frame or box changes.
+  /// A screencopy view can snap a crop to its box to avoid resampling.
   pub(crate) fn capture(
     &mut self,
-    view: u64,
-    frame: &CaptureFrame,
+    capture: &CaptureView<'_>,
     (width, height): (u32, u32),
-    fit: Fit,
-    crop: Option<IntRect>,
-  ) -> Option<&Pixmap> {
+    snap_crop: bool,
+  ) -> Option<&CapturePixels> {
+    let view = capture.id;
+    let frame = capture.frame;
+    let fit = capture.fit;
+    if frame.width > crate::images::MAX_SIDE
+      || frame.height > crate::images::MAX_SIDE
+      || u64::from(frame.width) * u64::from(frame.height) > crate::images::MAX_PIXELS
+    {
+      tracing::warn!(
+        width = frame.width,
+        height = frame.height,
+        "capture exceeds size limits"
+      );
+      return None;
+    }
+    // The same crop test that `shown` uses for a screencopy view.
+    let Some([left, top, part_width, part_height]) = frame.drawn_part(capture.crop) else {
+      if frame.drawn_part(None).is_none() {
+        tracing::warn!(
+          width = frame.width,
+          height = frame.height,
+          bytes = frame.rgba.len(),
+          "invalid capture pixels"
+        );
+      }
+      return None;
+    };
+    let crop = if capture.crop.is_some() {
+      let crop = IntRect::from_xywh(left as i32, top as i32, part_width, part_height)?;
+      Some(if snap_crop {
+        box_sized(crop, (width, height), (frame.width, frame.height))
+      } else {
+        crop
+      })
+    } else {
+      None
+    };
     let shared = Shared(Rc::clone(&frame.rgba));
+    let source_size = (frame.width, frame.height);
     let kept = self.captures.get(&view).is_some_and(|kept| {
       kept.frame == shared
+        && kept.source_size == source_size
         && (kept.width, kept.height, kept.fit, kept.crop) == (width, height, fit, crop)
     });
     if !kept {
@@ -1357,11 +1404,7 @@ impl Icons {
         .and_then(|source| match crop {
           // The crop is cut to the frame, so the part is never empty.
           Some(crop) => source
-            .clone_rect(box_sized(
-              crop,
-              (width, height),
-              (frame.width, frame.height),
-            ))
+            .clone_rect(crop)
             .ok_or_else(|| format!("a crop of {crop:?} outside the frame"))
             .and_then(
               |part| match (part.width(), part.height()) == (width, height) {
@@ -1379,11 +1422,19 @@ impl Icons {
         view,
         Capture {
           frame: shared,
+          source_size,
           width,
           height,
           fit,
           crop,
-          pixmap: scaled.ok(),
+          pixmap: scaled.ok().map(|pixmap| CapturePixels {
+            pixmap,
+            #[cfg(feature = "gpu")]
+            revision: {
+              self.capture_revision += 1;
+              self.capture_revision
+            },
+          }),
           used: self.frame,
         },
       );

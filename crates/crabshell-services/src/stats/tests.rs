@@ -78,6 +78,100 @@ fn memory_is_in_bytes() {
 }
 
 #[test]
+fn network_rates_use_elapsed_time_and_reset_with_their_interfaces() {
+  let dir = TempDir::new();
+  let proc = dir.path().join("proc");
+  let mut sampler = sampler(&dir);
+  let start = Instant::now();
+  let mut sample = |seconds, counters: &[(&str, u64, u64)]| {
+    let mut text = String::from("Inter-| Receive | Transmit\n face |bytes|bytes\n");
+    for (name, rx, tx) in counters {
+      text.push_str(&format!(" {name}: {rx} 0 0 0 0 0 0 0 {tx} 0 0 0 0 0 0 0\n"));
+    }
+    write(&proc, "net/dev", &text);
+    let mut stats = SystemStats::default();
+    sampler.network(&mut stats, start + Duration::from_secs(seconds));
+    stats.network
+  };
+
+  let first = sample(0, &[("wlan0", 200, 100), ("eth0", 50, 50)]);
+  assert_eq!(first[0].interface, "eth0");
+  assert_eq!(first[1].rx_bytes_per_second, None);
+  assert_eq!(first[1].tx_bytes_per_second, None);
+
+  let next = sample(2, &[("wlan0", 300, 120), ("eth0", 30, 50), ("lo", 40, 40)]);
+  assert_eq!(next[0].rx_bytes_per_second, None, "reset counter");
+  assert_eq!(next[0].tx_bytes_per_second, Some(0.0));
+  assert_eq!(next[1].rx_bytes_per_second, None, "new interface");
+  assert_eq!(next[2].rx_bytes_per_second, Some(50.0));
+  assert_eq!(next[2].tx_bytes_per_second, Some(10.0));
+
+  sample(3, &[("lo", 41, 41)]);
+  let returned = sample(5, &[("eth0", 40, 60), ("lo", 45, 45)]);
+  assert_eq!(returned[0].rx_bytes_per_second, None, "interface returned");
+  assert_eq!(returned[0].tx_bytes_per_second, None);
+  assert_eq!(returned[1].rx_bytes_per_second, Some(2.0));
+}
+
+#[test]
+fn gpu_stats_leave_sleeping_cards_unread_and_report_available_metrics() {
+  let dir = TempDir::new();
+  write(dir.path(), "proc/sys/kernel/osrelease", "6.18.2-test\n");
+  let drm = dir.path().join("sys/class/drm");
+  for card in ["card0", "card1", "card3", "card4-DP-1"] {
+    write(
+      &drm,
+      &format!("{card}/device/power/runtime_status"),
+      "active\n",
+    );
+  }
+  write(&drm, "card1/device/power/runtime_status", "suspended\n");
+  write(&drm, "card1/device/gpu_busy_percent", "asleep\n");
+  write(&drm, "card0/device/gpu_busy_percent", "42\n");
+  write(&drm, "card0/device/mem_info_vram_used", "1024\n");
+  write(&drm, "card0/device/mem_info_vram_total", "4096\n");
+  write(&drm, "card3/device/mem_info_vram_total", "invalid\n");
+  let mut sampler = sampler(&dir);
+  let logs = capture_logs(|| {
+    let gpus = sampler.sample().gpus;
+    assert_eq!(
+      gpus.iter().map(|gpu| gpu.card.as_str()).collect::<Vec<_>>(),
+      ["card0", "card1", "card3"]
+    );
+    assert_eq!(gpus[0].load, Some(0.42));
+    assert_eq!(gpus[0].vram_used, Some(1024));
+    assert_eq!(gpus[0].vram_total, Some(4096));
+    assert_eq!(gpus[1].load, None);
+    assert_eq!(gpus[1].vram_used, None);
+    assert_eq!(gpus[2].load, None);
+    assert_eq!(gpus[2].vram_total, None);
+  });
+  assert!(!logs.contains("card1/device/gpu_busy_percent"), "{logs}");
+  assert!(logs.contains("card3/device/mem_info_vram_total"), "{logs}");
+
+  write(&drm, "card1/device/power/runtime_status", "active\n");
+  write(&drm, "card1/device/gpu_busy_percent", "15\n");
+  assert_eq!(sampler.sample().gpus[1].load, Some(0.15));
+}
+
+#[test]
+fn old_kernels_only_read_gpu_load_when_runtime_suspend_is_disabled() {
+  let dir = TempDir::new();
+  write(dir.path(), "proc/sys/kernel/osrelease", "6.12.14-test\n");
+  let device = dir.path().join("sys/class/drm/card0/device");
+  write(&device, "power/runtime_status", "active\n");
+  write(&device, "power/control", "auto\n");
+  write(&device, "gpu_busy_percent", "50\n");
+  write(&device, "mem_info_vram_used", "1024\n");
+  let mut sampler = sampler(&dir);
+  let gpus = sampler.sample().gpus;
+  assert_eq!(gpus[0].load, None);
+  assert_eq!(gpus[0].vram_used, Some(1024));
+  write(&device, "power/control", "on\n");
+  assert_eq!(sampler.sample().gpus[0].load, Some(0.5));
+}
+
+#[test]
 fn temperatures_are_named_by_chip_and_label_or_number() {
   let dir = TempDir::new();
   let sys = dir.path().join("sys/class/hwmon");

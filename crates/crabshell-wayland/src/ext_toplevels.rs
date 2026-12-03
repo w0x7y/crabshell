@@ -1,7 +1,8 @@
 //! Windows to capture. A capture names a window by its handle from
 //! `ext-foreign-toplevel-list-v1`, while [`Toplevel`](crate::Toplevel) ids
 //! come from `wlr-foreign-toplevel-management`, so each ext handle is
-//! paired with the wlr window of the same app id and title.
+//! paired with the wlr window of the same app id and title. An exact
+//! ext identifier can name the handle without pairing.
 
 use smithay_client_toolkit::reexports::client::{
   Connection, Dispatch, QueueHandle, delegate_noop, event_created_child,
@@ -34,6 +35,7 @@ pub(crate) struct ExtToplevels {
 /// An ext handle, destroyed when dropped.
 struct Handle {
   proxy: ExtForeignToplevelHandleV1,
+  identifier: Option<String>,
   /// The app id and title since the last `done`.
   pending: (String, String),
   /// As of the last `done`; `None` before the first.
@@ -82,17 +84,8 @@ impl Platform {
   /// binds `ext_foreign_toplevel_list_v1` and the toplevel capture source
   /// manager. `None` while no handle is paired with it.
   pub(crate) fn toplevel_handle(&mut self, id: u64) -> Option<ExtForeignToplevelHandleV1> {
+    self.bind_toplevel_sources();
     let ext = &mut self.captures.toplevels;
-    if !std::mem::replace(&mut ext.asked, true) {
-      ext.list = self.registry.bind_one(&self.qh, 1..=1, ()).ok();
-      ext.sources = self.registry.bind_one(&self.qh, 1..=1, ()).ok();
-      if ext.list.is_none() || ext.sources.is_none() {
-        tracing::warn!(
-          "the compositor lacks ext-foreign-toplevel-list or \
-           ext-foreign-toplevel-image-capture-source, so views of windows show nothing"
-        );
-      }
-    }
     let wlr: Vec<(u64, (&str, &str))> = self.foreign.names().collect();
     let ext_names = ext.handles.iter_mut().filter_map(|handle| {
       let (app_id, title) = handle.current.as_ref()?;
@@ -104,6 +97,32 @@ impl Platform {
       .iter()
       .find(|handle| handle.paired == Some(id))?;
     Some(handle.proxy.clone())
+  }
+
+  pub(crate) fn toplevel_handle_by_identifier(
+    &mut self,
+    identifier: &str,
+  ) -> Option<ExtForeignToplevelHandleV1> {
+    self.bind_toplevel_sources();
+    let handle = self.captures.toplevels.handles.iter().find(|handle| {
+      handle.current.is_some() && handle.identifier.as_deref() == Some(identifier)
+    })?;
+    Some(handle.proxy.clone())
+  }
+
+  fn bind_toplevel_sources(&mut self) {
+    let ext = &mut self.captures.toplevels;
+    if std::mem::replace(&mut ext.asked, true) {
+      return;
+    }
+    ext.list = self.registry.bind_one(&self.qh, 1..=1, ()).ok();
+    ext.sources = self.registry.bind_one(&self.qh, 1..=1, ()).ok();
+    if ext.list.is_none() || ext.sources.is_none() {
+      tracing::warn!(
+        "the compositor lacks ext-foreign-toplevel-list or \
+         ext-foreign-toplevel-image-capture-source, so views of windows show nothing"
+      );
+    }
   }
 }
 
@@ -130,6 +149,7 @@ impl Dispatch<ExtForeignToplevelListV1, ()> for Platform {
         }
         ext.handles.push(Handle {
           proxy: toplevel,
+          identifier: None,
           pending: Default::default(),
           current: None,
           paired: None,
@@ -167,6 +187,17 @@ impl Dispatch<ExtForeignToplevelHandleV1, ()> for Platform {
     match event {
       Event::AppId { app_id } => handle.pending.0 = cut(app_id),
       Event::Title { title } => handle.pending.1 = cut(title),
+      Event::Identifier { identifier } => {
+        if handle.current.is_none()
+          && handle.identifier.is_none()
+          && (1..=32).contains(&identifier.len())
+          && identifier.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+        {
+          handle.identifier = Some(identifier);
+        } else {
+          tracing::warn!("the compositor sent an invalid toplevel identifier");
+        }
+      }
       Event::Done => handle.current = Some(handle.pending.clone()),
       Event::Closed => {
         handles.remove(index);

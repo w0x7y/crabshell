@@ -20,11 +20,16 @@ use crate::window::{Output, Window};
 /// A `surface` builder, as stored.
 type Build = Rc<dyn Fn(&Cx, &Output) -> Box<dyn Widget>>;
 
-/// An `on_key` handler, as stored.
+/// A key handler, shared by every surface before it is wrapped per surface.
 type OnKey = Rc<dyn Fn(&Cx, &KeyEvent) -> bool>;
 
-/// The style, shared by every surface, the builder and `on_key`.
-type Parts = (Option<Rc<dyn Fn() -> Style>>, Option<Build>, Option<OnKey>);
+/// The style, builder and key handlers shared by every surface.
+type Parts = (
+  Option<Rc<dyn Fn() -> Style>>,
+  Option<Build>,
+  Option<OnKey>,
+  Option<OnKey>,
+);
 
 /// A lock screen: while `locked` is true, the compositor shows only its
 /// surfaces, one covering each output, and nothing else gets input. Lock
@@ -45,6 +50,7 @@ pub struct SessionLock {
   style: Option<Prop<Style>>,
   surface: Option<Build>,
   on_key: Option<OnKey>,
+  key_observer: Option<OnKey>,
   refused: Option<Signal<bool>>,
 }
 
@@ -100,6 +106,20 @@ impl SessionLock {
     self.on_key = Some(Rc::new(handler));
     self
   }
+
+  /// Observes key presses and repeats the compositor delivers to a lock
+  /// surface, before the focused widget handles them. This includes keys
+  /// typed into a password field. The observer receives that surface's
+  /// context and leaves the event available for normal dispatch. A panic
+  /// is logged as `SessionLock[DP-1].observe_keys` and disables only that
+  /// surface's observer.
+  pub fn observe_keys(mut self, observer: impl Fn(&Cx, &KeyEvent) + 'static) -> SessionLock {
+    self.key_observer = Some(Rc::new(move |cx, event| {
+      observer(cx, event);
+      false
+    }));
+    self
+  }
 }
 
 /// A [`SessionLock`] as the platform holds it: whether the config wants
@@ -141,7 +161,12 @@ impl Lock {
       wanted,
       locked: cx.signal(false),
       refused: lock.refused,
-      parts: cx.signal((lock.style.map(Prop::shared), lock.surface, lock.on_key)),
+      parts: cx.signal((
+        lock.style.map(Prop::shared),
+        lock.surface,
+        lock.on_key,
+        lock.key_observer,
+      )),
       cx,
     }
   }
@@ -180,7 +205,7 @@ impl Lock {
   /// that path, and the surface shows only the lock's style. `None` once
   /// the lock's owner is gone.
   pub fn surface(&self, output: &Output) -> Option<Window> {
-    let (style, build, on_key) = untrack(|| self.parts.try_with(Clone::clone))?;
+    let (style, build, on_key, key_observer) = untrack(|| self.parts.try_with(Clone::clone))?;
     let path: Rc<str> = format!("SessionLock[{}]", output.name()).into();
     let cx = self
       .cx
@@ -211,11 +236,13 @@ impl Lock {
     let style = style.map(|style| (move || style()).into_prop());
     let mut mounted = borrow(&tree);
     // Each surface's own, so a panic disables it on that surface only.
-    mounted.keyboard.handler = on_key.map(|on_key| {
+    let isolated = |on_key: OnKey| {
       Rc::new(Handler::new(move |cx: &Cx, event: &KeyEvent| {
         on_key(cx, event)
       })) as KeyHandler
-    });
+    };
+    mounted.keyboard.handler = on_key.map(isolated);
+    mounted.keyboard.observer = key_observer.map(isolated);
     mounted.mount_root(style, child);
     drop(mounted);
     Some(Window { tree, owner })

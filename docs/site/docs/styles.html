@@ -252,6 +252,13 @@ const QUOTE: Font = BODY.italic();</code></pre>
           without asking fontconfig, which also makes the first frame faster.
         </p>
         <p>
+          Use <code>Font::axes</code> for variable font axes such as optical
+          size. The font ignores tags it doesn't have. Set weight separately
+          with <code>weight</code>.
+        </p>
+        <pre><code class="rs">const AXES: &amp;[FontAxis] = &amp;[FontAxis::new(*b"opsz", 24.0)];
+const TITLE: Font = Font::new("Roboto Flex", 24.0).axes(AXES);</code></pre>
+        <p>
           When the family name comes from a file at run time, use
           <code>Font::named(&amp;family, 13.0)</code>. It interns up to 128
           distinct names so <code>Font</code> stays <code>Copy</code>, and falls
@@ -404,6 +411,12 @@ CARD.translate(0.0, (1.0 - shown.get()) * 80.0).scale(0.9 + 0.1 * shown.get())</
         <pre><code class="rs">const TILT: Style = CARD.perspective(700.0).rotate_y(24.0).translate_z(16.0);
 let m = Matrix4::rotate_x(12.0).then(Matrix4::rotate_y(-20.0));
 CARD.perspective(800.0).transform_3d(m)</code></pre>
+        <p>
+          Put <code>depth_sort(true)</code> on a stack to draw nearer cards on
+          top within each <code>z</code> layer. Clicks follow the same order.
+          The sort uses each child's transformed center, so use it for separate
+          planes that don't intersect.
+        </p>
         <h2 id="transitions">Fades between styles</h2>
         <p>
           Give a style a <code>transition</code>, and a change to that style

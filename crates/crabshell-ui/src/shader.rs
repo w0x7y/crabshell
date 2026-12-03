@@ -9,10 +9,12 @@ use std::time::Duration;
 use crabshell_reactive::Memo;
 
 use crate::cx::Cx;
+use crate::geometry::Rect;
 use crate::keyed;
 use crate::prop::{IntoProp, Prop};
+use crate::screencopy::{CaptureFrame, CaptureNode};
 use crate::style::Color;
-use crate::tree::{Change, NodeId, NodeKind, Tree};
+use crate::tree::{Change, NodeId, NodeKind, Tree, replace};
 use crate::widgets::{
   Child, Common, Element, ElementKind, IconSource, Widget, container_methods, describe,
   style_method,
@@ -149,10 +151,11 @@ pub(crate) struct ShaderProps {
   pub(crate) color2: Option<Prop<Color>>,
   pub(crate) image: Option<Prop<Option<IconSource>>>,
   pub(crate) image2: Option<Prop<Option<IconSource>>>,
+  pub(crate) capture: Option<Prop<Option<CaptureFrame>>>,
+  pub(crate) capture_crop: Option<Prop<Option<Rect>>>,
 }
 
 /// Stored state of a [`ShaderEffect`] node in the UI tree.
-#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ShaderNode {
   pub(crate) wgsl: String,
   pub(crate) time: f32,
@@ -163,6 +166,7 @@ pub(crate) struct ShaderNode {
   pub(crate) color2: Color,
   pub(crate) image: Option<IconSource>,
   pub(crate) image2: Option<IconSource>,
+  pub(crate) capture: Option<Box<CaptureNode>>,
 }
 
 impl Default for ShaderNode {
@@ -177,6 +181,7 @@ impl Default for ShaderNode {
       color2: Color::rgba(0, 0, 0, 0),
       image: None,
       image2: None,
+      capture: None,
     }
   }
 }
@@ -215,6 +220,8 @@ impl ShaderEffect {
         color2: None,
         image: None,
         image2: None,
+        capture: None,
+        capture_crop: None,
       },
       children: Vec::new(),
       common: Common::default(),
@@ -223,7 +230,8 @@ impl ShaderEffect {
 
   /// Built-in liquid glass effect with subtle refraction, fresnel edge
   /// highlight and diagonal sheen. Bind an optional backdrop with
-  /// [`image`](Self::image) and tint with [`color`](Self::color).
+  /// [`image`](Self::image) or [`capture`](Self::capture) and tint with
+  /// [`color`](Self::color).
   pub fn liquid_glass() -> ShaderEffect {
     ShaderEffect::new(LIQUID_GLASS_WGSL)
       .params([0.02, 0.45, 0.22, 0.0])
@@ -310,6 +318,26 @@ impl ShaderEffect {
   /// Optional second image bound to `tex1` in WGSL.
   pub fn image2(mut self, source: impl IntoProp<Option<IconSource>>) -> ShaderEffect {
     self.props.image2 = Some(source.into_prop());
+    self
+  }
+
+  /// Binds a captured frame to `tex0`. [`image`](Self::image) supplies
+  /// `tex0` while the capture has no drawable pixels. The shader reads
+  /// frames supplied by the config and never requests screencopy itself.
+  ///
+  /// Bind `move || capture.frame()` to a handle made by
+  /// [`Cx::capture`]. The compositor must offer output or toplevel
+  /// capture, and an output frame can include the shader's own window.
+  pub fn capture(mut self, frame: impl IntoProp<Option<CaptureFrame>>) -> ShaderEffect {
+    self.props.capture = Some(frame.into_prop());
+    self
+  }
+
+  /// The part of [`capture`](Self::capture) sampled by `tex0`, in the
+  /// source's logical pixels. The rectangle is clipped to the frame and
+  /// stretched to the shader box. `None` uses the whole frame.
+  pub fn capture_crop(mut self, rect: impl IntoProp<Option<Rect>>) -> ShaderEffect {
+    self.props.capture_crop = Some(rect.into_prop());
     self
   }
 
@@ -428,6 +456,27 @@ impl Tree {
         true
       });
     });
+    if props.capture.is_some() {
+      self.update_shader(id, |shader| {
+        shader.capture = Some(Box::new(CaptureNode::new()));
+        false
+      });
+      self.bind_opt(id, props.capture, "capture", |tree, id, value| {
+        tree.update_shader(id, |shader| {
+          shader
+            .capture
+            .as_mut()
+            .is_some_and(|capture| capture.show(value))
+        });
+      });
+      self.bind_opt(id, props.capture_crop, "capture_crop", |tree, id, value| {
+        tree.update_shader(id, |shader| {
+          shader.capture.as_mut().is_some_and(|capture| {
+            replace(&mut capture.crop, value) != Change::None && capture.frame.is_some()
+          })
+        });
+      });
+    }
   }
 
   fn update_shader(&mut self, id: NodeId, f: impl FnOnce(&mut ShaderNode) -> bool) {

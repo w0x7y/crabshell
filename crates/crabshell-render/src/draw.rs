@@ -340,11 +340,15 @@ impl Renderer {
     self.icons.rasterized()
   }
 
-  /// Drops the scaled frames kept for screencopy views `gone`, at once:
+  /// Drops the scaled frames kept for capture consumers `gone`, at once:
   /// each is as large as its view, and an idle shell may draw nothing
   /// for a long while.
   pub fn forget_captures(&mut self, gone: &[u64]) {
     self.icons.forget_captures(gone);
+    #[cfg(feature = "gpu")]
+    if let Some(gpu) = &mut self.gpu {
+      gpu.forget_captures(gone);
+    }
   }
 
   /// From now on, decodes image files on a worker thread, which starts
@@ -2128,7 +2132,8 @@ impl Painter<'_> {
     color: Color,
   ) {
     let same_font = |a: &LayoutGlyph, b: &LayoutGlyph| {
-      (a.font_id, a.font_weight, a.font_size) == (b.font_id, b.font_weight, b.font_size)
+      (a.font_id, a.font_weight, a.font_size, a.font_variations)
+        == (b.font_id, b.font_weight, b.font_size, b.font_variations)
     };
     for glyphs in glyphs.chunk_by(same_font) {
       self.font_decorations(pixmap, origin, glyphs, baseline, lines, color);
@@ -2152,7 +2157,11 @@ impl Painter<'_> {
     let Some(first) = glyphs.first() else {
       return;
     };
-    let Some(font) = self.fonts.get_font(first.font_id, first.font_weight) else {
+    let Some(font) =
+      self
+        .fonts
+        .get_font_instance(first.font_id, first.font_weight, first.font_variations)
+    else {
       return;
     };
     let metrics = font.metrics();
@@ -2299,23 +2308,8 @@ impl Painter<'_> {
     let Some((x, y, width, height)) = self.picture_area(pixmap, capture.rect) else {
       return;
     };
-    let frame = capture.frame;
-    // The same test `shown` makes, so a view that draws nothing isn't
-    // shown.
-    let Some([left, top, part_width, part_height]) = frame.drawn_part(capture.crop) else {
-      return;
-    };
-    let crop = capture.crop.and_then(|_| {
-      // Within the frame, which is at most 8192 pixels a side.
-      let sides = [left, top, part_width, part_height].map(|side| side as i32);
-      tiny_skia::IntRect::from_xywh(sides[0], sides[1], part_width, part_height)
-    });
-    let size = (width, height);
-    if let Some(pixels) = self
-      .icons
-      .capture(capture.id, frame, size, capture.fit, crop)
-    {
-      transition::blit(pixmap, (x, y), pixels);
+    if let Some(pixels) = self.icons.capture(capture, (width, height), true) {
+      transition::blit(pixmap, (x, y), &pixels.pixmap);
     }
   }
 
@@ -3009,7 +3003,7 @@ fn rasterize_subpixel(
   use swash::scale::{Render, Source, StrikeWith};
   use swash::zeno::{Angle, Format, Transform as ZenoTransform, Vector};
 
-  let font = fonts.get_font(key.font_id, key.font_weight)?;
+  let font = fonts.get_font_instance(key.font_id, key.font_weight, key.font_variations)?;
   let swash_font = font.as_swash();
   let variable_weight = swash_font
     .variations()
@@ -3018,7 +3012,9 @@ fn rasterize_subpixel(
     .builder(swash_font)
     .size(f32::from_bits(key.font_size_bits))
     .hint(!key.flags.contains(CacheKeyFlags::DISABLE_HINTING));
-  if let Some(variation) = variable_weight {
+  if key.font_variations != 0 {
+    scaler = scaler.normalized_coords(font.shaper().coords().iter().map(|coord| coord.to_bits()));
+  } else if let Some(variation) = variable_weight {
     scaler = scaler.normalized_coords(swash_font.variations().normalized_coords([(
       swash::Tag::from_be_bytes(*b"wght"),
       f32::from(key.font_weight.0).clamp(variation.min_value(), variation.max_value()),

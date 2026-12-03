@@ -416,6 +416,8 @@ pub struct Font {
   pub letter_spacing: f32,
   /// OpenType features turned on or off, in order.
   pub features: &'static [FontFeature],
+  /// Variable OpenType axis settings, using the face's defaults when empty.
+  pub axes: &'static [FontAxis],
   /// Optional per-font hinting override; `None` inherits the shell's
   /// default from `TextSystem`.
   pub hinting: Option<TextHinting>,
@@ -434,6 +436,7 @@ impl Font {
       italic: false,
       letter_spacing: 0.0,
       features: &[],
+      axes: &[],
       hinting: None,
     }
   }
@@ -479,6 +482,15 @@ impl Font {
     Font { features, ..self }
   }
 
+  /// Sets variable font axes, such as `FontAxis::new(*b"opsz", 24.0)`.
+  /// Each face applies the axes it has and clamps them to its own ranges.
+  /// The first 32 entries are considered, with the last finite value for
+  /// each tag winning. [`Font::weight`] sets `wght`. After 128 distinct
+  /// variants in this text system, new variants use default axes.
+  pub const fn axes(self, axes: &'static [FontAxis]) -> Font {
+    Font { axes, ..self }
+  }
+
   /// The same font with an explicit hinting mode, overriding the shell
   /// default.
   pub const fn hinting(self, hinting: TextHinting) -> Font {
@@ -486,6 +498,22 @@ impl Font {
       hinting: Some(hinting),
       ..self
     }
+  }
+}
+
+/// A variable font axis's four-byte OpenType tag and design-space value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontAxis {
+  /// The four bytes of the axis tag, such as `*b"opsz"` for optical size.
+  pub tag: [u8; 4],
+  /// The value in the font axis's own units.
+  pub value: f32,
+}
+
+impl FontAxis {
+  /// An axis at `value`, in the font axis's own units.
+  pub const fn new(tag: [u8; 4], value: f32) -> FontAxis {
+    FontAxis { tag, value }
   }
 }
 
@@ -1225,6 +1253,9 @@ pub struct Style {
   /// lowest first; siblings of equal `z` keep their order, later on top.
   /// 0 by default. It changes no layout.
   pub z: Option<i32>,
+  /// Whether to order this widget's children of equal `z` by their
+  /// transformed center depth, from farthest to nearest.
+  pub depth_sort: Option<bool>,
   /// The columns and rows of a [`Grid`](crate::Grid) it takes, each at
   /// least 1.
   pub span: Option<(u32, u32)>,
@@ -1303,6 +1334,7 @@ impl Style {
       right: None,
       bottom: None,
       z: None,
+      depth_sort: None,
       span: None,
       translate: None,
       scale: None,
@@ -1725,6 +1757,16 @@ impl Style {
     Style { z: Some(z), ..self }
   }
 
+  /// Sorts overlapping child planes by depth within each `z` layer.
+  /// Nearer centers draw and hit on top. Each child remains one plane,
+  /// so this is for cards that stack without intersecting.
+  pub const fn depth_sort(self, sort: bool) -> Style {
+    Style {
+      depth_sort: Some(sort),
+      ..self
+    }
+  }
+
   /// Makes the widget take `columns` columns and `rows` rows of its
   /// [`Grid`](crate::Grid). 0 counts as 1.
   pub const fn span(self, columns: u32, rows: u32) -> Style {
@@ -1888,6 +1930,7 @@ impl Style {
       right: or(over.right, self.right),
       bottom: or(over.bottom, self.bottom),
       z: or(over.z, self.z),
+      depth_sort: or(over.depth_sort, self.depth_sort),
       span: or(over.span, self.span),
       translate: or(over.translate, self.translate),
       scale: or(over.scale, self.scale),
@@ -2003,6 +2046,26 @@ impl Style {
   /// The planar projective transform for a widget with 3D transform fields,
   /// including a slide's `displace`, or `None` when the widget is purely 2D.
   pub(crate) fn projective(&self, rect: Rect, displace: Point) -> Option<Projective> {
+    let matrix = self.matrix_3d(rect, displace)?;
+    Some(Projective::from_matrix4(&matrix))
+  }
+
+  pub(crate) fn center_depth(&self, rect: Rect) -> f32 {
+    let Some(matrix) = self.matrix_3d(rect, Point::default()) else {
+      return 0.0;
+    };
+    let (x, y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+    let [first, second, _, last] = matrix.cols;
+    let w = first[3] * x + second[3] * y + last[3];
+    let depth = (first[2] * x + second[2] * y + last[2]) / w;
+    if w > 0.0 && depth.is_finite() {
+      depth + 0.0
+    } else {
+      0.0
+    }
+  }
+
+  fn matrix_3d(&self, rect: Rect, displace: Point) -> Option<Matrix4> {
     if !self.has_3d() {
       return None;
     }
@@ -2046,8 +2109,7 @@ impl Style {
     if persp > 0.0 {
       mat = mat.then(Matrix4::perspective(persp));
     }
-    mat = mat.then(Matrix4::translate(ox + tx, oy + ty, 0.0));
-    Some(Projective::from_matrix4(&mat))
+    Some(mat.then(Matrix4::translate(ox + tx, oy + ty, 0.0)))
   }
 
   /// Where this style moves a widget laid out at `rect`, from its own

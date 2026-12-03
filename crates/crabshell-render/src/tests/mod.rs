@@ -19,6 +19,7 @@ mod dashes;
 mod decode;
 mod effects;
 mod filters;
+mod font_axes;
 mod glyphs;
 mod golden;
 mod gpu;

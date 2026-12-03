@@ -588,6 +588,153 @@ mod accelerated {
   }
 
   #[test]
+  fn gpu_shader_effect_samples_cropped_compositor_capture_and_reacts_to_refresh() {
+    use crabshell_ui::{
+      CaptureFrame, CaptureSource, IconPixels, IconSource, Rect, ShaderEffect, deliver_capture,
+      wanted_captures,
+    };
+    use std::rc::Rc;
+
+    let mut gpu = gpu_scene();
+    let capture = gpu.cx.capture(CaptureSource::Output(String::from("DP-1")));
+    let crop = gpu.cx.signal(Some(Rect::new(16.0, 0.0, 16.0, 16.0)));
+    let tex1_blue = IconSource::Pixels(IconPixels {
+      width: 1,
+      height: 1,
+      data: Rc::from([255, 0, 0, 255]),
+    });
+    let tex0_red = IconSource::Pixels(IconPixels {
+      width: 1,
+      height: 1,
+      data: Rc::from([255, 255, 0, 0]),
+    });
+    let wgsl = r#"
+      fn shade(uv: vec2<f32>) -> vec4<f32> {
+        let first = textureSample(tex0, samp, uv);
+        let second = textureSample(tex1, samp, uv);
+        return vec4<f32>(first.r, first.g, second.b, 1.0);
+      }
+    "#;
+    let panel = gpu.panel().child(
+      ShaderEffect::new(wgsl)
+        .image(Some(tex0_red))
+        .image2(Some(tex1_blue))
+        .capture(move || capture.frame())
+        .capture_crop(move || crop.get())
+        .style(Style::new().width(24.0).height(24.0)),
+    );
+    let window = gpu.window(panel, 48.0, 24.0);
+    assert_eq!(gpu.full(&window, 1.0).pixel(12, 12), [255, 0, 255, 255]);
+
+    let deliver = |right: [u8; 4]| {
+      let wanted = wanted_captures();
+      assert_eq!(wanted.len(), 1);
+      let mut pixels = Vec::new();
+      for _ in 0..32 {
+        pixels.extend([255, 0, 0, 255].repeat(32));
+        pixels.extend(right.repeat(32));
+      }
+      assert!(deliver_capture(
+        wanted[0].0,
+        CaptureFrame {
+          width: 64,
+          height: 32,
+          logical_width: 32,
+          logical_height: 16,
+          rgba: Rc::from(pixels),
+        },
+      ));
+    };
+    deliver([0, 128, 0, 128]);
+    gpu.frame(&window);
+    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+      let center = (12.0 * scale).round() as u32;
+      assert_eq!(
+        gpu.full(&window, scale).pixel(center, center),
+        [0, 255, 255, 255],
+        "logical crop must select green at scale {scale}",
+      );
+    }
+    assert!(wanted_captures().is_empty());
+    crop.set(Some(Rect::new(4.5, 0.0, 11.5, 11.5)));
+    gpu.frame(&window);
+    assert_eq!(
+      gpu.full(&window, 1.0).pixel(23, 12),
+      [255, 0, 255, 255],
+      "the right edge of a crop must not sample the adjacent green column",
+    );
+
+    crop.set(Some(Rect::new(16.0, 0.0, 16.0, 16.0)));
+    capture.refresh();
+    gpu.frame(&window);
+    assert_eq!(gpu.full(&window, 1.0).pixel(12, 12), [0, 255, 255, 255]);
+    deliver([255, 255, 0, 255]);
+    gpu.frame(&window);
+    assert_eq!(gpu.full(&window, 1.0).pixel(12, 12), [255, 255, 255, 255]);
+
+    crop.set(Some(Rect::new(100.0, 0.0, 16.0, 16.0)));
+    gpu.frame(&window);
+    assert_eq!(gpu.full(&window, 1.0).pixel(12, 12), [255, 0, 255, 255]);
+
+    crop.set(None);
+    capture.refresh();
+    assert!(deliver_capture(
+      wanted_captures()[0].0,
+      CaptureFrame {
+        width: 64,
+        height: 32,
+        logical_width: 32,
+        logical_height: 16,
+        rgba: Rc::from([0, 0, 0, 255]),
+      },
+    ));
+    gpu.frame(&window);
+    let logs = super::super::capture_logs(|| {
+      assert_eq!(gpu.full(&window, 1.0).pixel(12, 12), [255, 0, 255, 255]);
+    });
+    assert!(logs.contains("invalid capture pixels"), "{logs}");
+  }
+
+  #[test]
+  fn gpu_shader_capture_rescales_shared_pixels_when_the_source_changes_shape() {
+    use crabshell_ui::{CaptureFrame, ShaderEffect};
+    use std::rc::Rc;
+
+    let mut gpu = gpu_scene();
+    let rgba: Rc<[u8]> = Rc::from(
+      [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255; 4],
+      ]
+      .into_iter()
+      .flat_map(|color| [color, color].into_iter().flatten())
+      .collect::<Vec<_>>(),
+    );
+    let captured = |width, height| CaptureFrame {
+      width,
+      height,
+      logical_width: width,
+      logical_height: height,
+      rgba: Rc::clone(&rgba),
+    };
+    let frame = gpu.cx.signal(Some(captured(4, 2)));
+    let panel = gpu.panel().child(
+      ShaderEffect::new(
+        "fn shade(uv: vec2<f32>) -> vec4<f32> { return textureSample(tex0, samp, uv); }",
+      )
+      .capture(move || frame.get())
+      .style(Style::new().width(16.0).height(16.0)),
+    );
+    let window = gpu.window(panel, 16.0, 16.0);
+    assert_eq!(gpu.full(&window, 1.0).pixel(14, 0), [0, 255, 0, 255]);
+    frame.set(Some(captured(2, 4)));
+    gpu.frame(&window);
+    assert_eq!(gpu.full(&window, 1.0).pixel(14, 0), [255, 0, 0, 255]);
+  }
+
+  #[test]
   fn gpu_shader_effect_renders_custom_wgsl_textures_presets_and_handles_invalid_wgsl() {
     use crabshell_ui::{IconPixels, IconSource, ShaderEffect};
 

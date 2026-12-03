@@ -14,7 +14,7 @@ categories.workspace = true
 gpu = ["dep:vello", "dep:wgpu"]
 
 [dependencies]
-cosmic-text.workspace = true
+frus-cosmic-text.workspace = true
 crabshell-ui.workspace = true
 png.workspace = true
 zune-jpeg.workspace = true

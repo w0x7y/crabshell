@@ -74,6 +74,8 @@ pub const OUTPUT: (i32, i32) = (640, 480);
 /// The globals a test adds to the base ones.
 #[derive(Clone, Default)]
 pub struct Globals {
+  /// A pair of toplevels with identical names but different capture IDs.
+  pub capture_toplevels: bool,
   /// The output's whole scale; 0 counts as 1.
   pub scale: i32,
   /// A second output, `FAKE-2`, whose description is sent 100 ms after
@@ -212,6 +214,9 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   }
   if state.globals.data_device {
     handle.create_global::<State, WlDataDeviceManager, ()>(3, ());
+  }
+  if state.globals.capture_toplevels {
+    capture::globals(&handle);
   }
   handle
     .insert_client(stream, Arc::new(Gone))
@@ -524,6 +529,8 @@ plain_global!(
   WlDataDeviceManager,
   ZwpPointerGesturesV1
 );
+
+mod capture;
 
 impl GlobalDispatch<WlShm, ()> for State {
   fn bind(

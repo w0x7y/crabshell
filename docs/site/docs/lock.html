@@ -85,6 +85,14 @@ cx.session_lock(
               </td>
             </tr>
             <tr>
+              <td><code>observe_keys(handler)</code></td>
+              <td>
+                Hears presses and repeats before the focused widget, including a
+                password field. The key still goes to the widget. Use this for
+                feedback such as a glow. Never log what was typed.
+              </td>
+            </tr>
+            <tr>
               <td><code>on_key(handler)</code></td>
               <td>
                 Keys a surface's field or button didn't use, as a panel's

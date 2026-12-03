@@ -22,8 +22,8 @@ use std::sync::Arc;
 use cosmic_text::fontdb::{self, Database, FaceInfo, ID, Query, Source};
 use cosmic_text::{
   Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Command, Ellipsize, EllipsizeHeightLimit, Family,
-  FeatureTag, FontFeatures, FontSystem, Hinting, LayoutGlyph, LayoutRun, Metrics, Shaping,
-  SwashCache, Weight, Wrap,
+  FeatureTag, FontFeatures, FontSystem, FontVariations, Hinting, LayoutGlyph, LayoutRun, Metrics,
+  Shaping, SwashCache, Weight, Wrap,
 };
 use fontconfig::{CharSet, FC_FAMILY, FC_SLANT, FC_SLANT_ITALIC, FC_WEIGHT, Fontconfig, Pattern};
 use taffy::AvailableSpace;
@@ -123,6 +123,9 @@ pub struct TextMetrics {
 /// past it the cache starts again.
 pub(crate) const INK_GLYPHS: usize = 4096;
 
+/// The font system keeps variant IDs alive for the glyphs that use them.
+const FONT_VARIANTS: usize = 128;
+
 /// Calls `add` with every point where the outline `commands` reach
 /// furthest along either axis.
 fn outline_extremes(commands: &[Command], mut add: impl FnMut(f32, f32)) {
@@ -219,6 +222,9 @@ pub(crate) struct Fonts {
   pub(crate) ink: HashMap<CacheKey, Option<Rect>>,
   /// Default hinting mode when a `Font` doesn't override it.
   pub(crate) hinting: TextHinting,
+  /// Admitted variations by family, weight and slant, empty by default.
+  variants: HashSet<(&'static str, u16, bool, FontVariations)>,
+  variant_limit_logged: bool,
   /// How many outlines and bitmaps ink boxes were worked out from.
   #[cfg(test)]
   pub(crate) glyphs_built: (usize, usize),
@@ -246,6 +252,8 @@ impl Fonts {
       fallback_tried: HashSet::new(),
       bundled: HashMap::new(),
       ink: HashMap::new(),
+      variants: HashSet::new(),
+      variant_limit_logged: false,
       hinting: TextHinting::None,
       #[cfg(test)]
       glyphs_built: (0, 0),
@@ -423,14 +431,15 @@ impl Fonts {
         ..Query::default()
       })
     });
-    let (ascent, descent) =
-      face
-        .and_then(|id| self.fonts.get_font(id, weight))
-        .map_or((0.0, 0.0), |face| {
-          let metrics = face.metrics();
-          let scale = font_size / f32::from(metrics.units_per_em);
-          (metrics.ascent * scale, -metrics.descent * scale)
-        });
+    let variations = self.variations(&font);
+    let variant = self.fonts.variations_id(&variations);
+    let (ascent, descent) = face
+      .and_then(|id| self.fonts.get_font_instance(id, weight, variant))
+      .map_or((0.0, 0.0), |face| {
+        let metrics = face.metrics();
+        let scale = font_size / f32::from(metrics.units_per_em);
+        (metrics.ascent * scale, -metrics.descent * scale)
+      });
     TextMetrics {
       width: node.width(),
       height: node.height(),
@@ -439,6 +448,33 @@ impl Fonts {
       line_height,
       ink: self.ink(&node),
     }
+  }
+
+  /// Interns only a bounded number of variants, since shaped glyphs keep their IDs.
+  fn variations(&mut self, font: &Font) -> FontVariations {
+    let mut settings = FontVariations::new();
+    for axis in font.axes.iter().take(32) {
+      if axis.tag != *b"wght" && axis.value.is_finite() {
+        settings.set(FeatureTag::new(&axis.tag), axis.value);
+      }
+    }
+    if settings.is_empty() {
+      return settings;
+    }
+    settings
+      .variations
+      .sort_unstable_by_key(|axis| *axis.tag.as_bytes());
+    let variant = (font.family, font.weight, font.italic, settings);
+    if !self.variants.contains(&variant) {
+      if self.variants.len() >= FONT_VARIANTS {
+        if !std::mem::replace(&mut self.variant_limit_logged, true) {
+          tracing::warn!("font variant limit reached, so new variants use default axes");
+        }
+        return FontVariations::new();
+      }
+      self.variants.insert(variant.clone());
+    }
+    variant.3
   }
 
   /// The tight box around the ink of the glyphs `node` shows, from its
@@ -455,7 +491,7 @@ impl Fonts {
     ];
     for run in node.runs() {
       for glyph in run.glyphs.iter() {
-        let (key, _, _) = CacheKey::new(
+        let (mut key, _, _) = CacheKey::new(
           glyph.font_id,
           glyph.glyph_id,
           glyph.font_size,
@@ -463,6 +499,7 @@ impl Fonts {
           glyph.font_weight,
           glyph.cache_key_flags | CacheKeyFlags::DISABLE_HINTING,
         );
+        key.font_variations = glyph.font_variations;
         let found = match self.ink.get(&key) {
           Some(found) => *found,
           None => {
@@ -711,8 +748,10 @@ fn span_font(span: &Span, font: Font) -> Font {
 }
 
 /// What cosmic-text shapes `font` with, in `family` if one was found.
-fn attrs<'a>(font: &Font, family: Option<&'a str>) -> Attrs<'a> {
-  let mut attrs = Attrs::new().weight(Weight(font.weight));
+fn attrs<'a>(font: &Font, family: Option<&'a str>, text: &mut Fonts) -> Attrs<'a> {
+  let mut attrs = Attrs::new()
+    .weight(Weight(font.weight))
+    .font_variations(text.variations(font));
   if let Some(family) = family {
     attrs = attrs.family(Family::Name(family));
   }
@@ -977,7 +1016,7 @@ impl TextNode {
     style: &TextStyle,
     text: &mut Fonts,
   ) {
-    let own = attrs(&fonts[0], families[0].as_deref());
+    let own = attrs(&fonts[0], families[0].as_deref(), text);
     if self.spans.is_empty() {
       self
         .buffer
@@ -985,7 +1024,7 @@ impl TextNode {
     } else {
       let spans = self.spans.iter().enumerate().map(|(index, span)| {
         let font = &fonts[index + 1];
-        let mut attrs = attrs(font, families[index + 1].as_deref()).metadata(index + 1);
+        let mut attrs = attrs(font, families[index + 1].as_deref(), text).metadata(index + 1);
         if let Some(color) = span.color {
           attrs = attrs.color(cosmic_text::Color::rgba(color.r, color.g, color.b, color.a));
         }

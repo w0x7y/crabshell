@@ -64,9 +64,9 @@ every widget property takes a value or a closure. a closure runs again when a si
 ### features
 
 ~ windows: bars, docks, launchers, popups, floating windows, lock screens and greetd greeters\
-~ compositors: sway, hyprland, niri and ext-workspace-v1 workspaces, toplevels and live screen captures\
-~ services: tray, audio and pipewire's link graph, notifications, network, bluetooth, battery, media players, clipboard, http and screen reader support\
-~ drawing and motion: gradients, shadows, masks, canvas, image filters, video (via external `ffmpeg`), custom wgsl shaders, 3d perspective transforms, keyframe, spring and path animations, and a slanted wallpaper picker\
+~ compositors: sway, hyprland, niri and ext-workspace-v1 workspaces, toplevels and live captures, with exact window capture ids on hyprland 0.57\
+~ services: tray, audio and pipewire's link graph, notifications, network, bluetooth, battery, media players, clipboard, system stats, http and screen reader support\
+~ drawing and motion: variable font axes, gradients, shadows, masks, canvas, image filters, video (via external `ffmpeg`), custom wgsl shaders with capture input, 3d card stacks, keyframe, spring and path animations, and a slanted wallpaper picker\
 ~ live updates: reloads that never blank the bar, plus json themes that update with no rebuild\
 ~ rendering: ~20 MiB cpu renderer by default (with optional hinting and 1x subpixel aa), plus an optional gpu backend (`--features gpu`)
 
@@ -77,7 +77,7 @@ every widget property takes a value or a closure. a closure runs again when a si
 
 ### numbers
 
-on headless sway with one 1920×1080 output, the counter example uses 19.8 MiB and draws its first frame in 12.7 ms, and the v0.1 bar uses 22.2 MiB. neither wakes while idle, except the bar's clock once a minute. on a 1280×720 output, a reload rebuilds a one-line edit in 1.0 s and never leaves the screen without a bar. quickshell drawing the [phase 0 test bar](spike/RESULTS.md) used 125 MiB and took 219 ms to its first frame. the [design doc](docs/design.md#performance-targets) has the latest numbers
+on headless sway with one 1920×1080 output, the counter example uses 19.7 MiB and draws its first frame in 21.9 ms, and the v0.1 bar uses 22.6 MiB. neither wakes while idle, except the bar's clock once a minute. on a 1280×720 output, a reload rebuilds a one-line edit in 1.0 s and never leaves the screen without a bar. quickshell drawing the [phase 0 test bar](spike/RESULTS.md) used 125 MiB and took 219 ms to its first frame. the [design doc](docs/design.md#performance-targets) has the latest numbers
 
 ### crates
 

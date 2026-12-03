@@ -2,11 +2,8 @@
 //! handlers.
 //!
 //! The platform calls [`Window::keyboard_enter`], [`Window::key`] and
-//! [`Window::keyboard_leave`] for the window that has the keyboard. A key
-//! goes to the focused button's `on_key`, then to the window's, and if
-//! neither handled it, Tab moves the focus and Enter or Space clicks the
-//! focused button. Handlers run with the tree released, inside
-//! `catch_unwind`.
+//! [`Window::keyboard_leave`] for the window that has the keyboard.
+//! Handlers run with the tree released, inside `catch_unwind`.
 
 use std::rc::Rc;
 
@@ -114,6 +111,8 @@ pub(crate) struct Keyboard {
   pub(crate) link: Option<usize>,
   /// The window's own `on_key`.
   pub(crate) handler: Option<KeyHandler>,
+  /// A lock surface's opt-in observer.
+  pub(crate) observer: Option<KeyHandler>,
   /// The modifiers held as the platform last said, which a press reads.
   pub(crate) modifiers: Modifiers,
 }
@@ -160,17 +159,24 @@ impl Window {
     borrow(&self.tree).keyboard.modifiers = modifiers;
   }
 
-  /// A key was pressed or repeated. A focused text field edits with it
-  /// first. Then the focused button's `on_key` gets it, then the
-  /// window's; a handler returns `true` when it used the key. Otherwise
-  /// Tab and Shift+Tab move the focus between buttons and fields, and
-  /// Enter or Space clicks the focused button.
+  /// A key was pressed or repeated. A lock surface's observer, if set,
+  /// sees it before the focused text field edits with it. Then the
+  /// focused button's `on_key` gets it, followed by the window's.
+  /// A handler returns `true` when it used the key. Otherwise Tab and
+  /// Shift+Tab move the focus, and Enter or Space clicks the focused button.
   ///
   /// Returns what the platform should do with the clipboard: copy a
   /// field's selection on Ctrl+C or Ctrl+X, or paste into the focused
   /// field with [`paste`](Self::paste) on Ctrl+V.
   pub fn key(&self, event: &KeyEvent) -> Option<Clipboard> {
-    let typed = borrow(&self.tree).input_key(event);
+    let mut tree = borrow(&self.tree);
+    if let Some(call) = tree.window_key_call(tree.keyboard.observer.as_ref()) {
+      drop(tree);
+      call.run("observe_keys", event);
+      tree = borrow(&self.tree);
+    }
+    let typed = tree.input_key(event);
+    drop(tree);
     match typed {
       Some(Typed::Edited(signal, text, clipboard)) => {
         // A signal whose owner is gone just isn't written.
@@ -187,10 +193,13 @@ impl Window {
     }
     let (button, window) = {
       let tree = self.tree.borrow();
-      (tree.focused_key_call(), tree.window_key_call())
+      (
+        tree.focused_key_call(),
+        tree.window_key_call(tree.keyboard.handler.as_ref()),
+      )
     };
     for call in [button, window].into_iter().flatten() {
-      if call.run(event) {
+      if call.run("on_key", event) {
         return None;
       }
     }
@@ -430,12 +439,13 @@ impl Tree {
     })
   }
 
-  fn window_key_call(&self) -> Option<KeyCall> {
+  fn window_key_call(&self, handler: Option<&KeyHandler>) -> Option<KeyCall> {
+    let handler = Rc::clone(handler?);
     let node = self.node(self.root)?;
     Some(KeyCall {
       cx: node.cx.clone(),
       path: Rc::clone(&node.path),
-      handler: self.keyboard.handler.clone()?,
+      handler,
     })
   }
 
@@ -512,7 +522,7 @@ struct KeyCall {
 
 impl KeyCall {
   /// Whether the handler used the key. One that panicked didn't.
-  fn run(self, event: &KeyEvent) -> bool {
-    run_isolated(&self.path, "on_key", self.handler, |f| f(&self.cx, event)).unwrap_or(false)
+  fn run(self, name: &str, event: &KeyEvent) -> bool {
+    run_isolated(&self.path, name, self.handler, |f| f(&self.cx, event)).unwrap_or(false)
   }
 }
