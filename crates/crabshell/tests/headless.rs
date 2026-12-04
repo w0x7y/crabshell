@@ -740,6 +740,122 @@ fn an_idle_counter_bar_wakes_nothing() {
   );
 }
 
+/// The counter bar with a hot edge over its top pixel that waits 100 ms,
+/// counting how often it ran.
+fn start_hot_edge(sway: &Sway, entered: &Rc<Cell<u32>>) -> Shell {
+  let entered = Rc::clone(entered);
+  Shell::new(sway.connect(), move |cx| {
+    let entered = Rc::clone(&entered);
+    cx.per_output(move |cx, output| {
+      let entered = Rc::clone(&entered);
+      let edge = HotEdge::new(output, Edge::Top)
+        .dwell(Duration::from_millis(100))
+        .on_enter(move |_| entered.set(entered.get() + 1));
+      vec![counter::bar(cx, output), edge.window(cx)]
+    });
+  })
+  .expect("the root closure runs")
+}
+
+/// Dispatches for five seconds and fails if anything woke the loop.
+fn wakes_nothing(shell: &mut Shell, what: &str) {
+  let before = shell.platform().stats();
+  let waited = Instant::now();
+  shell
+    .dispatch(Some(Duration::from_secs(5)))
+    .expect("the connection works");
+  let waited = waited.elapsed();
+  assert!(
+    waited >= Duration::from_millis(4950),
+    "something woke the loop after {waited:?} {what}"
+  );
+  let after = shell.platform().stats();
+  assert_eq!(after.wayland_wakeups, before.wayland_wakeups, "{what}");
+  assert_eq!(after.commits, before.commits, "{what}");
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_hot_edge_runs_on_the_top_pixel_at_each_scale_and_lets_the_bar_be_clicked() {
+  let sway = Sway::start();
+  let entered = Rc::new(Cell::new(0));
+  let mut shell = start_hot_edge(&sway, &entered);
+  run_until(&mut shell, "the bar and the strip", |platform| {
+    platform.windows().count() == 2
+      && platform.windows().all(|(id, _)| {
+        platform
+          .window_info(id)
+          .is_some_and(|info| info.commits > 0)
+      })
+  });
+  let mut pointer = VirtualPointer::new(&sway);
+  for (scale, factor) in [
+    ("1", 1.0),
+    ("1.25", 1.25),
+    ("1.5", 1.5),
+    ("1.75", 1.75),
+    ("2", 2.0),
+  ] {
+    sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
+    settle(&mut shell);
+    let layout = ((1920.0 / factor) as u32, (1080.0 / factor) as u32);
+    let before = entered.get();
+    pointer.move_to(layout.0 / 2, 0, layout);
+    run_until(&mut shell, "the dwell to pass", |_| {
+      entered.get() == before + 1
+    });
+    // Off the edge onto the bar, and back: one more.
+    pointer.move_to(layout.0 / 2, 10, layout);
+    settle(&mut shell);
+    pointer.move_to(layout.0 / 3, 0, layout);
+    run_until(&mut shell, "the second touch", |_| {
+      entered.get() == before + 2
+    });
+    pointer.move_to(layout.0 / 2, 10, layout);
+    settle(&mut shell);
+    assert_eq!(entered.get(), before + 2, "at {scale}");
+
+    // A click at the top of the bar's button, under the strip, reaches it.
+    let id = shell
+      .platform()
+      .windows()
+      .find(|(_, window)| window.surface().height == 30)
+      .map(|(id, _)| id)
+      .expect("the bar is held");
+    let rect = button(shell.platform(), id, |button| button.rect());
+    let before_label = label(shell.platform(), id);
+    pointer.move_to(
+      (rect.x + rect.width / 2.0) as u32,
+      rect.y as u32 + 1,
+      layout,
+    );
+    pointer.click();
+    run_until(&mut shell, "the click on the bar", |platform| {
+      label(platform, id) != before_label
+    });
+  }
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_hot_edge_wakes_nothing_while_the_pointer_is_elsewhere_or_rests_on_it() {
+  let sway = Sway::start();
+  let entered = Rc::new(Cell::new(0));
+  let mut shell = start_hot_edge(&sway, &entered);
+  run_until(&mut shell, "the bar and the strip", |platform| {
+    platform.windows().count() == 2
+  });
+  let mut pointer = VirtualPointer::new(&sway);
+  pointer.move_to(900, 600, (1920, 1080));
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "with the pointer away from the edge");
+  pointer.move_to(900, 0, (1920, 1080));
+  run_until(&mut shell, "the dwell to pass", |_| entered.get() == 1);
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "with the pointer resting on the edge");
+  assert_eq!(entered.get(), 1);
+}
+
 /// The font file the bundled-font tests read, as a config would bundle it.
 const BUNDLED_FONT: &str = "/usr/share/fonts/dejavu/DejaVuSans.ttf";
 

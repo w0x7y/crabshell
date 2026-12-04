@@ -501,6 +501,8 @@ API rules settled in 0.14:
 - `cx.desktop_visible(output)` gives a `ReadSignal<bool>` of the asking context, `true` while the output's shown workspace holds no window, `cx.idle_monitor` with a 5-minute timeout reads `false`, and no session lock of this shell holds the compositor. Windows come from `cx.hyprland()` (an active workspace on the monitor with `windows > 0`) when `HYPRLAND_INSTANCE_SIGNATURE` is set, else `cx.niri()` (a window on the output's active workspace) when `NIRI_SOCKET` is, else `cx.sway()` (a visible workspace in `occupied_workspaces()`) when `SWAYSOCK` is, else `cx.toplevels()`, where any window on the output that isn't minimized counts, a hidden workspace's included if the compositor keeps it there. A fullscreen window covers the workspace it is on; Sway's global fullscreen across outputs isn't seen. A lock another program holds isn't seen. The value is computed at once and written only on a change; the lock state is a root signal the shell sets after each dispatch that changed it, with a wakeup so its effects run. Nothing it uses polls, so it wakes the shell only when the compositor tells a change.
 - `Sway::occupied_workspaces()` names the workspaces holding a window, tiling or floating, from `GET_TREE`, leaving out the scratchpad. The service subscribes to window events and asks for the tree only once a config calls it, and asks again after a `new`, `close` or `move` window event, never a `title` or `focus` one. A tree that doesn't parse is logged and the list kept; a lost connection empties it, as the other lists.
 - The prelude adds `Wallpaper`.
+- `HotEdge::new(output, edge).window(cx)` gives a transparent `PanelWindow` one logical pixel thick along that edge of the output, in the overlay layer, taking no keys. Its exclusive zone is -1, so it reserves nothing and a bar's zone on the same edge doesn't push it off the edge; it takes clicks only on its one pixel. `on_enter` runs when the pointer touches the edge and stays for `dwell` (0, at once, by default), once per touch; leaving sooner runs nothing. `dwell` and `span((start, length))` take a value or a closure, and the span covers part of the edge, from its left or top end. Return the window from `per_output` beside the bar; a setting such as `.layer(Layer::Top)` may follow it. A panic in `on_enter` is logged as `PanelWindow[<output>].on_enter` and turns it off.
+- The prelude adds `HotEdge`.
 
 ### Keybinds
 
@@ -934,6 +936,10 @@ Rules settled while building `crabshell-ui` (0.11):
 - `WallPicker` virtualizes its strip to the cards whose open rectangle overlaps the window plus one card on each side, and decodes resting side cards at `card_width` while focused or sliding cards decode at `focused_width`.
 - `Color::parse` (`const fn`), `Display`, `FromStr` and `Serialize`/`Deserialize` accept `#rrggbb` / `#rrggbbaa` hex strings or `{ r, g, b, a? }` objects while preserving `Color::hex`'s compile-time panic messages. `Font::named` interns runtime strings into a `LazyLock<Mutex<FontInterner>>` capped at 128 distinct families and 256 bytes each, rejecting empty or control-character strings and falling back to `"sans-serif"`.
 - A font keeps its axis settings in a static slice. At most 32 entries are considered, finite values only, with the last one winning for a repeated tag. The text system admits 128 nonempty family, weight, slant and settings combinations. New combinations past the cap use default axes.
+
+Rules settled while building `crabshell-ui` (0.14):
+
+- `HotEdge` is a `PanelWindow` holding a `Button` whose `hovered` signal an effect watches. A dwell arms a `cx.after` in a child context made at each touch and disposed when the pointer leaves, so nothing waits and nothing wakes while the pointer is elsewhere.
 
 ## Rendering
 

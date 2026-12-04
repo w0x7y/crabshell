@@ -594,6 +594,30 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
           A floating window has <code>visible</code>. A
           <a href="lock.html">session lock</a> has rules of its own.
         </p>
+        <h2 id="hot-edges">Hot edges</h2>
+        <p>
+          <code>HotEdge</code> runs a handler when the pointer touches an edge
+          of the screen, as a dashboard that drops from the top wants. It is a
+          transparent panel one pixel thick on the edge itself, over any bar
+          there, reserving no space and taking clicks only on that pixel. Return
+          its window from <code>per_output</code> beside the bar:
+        </p>
+        <pre><code class="rs">cx.per_output(move |cx, output| {
+  let edge = HotEdge::new(output, Edge::Top)
+    .dwell(Duration::from_millis(150))
+    .span((600, 720))
+    .on_enter(move |_| open.set(true));
+  vec![bar(cx, output), edge.window(cx)]
+});</code></pre>
+        <p>
+          <code>dwell</code> is how long the pointer must stay before the
+          handler runs, 0 by default; leaving sooner runs nothing.
+          <code>span</code> covers part of the edge, from its left or top end.
+          Both take a value or a closure. The handler runs once per touch, and
+          nothing wakes while the pointer is elsewhere. The strip sits in the
+          overlay layer, above fullscreen windows; add
+          <code>.layer(Layer::Top)</code> to the window to keep it under them.
+        </p>
         <h2 id="wall-picker">Wallpaper picker</h2>
         <p>
           <code>WallPicker</code> is a ready-made overlay for choosing a

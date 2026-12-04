@@ -19,6 +19,7 @@ mod flow;
 mod geometry;
 mod grid;
 mod grid_view;
+mod hot_edge;
 mod image;
 mod image_status;
 mod image_transition;

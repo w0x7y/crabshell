@@ -67,6 +67,7 @@ mod edit;
 mod floating;
 mod geometry;
 mod grid_view;
+mod hot_edge;
 mod image;
 mod input;
 mod keyboard;
@@ -116,6 +117,7 @@ pub use dnd::{DragContent, DragOut, DropSpot};
 pub use floating::{FloatingConfig, FloatingWindow, WindowRequest};
 pub use geometry::{Affine, Matrix4, Point, Projective, Rect, Size};
 pub use grid_view::GridView;
+pub use hot_edge::HotEdge;
 pub use image::{
   ImageStatus, ImageTransition, dropped_images, image_source_decoding, image_source_failed,
   image_sources_changed, image_status, image_status_changed,
