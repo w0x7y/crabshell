@@ -563,13 +563,14 @@ Two processes run. The `crabshell` CLI, installed once per machine, is the super
 
 Started without the supervisor on glibc, `crabshell::run` first starts the program again, with `GLIBC_TUNABLES` fixing malloc's `mmap` threshold at 131072 unless it sets one already, as the supervisor does; otherwise a freed wallpaper's memory stays in use. So code in `main` before `run` runs twice: keep `main` to the `run` call. In secure mode, as a setuid program, or when it can't start again, it logs why and runs on as it is. The logged time to the first frame counts from the first start, about 3 ms more.
 
-The CLI has five commands; v0.1 had the first three:
+The CLI has six commands; v0.1 had the first three:
 
 - `crabshell init [--template NAME] [--path DIR]` copies a starter config into `~/.config/crabshell/` (`sway`, `hyprland`, `niri` or `minimal`; default `sway`). It refuses if the directory already exists.
 - `crabshell run` builds the config, starts the shell, watches for edits and supervises.
 - `crabshell check` runs `cargo check` and prints errors, for editors and scripts.
 - `crabshell ipc [<target> <function> [args...]]` calls a running shell's `cx.ipc` handlers, or lists them (Phase 10).
 - `crabshell use <dir>` backs up the config and puts the config crate at `<dir>` in its place, and the running `crabshell run` reloads it (0.14). `--restore` puts the newest backup back, and `--list` lists the backups.
+- `crabshell preview [<dir>] [--output PATH] [--size WxH] [--scale S] [--ipc TARGET FUNCTION]...` builds a config, runs it in a private headless Sway and saves screenshots of it (0.14).
 
 What `crabshell run` does:
 
@@ -639,6 +640,15 @@ Rules settled for `crabshell use` (0.14):
 - `--restore` puts the newest backup back the same way, backing up what it replaces first, so a second `--restore` goes back again.
 - It refuses a directory without a `Cargo.toml` that depends on `crabshell` and a `src/main.rs`, the config directory or one inside or around it, and any switch while the supervisor's cargo runs. The files move, so a path dependency in the new `Cargo.toml` must be absolute or inside the new config.
 - It finds the supervisor by its control socket's name and follows it through its children in `/proc`: cargo while it builds, then the new shell beside the old one. It exits 0 once the new shell has replaced every old one, and 1 when 7 s pass with neither, saying whether the build failed or the new shell didn't start. The supervisor is unchanged and the control socket gets no new message. With no supervisor running, `use` only switches the files.
+
+Rules settled for `crabshell preview` (0.14):
+
+- It runs the config in a private headless Sway, started from a copy of `sway` (SwayFX's `cap_sys_nice` would make the original realtime) in `/tmp/crabshell-preview-<pid>`, a directory only the user can read and short enough for socket paths. That directory is the shell's `XDG_RUNTIME_DIR`, so its IPC socket, `cx.persist` file and Wayland display are private too. Hyprland can't run headless, so preview needs Sway whatever compositor the user runs.
+- The shell's environment is cleared but for `PATH`, `HOME`, the locale, the XDG config, data and cache variables, `CRABSHELL_LOG`, `CRABSHELL_RENDERER` and `RUST_BACKTRACE`. It gets the private Sway's `WAYLAND_DISPLAY` and `SWAYSOCK`, a private `dbus-daemon` with no service directories as its session bus, and a system bus and PulseAudio server that don't exist, so nothing reaches the desktop, logind or the user's audio.
+- It speaks the control socket as the supervisor does, waits up to 30 s for `ready`, then 500 ms more for the compositor to show the frame, and saves `grim -o HEADLESS-1` to `--output` (default `crabshell-preview.png`). Each `--ipc TARGET FUNCTION` is called with no arguments through the private IPC socket, its reply printed, and after another 500 ms the screen is saved as `<name>-1.png`, `-2.png` and so on. The toolkit's own screencopy serves a running shell's views and has no client API the CLI could call without linking the toolkit, so grim takes the shots.
+- `--size` is the output's size in pixels (default 1920x1080) and `--scale` its scale (default 1), so a screenshot has the asked size at any scale.
+- The user's own config builds in the cache's target directory. Any other builds in `$XDG_CACHE_HOME/crabshell/preview-target`, so its program never replaces the one `crabshell run` runs, which may have the same name; the first such preview builds the toolkit once more.
+- It checks for `sway`, `grim` and `dbus-daemon` before building, and names what is missing. SIGINT and SIGTERM are caught as the supervisor catches them and unblocked around each spawn. On either, on an error or at the end, it sends SIGTERM to the shell, Sway and the bus, in that order, SIGKILL to any still running 3 s later, and removes the directory. It exits 1 when stopped or failed.
 
 Panic handling inside the shell:
 

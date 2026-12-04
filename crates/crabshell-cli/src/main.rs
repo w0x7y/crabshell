@@ -10,6 +10,7 @@ mod build;
 mod ipc;
 mod notify;
 mod policy;
+mod preview;
 mod supervise;
 mod switch;
 mod watch;
@@ -35,6 +36,11 @@ commands:
                      place, and wait for `crabshell run` to reload it
   use --restore      put the newest backup back the same way
   use --list         list the backups, oldest first
+  preview [DIR] [--output PATH] [--size WxH] [--scale S] [--ipc TARGET FN]...
+                     build the config (or the one at DIR), run it in a
+                     private headless Sway and save a screenshot to PATH
+                     (default crabshell-preview.png), and one more after each
+                     IPC call. Needs sway and grim; Hyprland can't preview
   help               show this
 ";
 
@@ -99,6 +105,7 @@ enum Task {
   Run,
   Ipc(ipc::Ask),
   Use(switch::Use),
+  Preview(preview::Ask),
   Help,
 }
 
@@ -124,6 +131,7 @@ fn main() -> ExitCode {
     Task::Run => run(),
     Task::Ipc(ask) => ipc::run(&ask),
     Task::Use(what) => use_config(&what),
+    Task::Preview(ask) => show_preview(&ask),
     Task::Help => {
       print!("{USAGE}");
       Ok(ExitCode::SUCCESS)
@@ -150,6 +158,7 @@ fn parse(args: &[String]) -> Result<Task, String> {
     ["use", "--restore"] => Ok(Task::Use(switch::Use::Restore)),
     ["use", "--list"] => Ok(Task::Use(switch::Use::List)),
     ["use", dir] if !dir.starts_with('-') => Ok(Task::Use(switch::Use::Dir(PathBuf::from(dir)))),
+    ["preview", rest @ ..] => parse_preview(rest, args),
     ["help" | "--help" | "-h"] => Ok(Task::Help),
     [] => Err(String::from("no command given")),
     [
@@ -181,6 +190,56 @@ fn parse_init(rest: &[&str], full: &[String]) -> Result<Task, String> {
     path,
     template: template.unwrap_or(Template::Sway),
   })
+}
+
+fn parse_preview(rest: &[&str], full: &[String]) -> Result<Task, String> {
+  let unclear = || format!("can't make sense of `{}`", full.join(" "));
+  let mut ask = preview::Ask {
+    dir: None,
+    output: PathBuf::from("crabshell-preview.png"),
+    size: (1920, 1080),
+    scale: 1.0,
+    calls: Vec::new(),
+  };
+  let mut i = 0;
+  while i < rest.len() {
+    match (rest[i], rest.get(i + 1)) {
+      ("--output", Some(path)) => ask.output = PathBuf::from(path),
+      ("--size", Some(size)) => {
+        ask.size = size
+          .split_once('x')
+          .and_then(|(width, height)| Some((width.parse().ok()?, height.parse().ok()?)))
+          .filter(|&(width, height): &(u32, u32)| {
+            (1..=16384).contains(&width) && (1..=16384).contains(&height)
+          })
+          .ok_or_else(|| {
+            format!("--size takes WIDTHxHEIGHT in pixels, such as 1920x1080, not `{size}`")
+          })?;
+      }
+      ("--scale", Some(scale)) => {
+        ask.scale = scale
+          .parse()
+          .ok()
+          .filter(|scale: &f64| (0.25..=8.0).contains(scale))
+          .ok_or_else(|| format!("--scale takes a number from 0.25 to 8, not `{scale}`"))?;
+      }
+      ("--ipc", Some(target)) => {
+        let function = rest.get(i + 2).ok_or_else(unclear)?;
+        ask
+          .calls
+          .push(((*target).to_owned(), (*function).to_owned()));
+        i += 1;
+      }
+      (dir, _) if ask.dir.is_none() && i == 0 && !dir.starts_with('-') => {
+        ask.dir = Some(PathBuf::from(dir));
+        i += 1;
+        continue;
+      }
+      _ => return Err(unclear()),
+    }
+    i += 2;
+  }
+  Ok(Task::Preview(ask))
 }
 
 /// `$XDG_CONFIG_HOME/crabshell`, or `~/.config/crabshell`.
@@ -299,6 +358,14 @@ fn run() -> Result<ExitCode, String> {
 /// Runs `crabshell use` on the config, with backups in the state directory.
 fn use_config(what: &switch::Use) -> Result<ExitCode, String> {
   switch::run(what, &config_dir()?, &backups_dir()?)
+}
+
+/// Runs `crabshell preview`. A config other than the user's builds in a
+/// target directory of its own.
+fn show_preview(ask: &preview::Ask) -> Result<ExitCode, String> {
+  let target = target_dir()?;
+  let apart = target.with_file_name("preview-target");
+  preview::run(ask, &config_dir()?, &target, &apart)
 }
 
 /// Runs `cargo check` on the config, its output passed straight through.

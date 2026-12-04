@@ -521,3 +521,51 @@ fn a_config_is_a_manifest_that_depends_on_crabshell() {
     assert!(!depends_on_crabshell(manifest), "{manifest}");
   }
 }
+
+#[test]
+fn preview_parses_its_options_and_refuses_bad_ones() {
+  use super::preview::{Ask, numbered};
+  assert_eq!(
+    parse(&args("preview")),
+    Ok(Task::Preview(Ask {
+      dir: None,
+      output: PathBuf::from("crabshell-preview.png"),
+      size: (1920, 1080),
+      scale: 1.0,
+      calls: Vec::new(),
+    }))
+  );
+  assert_eq!(
+    parse(&args(
+      "preview /src/aether --size 800x600 --scale 1.5 --output /tmp/a.png --ipc bar open --ipc bar close"
+    )),
+    Ok(Task::Preview(Ask {
+      dir: Some(PathBuf::from("/src/aether")),
+      output: PathBuf::from("/tmp/a.png"),
+      size: (800, 600),
+      scale: 1.5,
+      calls: vec![
+        (String::from("bar"), String::from("open")),
+        (String::from("bar"), String::from("close")),
+      ],
+    }))
+  );
+  for line in [
+    "preview --size 800",
+    "preview --size 0x600",
+    "preview --scale 0",
+    "preview --scale nan",
+    "preview --ipc bar",
+    "preview --output",
+    "preview a b",
+    "preview --size 800x600 dir",
+    "preview --force",
+  ] {
+    assert!(parse(&args(line)).is_err(), "{line}");
+  }
+  assert_eq!(
+    numbered(Path::new("/tmp/a.png"), 2),
+    PathBuf::from("/tmp/a-2.png")
+  );
+  assert_eq!(numbered(Path::new("shot"), 1), PathBuf::from("shot-1"));
+}

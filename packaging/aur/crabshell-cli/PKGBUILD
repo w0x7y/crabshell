@@ -17,7 +17,8 @@ depends=(
   'pam'
 )
 optdepends=(
-  'sway: Sway workspace and IPC service'
+  'sway: Sway workspace and IPC service, and crabshell preview'
+  'grim: crabshell preview screenshots'
   'hyprland: Hyprland workspace, IPC and layout services'
   'niri: niri workspace and IPC service'
   'pipewire-pulse: PulseAudio-compatible audio volume and mixer control'

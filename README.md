@@ -32,7 +32,7 @@ to start it with sway, add `exec ~/.cargo/bin/crabshell run` to your sway config
 
 change `~/.config/crabshell/src/main.rs` while `crabshell run` runs. each save rebuilds it and swaps the bar in about a second (or waits until unlock if the session is locked). if the edit doesn't build, the old bar stays and the error shows in the terminal and a notification. a crashing bar restarts, and after three quick crashes `crabshell run` goes back to the last build that worked. `crabshell check` checks a config without running it. for colors, fonts and spacing that update live with no rebuild at all, load a json theme through `cx.json_file` (see the `theme` example)
 
-to try someone else's config, `crabshell use <dir>` backs yours up to `~/.local/state/crabshell/backups`, moves theirs in and waits for `crabshell run` to swap it in. `crabshell use --restore` puts yours back
+to try someone else's config, `crabshell use <dir>` backs yours up to `~/.local/state/crabshell/backups`, moves theirs in and waits for `crabshell run` to swap it in. `crabshell use --restore` puts yours back. `crabshell preview <dir>` builds a config, runs it in a private headless sway and saves a screenshot, without touching your session; add `--ipc <target> <function>` to shoot it again after a call. it needs sway and grim even if you run hyprland
 
 ### a config
 
@@ -93,7 +93,7 @@ on headless sway with one 1920×1080 output, the counter example uses 19.7 MiB a
 ~ [crabshell-render](crates/crabshell-render/), drawing on the cpu with tiny-skia (plus an optional `gpu` feature using vello on wgpu), and damage tracking\
 ~ [crabshell-wayland](crates/crabshell-wayland/), the event loop, windows, input and monitors\
 ~ [crabshell-services](crates/crabshell-services/), workspaces, audio, the tray, d-bus services, programs, files and logins\
-~ [crabshell-cli](crates/crabshell-cli/), the `crabshell` command: `init`, `check`, `ipc`, `use` and `run`\
+~ [crabshell-cli](crates/crabshell-cli/), the `crabshell` command: `init`, `check`, `ipc`, `use`, `preview` and `run`\
 ~ [spike](spike/) and [baseline](baseline/), the phase 0 prototype and the quickshell bar it was measured against
 
 ### development

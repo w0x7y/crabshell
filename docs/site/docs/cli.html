@@ -106,6 +106,19 @@
               <td>Lists the backups, oldest first.</td>
             </tr>
             <tr>
+              <td>
+                <code
+                  >crabshell preview [DIR] [--output PATH] [--size WxH] [--scale
+                  S] [--ipc TARGET FUNCTION]...</code
+                >
+              </td>
+              <td>
+                Builds the config, or the one at <code>DIR</code>, runs it in a
+                private headless Sway and saves a screenshot. See
+                <a href="#preview">Previewing a config</a>.
+              </td>
+            </tr>
+            <tr>
               <td><code>crabshell help</code></td>
               <td>Shows the usage.</td>
             </tr>
@@ -249,6 +262,33 @@ $ crabshell use --restore</code></pre>
           <code>--restore</code> backs up what it replaces too, so running it
           twice goes back. Backups are never deleted for you; remove old ones
           with <code>rm -r</code>.
+        </p>
+        <h2 id="preview">Previewing a config</h2>
+        <p>
+          <code>crabshell preview</code> shows you a config without touching
+          your session. It builds the config, starts it in a headless Sway of
+          its own with a private session bus, and saves a PNG of the screen once
+          the shell says it is ready. Each <code>--ipc</code> calls one of the
+          shell's <code>cx.ipc</code> functions and saves another screenshot, so
+          panels that open on a call can be seen too.
+        </p>
+        <pre><code class="sh">$ crabshell preview ~/src/aether --size 2560x1440 --scale 1.5 \
+    --output aether.png --ipc launcher toggle --ipc launcher toggle
+saved aether.png
+launcher toggle:
+saved aether-1.png
+launcher toggle:
+saved aether-2.png</code></pre>
+        <p>
+          <code>--size</code> is in pixels and defaults to
+          <code>1920x1080</code>, <code>--scale</code> defaults to 1, and
+          <code>--output</code> to <code>crabshell-preview.png</code>. It needs
+          <code>sway</code>, <code>grim</code> and <code>dbus-daemon</code>
+          installed, even on Hyprland or niri: Hyprland can't run headless. The
+          preview's shell gets no audio or system bus, so widgets for those show
+          nothing. A config other than yours builds in
+          <code>~/.cache/crabshell/preview-target</code>, so the first preview
+          of one builds the toolkit. Ctrl-C stops everything it started.
         </p>
         <h2 id="logs">Logs</h2>
         <p>
