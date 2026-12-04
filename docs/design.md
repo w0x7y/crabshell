@@ -1814,6 +1814,7 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 - An `Image` or `Wallpaper` whose source turns to nothing, such as `from_source`'s `None`, fades the old picture out over its transition instead of keeping it.
 - The docs say `Image::pixelate` fills each block with its middle pixel, as it always has, not its average color.
 - The docs no longer tell configs to give a popover's bar `.focus_grab(open)`, which closed the popover as it opened on Hyprland 0.57; the popover's own grab is enough.
+- `crabshell use` prints every line it says, the last one too, on stderr with the `crabshell:` prefix.
 
 ## Rules for AI agents
 

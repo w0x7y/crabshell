@@ -1656,10 +1656,11 @@ fn use_backs_up_the_config_and_puts_the_new_one_in_its_place() {
 
   let done = home.run(&["use", source.to_str().expect("UTF-8")]);
   assert!(done.status.success(), "{}", text(&done.stderr));
+  let said = text(&done.stderr);
+  assert!(said.contains("crabshell: switched to "), "{said}");
   assert!(
-    text(&done.stdout).contains("no `crabshell run`"),
-    "{}",
-    text(&done.stdout)
+    said.contains("\ncrabshell: no `crabshell run` is running"),
+    "{said}"
   );
   assert_eq!(
     read(config.join("Cargo.toml")),
@@ -1727,11 +1728,9 @@ fn use_reloads_the_running_shell_and_says_how_it_went() {
     text(&done.stderr),
     supervised.log()
   );
-  assert!(
-    text(&done.stdout).contains("the shell runs it now"),
-    "{}",
-    text(&done.stdout)
-  );
+  let said = text(&done.stderr);
+  assert!(said.contains("\ncrabshell: switched to "), "{said}");
+  assert!(said.contains("; the shell runs it now"), "{said}");
   assert!(!alive(first), "the old shell is gone");
   // The new config's own record, since the old one's went with it.
   let second = home.wait_for_starts(1, Duration::from_secs(5))[0].1;

@@ -84,10 +84,8 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
     format!("can't put {} in place: {error}{back}", source.display())
   })?;
   let Some(pid) = supervisor else {
-    println!(
-      "switched to {}{saved}\nno `crabshell run` is running, so the next one builds it",
-      source.display()
-    );
+    crate::log(&format!("switched to {}{saved}", source.display()));
+    crate::log("no `crabshell run` is running, so the next one builds it");
     return Ok(ExitCode::SUCCESS);
   };
   crate::log(&format!(
@@ -99,7 +97,10 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
       "{problem}\n`crabshell check` shows any errors, and `crabshell use --restore` goes back"
     )
   })?;
-  println!("switched to {}; the shell runs it now", source.display());
+  crate::log(&format!(
+    "switched to {}; the shell runs it now",
+    source.display()
+  ));
   Ok(ExitCode::SUCCESS)
 }
 
