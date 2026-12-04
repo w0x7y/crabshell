@@ -1105,7 +1105,7 @@ fn stopping_while_the_new_shell_starts_ends_both() {
 /// Waits up to `limit` for `needle` in the supervisor's log.
 fn wait_in_log(supervised: &common::Supervised, needle: &str, limit: Duration) {
   let deadline = Instant::now() + limit;
-  while !supervised.log().contains(needle) {
+  while !plain(&supervised.log()).contains(needle) {
     assert!(
       Instant::now() < deadline,
       "no {needle:?}: {}",
@@ -1113,6 +1113,26 @@ fn wait_in_log(supervised: &common::Supervised, needle: &str, limit: Duration) {
     );
     std::thread::sleep(Duration::from_millis(50));
   }
+}
+
+/// `log` without terminal color codes, which cargo writes when CI sets
+/// `CARGO_TERM_COLOR=always`.
+fn plain(log: &str) -> String {
+  let mut out = String::with_capacity(log.len());
+  let mut chars = log.chars();
+  while let Some(c) = chars.next() {
+    if c == '\x1b' {
+      // An escape runs to its final letter, as in `ESC [ 1 ; 92 m`.
+      for c in chars.by_ref() {
+        if c.is_ascii_alphabetic() {
+          break;
+        }
+      }
+    } else {
+      out.push(c);
+    }
+  }
+  out
 }
 
 /// A `main` that sleeps before it connects, so the build never says ready.
