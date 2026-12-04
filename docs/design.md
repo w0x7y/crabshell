@@ -115,7 +115,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "0.12"
+crabshell = "0.13"
 
 [profile.dev]
 opt-level = 1
@@ -1665,6 +1665,10 @@ Custom renderers that name `cosmic_text` types from `TextSystem`, `TextView` or 
 ### Breaking changes in 0.13
 
 Struct literals of `SystemStats` need the new `disks` field. `..Default::default()` keeps working.
+
+An exhaustive `match` over `IconSource` needs an arm for the new `Bytes` variant.
+
+A clock's signal now goes with the last context that asked for it. A config that asks for a clock in a short-lived context and reads it from a longer-lived one gets `None` from `try_get` after that context goes; ask for it in the context that reads it.
 
 ## Rules for AI agents
 
