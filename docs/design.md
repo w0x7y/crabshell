@@ -1609,7 +1609,7 @@ Rules settled while building `crabshell-services` (Phase 19):
 Rules settled while building `crabshell-services` (0.9 gap fixes):
 
 - Notifications: `Timeout::Default` is 5 s until `set_default_timeout`, which applies to popups that arrive or are replaced after it; those showing keep their countdown. A timeout too long for the clock to hold shows until dismissed.
-- Notifications: `hold_popup` stops a popup's countdown, and no timer runs for a held popup. A popup replaced while held stays held with its whole timeout. A reload resumes held popups with the time they had left, and saves each popup's whole timeout beside it.
+- Notifications: `hold_popup` stops a popup's countdown, and no timer runs for a held popup. A popup replaced while held stays held with its whole timeout. A reload resumes held popups with the time they had left, and saves each popup's whole timeout beside it. A handoff without the whole timeouts keeps its history and counts each popup's time left as whole, so one missing list never drops the rest.
 - Notifications: `hide_popup` ends a popup as expiry does: it stays in the history unless transient, and only a transient one's app and `on_closed` hear `Expired`.
 - Notifications: `on_notification` handlers run on the main thread, untracked and with nothing borrowed, before the popups change; one that panics is logged with where it was given and removed.
 - Notifications: `popup_time_left` isn't a signal; a countdown bar reads it in a binding that `cx.frames` ticks while the popup counts and isn't held. It is `None` for a popup that never expires, has a zero timeout or isn't showing.
@@ -1806,8 +1806,6 @@ Struct literals of `ImageFilters` need the new `pixelate`, `halftone` and `dithe
 The prelude adds `Location`, `Units`, `Condition`, `Weather`, `Wallpaper`, `HotEdge`, `Reveal` and the other names "API rules settled in 0.14" lists. A config that also glob-imports a module with one of those names, such as `std::panic::*` with its `Location`, must import the one it means by name.
 
 The control socket's `save` command is gone, so the shell reloads only through `handoff`, which a shell built on 0.7 or older doesn't know: `crabshell run` ends such a shell without saving its `cx.session_state` values, and a shell built on 0.14 ignores `save` from a `crabshell` older than 0.8. Update the `crabshell-cli` you run along with the library.
-
-A notifications handoff must carry each popup's whole timeout, which a 0.13 or older shell leaves out when no popup is counting down, so the first reload onto 0.14 drops the notifications the old shell held.
 
 On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what the widget draws, as on the CPU, where it used to be the box's shadow, so text and icons with one look different there.
 

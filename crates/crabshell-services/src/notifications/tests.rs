@@ -1824,4 +1824,16 @@ fn a_reload_keeps_a_held_popup_with_its_time_left_counting() {
   );
   let popups = notifications.popups();
   wait_for(&mut shell, "it to expire", || ids(popups).is_empty());
+
+  // A handoff without the whole timeouts keeps its history, and counts
+  // each popup's time left as whole.
+  let mut shell = Harness::new(offline());
+  let saved = serde_json::json!({
+    "next_id": 2, "history": [kept(1, "old".into(), false)], "showing": [[1, 900]],
+  });
+  crate::restore_state(&shell.cx, serde_json::json!({ "notifications": saved }));
+  let notifications = shell.cx.notifications();
+  let (_, whole) = notifications.popup_time_left(1).expect("counting");
+  assert_eq!(whole, Duration::from_millis(900));
+  shell.run_until(Instant::now() + Duration::from_millis(10));
 }

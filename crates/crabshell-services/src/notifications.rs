@@ -457,7 +457,9 @@ struct Saved {
   /// left until it expires, `None` for never.
   showing: Vec<(u32, Option<u64>)>,
   /// The whole timeout of each popup that expires, in milliseconds, for
-  /// its countdown bar.
+  /// its countdown bar. Missing, each popup's time left counts as whole,
+  /// so one absent list never drops the history with it.
+  #[serde(default)]
   whole: Vec<(u32, u64)>,
   /// The shell's name on the bus while it served, so the next one takes
   /// the name over and asks it for what came after the save.
