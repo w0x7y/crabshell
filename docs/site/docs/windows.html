@@ -117,6 +117,14 @@
               </td>
             </tr>
             <tr>
+              <td><code>position(signal)</code></td>
+              <td>
+                A <code>Signal&lt;Point&gt;</code> placing the top-left corner,
+                which <code>anchors</code> and <code>margins</code> then don't.
+                See <a href="#draggable-panels">draggable panels</a>.
+              </td>
+            </tr>
+            <tr>
               <td><code>mask(region)</code></td>
               <td>
                 The part that takes pointer input. See
@@ -179,8 +187,15 @@
               </td>
             </tr>
             <tr>
-              <td>A wallpaper or a full-screen overlay</td>
+              <td>A full-screen overlay</td>
               <td>All four edges</td>
+            </tr>
+            <tr>
+              <td>A wallpaper</td>
+              <td>
+                <a href="drawing.html#wallpaper"><code>Wallpaper</code></a
+                >, which does this for you
+              </td>
             </tr>
           </tbody>
         </table>
@@ -588,6 +603,15 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
                 a dashboard.
               </td>
             </tr>
+            <tr>
+              <td>
+                Open it with <a href="#popovers"><code>cx.popover</code></a>
+              </td>
+              <td>
+                As with a child context, plus the move in and out and the close
+                on Escape.
+              </td>
+            </tr>
           </tbody>
         </table>
         <p>
@@ -617,6 +641,8 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
           nothing wakes while the pointer is elsewhere. The strip sits in the
           overlay layer, above fullscreen windows; add
           <code>.layer(Layer::Top)</code> to the window to keep it under them.
+          Its namespace is <code>crabshell-hot-edge</code>, for compositor
+          rules.
         </p>
         <h2 id="draggable-panels">Draggable panels</h2>
         <p>
@@ -694,7 +720,9 @@ cx.per_output(move |cx, output| {
           wallpaper: a row of slanted picture cards over a dimmed screen. The
           focused card widens and slides to the middle, and the picker blooms in
           and out. It only shows the pictures and reports the choice; your
-          config sets the wallpaper.
+          config sets the wallpaper, for example by writing the
+          <code>cx.saved_state</code> signal a
+          <a href="drawing.html#wallpaper"><code>Wallpaper</code></a> reads.
         </p>
         <pre><code class="rs">const PICKER: WallPickerStyle = WallPickerStyle {
   keys: WallPickerKeys {

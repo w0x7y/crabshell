@@ -381,6 +381,7 @@ let open = cx.session_state(&amp;format!("drawer open on {}", output.name()), fa
           long as the shell does. If an edit changed the value's type so the
           saved one no longer fits, the default is used and that is logged once.
           The type needs <code>Serialize</code> and <code>Deserialize</code>.
+          The key <code>crabshell::services</code> is the shell's own.
         </p>
         <h2 id="saved-state">Settings that survive a restart</h2>
         <p>
@@ -482,12 +483,16 @@ $ crabshell ipc</code></pre>
             <code>cx.process</code> and return.
           </li>
         </ul>
-        <p>Bind a key in your compositor to a call.</p>
-        <pre><code># Sway
-bindsym $mod+d exec crabshell ipc launcher toggle
-
-# Hyprland
-bind = SUPER, D, exec, crabshell ipc launcher toggle</code></pre>
+        <p>
+          <a href="input.html#keybinds">Keybinds</a> has the lines that bind a
+          key to a call on Sway, Hyprland and niri. For a signal that opens
+          something,
+          <a href="windows.html#popovers"
+            ><code>cx.ipc_toggle(target, open)</code></a
+          >
+          registers <code>toggle</code>, <code>open</code> and
+          <code>close</code> in one call.
+        </p>
         <p>
           The shell names its socket after <code>WAYLAND_DISPLAY</code>, so
           <code>crabshell ipc</code> reaches the shell of the session it is run

@@ -945,9 +945,10 @@ Row::new()
           looks up once.
         </p>
         <p>
-          It fetches while a context that asked lives, at once and then every 30
-          minutes, and never once none does. The last reply is cached, so a
-          restart shows it at once. A failed fetch keeps the forecast and sets
+          It fetches through the system's <code>curl</code> while a context that
+          asked lives, at once and then every 30 minutes, and never once none
+          does. The last reply is cached in <code>~/.cache/crabshell</code>, so
+          a restart shows it at once. A failed fetch keeps the forecast and sets
           <code>error</code>; <code>fetched</code> says how old it is.
         </p>
         <div class="warn">

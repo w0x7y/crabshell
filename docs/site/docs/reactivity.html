@@ -224,7 +224,9 @@ cx.effect(move || {
         <p>
           <code>untrack</code> keeps the effect from subscribing to what the
           panel reads. <code>per_output</code> is called on the child, so its
-          windows go when the child does.
+          windows go when the child does. For a panel that drops out of a bar,
+          <a href="windows.html#popovers"><code>cx.popover</code></a> does this
+          for you and animates it in and out.
         </p>
         <p>
           Reading a signal whose context is gone panics, and the panic is logged

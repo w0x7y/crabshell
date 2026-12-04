@@ -481,6 +481,16 @@ Icon::new(move || IconSource::Name(if muted.get() { "audio-volume-muted" } else 
               <td>A Gaussian blur.</td>
             </tr>
             <tr>
+              <td>
+                <code>pixelate(px)</code>, <code>halftone(px)</code>,
+                <code>dither(levels)</code>
+              </td>
+              <td>
+                Pixel art, printed dots and a retro palette. See
+                <a href="drawing.html#stylized">stylized filters</a>.
+              </td>
+            </tr>
+            <tr>
               <td><code>decode_size((w, h))</code></td>
               <td>
                 Makes the picture at most that many logical pixels (multiplied
@@ -647,7 +657,7 @@ TextInput::new(query)
           <code>selected_text_color</code>. Its <code>max_length</code> counts a
           line break as one character.
         </p>
-        <pre><code class="rs">let note = cx.session_state("note", String::new());
+        <pre><code class="rs">let note = cx.saved_state("note", String::new());
 ScrollView::new(TextArea::new(note).placeholder("jot something down"))
   .style(NOTE)</code></pre>
         <p>
@@ -1012,6 +1022,20 @@ TableView::new(cols, move || procs.get(), |p| p.pid, |_cx, row, col| {
               <td>Custom WGSL fragment shader and glass presets on GPU</td>
               <td>
                 <a href="drawing.html#shaders">Drawing and images</a>
+              </td>
+            </tr>
+            <tr>
+              <td><code>Wallpaper</code></td>
+              <td>A picture that covers a monitor, on the background layer</td>
+              <td>
+                <a href="drawing.html#wallpaper">Drawing and images</a>
+              </td>
+            </tr>
+            <tr>
+              <td><code>HotEdge</code></td>
+              <td>A strip on a screen edge that runs a handler on touch</td>
+              <td>
+                <a href="windows.html#hot-edges">Windows</a>
               </td>
             </tr>
           </tbody>

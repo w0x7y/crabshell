@@ -103,9 +103,10 @@
         </p>
         <p>
           One thread also means no locks and no <code>Arc</code>. A few jobs run
-          on helper threads: the audio library, the D-Bus library's socket, each
-          PAM attempt and color quantizing. Each hands its results back to the
-          loop as messages.
+          on helper threads, such as the audio library, the D-Bus library's
+          socket, each PAM attempt, decoding large pictures, color quantizing
+          and writing <code>cx.saved_state</code>. Each hands its results back
+          to the loop as messages.
         </p>
         <h2 id="reactive">The reactive core</h2>
         <p>

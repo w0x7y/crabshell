@@ -56,8 +56,12 @@
           <strong>A method doesn't exist, or takes other arguments.</strong>
           Check the <code>crabshell = "0.14"</code> line of your
           <code>Cargo.toml</code>. These pages describe 0.14, and a new minor
-          version can change the API: each release lists its breaking changes at
-          the end of the design doc.
+          version can change the API: each release lists its
+          <a
+            href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-014"
+            >breaking changes</a
+          >
+          at the end of the design doc.
         </p>
         <p>
           <strong>The borrow checker complains about a closure.</strong> Three
@@ -273,7 +277,10 @@ cx.effect(move || if is_open.get() { build() });</code></pre>
             A <code>cx.interval</code> that runs while what it feeds isn't on
             screen.
           </li>
-          <li>An audio level meter from <code>peaks</code>.</li>
+          <li>
+            An audio level meter from <code>peaks</code>, or a visualizer from
+            <code>spectrum</code>.
+          </li>
           <li>
             A <code>cx.cycle</code> or <code>cx.frames</code> whose
             <code>running</code> never turns false.

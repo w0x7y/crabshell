@@ -256,9 +256,10 @@ $ crabshell use --restore</code></pre>
           <code>Cargo.toml</code> that depends on <code>crabshell</code> and a
           <code>src/main.rs</code>, and it refuses while
           <code>crabshell run</code> is building. A path dependency in the new
-          config must be absolute. If the new config doesn't build, the old
-          shell keeps running, <code>use</code> exits with 1, and
-          <code>crabshell check</code> shows the errors.
+          config must be absolute or inside it, since the files move. If the new
+          config doesn't build, the old shell keeps running,
+          <code>use</code> exits with 1, and <code>crabshell check</code> shows
+          the errors.
         </p>
         <p>
           <code>--restore</code> backs up what it replaces too, so running it
@@ -359,6 +360,13 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
               </td>
             </tr>
             <tr>
+              <td><code>~/.local/state/&lt;name&gt;/state.json</code></td>
+              <td>
+                The <code>cx.saved_state</code> values, named for your config's
+                program. Follows <code>XDG_STATE_HOME</code>.
+              </td>
+            </tr>
+            <tr>
               <td>
                 <code>$XDG_RUNTIME_DIR/crabshell/control-&lt;pid&gt;.sock</code>
               </td>
@@ -414,8 +422,14 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
               </td>
             </tr>
             <tr>
-              <td><code>XDG_CONFIG_HOME</code>, <code>XDG_CACHE_HOME</code></td>
-              <td>Where the config and the build output live.</td>
+              <td>
+                <code>XDG_CONFIG_HOME</code>, <code>XDG_CACHE_HOME</code>,
+                <code>XDG_STATE_HOME</code>
+              </td>
+              <td>
+                Where the config, the build output, and saved state and backups
+                live.
+              </td>
             </tr>
             <tr>
               <td><code>WAYLAND_DISPLAY</code></td>

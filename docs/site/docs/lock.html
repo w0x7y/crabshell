@@ -132,8 +132,9 @@ cx.session_lock(
         </p>
         <p>
           A plain signal forgets on every restart, and
-          <code>cx.session_state</code> survives a reload but not a crash. Keep
-          <code>locked</code> in a JSON file under
+          <code>cx.session_state</code> survives a reload but not a crash, while
+          <code>cx.saved_state</code> survives a reboot too, which a lock
+          shouldn't. Keep <code>locked</code> in a JSON file under
           <code>$XDG_RUNTIME_DIR</code>. It survives both, and a reboot clears
           it.
         </p>

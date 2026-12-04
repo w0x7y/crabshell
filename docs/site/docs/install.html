@@ -57,7 +57,7 @@
         </ul>
         <pre><code class="sh">$ sudo apt install pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev</code></pre>
         <p>
-          Three more are optional. Without one, its part of the bar stays empty.
+          Four more are optional. Without one, its part of the bar stays empty.
         </p>
         <table>
           <thead>
@@ -80,6 +80,12 @@
               <td>
                 The note <code>crabshell run</code> sends when an edit doesn't
                 build
+              </td>
+            </tr>
+            <tr>
+              <td>curl</td>
+              <td>
+                <code>cx.http_get</code>, cover art from the web and the weather
               </td>
             </tr>
           </tbody>
@@ -197,8 +203,12 @@ $ cargo run --release -p crabshell --example launcher</code></pre>
           <p>
             Crabshell is young and changes its API whenever that makes it
             better, so a new release can break your config. Before you update,
-            read that release's breaking changes at the end of the design doc
-            and change your config to match.
+            read that release's
+            <a
+              href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-014"
+              >breaking changes</a
+            >
+            at the end of the design doc and change your config to match.
           </p>
         </div>
       </article>

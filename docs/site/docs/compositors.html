@@ -160,6 +160,10 @@ Row::new().gap(4).children_keyed(
           the first call and again when a window opens, closes or moves, never
           for a title change, so a bar that doesn't call it never hears of
           windows.
+          <a href="motion.html#desktop-visible"
+            ><code>cx.desktop_visible</code></a
+          >
+          reads it to tell when a monitor shows only the desktop.
         </p>
         <pre><code class="rs">let occupied = cx.sway().occupied_workspaces();
 let dot = move |name: &amp;str| occupied.with(|names| names.iter().any(|n| n == name));</code></pre>
@@ -227,11 +231,11 @@ let toplevels = hyprland.toplevels();</code></pre>
                 <code>address</code>, <code>class</code>, <code>title</code>,
                 <code>workspace</code>, <code>monitor</code>,
                 <code>floating</code>, <code>fullscreen</code>,
-                <code>focused</code> and <code>urgent</code>. When given,
-                <code>at</code> and <code>size</code> give the window's position
-                and size in logical pixels. Subtract its monitor's
-                <code>x</code> and <code>y</code> for the position on that
-                monitor.
+                <code>focused</code> and <code>urgent</code>, and from Hyprland
+                0.57 a <code>stable_id</code>. When given, <code>at</code> and
+                <code>size</code> give the window's position and size in logical
+                pixels. Subtract its monitor's <code>x</code> and
+                <code>y</code> for the position on that monitor.
               </td>
             </tr>
             <tr>
@@ -607,6 +611,18 @@ let corner = ScreencopyView::of(screen)
             <tr>
               <td><code>cx.toplevels()</code></td>
               <td><code>wlr-foreign-toplevel-management</code></td>
+            </tr>
+            <tr>
+              <td><code>cx.desktop_visible</code></td>
+              <td>
+                The compositor's IPC on Sway, Hyprland and niri, elsewhere
+                <code>wlr-foreign-toplevel-management</code>; with
+                <code>ext-idle-notify-v1</code>
+              </td>
+            </tr>
+            <tr>
+              <td>Dragging a panel with <code>cx.start_move()</code></td>
+              <td><code>zwp-relative-pointer-v1</code></td>
             </tr>
             <tr>
               <td><code>ScreencopyView</code></td>
