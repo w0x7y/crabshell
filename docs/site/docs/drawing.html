@@ -355,12 +355,35 @@ Image::new(picture)
               <td><code>tint(color)</code></td>
               <td>Paints every pixel in one color and keeps its alpha.</td>
             </tr>
+            <tr>
+              <td><code>pixelate(px)</code></td>
+              <td>
+                Fills square blocks this many logical pixels a side with one
+                color each, for pixel art.
+              </td>
+            </tr>
+            <tr>
+              <td><code>halftone(px)</code></td>
+              <td>
+                Redraws the picture as round dots this many logical pixels
+                apart. A dot keeps its spot's color, and its size follows how
+                light the spot is. Between the dots the picture is clear.
+              </td>
+            </tr>
+            <tr>
+              <td><code>dither(levels)</code></td>
+              <td>
+                Cuts each color channel to this many levels with an ordered (8x8
+                Bayer) pattern, for a retro look.
+              </td>
+            </tr>
           </tbody>
         </table>
         <p>
-          Filters run once on the scaled picture, and the result is cached. A
-          blurred GIF shows its first frame, still. A blur here is twice as
-          strong as the same number in a <code>Shadow</code>.
+          Filters run once on the scaled picture, and the result is cached, in
+          the order tint, brightness, contrast, saturation, blur, pixelate,
+          halftone, dither. A blurred GIF shows its first frame, still. A blur
+          here is twice as strong as the same number in a <code>Shadow</code>.
         </p>
         <p>
           For a large blurred picture such as a lock-screen wallpaper,
@@ -368,6 +391,36 @@ Image::new(picture)
           in logical pixels (multiplied by the output scale) before filters run,
           then stretches the result up to the box bilinearly. A side of 0 leaves
           that side uncapped.
+        </p>
+        <h3 id="stylized">Halftone, dither and pixel art</h3>
+        <p>
+          The last three filters give a picture a printed, retro or pixel-art
+          look on the CPU, with no shader or GPU backend. Sizes are in logical
+          pixels and rounded to whole pixels at each scale, so dots and blocks
+          stay crisp. A size that isn't a finite number above 0 turns the filter
+          off, as do fewer than 2 or more than 255 levels.
+        </p>
+        <pre><code class="rs">// Album art as gray dots on the dark card, the Nothing look.
+Image::new(move || art_path.get())
+  .width(120)
+  .height(120)
+  .fit(Fit::Cover)
+  .saturation(0.0)
+  .halftone(4.0)
+
+// A pixel-art wallpaper: 3-pixel blocks, 4 levels per channel.
+Image::new("/home/me/walls/forest.png")
+  .width(1920)
+  .height(1080)
+  .fit(Fit::Cover)
+  .pixelate(3.0)
+  .dither(4)</code></pre>
+        <p>
+          Under <code>pixelate</code>, the dither pattern is laid in blocks, so
+          each block stays one color. With a small <code>decode_size</code>,
+          these three run after the stretch, at the box's size. They work on an
+          <code>Image</code>; an <code>Icon</code> takes only a tint, so show an
+          icon name through <code>Image::from_source</code> to stylize it.
         </p>
         <h3 id="gifs">Animated GIFs</h3>
         <p>
