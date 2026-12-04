@@ -15,6 +15,7 @@ use libpulse_binding::def::BufferAttr;
 use libpulse_binding::sample::{Format, Spec};
 use libpulse_binding::stream::{FlagSet, PeekResult, State, Stream};
 
+use super::spectrum::{self, Analyzer};
 use super::{Audio, AudioService, Event, Locked, Message, Nodes, Pulse, on_pa_thread};
 use crate::dbus::set_changed;
 use crate::lines::panic_message;
@@ -59,12 +60,29 @@ impl Audio {
   /// the context that asked goes.
   #[track_caller]
   pub fn peaks(&self, target: impl IntoProp<Option<PeakTarget>>) -> ReadSignal<Vec<f32>> {
-    let at = Location::caller();
-    let Some(service) = self.service.clone().filter(|_| !self.owner.is_disposed()) else {
+    if self.service.is_none() || self.owner.is_disposed() {
       return self.no_peaks;
-    };
+    }
     let peaks = self.owner.signal(Vec::new());
-    let target = target.into_prop().shared();
+    self.hold_meter("peaks", Location::caller(), target.into_prop(), None, peaks);
+    peaks.read_only()
+  }
+
+  /// Holds a meter on `target` while the asking context lives: a spectrum
+  /// of `bands` if given, peaks otherwise, shown in `shown`. `what` and
+  /// `at` name it in the log.
+  pub(super) fn hold_meter(
+    &self,
+    what: &'static str,
+    at: &'static Location<'static>,
+    target: Prop<Option<PeakTarget>>,
+    bands: Option<usize>,
+    shown: Signal<Vec<f32>>,
+  ) {
+    let Some(service) = self.service.clone() else {
+      return;
+    };
+    let target = target.shared();
     // A memo, so a closure that reads a sink's volume moves the meter only
     // when the target itself changes.
     let target = self.owner.memo(move || {
@@ -72,7 +90,7 @@ impl Audio {
       chosen.unwrap_or_else(|payload| {
         let message = panic_message(payload.as_ref());
         tracing::error!(
-          "cx.audio().peaks (called at {at}) panicked choosing its target: {message}"
+          "cx.audio().{what} (called at {at}) panicked choosing its target: {message}"
         );
         None
       })
@@ -81,11 +99,10 @@ impl Audio {
     // owner going closes it.
     self.owner.effect_scoped(move |scope| {
       if let Some(target) = target.get() {
-        let id = service.meter(target, peaks);
+        let id = service.meter(target, bands, shown);
         scope.signal(Unmeter(Rc::clone(&service), id));
       }
     });
-    peaks.read_only()
   }
 }
 
@@ -93,6 +110,8 @@ impl Audio {
 pub(super) struct Wanted {
   id: u64,
   target: PeakTarget,
+  /// A spectrum's band count, or `None` for peaks.
+  bands: Option<usize>,
   pub(super) peaks: Signal<Vec<f32>>,
 }
 
@@ -107,10 +126,16 @@ impl Drop for Unmeter {
 
 impl AudioService {
   /// Adds a meter for `target`, recording at once if the server has it.
-  fn meter(&self, target: PeakTarget, peaks: Signal<Vec<f32>>) -> u64 {
+  fn meter(&self, target: PeakTarget, bands: Option<usize>, peaks: Signal<Vec<f32>>) -> u64 {
     let id = self.next_meter.get();
     self.next_meter.set(id + 1);
-    self.meters.borrow_mut().push(Wanted { id, target, peaks });
+    let wanted = Wanted {
+      id,
+      target,
+      bands,
+      peaks,
+    };
+    self.meters.borrow_mut().push(wanted);
     self.sync_meters();
     id
   }
@@ -184,15 +209,25 @@ impl Nodes {
 /// A meter's record stream.
 pub(super) struct Meter {
   id: u64,
-  peaks: Signal<Vec<f32>>,
+  pub(super) peaks: Signal<Vec<f32>>,
   source: Source,
   /// Open only while the meter isn't quiet: pipewire-pulse never finishes
   /// making a stream on a suspended sink, and libpulse can't close one
   /// it's still making. `None` also once the server ended it, or if it
   /// didn't open; it is tried again when the meter next leaves quiet.
   pub(super) stream: Option<Recording>,
-  /// While quiet, its peaks are 0 and it has no stream.
-  quiet: bool,
+  /// While quiet, it has no stream, and its peaks are 0 or its bands fall.
+  pub(super) quiet: bool,
+  /// A spectrum's samples and levels; `None` for peaks.
+  pub(super) analyzer: Option<Analyzer>,
+}
+
+impl Meter {
+  /// What it shows with nothing to hear: no peaks, or every band at 0.
+  fn blank(&self) -> Vec<f32> {
+    let bands = self.analyzer.as_ref().map_or(0, |a| a.levels.len());
+    vec![0.0; bands]
+  }
 }
 
 /// A record stream whose callbacks are cleared before it drops: libpulse
@@ -237,12 +272,15 @@ impl Pulse {
   pub(super) fn sync_meters(&mut self, wanted: &[Wanted]) {
     let next: Vec<_> = wanted
       .iter()
-      .map(|meter| (meter.id, meter.peaks, self.nodes.source_of(&meter.target)))
+      .map(|meter| {
+        let found = self.nodes.source_of(&meter.target);
+        (meter.id, meter.bands, meter.peaks, found)
+      })
       .collect();
     let _lock = Locked::new(&mut self.mainloop);
     let (closing, sender, generation) = (&mut self.closing, &self.sender, self.generation);
     self.meters.retain_mut(|meter| {
-      let same = |(id, _, found): &(u64, _, Option<(Source, bool)>)| {
+      let same = |(id, _, _, found): &(u64, _, _, Option<(Source, bool)>)| {
         *id == meter.id
           && found
             .as_ref()
@@ -253,7 +291,7 @@ impl Pulse {
         if let Some(recording) = meter.stream.take() {
           end(recording, closing, sender, generation);
         }
-        set_changed(meter.peaks, Vec::new());
+        set_changed(meter.peaks, meter.blank());
       }
       kept
     });
@@ -261,7 +299,7 @@ impl Pulse {
     let Some(context) = self.context.as_mut().filter(ready) else {
       return;
     };
-    for (id, peaks, found) in next {
+    for (id, bands, peaks, found) in next {
       let Some((source, quiet)) = found else {
         continue;
       };
@@ -275,6 +313,7 @@ impl Pulse {
             source,
             stream: None,
             quiet: true,
+            analyzer: bands.map(Analyzer::new),
           });
           self.meters.last_mut().expect("the meter just pushed")
         }
@@ -284,16 +323,20 @@ impl Pulse {
         if let Some(recording) = meter.stream.take() {
           end(recording, closing, sender, generation);
         }
-        let channels = usize::from(meter.source.map.len());
-        set_changed(meter.peaks, vec![0.0; channels]);
+        // A spectrum's bands fall on the service's timer instead.
+        if meter.analyzer.is_none() {
+          let channels = usize::from(meter.source.map.len());
+          set_changed(meter.peaks, vec![0.0; channels]);
+        }
       } else if was_quiet {
-        meter.stream = open(context, &meter.source, id, sender, generation);
+        let spectrum = meter.analyzer.is_some();
+        meter.stream = open(context, &meter.source, spectrum, id, sender, generation);
       }
     }
   }
 
-  /// Shows the peaks meter `id`'s stream has read since the last time:
-  /// for each channel, the loudest.
+  /// Shows what meter `id`'s stream has read since the last time: for
+  /// each channel, the loudest, or each band of the newest samples.
   pub(super) fn read_peaks(&mut self, id: u64) {
     let _lock = Locked::new(&mut self.mainloop);
     let Some(meter) = self.meters.iter_mut().find(|meter| meter.id == id) else {
@@ -304,9 +347,16 @@ impl Pulse {
       return;
     };
     let mut peaks = None;
+    let mut heard = false;
     loop {
       match stream.peek() {
-        Ok(PeekResult::Data(bytes)) => louder(peaks.get_or_insert(vec![0.0; channels]), bytes),
+        Ok(PeekResult::Data(bytes)) => match meter.analyzer.as_mut() {
+          Some(analyzer) => {
+            analyzer.push(bytes);
+            heard = true;
+          }
+          None => louder(peaks.get_or_insert(vec![0.0; channels]), bytes),
+        },
         Ok(PeekResult::Hole(_)) => {}
         Ok(PeekResult::Empty) | Err(_) => break,
       }
@@ -315,7 +365,13 @@ impl Pulse {
       }
     }
     // Quiet, a late reading from before would stay.
-    if let Some(peaks) = peaks.filter(|_| !meter.quiet) {
+    if meter.quiet {
+      return;
+    }
+    if let Some(analyzer) = meter.analyzer.as_mut().filter(|_| heard) {
+      analyzer.update();
+      set_changed(meter.peaks, analyzer.levels.clone());
+    } else if let Some(peaks) = peaks {
       set_changed(meter.peaks, peaks);
     }
   }
@@ -335,7 +391,7 @@ impl Pulse {
       let source = &meter.source.name;
       tracing::info!(source, "the audio server ended a peak meter");
       meter.stream = None;
-      set_changed(meter.peaks, Vec::new());
+      set_changed(meter.peaks, meter.blank());
     }
   }
 
@@ -353,26 +409,37 @@ impl Pulse {
 pub(super) fn close_all(meters: &mut Vec<Meter>, closing: &mut Vec<Recording>) {
   closing.clear();
   for meter in meters.drain(..) {
-    set_changed(meter.peaks, Vec::new());
+    set_changed(meter.peaks, meter.blank());
   }
 }
 
-/// Starts recording peaks from `source`, under the mainloop's lock.
-/// `None`, logged, if the server or libpulse refused.
+/// Starts recording peaks from `source`, or mono samples for a
+/// `spectrum`, under the mainloop's lock. `None`, logged, if the server
+/// or libpulse refused.
 fn open(
   context: &mut Context,
   source: &Source,
+  spectrum: bool,
   id: u64,
   sender: &Arc<Sender<Message>>,
   generation: u32,
 ) -> Option<Recording> {
+  let mut mono = Map::default();
+  mono.init_mono();
+  let (title, map, rate, frames) = match spectrum {
+    false => ("Peak meter", source.map, RATE, 1),
+    true => {
+      let frames = spectrum::RATE / spectrum::UPDATES;
+      ("Spectrum meter", mono, spectrum::RATE, frames)
+    }
+  };
   let spec = Spec {
     format: Format::FLOAT32NE,
-    rate: RATE,
-    channels: source.map.len(),
+    rate,
+    channels: map.len(),
   };
   let name = &source.name;
-  let Some(mut stream) = Stream::new(context, "Peak meter", &spec, Some(&source.map)) else {
+  let Some(mut stream) = Stream::new(context, title, &spec, Some(&map)) else {
     tracing::warn!(name, "libpulse made no stream for a peak meter");
     return None;
   };
@@ -382,16 +449,19 @@ fn open(
     tracing::warn!(name, index, %error, "a peak meter couldn't keep to its stream");
     return None;
   }
-  // One frame a fragment, so each peak arrives as it is measured.
-  let frame = u32::from(spec.channels) * 4;
+  // A peak meter's fragment is one frame, so each peak arrives as it is
+  // measured; a spectrum's is one reading.
   let attr = BufferAttr {
     maxlength: u32::MAX,
     tlength: u32::MAX,
     prebuf: u32::MAX,
     minreq: u32::MAX,
-    fragsize: frame,
+    fragsize: frames * u32::from(spec.channels) * 4,
   };
-  let mut flags = FlagSet::PEAK_DETECT | FlagSet::ADJUST_LATENCY | FlagSet::DONT_MOVE;
+  let mut flags = FlagSet::ADJUST_LATENCY | FlagSet::DONT_MOVE;
+  if !spectrum {
+    flags |= FlagSet::PEAK_DETECT;
+  }
   if source.passive {
     flags |= FlagSet::DONT_INHIBIT_AUTO_SUSPEND;
   }

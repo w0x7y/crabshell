@@ -32,6 +32,7 @@ use crate::dbus::set_changed;
 
 mod peaks;
 mod sound;
+mod spectrum;
 #[cfg(test)]
 mod tests;
 
@@ -362,6 +363,8 @@ pub(crate) struct AudioService {
   /// The peak meters configs hold, recording or not.
   meters: RefCell<Vec<peaks::Wanted>>,
   next_meter: Cell<u64>,
+  /// Whether the timer that lowers quiet spectrums' bands runs.
+  falling: Cell<bool>,
   /// What a meter that can't record shows, made with `sink`.
   no_peaks: OnceCell<Signal<Vec<f32>>>,
   bad_sounds: RefCell<sound::BadSounds>,
@@ -417,6 +420,7 @@ impl AudioService {
       pulse: RefCell::new(None),
       meters: RefCell::new(Vec::new()),
       next_meter: Cell::new(0),
+      falling: Cell::new(false),
       no_peaks: OnceCell::new(),
       bad_sounds: RefCell::default(),
       waiting_sounds: RefCell::default(),
@@ -573,9 +577,10 @@ impl AudioService {
   }
 
   /// Shows the lists as last read, and moves the peak meters to match.
-  fn show_lists(&self, pulse: &mut Pulse) {
+  fn show_lists(self: &Rc<Self>, pulse: &mut Pulse) {
     pulse.show_lists();
     pulse.sync_meters(&self.meters.borrow());
+    self.fall_quiet(pulse);
   }
 
   /// Drops the connection, shows no sink and tries again every `retry`

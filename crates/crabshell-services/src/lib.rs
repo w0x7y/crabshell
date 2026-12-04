@@ -333,7 +333,8 @@ pub trait ServicesExt {
   /// caller shares one connection, which starts on the loop's next turn
   /// and never waits for the server. It wakes the shell only when the
   /// server reports a change, and while a peak meter from
-  /// [`Audio::peaks`] records.
+  /// [`Audio::peaks`] or a spectrum from [`Audio::spectrum`] records or
+  /// lets its bars fall.
   ///
   /// With no server, the sink is `None` and the service tries again
   /// every 2 s, for up to a minute after startup and after each drop of
