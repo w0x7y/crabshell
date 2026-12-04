@@ -222,7 +222,7 @@ fn observe_keys_sees_presses_and_repeats_before_the_password_field() {
       shift: true,
       ..Modifiers::default()
     },
-    ..key(Key::Other(0xffe1), None)
+    ..key(Key::Shift, None)
   };
   window.key(&shift);
   window.key(&press);

@@ -264,3 +264,63 @@ fn a_panicking_window_key_handler_is_logged_and_tab_still_works() {
   // A panicked handler didn't use the key, so Tab still moved the focus.
   assert!(window.focused().is_some());
 }
+
+#[test]
+fn releases_go_to_on_key_release_alone_past_the_focused_field() {
+  let mut h = Harness::new();
+  let text = h.cx.signal(String::new());
+  let (pressed, released) = (
+    Rc::new(RefCell::new(Vec::new())),
+    Rc::new(RefCell::new(Vec::new())),
+  );
+  let (p, r) = (Rc::clone(&pressed), Rc::clone(&released));
+  let row = Row::new().child(crate::TextInput::new(text).focus(true));
+  let panel = h
+    .panel()
+    .child(row)
+    .on_key(move |_, event| {
+      p.borrow_mut().push(event.key.clone());
+      false
+    })
+    .on_key_release(move |_, event| r.borrow_mut().push(event.key.clone()));
+  let window = h.window(panel, 200.0, 30.0);
+  window.keyboard_enter();
+  // Alt went down before the window had the keyboard; only its release
+  // comes here.
+  window.key_release(&press(Key::Alt));
+  window.key_release(&press(Key::Character('a')));
+  assert_eq!(*released.borrow(), [Key::Alt, Key::Character('a')]);
+  assert!(pressed.borrow().is_empty(), "on_key got a release");
+  assert_eq!(text.get_untracked(), "", "a release typed");
+}
+
+#[test]
+fn a_panicking_key_release_handler_is_logged_and_keys_still_work() {
+  let mut h = Harness::new();
+  let keys = Counter::default();
+  let seen = keys.clone();
+  let row = Row::new().child(Button::new(square()));
+  let panel = h
+    .panel()
+    .child(row)
+    .on_key(move |_, _| {
+      seen.hit();
+      false
+    })
+    .on_key_release(|_, _| panic!("release failure"));
+  let window = h.window(panel, 200.0, 30.0);
+  window.keyboard_enter();
+  let logs = capture_logs(|| {
+    window.key_release(&press(Key::Alt));
+  });
+  assert!(
+    logs.contains(
+      "handler PanelWindow[DP-1].on_key_release panicked and is disabled: release failure"
+    ),
+    "{logs}"
+  );
+  window.key_release(&press(Key::Alt));
+  window.key(&press(Key::Tab));
+  assert_eq!(keys.get(), 1);
+  assert!(window.focused().is_some(), "Tab still moved the focus");
+}

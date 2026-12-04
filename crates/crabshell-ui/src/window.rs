@@ -213,6 +213,7 @@ pub struct PanelWindow {
   pub(crate) namespace: Option<Prop<String>>,
   pub(crate) hints: Hints,
   pub(crate) on_key: Option<KeyHandler>,
+  pub(crate) on_key_release: Option<KeyHandler>,
   pub(crate) position: Option<Signal<Point>>,
   pub(crate) popover: Option<(Signal<bool>, Prop<crate::Reveal>)>,
   pub(crate) style: Option<Prop<Style>>,
@@ -235,6 +236,7 @@ impl PanelWindow {
       namespace: None,
       hints: Hints::default(),
       on_key: None,
+      on_key_release: None,
       position: None,
       popover: None,
       style: None,
@@ -409,6 +411,21 @@ impl PanelWindow {
   /// only with a [`keyboard_focus`](Self::keyboard_focus).
   pub fn on_key(mut self, handler: impl Fn(&Cx, &KeyEvent) -> bool + 'static) -> PanelWindow {
     self.on_key = Some(Rc::new(Handler::new(handler)));
+    self
+  }
+
+  /// Runs `handler` for each key let go while the window has the
+  /// keyboard, modifiers such as [`Key::Alt`](crate::Key::Alt) included,
+  /// so a window switcher can pick its window when Alt comes up. A key
+  /// pressed before the window took the keyboard counts too; one let go
+  /// while the keyboard is elsewhere is never told. `on_key` never sees
+  /// a release. The event's `modifiers` are the ones the compositor last
+  /// told, which may still hold the key let go, so match on `key`.
+  pub fn on_key_release(mut self, handler: impl Fn(&Cx, &KeyEvent) + 'static) -> PanelWindow {
+    self.on_key_release = Some(Rc::new(Handler::new(move |cx: &Cx, event: &KeyEvent| {
+      handler(cx, event);
+      false
+    })));
     self
   }
 

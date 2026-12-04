@@ -805,12 +805,14 @@ impl Tree {
       namespace,
       hints,
       on_key,
+      on_key_release,
       position,
       popover: _,
       style,
       child: _,
     } = panel;
     self.keyboard.handler = on_key;
+    self.keyboard.release = on_key_release;
     // A dragged panel hangs from the top-left corner instead.
     let (anchors, margins) = match position {
       Some(signal) => {

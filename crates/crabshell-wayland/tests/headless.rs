@@ -118,6 +118,8 @@ struct Knobs {
   masked: Signal<bool>,
   /// The keys the bar's `on_key` got.
   keys: Signal<Vec<KeyEvent>>,
+  /// The keys the bar's `on_key_release` got.
+  released: Signal<Vec<KeyEvent>>,
   /// When the bar takes the keyboard, from `setup.keyboard`.
   keyboard: Signal<KeyboardFocus>,
   /// What the bar's text field holds.
@@ -211,6 +213,7 @@ fn bar(cx: &Cx, output: &str, knobs: Knobs) -> Window {
       knobs.keys.update(|keys| keys.push(event.clone()));
       false
     })
+    .on_key_release(move |_, event| knobs.released.update(|keys| keys.push(event.clone())))
     .style(
       Style::new()
         .background(Color::hex("#1e1e2e"))
@@ -334,6 +337,7 @@ impl Shell {
       reopen: cx.signal(0),
       masked: cx.signal(false),
       keys: cx.signal(Vec::new()),
+      released: cx.signal(Vec::new()),
       keyboard: cx.signal(setup.keyboard),
       typed: cx.signal(String::new()),
       wide: cx.signal(false),
@@ -1190,6 +1194,39 @@ fn a_bar_takes_the_keyboard_once_its_focus_changes() {
   run_until(&mut shell.event_loop, "the a key", |_| {
     knobs.keys.with_untracked(|keys| keys.len() == 1)
   });
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn alt_held_before_the_bar_takes_the_keyboard_is_released_to_it() {
+  let sway = Sway::start();
+  sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1"]);
+  let mut keyboard = VirtualKeyboard::new(&sway);
+  let mut shell = Shell::new(&sway);
+  shell.wait_for_bar("HEADLESS-1");
+  let knobs = shell.knobs;
+  // Alt goes down elsewhere, as for Alt+Tab, then the switcher shows.
+  keyboard.alt(true);
+  settle(&mut shell.event_loop);
+  knobs.keyboard.set(KeyboardFocus::Exclusive);
+  settle(&mut shell.event_loop);
+  keyboard.tap(keys::TAB);
+  keyboard.alt(false);
+  run_until(&mut shell.event_loop, "Alt's release", |_| {
+    knobs
+      .released
+      .with_untracked(|keys| keys.iter().any(|key| key.key == Key::Alt))
+  });
+  let released: Vec<Key> = knobs
+    .released
+    .with_untracked(|keys| keys.iter().map(|key| key.key.clone()).collect());
+  assert_eq!(released, [Key::Tab, Key::Alt]);
+  let event = knobs.released.with_untracked(|keys| keys[1].clone());
+  assert_eq!((event.text, event.repeat), (None, false));
+  let pressed: Vec<Key> = knobs
+    .keys
+    .with_untracked(|keys| keys.iter().map(|key| key.key.clone()).collect());
+  assert_eq!(pressed, [Key::Tab], "on_key got only the press it saw");
 }
 
 /// Whether an x reached the bar's `on_key`.

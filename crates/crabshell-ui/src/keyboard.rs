@@ -18,7 +18,9 @@ use crate::text_input::AcceptHandler;
 use crate::tree::{Change, NodeId, NodeKind, Tree, borrow};
 use crate::window::Window;
 
-/// A key press, or a repeat of a key held down.
+/// A key press, a repeat of a key held down, or, for
+/// [`PanelWindow::on_key_release`](crate::PanelWindow::on_key_release), a
+/// key let go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyEvent {
   /// Which key, as the keyboard layout names it.
@@ -28,7 +30,8 @@ pub struct KeyEvent {
   pub text: Option<String>,
   /// The modifiers held.
   pub modifiers: Modifiers,
-  /// Whether this is a repeat of a key held down.
+  /// Whether this is a repeat of a key held down. Always `false` for a
+  /// release, which also types no `text`.
   pub repeat: bool,
 }
 
@@ -63,11 +66,18 @@ pub enum Key {
   PageDown,
   /// A function key, from F1.
   Function(u8),
+  /// Either Shift.
+  Shift,
+  /// Either Control.
+  Ctrl,
+  /// Either Alt, also when Shift makes it Meta.
+  Alt,
+  /// Either logo key, also called Super or the Windows key.
+  Logo,
   /// A key that stands for a character, such as `'a'`, `'A'` with Shift,
   /// or `' '` for the space bar.
   Character(char),
-  /// Any other key, by its XKB keysym, such as `0xffe1` for the left
-  /// Shift.
+  /// Any other key, by its XKB keysym, such as `0xfe03` for AltGr.
   Other(u32),
 }
 
@@ -111,6 +121,8 @@ pub(crate) struct Keyboard {
   pub(crate) link: Option<usize>,
   /// The window's own `on_key`.
   pub(crate) handler: Option<KeyHandler>,
+  /// The window's own `on_key_release`.
+  pub(crate) release: Option<KeyHandler>,
   /// A lock surface's opt-in observer.
   pub(crate) observer: Option<KeyHandler>,
   /// The modifiers held as the platform last said, which a press reads.
@@ -208,6 +220,19 @@ impl Window {
       click.run();
     }
     None
+  }
+
+  /// A key was let go while the window has the keyboard, even one
+  /// pressed before it came here. Only the window's `on_key_release`
+  /// gets it: no field, button or default uses a release.
+  pub fn key_release(&self, event: &KeyEvent) {
+    let call = {
+      let tree = self.tree.borrow();
+      tree.window_key_call(tree.keyboard.release.as_ref())
+    };
+    if let Some(call) = call {
+      call.run("on_key_release", event);
+    }
   }
 
   /// The path of the focused button, for tests and logs.

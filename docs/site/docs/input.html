@@ -313,8 +313,9 @@ Button::new(Text::new("Drop here"))
                 <code>Left</code>, <code>Right</code>, <code>Up</code>,
                 <code>Down</code>, <code>Home</code>, <code>End</code>,
                 <code>PageUp</code>, <code>PageDown</code>,
-                <code>Function(n)</code>, <code>Character(c)</code> or
-                <code>Other(keysym)</code>.
+                <code>Function(n)</code>, <code>Shift</code>, <code>Ctrl</code>,
+                <code>Alt</code>, <code>Logo</code> (Super),
+                <code>Character(c)</code> or <code>Other(keysym)</code>.
               </td>
             </tr>
             <tr>
@@ -334,6 +335,40 @@ Button::new(Text::new("Drop here"))
             </tr>
           </tbody>
         </table>
+        <h3 id="key-releases">Key releases</h3>
+        <p>
+          <code>on_key</code> sees only presses. A window's
+          <code>on_key_release</code> gets each key let go while the window has
+          the keyboard, Alt and the other modifiers included, even a key pressed
+          before the window took the keyboard. That is what an Alt+Tab switcher
+          needs: the compositor's Alt+Tab bind opens it, and letting go of Alt
+          focuses the window it shows picked.
+        </p>
+        <pre><code class="rs">PanelWindow::new(output)
+  .keyboard_focus(KeyboardFocus::Exclusive)
+  .on_key_release(move |cx, event| {
+    if event.key == Key::Alt {
+      if let Some(window) = picked.get_untracked() {
+        cx.hyprland().focus_window(&amp;window);
+      }
+      open.set(false);
+    }
+  })</code></pre>
+        <p>
+          A release types no text and is never a repeat. Its
+          <code>modifiers</code> may still hold the key let go, so match on
+          <code>key</code>.
+        </p>
+        <p>
+          Limits: only a <code>PanelWindow</code> takes
+          <code>on_key_release</code>; buttons, fields, lock surfaces and
+          floating windows get no releases. A key let go while another program
+          has the keyboard is never told, so the switcher must take the keyboard
+          before Alt comes up. While the compositor binds Alt+Tab, its bind
+          takes each Tab and the window never sees it, so bind Alt+Tab to a
+          <a href="#keybinds-ipc"><code>crabshell ipc</code></a> call that opens
+          the switcher or moves its pick.
+        </p>
         <p>
           For a key that works while no shell window has the focus, see
           <a href="#keybinds">Keybinds</a>.

@@ -604,6 +604,7 @@ pub mod keys {
   pub const X: u32 = 45;
   pub const C: u32 = 46;
   pub const V: u32 = 47;
+  pub const LEFT_ALT: u32 = 56;
   pub const SPACE: u32 = 57;
   pub const UP: u32 = 103;
   pub const DOWN: u32 = 108;
@@ -685,11 +686,21 @@ impl VirtualKeyboard {
   /// Holds Shift down or lets it go: the key and the modifier state a
   /// virtual keyboard sends itself. Shift is the keymap's first modifier.
   pub fn shift(&mut self, held: bool) {
+    self.hold(keys::LEFT_SHIFT, 1, held);
+  }
+
+  /// Holds Alt down or lets it go, as [`shift`](Self::shift) does. Alt is
+  /// the keymap's fourth modifier, Mod1.
+  pub fn alt(&mut self, held: bool) {
+    self.hold(keys::LEFT_ALT, 8, held);
+  }
+
+  fn hold(&mut self, key: u32, modifier: u32, held: bool) {
     if held {
-      self.press(keys::LEFT_SHIFT);
-      self.keyboard.modifiers(1, 0, 0, 0);
+      self.press(key);
+      self.keyboard.modifiers(modifier, 0, 0, 0);
     } else {
-      self.release(keys::LEFT_SHIFT);
+      self.release(key);
       self.keyboard.modifiers(0, 0, 0, 0);
     }
     self

@@ -80,6 +80,10 @@ pub(crate) fn key(keysym: Keysym) -> Key {
     Keysym::End | Keysym::KP_End => Key::End,
     Keysym::Page_Up | Keysym::KP_Page_Up => Key::PageUp,
     Keysym::Page_Down | Keysym::KP_Page_Down => Key::PageDown,
+    Keysym::Shift_L | Keysym::Shift_R => Key::Shift,
+    Keysym::Control_L | Keysym::Control_R => Key::Ctrl,
+    Keysym::Alt_L | Keysym::Alt_R | Keysym::Meta_L | Keysym::Meta_R => Key::Alt,
+    Keysym::Super_L | Keysym::Super_R => Key::Logo,
     _ => {
       let raw = keysym.raw();
       if (Keysym::F1.raw()..=Keysym::F35.raw()).contains(&raw) {
@@ -121,6 +125,26 @@ impl Platform {
       None => {}
     }
     self.primary_asked(primary, &seat, serial, id);
+  }
+
+  /// Gives a key let go to the window `keyboard` is in, which may not
+  /// have had its press: `wl_keyboard.enter` lists keys already held.
+  pub(crate) fn key_release(&mut self, keyboard: &WlKeyboard, event: &keyboard::KeyEvent) {
+    let Some(ours) = self
+      .keyboards
+      .iter()
+      .find(|ours| ours.keyboard == *keyboard)
+    else {
+      return;
+    };
+    let Some(entry) = ours.focus.and_then(|id| self.windows.get(id)) else {
+      return;
+    };
+    let event = KeyEvent {
+      text: None,
+      ..key_event(event, ours.modifiers, false)
+    };
+    entry.window.key_release(&event);
   }
 
   /// Takes `keyboard` out of the window it was in.
@@ -232,10 +256,11 @@ impl KeyboardHandler for Platform {
     &mut self,
     _: &Connection,
     _: &QueueHandle<Self>,
-    _: &WlKeyboard,
+    keyboard: &WlKeyboard,
     _: u32,
-    _: keyboard::KeyEvent,
+    event: keyboard::KeyEvent,
   ) {
+    self.key_release(keyboard, &event);
   }
 
   fn update_modifiers(

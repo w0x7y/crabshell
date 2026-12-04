@@ -51,7 +51,25 @@ fn keysyms_get_the_ui_names() {
   assert_eq!(key(Keysym::A), Key::Character('A'));
   assert_eq!(key(Keysym::space), Key::Character(' '));
   assert_eq!(key(Keysym::eacute), Key::Character('é'));
-  assert_eq!(key(Keysym::Shift_L), Key::Other(Keysym::Shift_L.raw()));
+  for (keysym, named) in [
+    (Keysym::Shift_L, Key::Shift),
+    (Keysym::Shift_R, Key::Shift),
+    (Keysym::Control_L, Key::Ctrl),
+    (Keysym::Control_R, Key::Ctrl),
+    (Keysym::Alt_L, Key::Alt),
+    (Keysym::Alt_R, Key::Alt),
+    // Shift held makes the Alt key Meta in the usual keymaps.
+    (Keysym::Meta_L, Key::Alt),
+    (Keysym::Meta_R, Key::Alt),
+    (Keysym::Super_L, Key::Logo),
+    (Keysym::Super_R, Key::Logo),
+  ] {
+    assert_eq!(key(keysym), named, "{keysym:?}");
+  }
+  assert_eq!(
+    key(Keysym::ISO_Level3_Shift),
+    Key::Other(Keysym::ISO_Level3_Shift.raw())
+  );
 }
 
 #[test]
