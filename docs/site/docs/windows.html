@@ -731,6 +731,31 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
           Its namespace is <code>crabshell-hot-edge</code>, for compositor
           rules.
         </p>
+        <p>
+          <code>on_leave</code> runs when the pointer leaves after
+          <code>on_enter</code> ran, once per touch. The window may take a
+          child, such as a visible handle or the drawer itself, grown to hold it
+          with <code>.height</code> or <code>.width</code>: the pointer anywhere
+          on the window counts as on the edge, so the drawer stays open while
+          the pointer is on it. To close it a moment after the pointer leaves,
+          restart a stopped timer:
+        </p>
+        <pre><code class="rs">let close = cx.after(Duration::from_millis(400), move || open.set(false)).stopped();
+HotEdge::new(output, Edge::Top)
+  .on_enter(move |_| {
+    close.stop();
+    open.set(true);
+  })
+  .on_leave(move |_| close.restart())
+  .window(cx)
+  .height(move || if open.get() { 300 } else { 1 })
+  .child(drawer(cx))</code></pre>
+        <p>
+          A popup or another window over the strip counts as leaving it. On
+          Hyprland, a strip that appears or grows under a pointer that isn't
+          moving runs nothing until the pointer moves: Hyprland sends no enter
+          for a surface that appears under a still pointer.
+        </p>
         <h2 id="screen-corners">Rounded screen corners</h2>
         <p>
           Sway and Hyprland round windows, not the screen.

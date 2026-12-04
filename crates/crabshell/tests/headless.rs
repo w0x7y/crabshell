@@ -856,6 +856,54 @@ fn a_hot_edge_wakes_nothing_while_the_pointer_is_elsewhere_or_rests_on_it() {
   assert_eq!(entered.get(), 1);
 }
 
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_hot_edge_with_a_child_runs_on_enter_and_on_leave_at_each_scale() {
+  let sway = Sway::start();
+  let (entered, left) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+  let (enter, leave) = (Rc::clone(&entered), Rc::clone(&left));
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    let (enter, leave) = (Rc::clone(&enter), Rc::clone(&leave));
+    cx.per_output(move |cx, output| {
+      let (enter, leave) = (Rc::clone(&enter), Rc::clone(&leave));
+      // A visible handle 20 pixels tall on the bottom edge.
+      let edge = HotEdge::new(output, Edge::Bottom)
+        .on_enter(move |_| enter.set(enter.get() + 1))
+        .on_leave(move |_| leave.set(leave.get() + 1))
+        .window(cx)
+        .height(20)
+        .child(Button::new(Text::new("handle")));
+      vec![edge]
+    });
+  })
+  .expect("the root closure runs");
+  run_until(&mut shell, "the strip", |platform| {
+    platform.windows().any(|(id, _)| {
+      platform
+        .window_info(id)
+        .is_some_and(|info| info.commits > 0)
+    })
+  });
+  let mut pointer = VirtualPointer::new(&sway);
+  for (scale, factor) in [("1", 1.0), ("1.5", 1.5), ("2", 2.0)] {
+    sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
+    settle(&mut shell);
+    let layout = ((1920.0 / factor) as u32, (1080.0 / factor) as u32);
+    let before = (entered.get(), left.get());
+    pointer.move_to(layout.0 / 2, layout.1 / 2, layout);
+    settle(&mut shell);
+    // Onto the handle, across it, and off it.
+    pointer.move_to(layout.0 / 2, layout.1 - 5, layout);
+    run_until(&mut shell, "the enter", |_| entered.get() == before.0 + 1);
+    pointer.move_to(layout.0 / 3, layout.1 - 15, layout);
+    settle(&mut shell);
+    assert_eq!(entered.get(), before.0 + 1, "one touch at {scale}");
+    assert_eq!(left.get(), before.1, "still on it at {scale}");
+    pointer.move_to(layout.0 / 3, layout.1 / 2, layout);
+    run_until(&mut shell, "the leave", |_| left.get() == before.1 + 1);
+  }
+}
+
 /// The corners' radius and color signals.
 type CornerSignals = (Signal<u32>, Signal<Color>);
 

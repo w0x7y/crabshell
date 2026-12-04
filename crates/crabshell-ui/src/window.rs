@@ -218,6 +218,9 @@ pub struct PanelWindow {
   pub(crate) popover: Option<(Signal<bool>, Prop<crate::Reveal>)>,
   pub(crate) style: Option<Prop<Style>>,
   pub(crate) child: Option<Box<dyn Widget>>,
+  /// Whether the pointer is anywhere on the window, whatever its child,
+  /// for a `HotEdge`.
+  pub(crate) pointer_inside: Option<Signal<bool>>,
 }
 
 impl PanelWindow {
@@ -241,6 +244,7 @@ impl PanelWindow {
       popover: None,
       style: None,
       child: None,
+      pointer_inside: None,
     }
   }
 

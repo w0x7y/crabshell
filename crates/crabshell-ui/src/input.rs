@@ -356,6 +356,8 @@ impl Press {
 #[derive(Default)]
 pub(crate) struct Pointer {
   pub(crate) position: Option<Point>,
+  /// Set while the pointer is on the window at all, whatever is under it.
+  pub(crate) window_inside: Option<Signal<bool>>,
   /// The button under the pointer.
   pub(crate) hovered: Option<NodeId>,
   /// The buttons with a `hovered` signal that the pointer is inside: the
@@ -510,7 +512,11 @@ impl Window {
   pub fn pointer_motion_at(&self, position: Point, time: u32) -> CursorShape {
     let calls = {
       let mut tree = borrow(&self.tree);
-      tree.pointer.position = Some(position);
+      if tree.pointer.position.replace(position).is_none()
+        && let Some(inside) = tree.pointer.window_inside
+      {
+        inside.try_set(true);
+      }
       tree.bar_motion(position);
       let calls = if tree.flick_motion(position, time) {
         Vec::new()
@@ -1290,7 +1296,11 @@ impl Tree {
   /// The pointer left: a drag ends, a held button lets go without a
   /// click, and nothing is hovered.
   pub(crate) fn leave(&mut self) -> Vec<Call> {
-    self.pointer.position = None;
+    if self.pointer.position.take().is_some()
+      && let Some(inside) = self.pointer.window_inside
+    {
+      inside.try_set(false);
+    }
     self.surface.moving = None;
     self.release_bar();
     self.flick_release(None);

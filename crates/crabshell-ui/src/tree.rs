@@ -810,9 +810,11 @@ impl Tree {
       popover: _,
       style,
       child: _,
+      pointer_inside,
     } = panel;
     self.keyboard.handler = on_key;
     self.keyboard.release = on_key_release;
+    self.pointer.window_inside = pointer_inside;
     // A dragged panel hangs from the top-left corner instead.
     let (anchors, margins) = match position {
       Some(signal) => {

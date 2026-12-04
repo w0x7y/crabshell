@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use super::{Counter, Harness, capture_logs};
 use crate::{
-  Edge, HotEdge, KeyboardFocus, Layer, Margins, Output, Point, Window, fire_timers, next_timer,
+  Button, Edge, HotEdge, KeyboardFocus, Layer, Margins, Output, Point, PointerButton, Spacer,
+  Window, fire_timers, next_timer,
 };
 
 fn strip(h: &mut Harness, edge: HotEdge, count: &Counter) -> Window {
@@ -167,4 +168,106 @@ fn a_panicking_dwell_or_span_is_logged_with_its_path_and_the_strip_still_fires()
     );
   }
   assert_eq!(count.get(), 1, "a dwell that never gave a value is 0");
+}
+
+#[test]
+fn leaving_after_on_enter_runs_on_leave_once_and_leaving_sooner_runs_nothing() {
+  let mut h = Harness::new();
+  let (entered, left) = (Counter::default(), Counter::default());
+  let (enter, leave) = (entered.clone(), left.clone());
+  let panel = top()
+    .dwell(Duration::from_millis(200))
+    .on_enter(move |_| enter.hit())
+    .on_leave(move |_| leave.hit())
+    .window(&h.cx);
+  let window = h.window(panel, 1920.0, 1.0);
+
+  window.pointer_motion(Point::new(400.0, 0.5));
+  h.frame(&window);
+  window.pointer_leave();
+  h.frame(&window);
+  assert_eq!(
+    (entered.get(), left.get()),
+    (0, 0),
+    "a touch shorter than the dwell"
+  );
+
+  window.pointer_motion(Point::new(400.0, 0.5));
+  h.frame(&window);
+  fire_timers(next_timer().expect("the dwell is armed"));
+  h.frame(&window);
+  window.pointer_motion(Point::new(500.0, 0.5));
+  h.frame(&window);
+  assert_eq!((entered.get(), left.get()), (1, 0));
+  window.pointer_leave();
+  h.frame(&window);
+  assert_eq!((entered.get(), left.get()), (1, 1));
+  window.pointer_leave();
+  h.frame(&window);
+  assert_eq!(left.get(), 1, "one leave per touch");
+}
+
+#[test]
+fn a_child_given_to_the_window_keeps_the_edge_detecting_the_pointer() {
+  let mut h = Harness::new();
+  let (entered, left, clicked) = (Counter::default(), Counter::default(), Counter::default());
+  let (enter, leave, click) = (entered.clone(), left.clone(), clicked.clone());
+  // A drawer in the strip's own window: a button filling it.
+  let panel = top()
+    .on_enter(move |_| enter.hit())
+    .on_leave(move |_| leave.hit())
+    .window(&h.cx)
+    .height(300)
+    .child(Button::new(Spacer::new()).on_click(move |_| click.hit()));
+  let window = h.window(panel, 1920.0, 300.0);
+  window.pointer_motion(Point::new(400.0, 0.5));
+  h.frame(&window);
+  window.pointer_motion(Point::new(400.0, 200.0));
+  h.frame(&window);
+  window.pointer_button(PointerButton::Left, true);
+  window.pointer_button(PointerButton::Left, false);
+  h.frame(&window);
+  assert_eq!((entered.get(), left.get(), clicked.get()), (1, 0, 1));
+  window.pointer_leave();
+  h.frame(&window);
+  assert_eq!(left.get(), 1);
+}
+
+#[test]
+fn a_panicking_on_leave_is_logged_with_its_path_and_on_enter_runs_on() {
+  let mut h = Harness::new();
+  let entered = Counter::default();
+  let enter = entered.clone();
+  let panel = top()
+    .on_enter(move |_| enter.hit())
+    .on_leave(|_| panic!("gone"))
+    .window(&h.cx);
+  let window = h.window(panel, 1920.0, 1.0);
+  let logs = capture_logs(|| {
+    window.pointer_motion(Point::new(400.0, 0.5));
+    h.frame(&window);
+    window.pointer_leave();
+    h.frame(&window);
+  });
+  assert!(
+    logs.contains("handler PanelWindow[DP-1].on_leave panicked and is disabled: gone"),
+    "{logs}"
+  );
+  window.pointer_motion(Point::new(400.0, 0.5));
+  h.frame(&window);
+  assert_eq!(entered.get(), 2);
+}
+
+#[test]
+fn dropping_the_window_with_the_pointer_on_it_runs_on_leave() {
+  let mut h = Harness::new();
+  let left = Counter::default();
+  let leave = left.clone();
+  let panel = top().on_leave(move |_| leave.hit()).window(&h.cx);
+  let window = h.window(panel, 1920.0, 1.0);
+  window.pointer_motion(Point::new(400.0, 0.5));
+  h.frame(&window);
+  drop(window);
+  h.runtime.flush();
+  assert_eq!(left.get(), 1);
 }
