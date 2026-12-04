@@ -2056,12 +2056,7 @@ impl Painter<'_> {
           continue;
         }
         let physical = glyph.physical((x, baseline), scale);
-        let bold = synthetic_bold(
-          self.fonts,
-          glyph.font_id,
-          glyph.font_weight,
-          glyph.font_size,
-        );
+        let bold = synthetic_bold(glyph);
         let Some(image) = (if use_subpixel || bold > 0.0 {
           self
             .swash_glyphs

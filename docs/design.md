@@ -1062,10 +1062,11 @@ Rules settled while building `crabshell-render` (0.13, image bytes):
 
 Rules settled while building `crabshell-render` (synthetic bold):
 
-- Whether a glyph needs synthetic bold is worked out from its own face and requested weight, by `crabshell_ui::synthetic_bold`, the same function layout uses for the advance. A fallback glyph from a real bold face is drawn as it is, though it keeps the wider advance its span gives every glyph.
+- cosmic-text 0.6 takes a family's face only at a weight it draws, exactly or on its weight axis, and otherwise falls back to the first family on its own lists, such as Noto Sans or DejaVu Sans, that has a face at that weight. So whichever bold file fontconfig had loaded drew the text. cosmic-text is therefore asked for the weight the face the family resolves to draws: its own, or the asked weight held to its axis. That keeps any weight a family lacks in that family, not only synthetic bold.
+- Layout decides synthetic bold once per span and marks its glyphs with an unused `CacheKeyFlags` bit (1 << 31) that cosmic-text copies into each glyph's cache key; `crabshell_ui::synthetic_bold(glyph)` reads it for the ink box and both renderers. Every glyph of the span is bolded, fallback glyphs too, since they are asked at the face's weight. A cosmic-text upgrade must check the bit is still free.
 - On the CPU, swash's `Outline::embolden` takes half the width on the x axis only, since it moves right edges by twice the strength and leaves left edges. zeno's `Mask::render` places a bottom-left mask one height too low, so the mask is sized with `inspect` first, as swash's own `Render` does. These masks share the LCD masks' lazy cache and its 2,048-glyph cap, keyed by the cache key, the format and the width in buffer pixels, since the same buffer size at another scale gets another width.
 - On the GPU, a synthetic bold run is drawn twice through Vello, the second time shifted right by the width. That matches the CPU for pixel fonts and is close for curves. A glyph drawn through the swash image fallback isn't bolded.
-- `synthetic_bold@1x.png` and `@2x.png` pin a pixel font (Departure Mono, subset to `Hil `) regular and bold. swash's CFF hinting moves edges by up to a 64th of a pixel, so a pixel font is crisp within 8/255, not exactly.
+- The synthetic bold tests also bundle Noto Sans Bold, subset to `Hil `, so the exact bold face that must lose is there whatever the host's fontconfig. `synthetic_bold@1x.png` and `@2x.png` pin a pixel font (Departure Mono, subset to `Hil `) regular and bold. swash's CFF hinting moves edges by up to a 64th of a pixel, so a pixel font is crisp within 8/255, not exactly.
 
 ## Wayland platform
 

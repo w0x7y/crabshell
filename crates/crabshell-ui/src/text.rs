@@ -524,12 +524,7 @@ impl Fonts {
         };
         let x = glyph.x + glyph.font_size * glyph.x_offset;
         let y = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
-        let bold = synthetic_bold(
-          &mut self.fonts,
-          glyph.font_id,
-          glyph.font_weight,
-          glyph.font_size,
-        );
+        let bold = synthetic_bold(glyph);
         ink = [
           ink[0].min(x + found.x),
           ink[1].min(y + found.y),
@@ -653,26 +648,41 @@ fn weight_axis(font: &cosmic_text::Font) -> Option<(u16, u16)> {
   Some((axis.min_value() as u16, axis.max_value() as u16))
 }
 
-/// How many pixels wider than face `id` draws it a glyph of `weight` at
-/// `size` is drawn: bold made up for a weight of 600 or more asked of a
-/// face at least 300 lighter, as browsers do, else 0. It is a 24th of the
-/// size in whole pixels, at least 1, so pixel fonts keep to their grid.
-pub fn synthetic_bold(fonts: &mut FontSystem, id: ID, weight: Weight, size: f32) -> f32 {
-  if weight.0 < 600 {
-    return 0.0;
-  }
+/// Marks glyphs shaped for synthetic bold. cosmic-text, pinned at 0.6.0,
+/// leaves this bit unused and copies a span's flags into each glyph's key.
+const SYNTHETIC_BOLD: CacheKeyFlags = CacheKeyFlags::from_bits_retain(1 << 31);
+
+/// The weight face `id` draws `weight` at, its own or the nearest on its
+/// weight axis, and whether it needs synthetic bold: a weight of 600 or
+/// more asked of a face at least 300 lighter, as browsers do.
+fn drawn_weight(fonts: &mut FontSystem, id: ID, weight: u16) -> (u16, bool) {
   let Some(face_weight) = fonts.db().face(id).map(|face| face.weight) else {
-    return 0.0;
+    return (weight, false);
   };
-  let heaviest = fonts
+  let (lightest, heaviest) = fonts
     .get_font(id, face_weight)
     .and_then(|font| weight_axis(&font))
-    .map_or(face_weight.0, |(_, high)| high);
-  // A face's weight comes from its file, so it may be past 1000.
-  match heaviest.saturating_add(300) <= weight.0 {
-    true => (size / 24.0).round().max(1.0),
+    .unwrap_or((face_weight.0, face_weight.0));
+  // A face's weights come from its file, so they may be out of order or
+  // past 1000.
+  let drawn = weight.max(lightest).min(heaviest);
+  (
+    drawn,
+    weight >= 600 && heaviest.saturating_add(300) <= weight,
+  )
+}
+
+/// How many pixels wider synthetic bold draws `glyph`, else 0: a 24th of
+/// its size in whole pixels, at least 1, so pixel fonts keep to their grid.
+pub fn synthetic_bold(glyph: &LayoutGlyph) -> f32 {
+  match glyph.cache_key_flags.contains(SYNTHETIC_BOLD) {
+    true => bold_width(glyph.font_size),
     false => 0.0,
   }
+}
+
+fn bold_width(size: f32) -> f32 {
+  (size / 24.0).round().max(1.0)
 }
 
 fn source_path(source: &Source) -> Option<&PathBuf> {
@@ -790,8 +800,15 @@ fn span_font(span: &Span, font: Font) -> Font {
 
 /// What cosmic-text shapes `font` with, in `family` if one was found.
 fn attrs<'a>(font: &Font, family: Option<&'a str>, text: &mut Fonts) -> Attrs<'a> {
+  // cosmic-text takes a family's face only at a weight it draws, and
+  // otherwise falls back to other families that do.
+  let (weight, bold) = family
+    .and_then(|name| text.face(name, font))
+    .map_or((font.weight, false), |id| {
+      drawn_weight(&mut text.fonts, id, font.weight)
+    });
   let mut attrs = Attrs::new()
-    .weight(Weight(font.weight))
+    .weight(Weight(weight))
     .font_variations(text.variations(font));
   if let Some(family) = family {
     attrs = attrs.family(Family::Name(family));
@@ -799,12 +816,14 @@ fn attrs<'a>(font: &Font, family: Option<&'a str>, text: &mut Fonts) -> Attrs<'a
   if font.italic {
     attrs = attrs.style(cosmic_text::Style::Italic);
   }
+  if bold {
+    attrs = attrs.cache_key_flags(SYNTHETIC_BOLD);
+  }
   // Synthetic bold widens every advance by as much as it widens the ink.
-  let bold = family
-    .and_then(|name| text.face(name, font))
-    .map_or(0.0, |id| {
-      synthetic_bold(&mut text.fonts, id, Weight(font.weight), font_size(font))
-    });
+  let bold = match bold {
+    true => bold_width(font_size(font)),
+    false => 0.0,
+  };
   let spacing = match font.letter_spacing.is_finite() {
     true => font.letter_spacing + bold,
     false => bold,

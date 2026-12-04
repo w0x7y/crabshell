@@ -1348,12 +1348,7 @@ impl Encoder<'_, '_> {
             .contains(CacheKeyFlags::FAKE_ITALIC)
             .then(|| Affine::new([1.0, 0.0, 14.0_f64.to_radians().tan(), 1.0, 0.0, 0.0]));
           let peniko_color = to_peniko_color(color);
-          let bold = synthetic_bold(
-            self.fonts,
-            first.font_id,
-            first.font_weight,
-            first.font_size,
-          ) * scale;
+          let bold = synthetic_bold(first) * scale;
           // Synthetic bold draws the glyphs again, shifted right by the
           // width it adds, as the CPU's outlines grow to the right.
           let shifts: &[f32] = if bold > 0.0 { &[0.0, bold] } else { &[0.0] };

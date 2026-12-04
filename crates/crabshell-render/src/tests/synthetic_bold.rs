@@ -1,4 +1,3 @@
-use cosmic_text::fontdb::Weight;
 use crabshell_ui::{
   Color, Column, Content, Font, Style, SubpixelOrder, Text, TextInput, synthetic_bold,
 };
@@ -10,6 +9,10 @@ use super::{Buffer, Scene, node_at};
 const PIXEL_FONT: &[u8] = include_bytes!("../../tests/fixtures/pixel.otf");
 // Roboto Flex, whose weight axis runs from 100 to 1000.
 const AXES_FONT: &[u8] = include_bytes!("../../tests/fixtures/font-axes.ttf");
+// Noto Sans Bold 2.015, subset to "Hil " with hb-subset. Its family leads
+// cosmic-text's fallback list, so whatever the host's fontconfig, every
+// test here has an exact bold face that a bundled lighter one must beat.
+const FALLBACK_BOLD: &[u8] = include_bytes!("../../tests/fixtures/fallback-bold.ttf");
 const REGULAR: Font = Font::new("Departure Mono", 11.0);
 const BOLD: Font = REGULAR.weight(700);
 
@@ -18,17 +21,8 @@ fn scene() -> Scene {
   scene.cx.provide(scene.text.clone());
   scene.cx.add_font(PIXEL_FONT);
   scene.cx.add_font(AXES_FONT);
+  scene.cx.add_font(FALLBACK_BOLD);
   scene
-}
-
-/// The face id of the bundled `family`.
-fn face(scene: &Scene, family: &str) -> cosmic_text::fontdb::ID {
-  let fonts = scene.text.font_system();
-  let face = fonts
-    .db()
-    .faces()
-    .find(|face| face.families.iter().any(|(name, _)| name == family));
-  face.expect("the family is bundled").id
 }
 
 #[test]
@@ -64,17 +58,42 @@ fn a_fields_caret_ends_after_bold_text() {
   assert_eq!(caret(BOLD), caret(REGULAR) + 3.0);
 }
 
+/// The family of the face the first glyph of "H" in `font` is drawn
+/// from, the weight it is drawn at, and the width synthetic bold adds.
+fn first_glyph(font: Font) -> (String, u16, f32) {
+  let mut scene = scene();
+  let panel = scene.panel();
+  let panel = panel.child(Text::new("H").style(Style::new().font(font)));
+  let window = scene.window(panel, 64.0, 60.0);
+  let view = window.view();
+  let Content::Text(text) = node_at(view.root(), &[0]).content() else {
+    panic!("the panel's child is a text");
+  };
+  let run = text.runs().next().expect("the text has a line");
+  let glyph = &run.glyphs[0];
+  let fonts = scene.text.font_system();
+  let face = fonts.db().face(glyph.font_id).expect("the face is loaded");
+  let family = face.families[0].0.clone();
+  (family, glyph.font_weight.0, synthetic_bold(glyph))
+}
+
 #[test]
 fn only_a_face_300_lighter_than_a_heavy_weight_gets_bold() {
-  let scene = scene();
-  let pixel = face(&scene, "Departure Mono");
-  let axes = face(&scene, "Roboto Flex");
-  let mut fonts = scene.text.font_system();
-  assert_eq!(synthetic_bold(&mut fonts, pixel, Weight(700), 11.0), 1.0);
-  assert_eq!(synthetic_bold(&mut fonts, pixel, Weight(700), 48.0), 2.0);
-  assert_eq!(synthetic_bold(&mut fonts, pixel, Weight(600), 11.0), 0.0);
-  // A variable face draws the weight from its axis.
-  assert_eq!(synthetic_bold(&mut fonts, axes, Weight(1000), 11.0), 0.0);
+  let pixel = |font: Font, bold: f32| ((String::from("Departure Mono"), 400, bold), font);
+  for (expected, font) in [
+    pixel(BOLD, 1.0),
+    pixel(Font::new("Departure Mono", 48.0).weight(700), 2.0),
+    // 600 is only 200 heavier than the face, and 500 lighter than it.
+    pixel(REGULAR.weight(600), 0.0),
+    pixel(REGULAR.weight(500), 0.0),
+    // A variable face draws the weight from its axis.
+    (
+      (String::from("Roboto Flex"), 1000, 0.0),
+      Font::new("Roboto Flex", 11.0).weight(1000),
+    ),
+  ] {
+    assert_eq!(first_glyph(font), expected, "{font:?}");
+  }
 }
 
 fn draw(scene: &mut Scene, font: Font, scale: f32) -> Buffer {
