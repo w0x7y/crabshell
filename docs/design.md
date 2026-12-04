@@ -1186,10 +1186,11 @@ Rules settled while building `crabshell-render` (0.14):
 - It is a true Gaussian where the CPU uses three boxes from a deviation of 2 pixels and works on 2- or 4-pixel blocks from a blur of 8, so the two differ by a few levels inside a soft shadow. `content_shadows@*.png` holds both renderers: on the GPU, under 1% of pixels may differ by more than 48/255, from Vello's glyph antialiasing.
 - Each casting node keeps four `Rgba8Unorm` textures of its area, grown in 64-pixel steps and dropped after 64 draws that don't use them, like a 3D layer's. An area past 4096 pixels a side or 4 Mi pixels casts no shadow on the GPU.
 
-Rules settled while building `crabshell-render` (0.15, refused icons):
+Rules settled while building `crabshell-render` (0.15):
 
 - An icon file found but refused is drawn as a missing one is: an SVG with a filter, an SVG over 1 MiB, a PNG over 4 MiB or 1024 pixels a side, or a file that doesn't decode. `Icon::fallback` draws in its place, and the failure is cached by source and size, so it is decoded and logged once.
 - `IconLookup::find`, behind `cx.icon_path`, decodes the file it finds once, at one pixel, and gives `None` when that fails. The verdict is kept by path, at most 1024, as long as the theme's lookups are, and a refusal is logged once.
+- A box's right and bottom edges are pulled in to the buffer's edge only outside a transform. Inside a transformed or 3D layer, coordinates are the node's own, and a transform can bring in what is laid out past the window, so nothing snaps there; snapping it flattened such a box to nothing and dropped its background, border and clip. `translated_cards@*.png` pins cards laid out past the edge and translated into view.
 
 ## Wayland platform
 
@@ -1841,6 +1842,7 @@ None so far. The prelude adds `ScreenCorners`, so a config that also glob-import
 ### Fixes in 0.15
 
 - `cx.icon_path` gives `None` for an icon file that `Icon` refuses, such as the SVGs with filters that Btrfs Assistant, Protontricks and Winetricks ship, so a config choosing between an icon and something else no longer gets a blank icon. `Icon::fallback` already drew for those; its docs now list the refusals.
+- A widget laid out past the window's right or bottom edge and moved into view by `translate`, `scale`, `rotate` or a 3D transform draws its background, border and clipped children, on both renderers. They used to vanish, while its text and unclipped images drew.
 
 ## Rules for AI agents
 

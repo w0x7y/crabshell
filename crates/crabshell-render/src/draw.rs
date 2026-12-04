@@ -651,9 +651,9 @@ struct Grid {
   /// The transforms around what is drawn, from its coordinates to the
   /// window's, without their moves.
   linear: Affine,
-  /// The window's logical size.
+  /// The window's logical size, unbounded in a transformed layer.
   window: Size,
-  /// The buffer's size in pixels.
+  /// The buffer's size in pixels, likewise.
   width: u32,
   height: u32,
   /// Where the area being drawn starts in the buffer.
@@ -1363,25 +1363,17 @@ impl Painter<'_> {
   ) -> Option<Pixmap> {
     let mut layer = self.kept.pixmap(area.width, area.height)?;
     self.work.layer_pixels += u64::from(area.width) * u64::from(area.height);
-    let (width, height) = if zoom == self.grid.zoom {
-      (self.grid.width, self.grid.height)
-    } else {
-      // `as` saturates; the window's edge is past any layer drawn.
-      let window = self.grid.window;
-      (
-        (window.width * layer_scale).round() as u32,
-        (window.height * layer_scale).round() as u32,
-      )
-    };
     let mut inner = self.on(Grid {
       scale: layer_scale,
       zoom,
       linear,
-      width,
-      height,
+      // A transform can bring in what is laid out past the window's edge,
+      // so a layer has no edge to snap to.
+      window: Size::new(f32::INFINITY, f32::INFINITY),
+      width: u32::MAX,
+      height: u32::MAX,
       left: area.x as f32,
       top: area.y as f32,
-      ..self.grid
     });
     inner.clip = None;
     let shadow = effects::cast_by_content(style);

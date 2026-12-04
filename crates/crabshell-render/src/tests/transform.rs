@@ -121,6 +121,105 @@ fn a_turned_box_shows_no_seams_where_tiles_meet() {
   }
 }
 
+/// A 200 by 40 panel with a row of four 80 by 40 cards, 20 apart,
+/// from the `first`, styled by `style`. The third has a border
+/// and the fourth clips a bigger child, so laid out past the window's
+/// right edge, they show only through the translate.
+pub(super) fn far_cards(
+  scene: &Scene,
+  first: usize,
+  style: impl Fn() -> Style + 'static,
+) -> crabshell_ui::PanelWindow {
+  let size = |style: Style| style.width(80.0).height(40.0).shrink(0.0);
+  let card = |index| match index {
+    0 => Row::new().style(size(Style::new().background(Color::hex("#f38ba8")))),
+    1 => Row::new().style(size(Style::new().background(Color::hex("#a6e3a1")))),
+    2 => Row::new().style(size(CARD)),
+    _ => Row::new().style(size(CARD.padding(0, 0)).clip(true)).child(
+      Row::new().style(
+        size(Style::new().background(Color::hex("#89b4fa")))
+          .width(120.0)
+          .height(60.0),
+      ),
+    ),
+  };
+  let mut row = Row::new().gap(20).align(Align::Start).style(style);
+  for index in first..4 {
+    row = row.child(card(index));
+  }
+  scene
+    .panel()
+    .style(Style::new().background(Color::hex("#1e1e2e")))
+    .child(row)
+}
+
+#[test]
+fn a_row_translated_into_view_draws_its_far_cards_as_laid_out_there() {
+  // A depth of 0 is drawn through an affine layer, 1 through a 3D one.
+  for (depth, scale) in [0.0, 1.0]
+    .into_iter()
+    .flat_map(|depth| [1.0, 1.25, 1.5, 1.75, 2.0].map(|scale| (depth, scale)))
+  {
+    let mut scene = Scene::new();
+    let shift = scene.cx.signal(0.0_f32);
+    let panel = far_cards(&scene, 0, move || {
+      Style::new().translate(-shift.get(), 0.0).translate_z(depth)
+    });
+    let window = scene.window(panel, 200.0, 40.0);
+    let panel = far_cards(&scene, 2, Style::new);
+    let there = scene.window(panel, 200.0, 40.0);
+    let mut history = DamageHistory::new();
+    let mut buffer = Buffer::new(&window, scale);
+    scene.draw(&window, &mut history, &mut buffer);
+    for step in [50.0, 137.5, 200.0, 125.0, 200.0] {
+      let old = node_at(window.view().root(), &[0]).bounds();
+      shift.set(step);
+      scene.frame(&window);
+      let new = node_at(window.view().root(), &[0]).bounds();
+      let report = scene.draw(&window, &mut history, &mut buffer);
+      // A kept layer is drawn whole, without the seams of one cut to
+      // each tile, so it is checked against a draw in one tile.
+      let side = crate::draw::TILE_SIDE.replace(4096);
+      let full = scene.full(&window, scale);
+      crate::draw::TILE_SIDE.set(side);
+      let worst = buffer
+        .pixels
+        .iter()
+        .zip(&full.pixels)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max();
+      assert!(
+        worst <= Some(2),
+        "{step} at {scale}, depth {depth}: the repaint is {worst:?} off a full draw"
+      );
+      let both = old.union(new);
+      for rect in &report {
+        assert!(
+          rect.x as f32 >= (both.x * scale).floor() - 1.0
+            && (rect.x + rect.width) as f32 <= (both.right() * scale).ceil() + 1.0,
+          "{step} at {scale}, depth {depth}: {rect:?} is outside {both:?}"
+        );
+      }
+    }
+    // In one tile, so the layer's rounded corners aren't cut.
+    let side = crate::draw::TILE_SIDE.replace(4096);
+    let full = scene.full(&window, scale);
+    let want = scene.full(&there, scale);
+    crate::draw::TILE_SIDE.set(side);
+    // Blending a layer in rounds corners' antialiasing a level apart.
+    let worst = full
+      .pixels
+      .iter()
+      .zip(&want.pixels)
+      .map(|(a, b)| a.abs_diff(*b))
+      .max();
+    assert!(
+      worst <= Some(2),
+      "{worst:?} off the cards laid out in view at {scale}, depth {depth}"
+    );
+  }
+}
+
 #[test]
 fn layers_are_made_only_for_a_transform() {
   let mut scene = Scene::new();

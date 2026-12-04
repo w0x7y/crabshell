@@ -467,6 +467,36 @@ mod accelerated {
     );
   }
 
+  /// Cards laid out past the window's edge and translated into view draw
+  /// as the same cards laid out there, through 2D and 3D layers.
+  #[test]
+  fn gpu_draws_cards_translated_in_from_past_the_window_edge() {
+    use super::super::transform::far_cards;
+    for (depth, scale) in [0.0, 1.0]
+      .into_iter()
+      .flat_map(|depth| [1.0, 1.25, 1.5, 1.75, 2.0].map(|scale| (depth, scale)))
+    {
+      let mut gpu = gpu_scene();
+      let panel = far_cards(&gpu, 0, move || {
+        Style::new().translate(-200.0, 0.0).translate_z(depth)
+      });
+      let window = gpu.window(panel, 200.0, 40.0);
+      let panel = far_cards(&gpu, 2, Style::new);
+      let there = gpu.window(panel, 200.0, 40.0);
+      let (drawn, want) = (gpu.full(&window, scale), gpu.full(&there, scale));
+      let worst = drawn
+        .pixels
+        .iter()
+        .zip(&want.pixels)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max();
+      assert!(
+        worst <= Some(4),
+        "{worst:?} off the cards laid out in view at {scale}, depth {depth}"
+      );
+    }
+  }
+
   #[test]
   fn gpu_partial_damage_repaint_matches_full_draw_across_scales() {
     for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {

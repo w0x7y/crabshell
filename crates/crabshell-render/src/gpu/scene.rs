@@ -39,6 +39,10 @@ pub(super) struct ShaderCtx<'a> {
 /// Cubic Bézier handle ratio for a quarter circle.
 const KAPPA: f64 = 0.552_284_8;
 
+/// A transform can bring in what is laid out past the window's edge, so a
+/// transformed layer has no edge to snap to.
+const UNBOUNDED: Size = Size::new(f32::INFINITY, f32::INFINITY);
+
 /// Encodes everything in `view` that intersects `dirty` into `scene`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encode(
@@ -74,6 +78,7 @@ pub(super) fn encode(
 
 struct Encoder<'a, 's> {
   scene: &'a mut Scene,
+  /// The window's logical size, unbounded in a transformed layer.
   window: Size,
   width: u32,
   height: u32,
@@ -191,6 +196,7 @@ impl Encoder<'_, '_> {
     let prev_transform = self.transform;
     let prev_in_transform = self.in_transform;
     let prev_clip = self.clip;
+    let prev_window = self.window;
     if let Some(ui_affine) = node.transform() {
       let s = f64::from(self.scale);
       let inv_s = 1.0 / s;
@@ -199,6 +205,7 @@ impl Encoder<'_, '_> {
       self.transform *= buf_affine;
       self.in_transform = true;
       self.clip = None;
+      self.window = UNBOUNDED;
     }
 
     self.node_body(node, &style, opacity);
@@ -206,6 +213,7 @@ impl Encoder<'_, '_> {
     self.transform = prev_transform;
     self.in_transform = prev_in_transform;
     self.clip = prev_clip;
+    self.window = prev_window;
   }
 
   /// Renders a 3D projected subtree into an offscreen Vello texture and warps
@@ -236,14 +244,12 @@ impl Encoder<'_, '_> {
     }
 
     let mut sub_scene = Scene::new();
-    let sub_width = (self.window.width * layer_scale).round() as u32;
-    let sub_height = (self.window.height * layer_scale).round() as u32;
     {
       let mut sub = Encoder {
         scene: &mut sub_scene,
-        window: self.window,
-        width: sub_width,
-        height: sub_height,
+        window: UNBOUNDED,
+        width: u32::MAX,
+        height: u32::MAX,
         scale: layer_scale,
         dirty: PixelRect::new(0, 0, src_w, src_h),
         transform: Affine::translate((-f64::from(src_left), -f64::from(src_top))),

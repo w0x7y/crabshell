@@ -1481,6 +1481,15 @@ fn transforms() {
   });
 }
 
+/// Cards laid out past the window's edge, translated into view: a
+/// plain one, one with a border and one clipping a bigger child.
+#[test]
+fn translated_cards() {
+  check_at(&ALL_SCALES, "translated_cards", 200.0, 40.0, |scene| {
+    super::transform::far_cards(scene, 1, || Style::new().translate(-100.0, 0.0))
+  });
+}
+
 /// An image in an ellipse, a list fading out at its bottom, and a sweep
 /// cut to the shapes picture's alpha, the last turned and faded.
 #[test]
