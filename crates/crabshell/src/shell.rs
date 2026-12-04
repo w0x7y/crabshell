@@ -63,8 +63,8 @@ const BESIDE: &str = "CRABSHELL_BESIDE";
 ///
 /// Logs go to stderr at the level `CRABSHELL_LOG` names (`info` if unset).
 /// Under the supervisor, `CRABSHELL_CONTROL` names its control socket, used
-/// for `ready`, for saving [`session_state`](ShellExt::session_state)ed values on a
-/// reload, which runs the new shell beside this one until it has drawn,
+/// for `ready`, for saving [`session_state`](ShellExt::session_state) values on
+/// a reload, which runs the new shell beside this one until it has drawn,
 /// and for [`reload`](ShellExt::reload). [`ipc`](ShellExt::ipc) handlers are served at
 /// `$XDG_RUNTIME_DIR/crabshell/ipc-<display>.sock`. The design doc's
 /// [Writing a config](https://github.com/w0x7y/crabshell/blob/main/docs/design.md#writing-a-config)
@@ -260,9 +260,10 @@ impl Shell {
     )
   }
 
-  /// [`new`](Self::new), with `cx.session_state` values starting from `saved`,
-  /// `cx.saved_state` values kept in `stored`, `cx.ipc` handlers served at `ipc`, `beside` the old shell of a reload
-  /// until the supervisor says `alone`, and an optional environment
+  /// [`new`](Self::new), with `cx.session_state` values starting from
+  /// `saved`, `cx.saved_state` values kept in `stored`, `cx.ipc` handlers
+  /// served at `ipc`, `beside` the old shell of a reload until the
+  /// supervisor says `alone`, and an optional environment
   /// `renderer_override` from `CRABSHELL_RENDERER`.
   pub(crate) fn build(
     mut event_loop: EventLoop,
@@ -462,7 +463,7 @@ impl Shell {
       if let Some(file) = &file
         && let Err(error) = persist::write(file, &values)
       {
-        tracing::error!(path = %file.display(), %error, "can't save the persisted values");
+        tracing::error!(path = %file.display(), %error, "can't save the cx.session_state values");
       }
     };
     control::listen(&self.event_loop.handle(), stream, move |command| {
@@ -1326,12 +1327,22 @@ pub trait ShellExt {
 
   /// A signal whose value survives a reload, but not a restart, logout or
   /// crash; [`saved_state`](Self::saved_state) keeps a setting on disk for
-  /// those. `key` names it: asking again
-  /// with the same key gives the same signal, which lives as long as the
-  /// shell, not this context, so it outlasts an output unplugged and
-  /// plugged back in. On a reload the shell saves it, and the next shell
-  /// starts from the saved value. If that no longer fits `T`, as after an
-  /// edit changed the type, `default` is used and that is logged once.
+  /// those. `key` names it: asking again with the same key gives the same
+  /// signal, which lives as long as the shell, not this context, so it
+  /// outlasts an output unplugged and plugged back in. On a reload the
+  /// shell saves it, and the next shell starts from the saved value. If
+  /// that no longer fits `T`, as after an edit changed the type, `default`
+  /// is used and that is logged once.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// fn counter(cx: &Cx) -> Button {
+  ///     let clicks = cx.session_state("clicks", 0_u32);
+  ///     Button::new(Text::new(move || clicks.get().to_string()))
+  ///         .on_click(move |_| clicks.update(|clicks| *clicks += 1))
+  /// }
+  /// ```
   fn session_state<T>(&self, key: &str, default: T) -> Signal<T>
   where
     T: Serialize + DeserializeOwned + 'static;

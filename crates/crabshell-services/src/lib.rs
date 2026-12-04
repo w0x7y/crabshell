@@ -475,6 +475,16 @@ pub trait ServicesExt {
   /// once per shell, on a thread of its own, so it starts empty and fills
   /// a moment after the first call, waking the shell once. Every caller
   /// shares it, and nothing reads it again.
+  ///
+  /// ```no_run
+  /// use crabshell_services::ServicesExt;
+  /// use crabshell_ui::{Cx, Text};
+  ///
+  /// fn about(cx: &Cx) -> Text {
+  ///   let info = cx.system_info();
+  ///   Text::new(move || info.with(|info| format!("{} on {}", info.os_pretty_name, info.kernel)))
+  /// }
+  /// ```
   fn system_info(&self) -> ReadSignal<SystemInfo>;
 
   /// The weather at `location` in `units`, from Open-Meteo, which needs
@@ -490,6 +500,19 @@ pub trait ServicesExt {
   /// then twice as long each time, up to 30 minutes.
   ///
   /// The location, or the place name, goes to open-meteo.com.
+  ///
+  /// ```no_run
+  /// use crabshell_services::{Location, ServicesExt, Units};
+  /// use crabshell_ui::{Cx, Text};
+  ///
+  /// fn temperature(cx: &Cx) -> Text {
+  ///   let weather = cx.weather(Location::Place("Berlin".into()), Units::Metric);
+  ///   Text::new(move || match weather.get().current {
+  ///     Some(now) => format!("{:.0}°", now.temperature),
+  ///     None => String::from("–"),
+  ///   })
+  /// }
+  /// ```
   fn weather(&self, location: Location, units: Units) -> ReadSignal<Weather>;
 
   /// greetd, for a greeter: makes a session for a user, answers its

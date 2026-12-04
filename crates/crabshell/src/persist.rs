@@ -33,7 +33,7 @@ type Saver = Rc<dyn Fn() -> Option<Value>>;
 /// to save it.
 type Kept = (Box<dyn Any>, Saver);
 
-/// The persisted values, and the saved ones not asked for yet.
+/// The `cx.session_state` values, and the saved ones not asked for yet.
 pub(crate) struct Persisted {
   root: Owner,
   values: RefCell<HashMap<String, Kept>>,
@@ -131,10 +131,10 @@ impl Persisted {
         Ok(Some(value)) => {
           saved.insert(key, value);
         }
-        Ok(None) => tracing::warn!(key, "a persisted value couldn't be saved"),
+        Ok(None) => tracing::warn!(key, "a cx.session_state value couldn't be saved"),
         Err(_) => tracing::error!(
           key,
-          "a persisted value's Serialize panicked; it isn't saved"
+          "a cx.session_state value's Serialize panicked; it isn't saved"
         ),
       }
     }

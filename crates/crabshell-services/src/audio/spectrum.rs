@@ -61,6 +61,22 @@ impl Audio {
   /// stream stops playing, the bars fall to 0 and nothing wakes; a
   /// source's spectrum records all the time, as its peaks do. It stops
   /// when the context that asked goes.
+  ///
+  /// ```no_run
+  /// use crabshell_services::{PeakTarget, ServicesExt};
+  /// use crabshell_ui::{Align, Color, Cx, Row, Style};
+  ///
+  /// const BAR: Style = Style::new().background(Color::rgb(0x89, 0xb4, 0xfa)).width(4.0);
+  ///
+  /// fn visualizer(cx: &Cx) -> Row {
+  ///   let audio = cx.audio();
+  ///   let sink = audio.default_sink();
+  ///   let levels = audio.spectrum(move || sink.get().map(|sink| PeakTarget::Sink(sink.name)), 16);
+  ///   (0..16).fold(Row::new().gap(2).align(Align::End), |row, band| {
+  ///     row.child(Row::new().style(move || BAR.height(2.0 + 22.0 * levels.get()[band])))
+  ///   })
+  /// }
+  /// ```
   #[track_caller]
   pub fn spectrum(
     &self,

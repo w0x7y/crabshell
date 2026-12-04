@@ -86,7 +86,7 @@ const NOTE_BOX: Style = Style::new()
   .width(INNER)
   .height(NOTE_HEIGHT);
 const NOTE: Style = Style::new().width(INNER).padding(8, 10).line_height(1.3);
-/// The key the note is persisted under.
+/// The `cx.session_state` key the note is kept under.
 pub const NOTE_KEY: &str = "quick note";
 
 #[allow(dead_code, reason = "the tests build the windows, not main")]
