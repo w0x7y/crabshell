@@ -329,6 +329,13 @@ cx.floating(
               <td>Runs when the user or the compositor asks it to close.</td>
             </tr>
             <tr>
+              <td><code>title_bar(widget)</code></td>
+              <td>
+                Its own title bar, which drags the window. See
+                <a href="#title-bars">Title bars</a>.
+              </td>
+            </tr>
+            <tr>
               <td>
                 <code>style</code>, <code>child</code>, <code>mask</code>,
                 <code>blur</code>
@@ -350,6 +357,79 @@ cx.floating(
         <p>
           <code>cx.start_resize(Edge::Bottom | Edge::Right)</code> resizes from
           a corner, and <code>cx.minimize()</code> minimizes.
+        </p>
+        <h3 id="title-bars">Title bars</h3>
+        <p>
+          Some compositors, Hyprland among them, draw no title bars. Give the
+          window its own with <code>title_bar</code>: the widget goes above the
+          child, a press on it drags the window, and
+          <code>cx.close_window()</code> in a button closes it as the
+          compositor's close would. The bar is yours to draw, so a Windows 95
+          frame and a flat dark one are both a few styles.
+        </p>
+        <pre><code class="rs">const FRAME: Style = Style::new()
+  .background(Color::hex("#c0c0c0"))
+  .border(2.0, Color::hex("#808080"));
+const TITLE: Style = Style::new()
+  .background(Color::hex("#000080"))
+  .color(Color::hex("#ffffff"))
+  .padding(2, 4);
+const CLOSE: Style = Style::new()
+  .background(Color::hex("#c0c0c0"))
+  .color(Color::hex("#000000"))
+  .width(16.0)
+  .height(14.0);
+
+let open = cx.signal(false);
+cx.ipc_toggle("notepad", open);
+cx.floating(
+  FloatingWindow::new()
+    .title("Notepad")
+    // The same minimum and maximum float it on Sway and Hyprland.
+    .min_size((320, 240))
+    .max_size((320, 240))
+    .visible(move || open.get())
+    .on_close(move |_| open.set(false))
+    .style(FRAME)
+    .title_bar(
+      Row::new()
+        .style(TITLE)
+        .child(Text::new("Notepad"))
+        .child(Spacer::new())
+        .child(Button::new(Text::new("x")).style(CLOSE).on_click(|cx| cx.close_window())),
+    )
+    .child(Text::new("hello")),
+);</code></pre>
+        <p>
+          A press that a button in the bar takes, like the close button's,
+          doesn't drag. The window then asks the compositor for no title bar or
+          border of its own, so there are never two; Sway agrees only for a
+          window it floats. The compositor moves the window, so a drag costs the
+          shell no redraws. Without <code>on_close</code>, closing hides the
+          window until <code>visible</code> turns false and true again, so a
+          toggled window sets its signal back there.
+        </p>
+        <p>
+          Hyprland tiles a new window unless it has a fixed size: a minimum set
+          on both sides that equals the maximum on at least one. Sway floats the
+          same windows. Fix only the width, as
+          <code>.min_size((320, 240)).max_size((320, 0))</code>, and the height
+          stays resizable. For a fully resizable floating window, match its
+          title in a compositor window rule instead. The child keeps its own
+          height below the bar; give its style <code>.grow(1.0)</code> to fill
+          the rest.
+        </p>
+        <p>
+          What it doesn't do: it has no resize edges, minimize or maximize
+          buttons of its own; add buttons that call
+          <code>cx.start_resize(edges)</code> or <code>cx.minimize()</code>. A
+          fixed size that floats it on Hyprland also stops the user resizing it.
+          Hyprland draws no title bars, so there a window without
+          <code>title_bar</code> has none at all. A compositor without the
+          decoration protocol may still draw its own title bar above yours. The
+          bar is a Tab stop, which Enter and Space leave alone. It costs three
+          extra widgets and nothing while the window moves; only a change to
+          what the bar shows repaints it.
         </p>
         <h2 id="popups">Popups</h2>
         <p>
@@ -697,7 +777,10 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
           handle's press doesn't click it. Dragging needs the compositor's
           relative pointer protocol, which Sway, Hyprland, niri and KDE all
           have. A <a href="#floating">floating window</a> moves with the same
-          <code>cx.start_move()</code>, done by the compositor.
+          <code>cx.start_move()</code>, done by the compositor, which redraws
+          nothing in the shell while it moves; for a window dragged often, such
+          as a desktop app's, a floating window with a
+          <a href="#title-bars">title bar</a> drags more smoothly.
         </p>
         <h2 id="popovers">Popovers</h2>
         <p>

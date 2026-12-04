@@ -511,6 +511,11 @@ API rules settled in 0.15:
 
 - `ScreenCorners::new(radius).color(color).windows(cx, output)` gives four `PanelWindow`s that round the output's corners, top left first and clockwise, for `per_output` to return beside the bar. Each is `radius` logical pixels square, anchored to its corner, in the overlay layer, with an exclusive zone of -1, an empty input region so every click reaches what is under it, no keyboard, and the namespace `crabshell-corners`. It paints the area between the screen's corner and a quarter circle of `radius` around the square's inner corner, antialiased at the window's scale, in `ScreenCorners::COLOR`, black, unless `color` sets another. `radius` and `color` take a value or a closure; a radius of 0 leaves four clear one-pixel windows, since layer-shell refuses a side of 0 there. The closures run in memos named `PanelWindow[<output>].radius` and `.color`, so a panic is logged with that path and the corners draw nothing.
 - The prelude adds `ScreenCorners`.
+- `FloatingWindow::title_bar(widget)` draws the window's own title bar, so each config gives it its own look. The widget goes above the child in a `Column`, stretched across the window, and a press on it that no button inside takes starts the compositor's move, as `cx.start_move()` does, so the compositor moves the window and the shell draws nothing while it moves. The bar sits in a `Button` around a growing `Stack`, so its path is `FloatingWindow/Column/Button[0]/Stack/…` and the child's starts `FloatingWindow/Column/`. That button is a Tab stop, which Enter or Space leaves alone. The child keeps its own height unless its style grows. The bar runs no user code of its own: the buttons in it run their handlers as any button does.
+- `cx.close_window()` closes the floating window its widget is in as the compositor's close does: `on_close` runs, isolated and logged as `FloatingWindow.on_close`, or without one the window hides until `visible` turns false and true again. It is the title bar's X. In any other window it logs and does nothing.
+- A floating window with a title bar asks the compositor for client-side decorations, so it draws no title bar or border of its own and there are never two; one without still asks for server-side ones. Sway grants client-side decorations only to a window it floats and keeps its own border on a tiled one.
+- Sway and Hyprland float a new toplevel that has a parent, or whose minimum size is set on both sides and equals its maximum on at least one; anything else Hyprland tiles. A shell's floating window has no parent, so a window meant to float, such as one with a title bar, sets `min_size` and `max_size` to its size; fixing only the width or only the height floats it too and leaves the other side resizable. Otherwise a compositor window rule matching its title floats it. Checked against Hyprland's `traitsFrom` and `CWindow::suggestsFloat` and Sway 1.12, whose headless test confirms it.
+- A title bar has no resize edges, minimize or maximize buttons of its own; configs add buttons calling `cx.start_resize` or `cx.minimize`. A fixed size that floats a window on Hyprland also stops the user resizing it, and Hyprland draws no title bars, so there a window without `title_bar` has none. A compositor without `zxdg_decoration_manager_v1` may still draw its own above the config's. The bar adds a `Column`, `Button` and `Stack`, shows the arrow cursor rather than the pointing hand, and costs nothing while the window moves.
 
 ### Keybinds
 
@@ -728,7 +733,7 @@ v0.1 shipped ten widgets, Phase 7 added five, Phase 10 one, Phase 15 three, Phas
 | Widget           | What it does                                                                                                                                                                            |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PanelWindow`    | A layer-shell surface on one output with anchors, size, exclusive zone, layer, margins, keyboard focus and an input mask.                                                               |
-| `FloatingWindow` | An ordinary `xdg_toplevel` window with a title, size limits, maximized, fullscreen, `visible` and an input mask, shown with `cx.floating`.                                              |
+| `FloatingWindow` | An ordinary `xdg_toplevel` window with a title, size limits, maximized, fullscreen, `visible`, an input mask and optionally its own title bar, shown with `cx.floating`.                |
 | `PopupWindow`    | An `xdg_popup` anchored to a widget's rectangle, with an input mask. Tray menus use it.                                                                                                 |
 | `Row`, `Column`  | Flex layout with `gap`, `padding`, `align`, `justify`, `wrap` and `reverse`.                                                                                                            |
 | `Stack`          | Children drawn on top of each other in one cell, or placed absolutely by their style's insets.                                                                                          |
@@ -1308,8 +1313,9 @@ Rules settled while building `crabshell-wayland` (Phase 7):
 - sctk tells `new_seat` only about seats that come later, so the seats at startup get their text input and data device in `Platform::new`.
 - A text input is enabled again for each field the focus moves to, told at most 4000 bytes around the caret, and sends only what changed. Sway ignores an input method's commit whose serial isn't its latest `done`.
 - The clipboard offers five text types and moves text through pipes the loop watches only while text is moving, 4 KiB at a time, so a slow program never blocks the shell. A paste reads at most 1 MiB, and an empty one pastes nothing.
-- `XdgShell` is bound with the decoration manager. A floating window asks for server-side decorations, starts at scale 1 until the compositor says otherwise, and is told the size it asks for when a configure leaves the size to it. Size limits are capped at 16384 and a maximum below the minimum is raised to it, since either would end the connection. A hidden floating window drops its toplevel and its popups.
+- `XdgShell` is bound with the decoration manager. A floating window asks for server-side decorations, or client-side ones when it has a `title_bar`, starts at scale 1 until the compositor says otherwise, and is told the size it asks for when a configure leaves the size to it. Size limits are capped at 16384 and a maximum below the minimum is raised to it, since either would end the connection. A hidden floating window drops its toplevel and its popups.
 - A virtual pointer's clicks never reached a toplevel on headless Sway, so the floating window tests click with `swaymsg seat - cursor`.
+- Sway's `seat - cursor move` and `set` warp the cursor without running a drag, so the title bar test presses with `seat - cursor press` and drags with the virtual pointer's motion, which lands within a pixel of where it was sent.
 
 Rules settled while building `crabshell-wayland` (Phase 8):
 
@@ -1837,7 +1843,8 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 
 ### Breaking changes in 0.15
 
-None so far. The prelude adds `ScreenCorners`, so a config that also glob-imports a module with a `ScreenCorners` of its own must import the one it means by name.
+- The prelude adds `ScreenCorners`, so a config that also glob-imports a module with a `ScreenCorners` of its own must import the one it means by name.
+- Struct literals of `FloatingConfig` need the new `title_bar` field.
 
 ### Fixes in 0.15
 
