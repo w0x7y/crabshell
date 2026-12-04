@@ -12,7 +12,7 @@ use super::{
   stream_info,
 };
 use crate::ServicesExt;
-use crate::audio::{Event, NodeInfo, PeakTarget, StreamInfo};
+use crate::audio::{Event, Locked, NodeInfo, PeakTarget, StreamInfo};
 
 /// Each record stream the service asked for since the last call, as text
 /// with the source it names.
@@ -33,19 +33,28 @@ fn open(shell: &Harness) -> usize {
   pulse.as_ref().map_or(0, |pulse| pulse.meters.len())
 }
 
-/// Whether a `CREATE_RECORD_STREAM` asks for its stream corked: the flag
-/// after the monitor's name and the buffer's maximum length.
-fn starts_corked(rest: &[u8]) -> bool {
-  let name = rest.windows(9).position(|w| w == b".monitor\0");
-  let flag = name.expect("a monitor's name") + 9 + 5;
-  rest[flag] == b'1'
-}
-
 /// How many streams of closed meters wait for the server.
 fn closing(shell: &Harness) -> usize {
   let service = shell.service();
   let pulse = service.pulse.borrow();
   pulse.as_ref().map_or(0, |pulse| pulse.closing.len())
+}
+
+/// The speakers' list, playing or suspended.
+fn speakers(running: bool) -> Event {
+  Event::Sinks(vec![NodeInfo {
+    running,
+    ..node_info(3, "speakers", &[NORM; 2], false)
+  }])
+}
+
+/// Drops meter `at`'s stream as the server ending it does.
+fn end_stream(shell: &Harness, at: usize) {
+  let service = shell.service();
+  let mut pulse = service.pulse.borrow_mut();
+  let pulse = pulse.as_mut().expect("libpulse started");
+  let _lock = Locked::new(&mut pulse.mainloop);
+  drop(pulse.meters[at].stream.take());
 }
 
 fn sink(name: &str) -> Option<PeakTarget> {
@@ -86,7 +95,6 @@ fn nothing_records_until_a_meter_asks_and_then_once_its_sink_is_there() {
   let (command, rest) = &sent[0];
   assert_eq!(*command, CREATE_RECORD_STREAM);
   assert!(String::from_utf8_lossy(rest).contains("headphones.monitor"));
-  assert!(!starts_corked(rest), "the sink plays");
   // 32-bit floats, as many channels as the sink, 25 a second.
   let float = if cfg!(target_endian = "little") { 5 } else { 6 };
   let spec = [b'a', float, 2, 0, 0, 0, 25];
@@ -170,17 +178,12 @@ fn a_meter_does_not_follow_the_peaks_it_sets() {
   let (_fake, shell, mut client) = with_nodes("meter-untracked");
   let runtime = Runtime::current();
   // Idle, so opening its meter shows silence from inside the effect.
-  let idle = NodeInfo {
-    running: false,
-    ..node_info(3, "speakers", &[NORM; 2], false)
-  };
-  shell.send(Event::Sinks(vec![idle]));
+  shell.send(speakers(false));
   let peaks = shell.cx.audio().peaks(move || sink("speakers"));
   runtime.flush();
   assert_eq!(peaks.get_untracked(), [0.0, 0.0]);
-  let sent = client.commands();
-  assert_eq!(sent.len(), 1);
-  assert!(starts_corked(&sent[0].1), "idle, so corked from the start");
+  shell.send(speakers(true));
+  assert_eq!(recorded(&mut client).len(), 1);
   // As peaks arrive.
   let peaks = shell.service().meters.borrow()[0].peaks;
   peaks.set(vec![0.5, 0.5]);
@@ -308,6 +311,55 @@ fn an_idle_sink_or_a_paused_stream_shows_silence() {
   };
   shell.send(Event::Sinks(vec![idle]));
   assert_eq!(sink.get_untracked(), [0.0, 0.0]);
+}
+
+#[test]
+fn a_meter_on_a_suspended_sink_opens_its_stream_only_while_it_plays() {
+  let _one = libpulse_shared();
+  let (_fake, shell, mut client) = with_nodes("meter-suspended");
+  let runtime = Runtime::current();
+  shell.send(speakers(false));
+  // A server that never makes a stream on a suspended sink can't have
+  // one to close.
+  let cx = shell.cx.child();
+  let peaks = cx.audio().peaks(PeakTarget::Sink("speakers".to_owned()));
+  runtime.flush();
+  assert_eq!(client.command_numbers(), NOTHING, "suspended");
+  assert_eq!(peaks.get_untracked(), [0.0, 0.0]);
+  cx.owner().dispose();
+  assert_eq!(closing(&shell), 0);
+  let peaks = shell
+    .cx
+    .audio()
+    .peaks(PeakTarget::Sink("speakers".to_owned()));
+  runtime.flush();
+  shell.send(speakers(true));
+  assert_eq!(recorded(&mut client).len(), 1);
+  // Stopping ends its stream, which waits here only since the fake
+  // never makes one.
+  shell.send(speakers(false));
+  assert_eq!(peaks.get_untracked(), [0.0, 0.0]);
+  assert_eq!(closing(&shell), 1);
+  assert_eq!(client.command_numbers(), NOTHING);
+}
+
+#[test]
+fn a_meter_the_server_ended_opens_again_when_its_sink_next_plays() {
+  let _one = libpulse_shared();
+  let (_fake, shell, mut client) = with_nodes("meter-again");
+  shell
+    .cx
+    .audio()
+    .peaks(PeakTarget::Sink("speakers".to_owned()));
+  Runtime::current().flush();
+  assert_eq!(recorded(&mut client).len(), 1);
+  end_stream(&shell, 0);
+  // Still playing: not tried again on every event.
+  shell.send(speakers(true));
+  assert_eq!(recorded(&mut client).len(), 0);
+  shell.send(speakers(false));
+  shell.send(speakers(true));
+  assert_eq!(recorded(&mut client).len(), 1);
 }
 
 #[test]

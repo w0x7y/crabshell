@@ -392,14 +392,10 @@ fn a_sink_meter_falls_silent_when_playing_stops_and_keeps_nothing_awake() {
   });
   stop(tone);
   shell.run_until(|_| near(&peaks.get_untracked(), &[0.0, 0.0]));
-  // Corked, so a server that sends an idle sink's silence, as PulseAudio
+  // Ended, so a server that sends an idle sink's silence, as PulseAudio
   // does, sends none.
-  let corked = || {
-    server
-      .pactl(&["list", "source-outputs"])
-      .contains("Corked: yes")
-  };
-  shell.run_until(|_| corked());
+  let recordings = || server.pactl(&["list", "source-outputs", "short"]);
+  shell.run_until(|_| recordings().is_empty());
   shell.run_for(Duration::from_millis(500));
   let switches = libpulse_switches();
   // One wakeup: the one that ends the run.
@@ -412,6 +408,33 @@ fn a_sink_meter_falls_silent_when_playing_stops_and_keeps_nothing_awake() {
     near(&peaks.get_untracked(), &[0.25, 0.5])
   });
   stop(tone);
+}
+
+#[test]
+#[ignore = "needs pipewire; run by hand"]
+fn a_meter_on_a_suspended_sink_leaves_nothing_recording_once_it_goes() {
+  let _one = one_at_a_time();
+  let server = PrivateServer::start("meter-suspended");
+  let mut shell = Harness::new(&server.address());
+  let sinks = shell.cx.audio().sinks();
+  shell.run_until(|_| sinks.get_untracked().len() == 2);
+  let listed = server.pactl(&["list", "sinks", "short"]);
+  let suspended = |line: &&str| line.contains("test-sink") && line.contains("SUSPENDED");
+  assert!(listed.lines().any(|line| suspended(&line)), "{listed}");
+  let cx = shell.cx.child();
+  let peaks = cx.audio().peaks(test_sink());
+  shell.run_until(|_| near(&peaks.get_untracked(), &[0.0, 0.0]));
+  let meters = || {
+    server.link();
+    server
+      .pactl(&["list", "source-outputs"])
+      .contains("Peak meter")
+  };
+  shell.run_for(Duration::from_secs(2));
+  assert!(!meters(), "nothing records for a suspended sink");
+  cx.owner().dispose();
+  shell.run_for(Duration::from_secs(1));
+  assert!(!meters());
 }
 
 #[test]

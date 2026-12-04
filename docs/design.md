@@ -1495,6 +1495,7 @@ Rules settled while building `crabshell-services` (0.9 gap fixes):
 Rules settled while building `crabshell-services` (0.12 fixes):
 
 - Clock: each context that asks for a precision counts as one user until it goes. The clock's signal lives under its own child of the root, and when the last user goes its timer leaves the loop and the signal is disposed, so a seconds clock a closed panel asked for wakes nothing. A clock asked for again starts afresh. The system bus watcher starts once per shell.
+- Audio: a sink's or stream's meter has a record stream only while its sink runs and its stream plays, and shows zeros with none otherwise; this replaces Phase 13's corking. pipewire-pulse never finishes making a stream on a suspended sink, and `pa_stream_disconnect` needs the channel the server's reply gives, so such a stream could only wait for the server to fail it about 30 s later. A stream the server ended is opened again the next time its target plays after a pause, not on every event.
 
 Rules settled while building the `Tray` widget (Phase 4, step 5):
 

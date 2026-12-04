@@ -54,7 +54,8 @@ impl Audio {
   ///
   /// While it records, the shell wakes 25 times a second, but the signal is
   /// set only when a peak changes. A sink's or stream's meter records only
-  /// while something plays; a source's records all the time. It stops when
+  /// while something plays, and holds no stream on the server otherwise; a
+  /// source's records all the time. It stops when
   /// the context that asked goes.
   #[track_caller]
   pub fn peaks(&self, target: impl IntoProp<Option<PeakTarget>>) -> ReadSignal<Vec<f32>> {
@@ -185,31 +186,13 @@ pub(super) struct Meter {
   id: u64,
   peaks: Signal<Vec<f32>>,
   source: Source,
-  /// `None` once the server ended it, or if it didn't open. Either way it
-  /// isn't tried again until its source changes.
-  stream: Option<Recording>,
-  /// While quiet, its peaks are 0, its stream is corked and what it
-  /// still reads is dropped.
+  /// Open only while the meter isn't quiet: pipewire-pulse never finishes
+  /// making a stream on a suspended sink, and libpulse can't close one
+  /// it's still making. `None` also once the server ended it, or if it
+  /// didn't open; it is tried again when the meter next leaves quiet.
+  pub(super) stream: Option<Recording>,
+  /// While quiet, its peaks are 0 and it has no stream.
   quiet: bool,
-  /// Whether its stream is corked, as last asked of the server.
-  corked: bool,
-}
-
-impl Meter {
-  /// Corks the stream while quiet, so even a server that sends an idle
-  /// sink's silence sends nothing, and uncorks it after. A stream the
-  /// server is still making is corked once it is made.
-  fn cork(&mut self) {
-    let Some(Recording(stream)) = self.stream.as_mut() else {
-      return;
-    };
-    // libpulse makes no operation for a stream that isn't ready, and the
-    // binding panics on that.
-    if self.corked != self.quiet && stream.get_state() == State::Ready {
-      drop(stream.set_corked_state(self.quiet, None));
-      self.corked = self.quiet;
-    }
-  }
 }
 
 /// A record stream whose callbacks are cleared before it drops: libpulse
@@ -226,9 +209,10 @@ impl Drop for Recording {
 }
 
 /// Ends `recording`, under the mainloop's lock. Dropping one disconnects
-/// it, but libpulse refuses that while the server is still making it, and
-/// the server would then record with nothing reading. So that one waits
-/// in `closing` until the server answers.
+/// it, but libpulse refuses that while the server is still making it
+/// (`pa_stream_disconnect` needs the channel the server's reply gives),
+/// and the server would then record with nothing reading. So that one
+/// waits in `closing` until the server answers.
 fn end(
   mut recording: Recording,
   closing: &mut Vec<Recording>,
@@ -273,37 +257,37 @@ impl Pulse {
       }
       kept
     });
-    let mut context = self.context.as_mut();
-    let ready = context
-      .as_ref()
-      .is_some_and(|c| c.get_state() == context::State::Ready);
+    let ready = |c: &&mut Context| c.get_state() == context::State::Ready;
+    let Some(context) = self.context.as_mut().filter(ready) else {
+      return;
+    };
     for (id, peaks, found) in next {
       let Some((source, quiet)) = found else {
         continue;
       };
       let meter = match self.meters.iter_mut().find(|meter| meter.id == id) {
         Some(meter) => meter,
-        None => match context.as_mut().filter(|_| ready) {
-          Some(context) => {
-            let stream = open(context, &source, id, &self.sender, self.generation, quiet);
-            self.meters.push(Meter {
-              id,
-              peaks,
-              source,
-              stream,
-              quiet,
-              corked: quiet,
-            });
-            self.meters.last_mut().expect("the meter just pushed")
-          }
-          None => continue,
-        },
+        None => {
+          // Counted quiet until now, so one that plays opens below.
+          self.meters.push(Meter {
+            id,
+            peaks,
+            source,
+            stream: None,
+            quiet: true,
+          });
+          self.meters.last_mut().expect("the meter just pushed")
+        }
       };
-      meter.quiet = quiet;
-      meter.cork();
-      if quiet && meter.stream.is_some() {
+      let was_quiet = std::mem::replace(&mut meter.quiet, quiet);
+      if quiet {
+        if let Some(recording) = meter.stream.take() {
+          end(recording, closing, sender, generation);
+        }
         let channels = usize::from(meter.source.map.len());
         set_changed(meter.peaks, vec![0.0; channels]);
+      } else if was_quiet {
+        meter.stream = open(context, &meter.source, id, sender, generation);
       }
     }
   }
@@ -337,7 +321,7 @@ impl Pulse {
   }
 
   /// Closes meter `id` if the server ended its stream, as when its source
-  /// goes, and corks or uncorks it once the server made it.
+  /// goes.
   pub(super) fn on_meter_state(&mut self, id: u64) {
     let _lock = Locked::new(&mut self.mainloop);
     let Some(meter) = self.meters.iter_mut().find(|meter| meter.id == id) else {
@@ -353,7 +337,6 @@ impl Pulse {
       meter.stream = None;
       set_changed(meter.peaks, Vec::new());
     }
-    meter.cork();
   }
 
   /// Ends each closing stream the server has now made or refused.
@@ -374,15 +357,14 @@ pub(super) fn close_all(meters: &mut Vec<Meter>, closing: &mut Vec<Recording>) {
   }
 }
 
-/// Starts recording peaks from `source`, `corked` or not, under the
-/// mainloop's lock. `None`, logged, if the server or libpulse refused.
+/// Starts recording peaks from `source`, under the mainloop's lock.
+/// `None`, logged, if the server or libpulse refused.
 fn open(
   context: &mut Context,
   source: &Source,
   id: u64,
   sender: &Arc<Sender<Message>>,
   generation: u32,
-  corked: bool,
 ) -> Option<Recording> {
   let spec = Spec {
     format: Format::FLOAT32NE,
@@ -410,9 +392,6 @@ fn open(
     fragsize: frame,
   };
   let mut flags = FlagSet::PEAK_DETECT | FlagSet::ADJUST_LATENCY | FlagSet::DONT_MOVE;
-  if corked {
-    flags |= FlagSet::START_CORKED;
-  }
   if source.passive {
     flags |= FlagSet::DONT_INHIBIT_AUTO_SUSPEND;
   }
