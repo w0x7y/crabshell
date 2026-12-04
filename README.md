@@ -26,7 +26,7 @@ crabshell run
 
 `init` writes a cargo project to `~/.config/crabshell` and never overwrites one. pass `--template hyprland`, `--template niri` or `--template minimal` if you aren't on sway (the default is `sway`), and `--path <clone>` to build against a clone of this repository instead. prebuilt linux binaries for `crabshell` are attached to each github release, and a nix flake (`flake.nix`) and aur `PKGBUILD` live in the repo; see [packaging/README.md](packaging/README.md). the first run compiles the toolkit, which takes a few minutes, then a bar shows up at the top of every monitor with your workspaces, the tray, the volume and the clock. stop any other bar first
 
-to start it with sway, add `exec ~/.cargo/bin/crabshell run` to your sway config; hyprland takes `exec-once`, and niri takes `spawn-at-startup`. `cargo` has to be on the `PATH` your session starts with
+to start it with sway, add `exec ~/.cargo/bin/crabshell run` to your sway config; hyprland takes `exec-once` (from 0.57, `hl.exec_cmd` inside `hl.on("hyprland.start", ...)`), and niri takes `spawn-at-startup`. `cargo` has to be on the `PATH` your session starts with
 
 ### edit it
 

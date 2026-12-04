@@ -170,8 +170,13 @@ $ crabshell run</code></pre>
         <pre><code># Sway: ~/.config/sway/config
 exec ~/.cargo/bin/crabshell run
 
-# Hyprland: ~/.config/hypr/hyprland.conf
+# Hyprland before 0.57: ~/.config/hypr/hyprland.conf
 exec-once = ~/.cargo/bin/crabshell run
+
+-- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
+hl.on("hyprland.start", function()
+    hl.exec_cmd("~/.cargo/bin/crabshell run")
+end)
 
 # niri: ~/.config/niri/config.kdl
 spawn-at-startup "~/.cargo/bin/crabshell" "run"</code></pre>
