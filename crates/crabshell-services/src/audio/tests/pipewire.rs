@@ -538,3 +538,55 @@ fn a_sound_plays_once_then_nothing_wakes() {
   assert_eq!(shell.run_for(Duration::from_secs(2)), 1);
   assert_eq!(libpulse_switches(), switches, "libpulse's thread slept");
 }
+
+/// How long this thread has run on a CPU, in nanoseconds.
+fn cpu_time() -> u64 {
+  let stat = std::fs::read_to_string("/proc/thread-self/schedstat").expect("schedstat");
+  let ran = stat.split_whitespace().next().expect("a run time");
+  ran.parse().expect("a number")
+}
+
+#[test]
+#[ignore = "needs pipewire; run by hand"]
+fn a_spectrum_hears_a_tone_in_its_band_then_falls_and_sleeps() {
+  let _one = one_at_a_time();
+  let server = PrivateServer::start("spectrum");
+  let mut shell = Harness::new(&server.address());
+  let sinks = shell.cx.audio().sinks();
+  shell.run_until(|_| sinks.get_untracked().len() == 2);
+  let levels = shell.cx.audio().spectrum(test_sink(), 12);
+  // A 1 kHz square wave: its loudest part is 1 kHz, in band 6 of 12.
+  let tone = server.play_square(0.5, 0.25);
+  let loudest = |levels: &[f32]| {
+    let louder = |a: &(usize, &f32), b: &(usize, &f32)| a.1.total_cmp(b.1);
+    levels
+      .iter()
+      .enumerate()
+      .max_by(louder)
+      .map(|(band, _)| band)
+  };
+  shell.run_until(|_| {
+    server.link();
+    let levels = levels.get_untracked();
+    levels[6] > 0.8 && loudest(&levels) == Some(6)
+  });
+  let ran = cpu_time();
+  let woke = shell.run_for(Duration::from_secs(2));
+  let each = (cpu_time() - ran) / woke as u64;
+  eprintln!("a spectrum woke the shell {woke} times in 2 s, {each} ns of CPU each");
+  assert!((40..=160).contains(&woke), "{woke} wakeups");
+  assert_eq!(loudest(&levels.get_untracked()), Some(6));
+  stop(tone);
+  // It falls rather than drops, then nothing records or wakes.
+  shell.run_until(|_| {
+    (0.0..0.8).contains(&levels.get_untracked()[6]) && levels.get_untracked()[6] > 0.0
+  });
+  shell.run_until(|_| levels.get_untracked() == [0.0; 12]);
+  let recordings = || server.pactl(&["list", "source-outputs", "short"]);
+  shell.run_until(|_| recordings().is_empty());
+  shell.run_for(Duration::from_millis(500));
+  let switches = libpulse_switches();
+  // One wakeup: the one that ends the run.
+  assert_eq!(shell.run_for(Duration::from_secs(2)), 1);
+  assert_eq!(libpulse_switches(), switches, "libpulse's thread slept");
+}

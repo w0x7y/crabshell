@@ -26,6 +26,7 @@ mod fake;
 mod peaks;
 mod pipewire;
 mod sound;
+mod spectrum;
 
 const NORM: u32 = Volume::NORMAL.0;
 

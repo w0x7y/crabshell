@@ -132,7 +132,8 @@ impl PrivateServer {
 
   /// Links every stream to what it plays to or records, as a session
   /// manager would: a player to its target or the default sink, and a
-  /// recording to the node it names, a sink's monitor or a stream. This
+  /// recording to the node it names, a sink's monitor or a stream, each
+  /// channel to its own or every one to a mono recording. This
   /// server has none, so nothing plays or records until a test calls this.
   pub fn link(&self) {
     let dump = self.pipewire_tool("pw-dump", &[]);
@@ -178,8 +179,10 @@ impl PrivateServer {
         true => (ports(other, "out"), ports(node, "in")),
         false => (ports(node, "out"), ports(other, "in")),
       };
+      // A mono input hears every channel, as a session manager mixes it.
+      let mono = matches!(&inputs[..], [(channel, _)] if *channel == "MONO");
       for (channel, output) in outputs {
-        let input = inputs.iter().find(|(other, _)| *other == channel);
+        let input = inputs.iter().find(|(other, _)| mono || *other == channel);
         if let Some((_, input)) = input
           && !linked.contains(&(output.clone(), input.clone()))
         {
