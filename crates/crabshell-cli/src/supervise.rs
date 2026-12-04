@@ -914,9 +914,9 @@ impl Supervisor {
 
   /// Swaps the running shell for the new build: asks it to save, starts
   /// the build beside it once it has, and tells it to exit once the new
-  /// one is ready. A shell from before the handoff is asked to save and
-  /// exit, and the build starts when it has. One waiting to restart is
-  /// replaced at once.
+  /// one is ready. A shell that never said `can-hand-off` is ended
+  /// without saving, and the build starts when it has gone. One waiting
+  /// to restart is replaced at once.
   fn reload(&mut self) {
     // Already asked: the newest build starts when the old shell has saved
     // or ended, and the kill stays due when it was.

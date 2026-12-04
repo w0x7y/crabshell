@@ -1,5 +1,5 @@
 //! `cx.session_state`: values that survive a reload. The shell keeps one map of
-//! them, by key, under the root owner. On `save` it writes them to a file,
+//! them, by key, under the root owner. On `handoff` it writes them to a file,
 //! which the next shell reads on startup.
 //!
 //! `cx.saved_state` keeps a second map the same way, in a [`Stored`]: read
