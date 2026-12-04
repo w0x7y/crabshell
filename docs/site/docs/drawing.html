@@ -201,10 +201,11 @@ Stroke::new(1.0, GRID_LINE).dash(&amp;[3.0, 3.0], 0.0)</code></pre>
           drawing stays.
         </p>
         <h2 id="icons">Icons</h2>
-        <p><code>Icon::new(source)</code> takes one of three things.</p>
+        <p><code>Icon::new(source)</code> takes one of four things.</p>
         <pre><code class="rs">Icon::new("firefox")                               // a name from the icon theme
 Icon::new(std::path::Path::new("/opt/app/icon.svg"))   // an SVG or PNG file
-Icon::new(move || IconSource::Name(entry.get().icon))  // a closure returning an IconSource</code></pre>
+Icon::new(move || IconSource::Name(entry.get().icon))  // a closure returning an IconSource
+Icon::new(IconSource::Bytes(include_bytes!("../assets/logo.svg")))  // an SVG or PNG built into the shell</code></pre>
         <p>
           A <code>&amp;str</code> is always a theme name. For a file, pass a
           <code>std::path::Path</code> or a <code>PathBuf</code>, since the
@@ -243,9 +244,21 @@ Icon::new(icon).size(20)</code></pre>
           <code>Image::new(path)</code> shows a PNG, JPEG, GIF, WebP or SVG
           file, chosen by its extension, in a box of the size you give it.
           <a href="widgets.html#image"><code>Image::from_source</code></a> takes
-          an <code>IconSource</code> instead: raw pixels, a file or a theme icon
-          name.
+          an <code>IconSource</code> instead: raw pixels, a file, a theme icon
+          name, or a file's bytes built into the shell.
         </p>
+        <p>
+          <code>IconSource::Bytes</code> takes an encoded file compiled into
+          your binary with <code>include_bytes!</code>, so the shell needs no
+          <code>assets</code> folder next to it. The format comes from the first
+          bytes, and the same decoders and limits apply as for a file. Bytes
+          that aren't a picture, or are too large, are logged once and show
+          nothing.
+        </p>
+        <pre><code class="rs">Image::from_source(IconSource::Bytes(include_bytes!("../assets/wall.png")))
+  .width(1920)
+  .height(1080)
+  .fit(Fit::Cover)</code></pre>
         <pre><code class="rs">Image::new(move || art_path.get())
   .width(96)
   .height(96)

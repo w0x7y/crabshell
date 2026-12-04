@@ -139,7 +139,7 @@ fn is_empty(source: &IconSource) -> bool {
   match source {
     IconSource::File(path) => path.as_os_str().is_empty(),
     IconSource::Name(name) => name.is_empty(),
-    IconSource::Pixels(_) => false,
+    IconSource::Pixels(_) | IconSource::Bytes(_) => false,
   }
 }
 

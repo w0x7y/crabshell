@@ -4,18 +4,17 @@
 
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crabshell_ui::{Fit, ImageFilters};
 
 use crate::animation::Frames;
 
-/// What to decode: the file at `path` as [`crate::animation::frames`]
-/// draws it.
+/// What to decode: `path`, a file or bytes, as
+/// [`crate::animation::frames`] draws it.
 pub(crate) struct Job {
-  pub(crate) path: PathBuf,
-  /// File size in bytes, used to decode smaller files ahead of large ones.
+  pub(crate) path: crate::images::Encoded,
+  /// Its size in bytes, used to decode smaller files ahead of large ones.
   pub(crate) bytes: u64,
   pub(crate) size: (u32, u32),
   pub(crate) fit: Fit,

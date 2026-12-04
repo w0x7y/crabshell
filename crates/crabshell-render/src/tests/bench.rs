@@ -632,8 +632,14 @@ fn time_the_animated_scenes() {
       ..ImageFilters::default()
     };
     let start = std::time::Instant::now();
-    crate::images::filtered(&wallpaper, (2040, 1200), Fit::Cover, &filters, 1.0)
-      .expect("the wallpaper");
+    crate::images::filtered(
+      &crate::images::Encoded::File(wallpaper.clone()),
+      (2040, 1200),
+      Fit::Cover,
+      &filters,
+      1.0,
+    )
+    .expect("the wallpaper");
     let took = start.elapsed().as_secs_f64() * 1000.0;
     println!("lock wallpaper made at {decode_size:?}: {took:.0} ms");
   }

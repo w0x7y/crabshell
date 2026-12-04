@@ -1,5 +1,5 @@
-//! Icons: SVG and PNG files and raw tray pixels, rasterized at the size
-//! they are drawn at and cached.
+//! Icons: SVG and PNG files or bytes and raw tray pixels, rasterized at
+//! the size they are drawn at and cached.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -16,6 +16,7 @@ use resvg::usvg;
 use tiny_skia::{FilterQuality, IntRect, Pixmap, PixmapPaint, PixmapRef, Transform};
 
 use crate::animation::Frames;
+use crate::images::{Encoded, Format, Static};
 use crate::theme::{IconLookup, Lookup, Themes};
 use crate::worker::{Job, Worker};
 
@@ -258,16 +259,17 @@ enum Key {
     side: u32,
     tint: Option<Color>,
   },
+  /// A file or bytes, rasterized as an icon.
   File {
-    path: PathBuf,
+    path: Encoded,
     side: u32,
     tint: Option<Color>,
   },
-  /// An image file, scaled to `width` by `height` pixels, as it was when
-  /// last modified: a file rewritten in place, or one that appears after a
-  /// failure, is read again.
+  /// An image file or bytes, scaled to `width` by `height` pixels, as a
+  /// file was when last modified: a file rewritten in place, or one that
+  /// appears after a failure, is read again.
   Image {
-    path: PathBuf,
+    path: Encoded,
     modified: Option<std::time::SystemTime>,
     width: u32,
     height: u32,
@@ -471,7 +473,7 @@ impl Icons {
         .unwrap_or_default();
       ready.extend(images.iter().map(|(id, _)| *id));
       let path = match &key {
-        Key::Image { path, .. } => path.display().to_string(),
+        Key::Image { path, .. } => path.to_string(),
         _ => String::new(),
       };
       let mut frames = frames;
@@ -615,7 +617,12 @@ impl Icons {
         tint,
       },
       IconSource::File(path) => Key::File {
-        path: path.clone(),
+        path: Encoded::File(path.clone()),
+        side,
+        tint,
+      },
+      IconSource::Bytes(data) => Key::File {
+        path: Encoded::Bytes(Static(data)),
         side,
         tint,
       },
@@ -628,17 +635,18 @@ impl Icons {
       },
     };
     if !self.cache.contains_key(&key) {
-      let rasterized = match source {
-        IconSource::Name(name) => {
+      let rasterized = match (&key, source) {
+        (Key::File { path, .. }, _) => rasterize(path, side),
+        (_, IconSource::Name(name)) => {
           let mut lookup = self.lookup.borrow();
           let Lookup { theme, themes } = &mut *lookup;
           match themes.find(theme, name, size, scale) {
-            Some(path) => rasterize_file(&path, side),
+            Some(path) => rasterize(&Encoded::File(path), side),
             None => Err(format!("no icon named {name:?} in theme {theme:?}")),
           }
         }
-        IconSource::File(path) => rasterize_file(path, side),
-        IconSource::Pixels(pixels) => from_argb(pixels).and_then(|image| fit(&image, side)),
+        (_, IconSource::Pixels(pixels)) => from_argb(pixels).and_then(|image| fit(&image, side)),
+        (_, source) => Err(format!("no icon {}", describe(source))),
       };
       let tinted = rasterized.map(|mut pixmap| {
         if let Some(tint) = tint {
@@ -1081,6 +1089,17 @@ impl Icons {
     let filters = FilterKey::new(&image.filters, scale);
     let path = match source {
       IconSource::File(path) => path.clone(),
+      IconSource::Bytes(data) => {
+        let key = Key::Image {
+          path: Encoded::Bytes(Static(data)),
+          modified: None,
+          width,
+          height,
+          fit: image.fit,
+          filters,
+        };
+        return (key, data.len() as u64);
+      }
       IconSource::Pixels(pixels) => {
         let key = Key::Picture {
           data: Shared(Rc::clone(&pixels.data)),
@@ -1120,7 +1139,7 @@ impl Icons {
       }
     };
     let key = Key::Image {
-      path,
+      path: Encoded::File(path),
       modified,
       width,
       height,
@@ -1150,7 +1169,7 @@ impl Icons {
       let empty = match source {
         IconSource::File(path) => path.as_os_str().is_empty(),
         IconSource::Name(name) => name.is_empty(),
-        IconSource::Pixels(_) => false,
+        IconSource::Pixels(_) | IconSource::Bytes(_) => false,
       };
       // An empty source is the image's Empty status, not a failure.
       if !log || empty {
@@ -1206,7 +1225,7 @@ impl Icons {
         (_, source) => Err(format!("no icon {} in the theme", describe(source))),
       };
       let what = match &key {
-        Key::Image { path, .. } => format!("image {}", path.display()),
+        Key::Image { path, .. } => format!("image {path}"),
         _ => describe(source),
       };
       self.store(key.clone(), rasterized, || what);
@@ -1636,20 +1655,20 @@ fn describe(source: &IconSource) -> String {
     IconSource::Name(name) => format!("name {name:?}"),
     IconSource::File(path) => format!("file {}", path.display()),
     IconSource::Pixels(pixels) => format!("{}x{} pixels", pixels.width, pixels.height),
+    IconSource::Bytes(data) => format!("{} bytes", data.len()),
   }
 }
 
-/// Rasterizes an SVG or PNG file, told apart by its extension. Icon files
-/// can come from other programs, so only regular files under a size cap are
-/// read.
-fn rasterize_file(path: &Path, side: u32) -> Result<Pixmap, String> {
-  let extension = crate::images::extension(path);
-  match extension.as_deref() {
-    Some("svg") => rasterize_svg(&read_capped(path, MAX_SVG_BYTES)?, side),
-    Some("png") => {
+/// Rasterizes an SVG or PNG file or bytes, told apart as an image's are.
+/// Icon files can come from other programs, so only regular files under a
+/// size cap are read.
+fn rasterize(source: &Encoded, side: u32) -> Result<Pixmap, String> {
+  match source.format() {
+    Ok(Format::Svg) => rasterize_svg(&source.read(MAX_SVG_BYTES)?, side),
+    Ok(Format::Png) => {
       let max_pixels = u64::from(MAX_PNG_SIDE) * u64::from(MAX_PNG_SIDE);
       fit(
-        &decode_png(&read_capped(path, MAX_PNG_BYTES)?, MAX_PNG_SIDE, max_pixels)?,
+        &decode_png(&source.read(MAX_PNG_BYTES)?, MAX_PNG_SIDE, max_pixels)?,
         side,
       )
     }

@@ -79,7 +79,7 @@ const ANY: Limits = Limits {
 
 fn decode(path: &Path, limits: Limits) -> Frames {
   frames_within(
-    path,
+    &crate::images::Encoded::File(path.to_owned()),
     (4, 4),
     Fit::Fill,
     &ImageFilters::default(),
@@ -220,8 +220,15 @@ fn decode_logged(
   let mut frames = None;
   let logs = capture_logs(|| {
     frames = Some(
-      frames_within(gif, size, Fit::Fill, &filters, 1.0, limits)
-        .unwrap_or_else(|error| panic!("{error}")),
+      frames_within(
+        &crate::images::Encoded::File(gif.to_owned()),
+        size,
+        Fit::Fill,
+        &filters,
+        1.0,
+        limits,
+      )
+      .unwrap_or_else(|error| panic!("{error}")),
     );
   });
   (frames.expect("decoded"), logs)
@@ -306,7 +313,14 @@ fn a_first_frame_off_or_larger_than_its_canvas_is_refused() {
     ("first-larger", (0, 0, 8, 8)),
   ] {
     let gif = file(name, &encode(&[patch(rect, 0, 5)], None));
-    let result = frames_within(&gif, (4, 4), Fit::Fill, &ImageFilters::default(), 1.0, ANY);
+    let result = frames_within(
+      &crate::images::Encoded::File(gif.to_path_buf()),
+      (4, 4),
+      Fit::Fill,
+      &ImageFilters::default(),
+      1.0,
+      ANY,
+    );
     assert!(result.is_err(), "{name}");
     // A still GIF's first frame, as colors and the cache read it.
     let data = std::fs::read(&*gif).expect("read");

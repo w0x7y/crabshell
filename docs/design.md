@@ -482,6 +482,7 @@ API rules settled in 0.13:
 
 - `SystemStats::disks` gives a `DiskUsage` per mounted block-device filesystem, with `mount_point`, `device`, `filesystem` and `total`, `free` and `available` bytes, so a config shows disk use without running `df`. `free` counts the blocks kept for root; `available` is what a user can still write.
 - The prelude adds `DiskUsage`.
+- `IconSource::Bytes(&'static [u8])` shows an encoded file compiled into the config, such as `include_bytes!("../assets/wall.png")`, through `Image::from_source`, `Icon::new` and `ShaderEffect::image`. The format comes from the first bytes, and the bytes go through the same decoders, caps and decode worker as that file would. Two sources are equal when they are the same bytes in memory. Bytes can't outlive a reload, so a kept notification drops them, as it drops pixels. The new variant breaks an exhaustive `match` over `IconSource`.
 
 ## Process model and reload
 
@@ -904,7 +905,7 @@ v0.1 draws on the CPU with `tiny-skia`, straight into shared-memory buffers, and
 - Icon names resolve through the freedesktop icon theme spec with an in-house lookup. The config picks a theme with `cx.set_icon_theme("...")`. A config that never calls it gets the theme GTK apps use, `gtk-icon-theme-name` from `$XDG_CONFIG_HOME/gtk-3.0/settings.ini`, else from `gtk-4.0/settings.ini`, else `hicolor`.
 - `resvg` renders SVG icons. It already draws with tiny-skia, so it renders into the same pixmap. PNGs load with the `png` crate.
 - Rasterized icons are cached by name, size and scale.
-- `Image` files load by extension: PNG through `png`, JPEG through `zune-jpeg`, a GIF's frames through `gif`, WebP through `image-webp`, and SVG through `resvg`. They are halved, then scaled, to the size drawn, and kept in the icon cache.
+- `Image` files load by extension: PNG through `png`, JPEG through `zune-jpeg`, a GIF's frames through `gif`, WebP through `image-webp`, and SVG through `resvg`. Bytes compiled into the config load the same way, their format told by their first bytes. They are halved, then scaled, to the size drawn, and kept in the icon cache.
 
 ### Shapes
 
@@ -1051,6 +1052,11 @@ Rules settled while building `crabshell-render` (0.11):
 - Horizontal LCD subpixel masks (`SubpixelOrder::Rgb` / `Bgr`, or `Auto` resolved per output in `crabshell-wayland`) rasterize lazily through `swash::scale::ScaleContext` (0 bytes allocated while off, capped at 2,048 cached glyphs) only on untransformed 1x CPU surfaces over opaque pixels (`dst_a == 255`); translucent pixels fall back to average grayscale coverage to prevent color fringing. On GPU, `TextHinting::Normal` passes `.hint(true)` to Vello's glyph draw.
 - `ShaderEffect` compiles user WGSL (capped at 64 KiB, pipeline cache capped at 64, offscreen targets capped at 4096 px a side and 16 MiB) inside a `wgpu` validation error scope so invalid shaders log once and skip cleanly. Offscreen `Rgba8Unorm` shader targets register directly with Vello via `register_texture` / `mark_override_image_dirty` and unregister after 16 unused frames, avoiding extra CPU readbacks.
 - Shader capture inputs share screencopy's frame size limits and keep one scaled frame and GPU upload per shader. A changed frame or crop repaints the widget. Clearing the frame or dropping the widget releases its capture cache.
+
+Rules settled while building `crabshell-render` (0.13, image bytes):
+
+- `IconSource::Bytes` is told apart by its first bytes: the PNG signature, `FF D8 FF` for JPEG, `GIF8`, `RIFF` with `WEBP` at byte 8, and SVG for text that starts with `<` after a byte order mark and whitespace. Anything else is refused. The bytes then take a file's path through the decoders: an image's 32 MiB, or 4 MiB for SVG, and its pixel caps; an icon's SVG up to 1 MiB and PNG up to 4 MiB and 1024 px a side, nothing else. Over 64 KiB, or drawn past 256 by 256 pixels, or blurred, they decode on the worker, which takes the `&'static` slice without a copy.
+- The cache keys bytes by address and length, never by content, so a lookup reads none of them and a copy at another address is another picture. A failure is logged once with the byte count.
 
 ## Wayland platform
 

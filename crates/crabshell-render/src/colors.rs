@@ -33,7 +33,7 @@ const MAX_DEPTH: u8 = 8;
 /// If the file is missing or isn't a regular file, isn't a PNG, JPEG,
 /// GIF, WebP or SVG, is past the caps, or doesn't decode.
 pub fn quantize_colors(path: &Path, depth: u8, size: u32) -> Result<Vec<Color>, String> {
-  let image = match images::decode(path)? {
+  let image = match images::decode(&images::Encoded::File(path.to_owned()))? {
     Picture::Pixels(mut image) => {
       while size > 0 && image.width().max(image.height()) > size {
         image = halve(image.as_ref())?;

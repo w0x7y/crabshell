@@ -287,7 +287,7 @@ pub enum Justify {
 }
 
 /// What an [`Icon`] or an [`Image::from_source`] shows.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub enum IconSource {
   /// A freedesktop icon name such as `"audio-volume-high"`, looked up in
   /// the icon theme.
@@ -297,6 +297,34 @@ pub enum IconSource {
   File(PathBuf),
   /// Raw pixels, as a tray item or a notification sends them.
   Pixels(IconPixels),
+  /// An encoded file's bytes compiled into the config, such as
+  /// `include_bytes!("../assets/wall.png")`, read as that file would be,
+  /// its format told by its first bytes. Two are equal when they are the
+  /// same bytes in memory, so comparing never reads them.
+  Bytes(&'static [u8]),
+}
+
+impl PartialEq for IconSource {
+  fn eq(&self, other: &IconSource) -> bool {
+    match (self, other) {
+      (IconSource::Name(a), IconSource::Name(b)) => a == b,
+      (IconSource::File(a), IconSource::File(b)) => a == b,
+      (IconSource::Pixels(a), IconSource::Pixels(b)) => a == b,
+      (IconSource::Bytes(a), IconSource::Bytes(b)) => std::ptr::eq(*a, *b),
+      _ => false,
+    }
+  }
+}
+
+impl std::fmt::Debug for IconSource {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      IconSource::Name(name) => f.debug_tuple("Name").field(name).finish(),
+      IconSource::File(path) => f.debug_tuple("File").field(path).finish(),
+      IconSource::Pixels(pixels) => f.debug_tuple("Pixels").field(pixels).finish(),
+      IconSource::Bytes(data) => write!(f, "Bytes({} bytes)", data.len()),
+    }
+  }
 }
 
 /// Raw icon pixels: ARGB32 in network byte order (A, R, G, B bytes), row

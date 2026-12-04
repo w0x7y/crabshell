@@ -8,7 +8,13 @@ use crate::images::{filtered, scale};
 
 /// The file at `path` as a `width` by `height` pixmap, unfiltered.
 fn rasterize(path: &std::path::Path, width: u32, height: u32, fit: Fit) -> Result<Pixmap, String> {
-  filtered(path, (width, height), fit, &ImageFilters::default(), 1.0)
+  filtered(
+    &crate::images::Encoded::File(path.to_owned()),
+    (width, height),
+    fit,
+    &ImageFilters::default(),
+    1.0,
+  )
 }
 
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -318,7 +324,14 @@ fn a_decode_size_makes_the_picture_small_then_scales_it_up() {
       decode_size,
       ..ImageFilters::default()
     };
-    filtered(&stripes, (40, 20), Fit::Fill, &filters, 1.0).expect("decoded")
+    filtered(
+      &crate::images::Encoded::File(stripes.clone()),
+      (40, 20),
+      Fit::Fill,
+      &filters,
+      1.0,
+    )
+    .expect("decoded")
   };
   let full = at(None);
   assert_pixel(&full, (9, 10), RED, "full size");
@@ -339,7 +352,14 @@ fn a_decode_size_makes_the_picture_small_then_scales_it_up() {
     decode_size: Some((2, 1)),
     ..ImageFilters::default()
   };
-  let doubled = filtered(&stripes, (40, 20), Fit::Fill, &filters, 2.0).expect("decoded");
+  let doubled = filtered(
+    &crate::images::Encoded::File(stripes.clone()),
+    (40, 20),
+    Fit::Fill,
+    &filters,
+    2.0,
+  )
+  .expect("decoded");
   assert!(doubled == coarse, "logical at scale 2");
   for unlimited in [(40, 20), (100, 0), (0, 0)] {
     assert!(at(Some(unlimited)) == full, "{unlimited:?}");
@@ -370,7 +390,7 @@ fn a_symlink_without_an_extension_decodes_by_its_targets_extension() {
   let gif_link = dir.join("animated-wallpaper");
   std::os::unix::fs::symlink(fixture("partial.gif"), &gif_link).expect("gif symlink");
   let frames = crate::animation::frames(
-    &gif_link,
+    &crate::images::Encoded::File(gif_link.clone()),
     (40, 20),
     Fit::Fill,
     &ImageFilters::default(),

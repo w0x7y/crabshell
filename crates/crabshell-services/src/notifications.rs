@@ -499,7 +499,7 @@ impl Kept {
     let image = match &notification.image {
       Some(IconSource::Name(name)) => Some(Image::Name(name.clone())),
       Some(IconSource::File(path)) => Some(Image::File(path.clone())),
-      Some(IconSource::Pixels(_)) | None => None,
+      Some(IconSource::Pixels(_) | IconSource::Bytes(_)) | None => None,
     };
     Kept {
       id: notification.id,

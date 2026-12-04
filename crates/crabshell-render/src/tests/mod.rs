@@ -10,6 +10,7 @@
 
 mod animation;
 mod bench;
+mod bytes;
 mod canvas;
 mod capture;
 mod colors;

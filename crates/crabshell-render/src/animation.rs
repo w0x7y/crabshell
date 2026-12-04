@@ -4,15 +4,14 @@
 
 use std::io::Cursor;
 use std::num::NonZeroU64;
-use std::path::Path;
 use std::time::Duration;
 
 use crabshell_ui::{Fit, ImageFilters};
 use gif::DisposalMethod;
 use tiny_skia::Pixmap;
 
-use crate::icons::{premultiplied, read_capped};
-use crate::images::{MAX_BYTES, MAX_PIXELS, Picture, check, filtered, finish};
+use crate::icons::premultiplied;
+use crate::images::{Encoded, Format, MAX_BYTES, MAX_PIXELS, Picture, check, filtered, finish};
 
 /// The most canvas pixels a GIF's frames may come to together: each is
 /// composed on the canvas on the loop's thread at its first draw, so this
@@ -48,13 +47,13 @@ pub(crate) struct Frame {
   pub(crate) delay: Duration,
 }
 
-/// The file at `path` as `filtered` draws it, every frame of a GIF so,
+/// `source` as `filtered` draws it, every frame of a GIF so,
 /// keeping at most `room` bytes of frames. A GIF past that,
 /// [`MAX_KEPT_PIXELS`] or [`MAX_DECODED_PIXELS`] shows its first frame,
 /// and one with a broken frame stops on the last good one; both are
 /// logged. A blurred GIF shows its first frame, still.
 pub(crate) fn frames(
-  path: &Path,
+  source: &Encoded,
   size: (u32, u32),
   fit: Fit,
   filters: &ImageFilters,
@@ -65,7 +64,7 @@ pub(crate) fn frames(
     work: MAX_DECODED_PIXELS,
     kept: MAX_KEPT_PIXELS.min(room as u64 / 4),
   };
-  frames_within(path, size, fit, filters, scale, limits)
+  frames_within(source, size, fit, filters, scale, limits)
 }
 
 /// How many canvas pixels a GIF may decode and how many pixels at the
@@ -78,23 +77,23 @@ pub(crate) struct Limits {
 
 /// [`frames`] within `limits`.
 pub(crate) fn frames_within(
-  path: &Path,
+  source: &Encoded,
   size: (u32, u32),
   fit: Fit,
   filters: &ImageFilters,
   scale: f32,
   limits: Limits,
 ) -> Result<Frames, String> {
-  let is_gif = crate::images::extension(path).as_deref() == Some("gif");
+  let is_gif = matches!(source.format(), Ok(Format::Gif));
   // The blur is for still pictures: blurring every frame would stall the
   // first draw.
   if !is_gif || filters.blur > 0.0 {
-    return filtered(path, size, fit, filters, scale).map(Frames::still);
+    return filtered(source, size, fit, filters, scale).map(Frames::still);
   }
   if size.0 == 0 || size.1 == 0 {
     return Err(String::from("an image with no pixels"));
   }
-  let data = read_capped(path, MAX_BYTES)?;
+  let data = source.read(MAX_BYTES)?;
   let mut gif = Gif::open(&data)?;
   let canvas_pixels = u64::from(gif.width) * u64::from(gif.height);
   let drawn = u64::from(size.0) * u64::from(size.1);
@@ -106,7 +105,7 @@ pub(crate) fn frames_within(
       Ok(None) => break,
       Err(error) if frames.is_empty() => return Err(error),
       Err(error) => {
-        tracing::warn!(image = %path.display(), %error, "a GIF stops at a broken frame");
+        tracing::warn!(image = %source, %error, "a GIF stops at a broken frame");
         broken = true;
         break;
       }
@@ -123,7 +122,7 @@ pub(crate) fn frames_within(
     };
     if let Some((what, limit)) = past.filter(|_| count > 1) {
       tracing::warn!(
-        image = %path.display(),
+        image = %source,
         "{what} a GIF's frames at this size is past {limit} pixels, so it shows its first"
       );
       frames.truncate(1);

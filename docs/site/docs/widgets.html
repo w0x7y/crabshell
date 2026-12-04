@@ -516,8 +516,10 @@ Icon::new(move || if muted.get() { "audio-volume-muted" } else { "audio-volume-h
         </p>
         <p>
           <code>Image::from_source(source)</code> takes an
-          <code>IconSource</code> instead of a path: raw pixels, a file or a
-          theme icon name. A notification's picture often comes as pixels, so
+          <code>IconSource</code> instead of a path: raw pixels, a file, a theme
+          icon name, or a file's bytes built in with
+          <code>IconSource::Bytes(include_bytes!(...))</code>. A notification's
+          picture often comes as pixels, so
           <code>Image::from_source(move || n.get().image).fit(Fit::Cover)</code>
           in a box with <code>radius</code> and <code>clip(true)</code> shows it
           as a rounded tile.

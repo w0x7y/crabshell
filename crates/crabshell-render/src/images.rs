@@ -1,10 +1,12 @@
-//! Images: PNG, JPEG, GIF, WebP and SVG files, decoded under size caps and
-//! scaled to the size they are drawn at. Image files come from other
-//! programs and the network, so every decoder is told the caps before it
-//! allocates.
+//! Images: PNG, JPEG, GIF, WebP and SVG files or bytes, decoded under
+//! size caps and scaled to the size they are drawn at. Image files come
+//! from other programs and the network, so every decoder is told the caps
+//! before it allocates.
 
+use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crabshell_ui::{Fit, ImageFilters};
 use resvg::usvg;
@@ -28,10 +30,10 @@ pub(crate) const MAX_SIDE: u32 = 8192;
 /// The most pixels an image may have: a 6K picture, 96 MiB decoded.
 pub(crate) const MAX_PIXELS: u64 = 24_000_000;
 
-/// The file at `path` as a `width` by `height` pixmap, scaled as `fit`
-/// says, through `filters` at `scale` buffer pixels a logical pixel.
+/// `source` as a `width` by `height` pixmap, scaled as `fit` says,
+/// through `filters` at `scale` buffer pixels a logical pixel.
 pub(crate) fn filtered(
-  path: &Path,
+  source: &Encoded,
   (width, height): (u32, u32),
   fit: Fit,
   filters: &ImageFilters,
@@ -40,7 +42,7 @@ pub(crate) fn filtered(
   if width == 0 || height == 0 {
     return Err(String::from("an image with no pixels"));
   }
-  finish(&decode(path)?, (width, height), fit, filters, scale)
+  finish(&decode(source)?, (width, height), fit, filters, scale)
 }
 
 /// `picture` scaled to `width` by `height` as `fit` says, through
@@ -147,24 +149,116 @@ pub(crate) fn extension(path: &Path) -> Option<String> {
   ext(path).or_else(|| std::fs::canonicalize(path).ok().and_then(|p| ext(&p)))
 }
 
-/// Reads and decodes the file at `path` under the caps. The format comes
-/// from the extension.
-pub(crate) fn decode(path: &Path) -> Result<Picture, String> {
-  let extension = extension(path);
-  let image = match extension.as_deref() {
-    Some("svg") => {
-      let tree = svg_tree(&read_capped(path, MAX_SVG_BYTES)?)?;
+/// Where an image's encoded bytes are: a file, or bytes compiled into the
+/// config.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Encoded {
+  File(PathBuf),
+  Bytes(Static),
+}
+
+/// Bytes compiled into the config, compared and hashed by address and
+/// length, so a cache key never reads them.
+#[derive(Clone, Copy)]
+pub(crate) struct Static(pub(crate) &'static [u8]);
+
+impl PartialEq for Static {
+  fn eq(&self, other: &Static) -> bool {
+    std::ptr::eq(self.0, other.0)
+  }
+}
+
+impl Eq for Static {}
+
+impl Hash for Static {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    (self.0.as_ptr() as usize, self.0.len()).hash(state);
+  }
+}
+
+impl std::fmt::Debug for Static {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(f, "{} bytes", self.0.len())
+  }
+}
+
+impl std::fmt::Display for Encoded {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Encoded::File(path) => path.display().fmt(f),
+      Encoded::Bytes(data) => write!(f, "{} bytes", data.0.len()),
+    }
+  }
+}
+
+/// The formats an image can be in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+  Svg,
+  Png,
+  Jpeg,
+  Gif,
+  Webp,
+}
+
+impl Encoded {
+  /// The format: a file's from its extension, bytes' from their first
+  /// bytes. SVG is text that starts with `<` after any byte order mark and
+  /// whitespace.
+  pub(crate) fn format(&self) -> Result<Format, String> {
+    let data = match self {
+      Encoded::File(path) => {
+        return match extension(path).as_deref() {
+          Some("svg") => Ok(Format::Svg),
+          Some("png") => Ok(Format::Png),
+          Some("jpg" | "jpeg") => Ok(Format::Jpeg),
+          Some("gif") => Ok(Format::Gif),
+          Some("webp") => Ok(Format::Webp),
+          _ => Err(String::from(
+            "images must be .png, .jpg, .gif, .webp or .svg files",
+          )),
+        };
+      }
+      Encoded::Bytes(data) => data.0,
+    };
+    let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
+    match data {
+      [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Ok(Format::Png),
+      [0xff, 0xd8, 0xff, ..] => Ok(Format::Jpeg),
+      [b'G', b'I', b'F', b'8', ..] => Ok(Format::Gif),
+      _ if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") => Ok(Format::Webp),
+      _ if text.trim_ascii_start().starts_with(b"<") => Ok(Format::Svg),
+      _ => Err(String::from(
+        "image bytes must be PNG, JPEG, GIF, WebP or SVG",
+      )),
+    }
+  }
+
+  /// The bytes, refused past `cap`: a file must be a regular one.
+  pub(crate) fn read(&self, cap: u64) -> Result<Cow<'static, [u8]>, String> {
+    match self {
+      Encoded::File(path) => read_capped(path, cap).map(Cow::Owned),
+      Encoded::Bytes(data) if data.0.len() as u64 > cap => Err(format!(
+        "the image is {} bytes, more than {cap}",
+        data.0.len()
+      )),
+      Encoded::Bytes(data) => Ok(Cow::Borrowed(data.0)),
+    }
+  }
+}
+
+/// Reads and decodes `source` under the caps.
+pub(crate) fn decode(source: &Encoded) -> Result<Picture, String> {
+  let format = source.format()?;
+  let image = match format {
+    Format::Svg => {
+      let tree = svg_tree(&source.read(MAX_SVG_BYTES)?)?;
       return Ok(Picture::Svg(Box::new(tree)));
     }
-    Some("png") => decode_png(&read_capped(path, MAX_BYTES)?, MAX_SIDE, MAX_PIXELS)?,
-    Some("jpg" | "jpeg") => jpeg(&read_capped(path, MAX_BYTES)?)?,
-    Some("gif") => gif(&read_capped(path, MAX_BYTES)?)?,
-    Some("webp") => webp(&read_capped(path, MAX_BYTES)?)?,
-    _ => {
-      return Err(String::from(
-        "images must be .png, .jpg, .gif, .webp or .svg files",
-      ));
-    }
+    Format::Png => decode_png(&source.read(MAX_BYTES)?, MAX_SIDE, MAX_PIXELS)?,
+    Format::Jpeg => jpeg(&source.read(MAX_BYTES)?)?,
+    Format::Gif => gif(&source.read(MAX_BYTES)?)?,
+    Format::Webp => webp(&source.read(MAX_BYTES)?)?,
   };
   Ok(Picture::Pixels(image))
 }

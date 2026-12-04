@@ -382,3 +382,12 @@ fn a_decode_size_reaches_the_view_and_a_change_repaints_only_the_image() {
   h.frame(&window);
   assert!(!window.has_damage(), "the same size again changes nothing");
 }
+
+#[test]
+fn bytes_compare_by_address_and_print_their_length() {
+  static BYTES: [u8; 3] = [1, 2, 3];
+  let copy: &'static [u8] = Box::leak(Box::new([1, 2, 3]));
+  assert_eq!(IconSource::Bytes(&BYTES), IconSource::Bytes(&BYTES));
+  assert_ne!(IconSource::Bytes(&BYTES), IconSource::Bytes(copy));
+  assert_eq!(format!("{:?}", IconSource::Bytes(&BYTES)), "Bytes(3 bytes)");
+}
