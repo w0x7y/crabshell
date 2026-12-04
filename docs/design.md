@@ -1807,7 +1807,7 @@ The prelude adds `Location`, `Units`, `Condition`, `Weather`, `Wallpaper`, `HotE
 
 The control socket's `save` command is gone, so the shell reloads only through `handoff`, which a shell built on 0.7 or older doesn't know: `crabshell run` ends such a shell without saving its `cx.session_state` values, and a shell built on 0.14 ignores `save` from a `crabshell` older than 0.8. Update the `crabshell-cli` you run along with the library.
 
-A notifications handoff from a shell built on 0.8.2 or older isn't read, so the first reload onto 0.14 drops the notifications that shell held.
+A notifications handoff must carry each popup's whole timeout, which a 0.13 or older shell leaves out when no popup is counting down, so the first reload onto 0.14 drops the notifications the old shell held.
 
 On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what the widget draws, as on the CPU, where it used to be the box's shadow, so text and icons with one look different there.
 
