@@ -961,6 +961,101 @@ fn the_old_syntax_refuses_a_name_with_spaces_or_control_characters() {
   assert_eq!(fake.answer(&[]), ["dispatch workspace name:web"]);
 }
 
+/// Every typed helper, in the order `typed_commands` sends them.
+fn send_every_typed_command(hyprland: &Hyprland) {
+  hyprland.exec("kitty --single-instance");
+  hyprland.exit();
+  hyprland.close_window();
+  hyprland.move_to_workspace("3");
+  hyprland.toggle_special_workspace(Some("magic"));
+  hyprland.toggle_special_workspace(None);
+  hyprland.toggle_fullscreen();
+  hyprland.toggle_floating();
+}
+
+#[test]
+fn typed_commands_speak_the_syntax_hyprland_reads() {
+  for (status, expected) in [
+    (
+      STATUS_LUA,
+      [
+        r#"dispatch hl.dsp.exec_cmd("kitty --single-instance")"#,
+        "dispatch hl.dsp.exit()",
+        "dispatch hl.dsp.window.close()",
+        r#"dispatch hl.dsp.window.move({ workspace = "3" })"#,
+        r#"dispatch hl.dsp.workspace.toggle_special("magic")"#,
+        "dispatch hl.dsp.workspace.toggle_special()",
+        r#"dispatch hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" })"#,
+        r#"dispatch hl.dsp.window.float({ action = "toggle" })"#,
+      ],
+    ),
+    (
+      STATUS_HYPRLANG,
+      [
+        "dispatch exec kitty --single-instance",
+        "dispatch exit",
+        "dispatch killactive",
+        "dispatch movetoworkspace 3",
+        "dispatch togglespecialworkspace magic",
+        "dispatch togglespecialworkspace",
+        "dispatch fullscreen 0",
+        "dispatch togglefloating",
+      ],
+    ),
+  ] {
+    let fake = FakeHyprland::new();
+    let (mut shell, hyprland, _events) = connect(&fake);
+    send_every_typed_command(&hyprland);
+    assert_eq!(
+      fake.answer(&[("j/status", status)]),
+      ["j/status"],
+      "they wait for the status"
+    );
+    run(&mut shell);
+    assert_eq!(fake.answer(&[]), expected, "after {status}");
+    // Known now, so they go at once, once the first are answered.
+    run(&mut shell);
+    send_every_typed_command(&hyprland);
+    assert_eq!(fake.answer(&[]), expected, "again after {status}");
+  }
+}
+
+#[test]
+fn typed_arguments_are_lua_strings_or_refused_in_the_old_syntax() {
+  let fake = FakeHyprland::new();
+  let (mut shell, hyprland, _events) = connect(&fake);
+  hyprland.exec("notify-send \"hi\"\n");
+  hyprland.move_to_workspace("x\" }) hl.dsp.exit() --");
+  fake.answer(&[("j/status", STATUS_LUA)]);
+  run(&mut shell);
+  assert_eq!(
+    fake.answer(&[]),
+    [
+      r#"dispatch hl.dsp.exec_cmd("notify-send \"hi\"\010")"#,
+      r#"dispatch hl.dsp.window.move({ workspace = "x\" }) hl.dsp.exit() --" })"#,
+    ]
+  );
+
+  let fake = FakeHyprland::new();
+  let (mut shell, hyprland, _events) = connect(&fake);
+  hyprland.exec("true");
+  fake.answer(&[("j/status", STATUS_HYPRLANG)]);
+  run(&mut shell);
+  fake.answer(&[]);
+  let logs = capture_logs(|| {
+    hyprland.exec("a\nexit");
+    hyprland.move_to_workspace("name:my web");
+    hyprland.toggle_special_workspace(Some("a\tb"));
+    hyprland.exec("swaylock -f");
+  });
+  assert_eq!(
+    logs.matches("so the shell can't send it").count(),
+    3,
+    "{logs}"
+  );
+  assert_eq!(fake.answer(&[]), ["dispatch exec swaylock -f"]);
+}
+
 #[test]
 fn a_status_that_says_nothing_is_logged_and_read_as_the_old_syntax() {
   for status in ["ok", r#"{"configProvider":"error","backend":"drm"}"#] {

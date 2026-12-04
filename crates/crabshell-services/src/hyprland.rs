@@ -183,9 +183,54 @@ impl Hyprland {
   /// old syntax it goes as it is, so a target with whitespace or a control
   /// character is logged and not sent. Hyprland's refusal is logged.
   pub fn focus_workspace(&self, target: &str) {
+    self.typed(Typed::Focus(target.to_owned()));
+  }
+
+  /// Runs `command` through Hyprland's `exec`, which hands it to a shell,
+  /// so the compositor's window rules apply to what it opens. It is sent as [`focus_workspace`](Self::focus_workspace)'s
+  /// target is: as a Lua string under Lua, and as it is in the old
+  /// syntax, where a control character is logged and not sent.
+  pub fn exec(&self, command: &str) {
+    self.typed(Typed::Exec(command.to_owned()));
+  }
+
+  /// Ends the Hyprland session.
+  pub fn exit(&self) {
+    self.typed(Typed::Exit);
+  }
+
+  /// Closes the focused window, as `killactive` does.
+  pub fn close_window(&self) {
+    self.typed(Typed::CloseWindow);
+  }
+
+  /// Moves the focused window to the workspace `target`, named as
+  /// [`focus_workspace`](Self::focus_workspace) takes it, and follows it.
+  pub fn move_to_workspace(&self, target: &str) {
+    self.typed(Typed::MoveToWorkspace(target.to_owned()));
+  }
+
+  /// Shows or hides the special workspace `name`, such as `magic`,
+  /// without its `special:` prefix; `None` is the unnamed one,
+  /// `special:special`.
+  pub fn toggle_special_workspace(&self, name: Option<&str>) {
+    self.typed(Typed::ToggleSpecial(name.map(str::to_owned)));
+  }
+
+  /// Makes the focused window fullscreen, or ends its fullscreen.
+  pub fn toggle_fullscreen(&self) {
+    self.typed(Typed::Fullscreen);
+  }
+
+  /// Floats the focused window, or tiles it again.
+  pub fn toggle_floating(&self) {
+    self.typed(Typed::Floating);
+  }
+
+  fn typed(&self, command: Typed) {
     match &self.service {
-      Some(service) => service.focus_workspace(target),
-      None => tracing::warn!(target, "no Hyprland to dispatch to"),
+      Some(service) => service.typed(command),
+      None => tracing::warn!(?command, "no Hyprland to dispatch to"),
     }
   }
 
@@ -193,14 +238,17 @@ impl Hyprland {
   /// connection of its own, and never waits for it. Hyprland's refusal is
   /// logged, and so is a command over 8 KiB, which isn't sent.
   ///
-  /// When Hyprland's config is Lua, as `hyprland.lua` can be from 0.55 on
+  /// The text goes unchanged, so it must be in the syntax this Hyprland
+  /// reads. When its config is Lua, as `hyprland.lua` can be from 0.55 on
   /// and always is from 0.57 on, `command` is a Lua expression that
   /// Hyprland runs inside the compositor, such as
   /// `hl.dsp.focus({ workspace = "2" })`. Otherwise it is a dispatcher and
   /// its arguments, such as `workspace 2`. Either way, never put outside
   /// text, such as a window's title or class or a workspace's name, into
-  /// it: under Lua what it says would run. Switch workspaces with
-  /// [`focus_workspace`](Self::focus_workspace), which quotes them.
+  /// it: under Lua what it says would run. The typed helpers, such as
+  /// [`focus_workspace`](Self::focus_workspace) and [`exec`](Self::exec),
+  /// are the portable way: they speak whichever syntax Hyprland reads and
+  /// quote what they are given.
   pub fn dispatch(&self, command: &str) {
     match &self.service {
       Some(service) => service.dispatch(command),
@@ -399,8 +447,8 @@ struct State {
   lua: Option<bool>,
   /// Whether `j/status` was asked and not answered yet.
   status_asked: bool,
-  /// What `focus_workspace` was given before the syntax was known.
-  focusing: Vec<String>,
+  /// The typed commands given before the syntax was known.
+  waiting: Vec<Typed>,
   /// Requests waiting for fewer than [`MAX_IN_FLIGHT`] to be out.
   queued: VecDeque<(Asked, String)>,
   /// The timer that tries the queue again, while another program's
@@ -527,7 +575,7 @@ impl Service {
         next_handler: 0,
         lua: None,
         status_asked: false,
-        focusing: Vec::new(),
+        waiting: Vec::new(),
         queued: VecDeque::new(),
         retry: None,
         retry_wait: RETRY,
@@ -644,46 +692,34 @@ impl Service {
     self.request(state, &request, Asked::Dispatch);
   }
 
-  fn focus_workspace(self: &Rc<Self>, target: &str) {
+  fn typed(self: &Rc<Self>, command: Typed) {
     if self.shared.config.hyprland.is_none() {
-      return tracing::warn!(target, "no Hyprland to dispatch to");
+      return tracing::warn!(?command, "no Hyprland to dispatch to");
     }
     let mut guard = self.state.borrow_mut();
     let state = guard.as_mut().expect("invariant: started by cx.hyprland()");
     if let Some(lua) = state.lua {
       drop(guard);
-      return self.switch(lua, target);
+      return self.send_typed(lua, &command);
     }
-    if state.focusing.len() >= MAX_DISPATCHES {
+    if state.waiting.len() >= MAX_DISPATCHES {
       return tracing::warn!(
-        target,
-        "64 switches wait for Hyprland's status, so this one isn't sent"
+        ?command,
+        "64 commands wait for Hyprland's status, so this one isn't sent"
       );
     }
-    state.focusing.push(target.to_owned());
+    state.waiting.push(command);
     if !state.status_asked {
       state.status_asked = true;
       self.request(state, "j/status", Asked::Status);
     }
   }
 
-  /// Dispatches the switch to `target` in the syntax Hyprland reads.
-  fn switch(self: &Rc<Self>, lua: bool, target: &str) {
-    if lua {
-      return self.dispatch(&format!(
-        "hl.dsp.focus({{ workspace = {} }})",
-        lua_string(target)
-      ));
+  /// Dispatches `command` in the syntax Hyprland reads.
+  fn send_typed(self: &Rc<Self>, lua: bool, command: &Typed) {
+    if let Some(text) = command.text(lua) {
+      self.dispatch(&text);
     }
-    // The old syntax sends it as it is.
-    if target.chars().any(|c| c.is_whitespace() || c.is_control()) {
-      return tracing::warn!(
-        target,
-        "a workspace with whitespace or a control character in its name goes unquoted to \
-         Hyprland's old syntax, so the shell can't switch to it"
-      );
-    }
-    self.dispatch(&format!("workspace {target}"));
   }
 
   /// Sends `command` on a connection of its own, after what waits. At
@@ -714,9 +750,9 @@ impl Service {
             state.answered(query);
           }
           Asked::Status => {
-            // The switches waiting for it go, as a dispatch would.
+            // The commands waiting for it go, as a dispatch would.
             state.status_asked = false;
-            state.focusing.clear();
+            state.waiting.clear();
           }
           Asked::Dispatch | Asked::Submap(_) => {}
         },
@@ -1009,10 +1045,10 @@ impl Service {
         }
         let lua = lua.unwrap_or(false);
         state.lua = Some(lua);
-        let focusing = std::mem::take(&mut state.focusing);
+        let waiting = std::mem::take(&mut state.waiting);
         drop(guard);
-        for target in focusing {
-          self.switch(lua, &target);
+        for command in waiting {
+          self.send_typed(lua, &command);
         }
         return;
       }
@@ -1102,7 +1138,7 @@ impl Service {
     let retry = state.retry.take();
     state.retry_wait = RETRY;
     state.status_asked = false;
-    state.focusing.clear();
+    state.waiting.clear();
     let Some(event_loop) = self.shared.event_loop() else {
       return;
     };
@@ -1446,6 +1482,82 @@ pub(crate) fn cut(mut text: String) -> String {
     text.truncate(text.floor_char_boundary(MAX_TEXT));
   }
   text
+}
+
+/// A command the typed helpers send, written once Hyprland's status says
+/// which syntax it reads. The Lua forms are those of Hyprland 0.57's
+/// `hl.dsp` table.
+#[derive(Debug)]
+enum Typed {
+  Focus(String),
+  Exec(String),
+  Exit,
+  CloseWindow,
+  MoveToWorkspace(String),
+  ToggleSpecial(Option<String>),
+  Fullscreen,
+  Floating,
+}
+
+impl Typed {
+  /// The dispatch in Lua or in the old syntax. `None`, logged, when the
+  /// old syntax can't carry its argument: it goes unquoted, so whitespace
+  /// would split it and a line break would end it.
+  fn text(&self, lua: bool) -> Option<String> {
+    if lua {
+      return Some(match self {
+        Typed::Focus(target) => format!("hl.dsp.focus({{ workspace = {} }})", lua_string(target)),
+        Typed::Exec(command) => format!("hl.dsp.exec_cmd({})", lua_string(command)),
+        Typed::Exit => String::from("hl.dsp.exit()"),
+        Typed::CloseWindow => String::from("hl.dsp.window.close()"),
+        Typed::MoveToWorkspace(target) => {
+          format!(
+            "hl.dsp.window.move({{ workspace = {} }})",
+            lua_string(target)
+          )
+        }
+        Typed::ToggleSpecial(name) => format!(
+          "hl.dsp.workspace.toggle_special({})",
+          name.as_deref().map(lua_string).unwrap_or_default()
+        ),
+        Typed::Fullscreen => {
+          String::from(r#"hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" })"#)
+        }
+        Typed::Floating => String::from(r#"hl.dsp.window.float({ action = "toggle" })"#),
+      });
+    }
+    let (dispatcher, argument) = match self {
+      Typed::Focus(target) => ("workspace", Some(target.as_str())),
+      Typed::Exec(command) => ("exec", Some(command.as_str())),
+      Typed::Exit => ("exit", None),
+      Typed::CloseWindow => ("killactive", None),
+      Typed::MoveToWorkspace(target) => ("movetoworkspace", Some(target.as_str())),
+      Typed::ToggleSpecial(name) => ("togglespecialworkspace", name.as_deref()),
+      Typed::Fullscreen => ("fullscreen", Some("0")),
+      Typed::Floating => ("togglefloating", None),
+    };
+    let Some(argument) = argument else {
+      return Some(dispatcher.to_owned());
+    };
+    // A command line has spaces; a workspace name may not.
+    let splits = !matches!(self, Typed::Exec(_)) && argument.chars().any(char::is_whitespace);
+    if splits || argument.chars().any(char::is_control) {
+      if let Typed::Focus(target) = self {
+        tracing::warn!(
+          target,
+          "a workspace with whitespace or a control character in its name goes unquoted to \
+           Hyprland's old syntax, so the shell can't switch to it"
+        );
+      } else {
+        tracing::warn!(
+          argument,
+          "{dispatcher}'s argument goes unquoted to Hyprland's old syntax, so the shell can't send it"
+        );
+      }
+      return None;
+    }
+    Some(format!("{dispatcher} {argument}"))
+  }
 }
 
 /// `text` as a Lua string literal: quoted, with backslashes, quotes and

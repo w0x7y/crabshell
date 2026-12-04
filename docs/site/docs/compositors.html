@@ -241,8 +241,25 @@ let toplevels = hyprland.toplevels();</code></pre>
               </td>
             </tr>
             <tr>
+              <td>
+                <code>exec(command)</code>, <code>exit()</code>,
+                <code>close_window()</code>,
+                <code>move_to_workspace(target)</code>,
+                <code>toggle_special_workspace(name)</code>,
+                <code>toggle_fullscreen()</code>,
+                <code>toggle_floating()</code>
+              </td>
+              <td>
+                Typed commands that work on any Hyprland: each is sent in the
+                syntax that Hyprland reads, Lua or hyprlang. The window ones act
+                on the focused window.
+                <code>toggle_special_workspace(None)</code>
+                toggles the unnamed special workspace.
+              </td>
+            </tr>
+            <tr>
               <td><code>dispatch(command)</code></td>
-              <td>Sends a raw dispatch.</td>
+              <td>Sends a raw dispatch, as written.</td>
             </tr>
             <tr>
               <td><code>on_event(handler)</code></td>
@@ -269,6 +286,7 @@ let toplevels = hyprland.toplevels();</code></pre>
   };
   hyprland.focus_workspace(&amp;target);
 })</code></pre>
+        <pre><code class="rs">Button::new(Text::new("term")).on_click(|cx| cx.hyprland().exec("kitty"))</code></pre>
         <div class="warn">
           <p>
             <strong>Be careful with <code>dispatch</code>.</strong> When
@@ -276,7 +294,9 @@ let toplevels = hyprland.toplevels();</code></pre>
             from 0.57, the command is a Lua expression that runs inside the
             compositor. Never build one from a window title, a class or a
             workspace name, since those come from other programs.
-            <code>focus_workspace</code> quotes names for you.
+            <code>dispatch</code> passes its text unchanged, so a hyprlang
+            command breaks under a Lua config. The typed commands are the
+            portable way, and they quote names for you.
           </p>
         </div>
         <p>
