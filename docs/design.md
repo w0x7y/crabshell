@@ -1038,7 +1038,7 @@ Rules settled while building `crabshell-render` (Phase 2, step 2):
 Rules settled while building `crabshell-render` (Phase 7):
 
 - A clip draws the children into a layer blended in through a mask of the inside of the border, filled in the tile's own pixels on the fixed grid, so a repaint cuts every edge as a full draw does. A text field draws its selection, text and caret the same way, through its content box.
-- Limits on image files: 32 MiB, 8192 pixels a side and 24 million pixels, told to each decoder before it allocates; SVG images up to 4 MiB. A GIF frame with no pixels is refused. Cached pictures past 32 MiB, like icons past 128, are dropped once no recent draw used them. The cache key holds the file's modification time, so a file rewritten in place, or one that appears after a failure, is read again.
+- Limits on image files: 32 MiB, 8192 pixels a side and 24 million pixels, told to each decoder before it allocates; SVG images up to 4 MiB. A GIF frame with no pixels is refused. Cached pictures past 32 MiB, like icons past 128, are dropped once no recent draw used them. The cache key holds the file's modification time, so a file rewritten in place, or one that appears after a failure, is read again. An 8K wallpaper (7680×4320, 33 million pixels) is over that and is refused; the README, the site and the `Image` and `Wallpaper` docs warn to scale it to 4K.
 - An image is placed and sized apart, so one past the window's edge is cut there instead of squeezed.
 
 Rules settled while building `crabshell-render` (Phase 10):

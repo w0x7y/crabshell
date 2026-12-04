@@ -1024,6 +1024,11 @@ impl Icon {
 /// So a full-screen wallpaper takes its output's size from `OutputInfo`,
 /// as in `.width(move || size.get().0).height(move || size.get().1)`.
 ///
+/// A file over 32 MiB, 8192 pixels a side or 24 million pixels is refused
+/// and logged once, and the image keeps what it had. An 8K wallpaper
+/// (7680×4320, 33 million pixels) is over that, so scale such a file down
+/// to 4K before using it.
+///
 /// A GIF of more than one frame plays while it is drawn, at its own
 /// delays, looping as the file says. The filters run once on the picture
 /// at the size drawn, and the result is cached, so a filtered image costs

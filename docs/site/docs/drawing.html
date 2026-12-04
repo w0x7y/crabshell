@@ -301,6 +301,14 @@ Icon::new(icon).size(20)</code></pre>
           pixels in all. A file that can't be loaded is logged once, and the
           image keeps what it had.
         </p>
+        <div class="warn">
+          <p>
+            An 8K wallpaper (7680×4320) is 33 million pixels, over the limit, so
+            it is refused and the old picture stays. Scale it to 4K first, for
+            example with
+            <code>magick wall.png -resize 3840x2160 wall-4k.png</code>.
+          </p>
+        </div>
         <p>
           Files past 64 KiB, pictures drawn larger than 256 by 256 pixels and
           blurred ones are decoded on a worker thread, so a wallpaper never
@@ -505,6 +513,14 @@ cx.per_output(move |cx, output| Wallpaper::new(move || wall.get()).window(cx, ou
           once. A source of <code>None</code> plays the transition backward on
           the old picture, so a crossfade fades it out.
         </p>
+        <div class="warn">
+          <p>
+            A wallpaper file over 24 million pixels or 8192 pixels a side, such
+            as an 8K picture, is refused like any
+            <a href="#images">image</a>: the monitor keeps its old wallpaper and
+            the log says why. Use a 4K copy.
+          </p>
+        </div>
         <p>
           A plain <code>Image</code> draws at its <code>width</code> and
           <code>height</code>, 64 by 64 unless set, not at its box, so an image
