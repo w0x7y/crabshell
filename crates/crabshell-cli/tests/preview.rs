@@ -50,6 +50,8 @@ fn preview_without_sway_says_so_and_why_hyprland_cant() {
   let home = Home::new("preview-no-sway");
   let bin = home.0.join("bin");
   std::fs::create_dir_all(&bin).expect("an empty PATH");
+  std::fs::create_dir_all(home.config()).expect("a config");
+  std::fs::write(home.config().join("Cargo.toml"), "[package]\n").expect("written");
   let config = home.0.join("config");
   let done = home
     .command(&["preview"], config.to_str().expect("UTF-8"))
@@ -60,6 +62,21 @@ fn preview_without_sway_says_so_and_why_hyprland_cant() {
   let said = text(&done.stderr);
   assert!(said.contains("sway isn't installed"), "{said}");
   assert!(said.contains("Hyprland can't run headless"), "{said}");
+
+  // A directory that isn't a config is named first.
+  let missing = home.0.join("missing");
+  let done = home
+    .command(
+      &["preview", missing.to_str().expect("UTF-8")],
+      config.to_str().expect("UTF-8"),
+    )
+    .env("PATH", &bin)
+    .output()
+    .expect("runs");
+  assert_eq!(done.status.code(), Some(1));
+  let said = text(&done.stderr);
+  assert!(said.contains("there is no config in"), "{said}");
+  assert!(!said.contains("installed"), "{said}");
 }
 
 /// A config of the bar above, built against this checkout.

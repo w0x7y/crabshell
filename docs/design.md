@@ -649,7 +649,7 @@ Rules settled for `crabshell preview` (0.14):
 - It speaks the control socket as the supervisor does, waits up to 30 s for `ready`, then 500 ms more for the compositor to show the frame, and saves `grim -o HEADLESS-1` to `--output` (default `crabshell-preview.png`). Each `--ipc TARGET FUNCTION` is called with no arguments through the private IPC socket, its reply printed, and after another 500 ms the screen is saved as `<name>-1.png`, `-2.png` and so on. The toolkit's own screencopy serves a running shell's views and has no client API the CLI could call without linking the toolkit, so grim takes the shots.
 - `--size` is the output's size in pixels (default 1920x1080) and `--scale` its scale (default 1), so a screenshot has the asked size at any scale.
 - The user's own config builds in the cache's target directory. Any other builds in `$XDG_CACHE_HOME/crabshell/preview-target`, so its program never replaces the one `crabshell run` runs, which may have the same name; the first such preview builds the toolkit once more.
-- It checks for `sway`, `grim` and `dbus-daemon` before building, and names what is missing. SIGINT and SIGTERM are caught as the supervisor catches them and unblocked around each spawn. On either, on an error or at the end, it sends SIGTERM to the shell, Sway and the bus, in that order, SIGKILL to any still running 3 s later, and removes the directory. It exits 1 when stopped or failed.
+- It checks its arguments, then that the config directory holds a `Cargo.toml`, then for `sway`, `grim` and `dbus-daemon`, all before building, and names what is wrong or missing. SIGINT and SIGTERM are caught as the supervisor catches them and unblocked around each spawn. On either, on an error or at the end, it sends SIGTERM to the shell, Sway and the bus, in that order, SIGKILL to any still running 3 s later, and removes the directory. It exits 1 when stopped or failed.
 
 Panic handling inside the shell:
 
@@ -1815,6 +1815,7 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 - The docs say `Image::pixelate` fills each block with its middle pixel, as it always has, not its average color.
 - The docs no longer tell configs to give a popover's bar `.focus_grab(open)`, which closed the popover as it opened on Hyprland 0.57; the popover's own grab is enough.
 - `crabshell use` prints every line it says, the last one too, on stderr with the `crabshell:` prefix.
+- `crabshell preview` checks the config directory before looking for `sway`, so a wrong directory is named even where Sway isn't installed.
 
 ## Rules for AI agents
 

@@ -65,16 +65,16 @@ pub(crate) fn run(
   target: &Path,
   preview_target: &Path,
 ) -> Result<ExitCode, String> {
+  let dir = ask.dir.as_deref().unwrap_or(config);
+  if !dir.join("Cargo.toml").is_file() {
+    return Err(format!("there is no config in {}", dir.display()));
+  }
   let sway = find("sway").ok_or(
     "preview runs the config in a private headless Sway, and sway isn't installed. \
      Hyprland can't run headless, so it can't preview",
   )?;
   find("grim").ok_or("preview takes its screenshots with grim, which isn't installed")?;
   find("dbus-daemon").ok_or("preview needs dbus-daemon for a private session bus")?;
-  let dir = ask.dir.as_deref().unwrap_or(config);
-  if !dir.join("Cargo.toml").is_file() {
-    return Err(format!("there is no config in {}", dir.display()));
-  }
   // Another config builds apart, so its program never replaces the one
   // `crabshell run` runs, which may have the same name.
   let same = dir.canonicalize().ok() == config.canonicalize().ok();
