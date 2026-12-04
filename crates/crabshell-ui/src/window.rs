@@ -421,7 +421,7 @@ impl PanelWindow {
   /// [`margins`](Self::margins) are ignored, and its exclusive zone is -1
   /// unless set, so other panels' zones don't shift it. It shows inside
   /// its output, at whole logical pixels, while `position` keeps what was
-  /// set. A `position` from `cx.persist` keeps the place across reloads.
+  /// set. A `position` from `cx.session_state` keeps the place across reloads.
   /// It needs `zwp_relative_pointer_manager_v1` to drag; without it, that
   /// is logged once.
   pub fn position(mut self, position: Signal<Point>) -> PanelWindow {

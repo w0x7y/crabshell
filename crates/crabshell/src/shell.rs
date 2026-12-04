@@ -63,7 +63,7 @@ const BESIDE: &str = "CRABSHELL_BESIDE";
 ///
 /// Logs go to stderr at the level `CRABSHELL_LOG` names (`info` if unset).
 /// Under the supervisor, `CRABSHELL_CONTROL` names its control socket, used
-/// for `ready`, for saving [`persist`](ShellExt::persist)ed values on a
+/// for `ready`, for saving [`session_state`](ShellExt::session_state)ed values on a
 /// reload, which runs the new shell beside this one until it has drawn,
 /// and for [`reload`](ShellExt::reload). [`ipc`](ShellExt::ipc) handlers are served at
 /// `$XDG_RUNTIME_DIR/crabshell/ipc-<display>.sock`. The design doc's
@@ -260,8 +260,8 @@ impl Shell {
     )
   }
 
-  /// [`new`](Self::new), with `cx.persist` values starting from `saved`,
-  /// `cx.persisted` values kept in `stored`, `cx.ipc` handlers served at `ipc`, `beside` the old shell of a reload
+  /// [`new`](Self::new), with `cx.session_state` values starting from `saved`,
+  /// `cx.saved_state` values kept in `stored`, `cx.ipc` handlers served at `ipc`, `beside` the old shell of a reload
   /// until the supervisor says `alone`, and an optional environment
   /// `renderer_override` from `CRABSHELL_RENDERER`.
   pub(crate) fn build(
@@ -312,7 +312,7 @@ impl Shell {
       stored: {
         let (idle, signal) = (idle_inserter(&event_loop), event_loop.signal());
         Stored::new(cx.owner(), stored, move |write| {
-          schedule(&idle, &signal, "cx.persisted's write", move |_| write());
+          schedule(&idle, &signal, "cx.saved_state's write", move |_| write());
         })
       },
       per_output: Rc::clone(&state),
@@ -695,9 +695,9 @@ type PlatformCall = Box<dyn FnOnce(&mut Platform)>;
 struct Service {
   /// What `cx.outputs` hands out, kept as the platform's list.
   outputs: ReadSignal<Vec<OutputInfo>>,
-  /// What `cx.persist` hands out, and saves on reload.
+  /// What `cx.session_state` hands out, and saves on reload.
   persisted: Rc<Persisted>,
-  /// What `cx.persisted` hands out, and keeps in the config's state file.
+  /// What `cx.saved_state` hands out, and keeps in the config's state file.
   stored: Rc<Stored>,
   per_output: Rc<RefCell<PerOutput<WindowId>>>,
   /// Puts a request in an idle callback, which gets the platform, while
@@ -1186,7 +1186,7 @@ pub trait ShellExt {
   /// session stays locked, as the protocol wants. So keep `locked` in a file
   /// under `$XDG_RUNTIME_DIR` with
   /// [`json_file`](crabshell_services::ServicesExt::json_file), and the next
-  /// shell locks again. [`persist`](Self::persist) covers a reload only.
+  /// shell locks again. [`session_state`](Self::session_state) covers a reload only.
   ///
   /// ```no_run
   /// use crabshell::prelude::*;
@@ -1324,15 +1324,30 @@ pub trait ShellExt {
   /// calls this. `None` without the shell [`run`] starts.
   fn icon_path(&self, name: &str, size: u32) -> Option<PathBuf>;
 
-  /// A signal whose value survives a reload. `key` names it: asking again
+  /// A signal whose value survives a reload, but not a restart, logout or
+  /// crash; [`saved_state`](Self::saved_state) keeps a setting on disk for
+  /// those. `key` names it: asking again
   /// with the same key gives the same signal, which lives as long as the
   /// shell, not this context, so it outlasts an output unplugged and
   /// plugged back in. On a reload the shell saves it, and the next shell
   /// starts from the saved value. If that no longer fits `T`, as after an
   /// edit changed the type, `default` is used and that is logged once.
-  fn persist<T>(&self, key: &str, default: T) -> Signal<T>
+  fn session_state<T>(&self, key: &str, default: T) -> Signal<T>
   where
     T: Serialize + DeserializeOwned + 'static;
+
+  /// The old name of [`session_state`](Self::session_state), kept for one
+  /// release so configs written for 0.13 still build.
+  #[deprecated(
+    since = "0.14.0",
+    note = "renamed to `session_state`; `saved_state` keeps values across restarts"
+  )]
+  fn persist<T>(&self, key: &str, default: T) -> Signal<T>
+  where
+    T: Serialize + DeserializeOwned + 'static,
+  {
+    self.session_state(key, default)
+  }
 
   /// A signal whose value survives restarts as well as reloads, kept in
   /// `$XDG_STATE_HOME/<name>/state.json` (`~/.local/state` without it),
@@ -1345,18 +1360,18 @@ pub trait ShellExt {
   /// used. The same key gives the same signal, which lives as long as the
   /// shell; the same key with another type is logged and gets a signal of
   /// this context that isn't kept. Its keys are apart from
-  /// [`persist`](Self::persist)'s.
+  /// [`session_state`](Self::session_state)'s.
   ///
   /// ```no_run
   /// use crabshell::prelude::*;
   ///
   /// fn dark_toggle(cx: &Cx) -> Button {
-  ///     let dark = cx.persisted("dark", true);
+  ///     let dark = cx.saved_state("dark", true);
   ///     Button::new(Text::new(move || if dark.get() { "dark" } else { "light" }.to_string()))
   ///         .on_click(move |_| dark.update(|dark| *dark = !*dark))
   /// }
   /// ```
-  fn persisted<T>(&self, key: &str, default: T) -> Signal<T>
+  fn saved_state<T>(&self, key: &str, default: T) -> Signal<T>
   where
     T: Serialize + DeserializeOwned + 'static;
 
@@ -1696,14 +1711,14 @@ impl ShellExt for Cx {
     clipboard
   }
 
-  fn persist<T>(&self, key: &str, default: T) -> Signal<T>
+  fn session_state<T>(&self, key: &str, default: T) -> Signal<T>
   where
     T: Serialize + DeserializeOwned + 'static,
   {
     let Some(service) = self.service::<Service>() else {
       tracing::error!(
         key,
-        "cx.persist needs the shell crabshell::run starts; the value isn't kept"
+        "cx.session_state needs the shell crabshell::run starts; the value isn't kept"
       );
       return self.signal(default);
     };
@@ -1714,14 +1729,14 @@ impl ShellExt for Cx {
       .unwrap_or_else(|default| self.signal(default))
   }
 
-  fn persisted<T>(&self, key: &str, default: T) -> Signal<T>
+  fn saved_state<T>(&self, key: &str, default: T) -> Signal<T>
   where
     T: Serialize + DeserializeOwned + 'static,
   {
     let Some(service) = self.service::<Service>() else {
       tracing::error!(
         key,
-        "cx.persisted needs the shell crabshell::run starts; the value isn't kept"
+        "cx.saved_state needs the shell crabshell::run starts; the value isn't kept"
       );
       return self.signal(default);
     };

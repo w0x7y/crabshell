@@ -647,7 +647,7 @@ TextInput::new(query)
           <code>selected_text_color</code>. Its <code>max_length</code> counts a
           line break as one character.
         </p>
-        <pre><code class="rs">let note = cx.persist("note", String::new());
+        <pre><code class="rs">let note = cx.session_state("note", String::new());
 ScrollView::new(TextArea::new(note).placeholder("jot something down"))
   .style(NOTE)</code></pre>
         <p>

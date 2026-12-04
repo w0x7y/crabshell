@@ -22,7 +22,7 @@ use crate::ShellExt;
 /// fn main() {
 ///     crabshell::run(|cx| {
 ///         // The wallpaper picked last, kept across restarts.
-///         let wall = cx.persisted("wallpaper", PathBuf::from("/usr/share/backgrounds/default.png"));
+///         let wall = cx.saved_state("wallpaper", PathBuf::from("/usr/share/backgrounds/default.png"));
 ///         cx.per_output(move |cx, output| Wallpaper::new(move || wall.get()).window(cx, output));
 ///     });
 /// }

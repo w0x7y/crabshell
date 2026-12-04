@@ -1,4 +1,4 @@
-//! `cx.persist`'s values: kept by key under the root owner, saved as JSON,
+//! `cx.session_state`'s values: kept by key under the root owner, saved as JSON,
 //! and read back by the next shell.
 
 use std::cell::RefCell;

@@ -624,10 +624,11 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
           <code>cx.start_move()</code> from a handle's <code>on_press</code>.
           The panel then follows the pointer until the button comes up, stays
           inside its monitor, and writes where it ended up to the signal. A
-          signal from <code>cx.persist</code> keeps the place across reloads:
+          signal from <code>cx.session_state</code> keeps the place across
+          reloads:
         </p>
         <pre><code class="rs">fn notes(cx: &amp;Cx, output: &amp;Output) -> PanelWindow {
-  let at = cx.persist(&amp;format!("notes on {}", output.name()), Point::new(40.0, 40.0));
+  let at = cx.session_state(&amp;format!("notes on {}", output.name()), Point::new(40.0, 40.0));
   PanelWindow::new(output)
     .width(320)
     .height(240)

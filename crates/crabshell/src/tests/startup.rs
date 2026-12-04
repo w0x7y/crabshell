@@ -134,7 +134,7 @@ fn told_to_hand_off_the_shell_saves_says_so_and_runs_on() {
   use std::io::Write;
 
   let (_fake, mut shell) = start(|cx| {
-    cx.persist("clicks", 3_u32).set(4);
+    cx.session_state("clicks", 3_u32).set(4);
     cx.per_output(|_: &Cx, _: &Output| Vec::new());
   });
   let dir = std::env::temp_dir().join(format!("crabshell-handoff-{}", std::process::id()));
@@ -215,7 +215,7 @@ fn a_shell_beside_the_old_one_waits_for_alone() {
   );
 }
 
-/// `cx.persisted` through a shell: a value set in root reaches the state
+/// `cx.saved_state` through a shell: a value set in root reaches the state
 /// file through the loop and the writer thread, and the next shell reads it.
 #[test]
 fn a_persisted_value_reaches_the_state_file_and_the_next_shell() {
@@ -237,7 +237,7 @@ fn a_persisted_value_reaches_the_state_file_and_the_next_shell() {
     );
     (fake, shell.expect("root runs"))
   };
-  let (_fake, mut shell) = shell_with(Box::new(|cx| cx.persisted("theme", 0_u32).set(3)));
+  let (_fake, mut shell) = shell_with(Box::new(|cx| cx.saved_state("theme", 0_u32).set(3)));
   let deadline = Instant::now() + Duration::from_secs(5);
   while std::fs::read_to_string(&file).map_or(true, |text| !text.contains('3')) {
     assert!(Instant::now() < deadline, "never written");
@@ -249,7 +249,7 @@ fn a_persisted_value_reaches_the_state_file_and_the_next_shell() {
   let seen = std::rc::Rc::new(std::cell::Cell::new(0));
   let (_fake, shell) = shell_with(Box::new({
     let seen = std::rc::Rc::clone(&seen);
-    move |cx| seen.set(cx.persisted("theme", 0_u32).get_untracked())
+    move |cx| seen.set(cx.saved_state("theme", 0_u32).get_untracked())
   }));
   assert_eq!(seen.get(), 3);
   drop(shell);

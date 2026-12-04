@@ -21,7 +21,7 @@ fn main() {
 
 /// The bar for one output. Each output's bar counts its own clicks.
 pub fn bar(cx: &Cx, output: &Output) -> PanelWindow {
-  let count = cx.persist(&format!("clicks on {}", output.name()), 0_u32);
+  let count = cx.session_state(&format!("clicks on {}", output.name()), 0_u32);
   PanelWindow::new(output)
     .anchors(Edge::Top | Edge::Left | Edge::Right)
     .height(30)

@@ -2176,7 +2176,7 @@ fn run_as_child() {
       });
     }),
     Ok("lock") => crabshell::run(|cx| {
-      let locked = cx.persist("locked", false);
+      let locked = cx.session_state("locked", false);
       cx.ipc("lock", "on", move |_| {
         locked.set(true);
         Ok(String::new())
@@ -6485,7 +6485,7 @@ fn the_notes_clock_holds_its_width_and_its_note_takes_keys_and_input_method_text
     let now = cx.signal(notes_time(NOTES_NOW));
     let clock = cx.signal(Rect::default());
     let proportional = cx.signal(Rect::default());
-    let note = cx.persist(notes::NOTE_KEY, String::new());
+    let note = cx.session_state(notes::NOTE_KEY, String::new());
     knobs.set(Some((now, clock, proportional, note)));
     let feeds = notes::Feeds {
       now: now.read_only(),

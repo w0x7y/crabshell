@@ -71,7 +71,7 @@ every widget property takes a value or a closure. a closure runs again when a si
 ~ services: tray, audio and pipewire's link graph, notifications, network, bluetooth, battery, media players, clipboard, system stats, system info, weather, http and screen reader support\
 ~ audio visualizer: a cava-style spectrum of any sink, source or app, asleep while nothing plays\
 ~ drawing and motion: variable font axes, gradients, shadows, masks, canvas, image filters, video (via external `ffmpeg`), custom wgsl shaders with capture input, 3d card stacks, keyframe, spring and path animations, a full-screen wallpaper with crossfades, and a slanted wallpaper picker\
-~ settings: `cx.persisted` keeps values across restarts in `$XDG_STATE_HOME/<config>/state.json`\
+~ settings: `cx.saved_state` keeps values across restarts in `$XDG_STATE_HOME/<config>/state.json`\
 ~ desktop widgets: `cx.desktop_visible` says when nothing covers the desktop, so meters and animations can pause\
 ~ live updates: reloads that never blank the bar, plus json themes that update with no rebuild\
 ~ rendering: ~20 MiB cpu renderer by default (with optional hinting and 1x subpixel aa), plus an optional gpu backend (`--features gpu`)\

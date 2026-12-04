@@ -142,7 +142,7 @@ fn now(cx: &Cx) -> ReadSignal<Zoned> {
 
 /// The notification center on `output`.
 pub fn panel(cx: &Cx, output: &Output, feeds: Feeds) -> PanelWindow {
-  let note = cx.persist(NOTE_KEY, String::new());
+  let note = cx.session_state(NOTE_KEY, String::new());
   PanelWindow::new(output)
     .anchors(Edge::Top | Edge::Right)
     .margins(Margins::new(8, 8, 0, 0))

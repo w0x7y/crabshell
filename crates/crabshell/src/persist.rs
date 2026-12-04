@@ -1,8 +1,8 @@
-//! `cx.persist`: values that survive a reload. The shell keeps one map of
+//! `cx.session_state`: values that survive a reload. The shell keeps one map of
 //! them, by key, under the root owner. On `save` it writes them to a file,
 //! which the next shell reads on startup.
 //!
-//! `cx.persisted` keeps a second map the same way, in a [`Stored`]: read
+//! `cx.saved_state` keeps a second map the same way, in a [`Stored`]: read
 //! from the config's state file on first use and written back after each
 //! flush that changed a value, so it survives restarts too.
 
@@ -71,7 +71,7 @@ impl Persisted {
       Some(None) => {
         tracing::error!(
           key,
-          "cx.persist({key:?}) was asked for before with another type; this one isn't kept"
+          "cx.session_state({key:?}) was asked for before with another type; this one isn't kept"
         );
         return Err(default);
       }
@@ -150,7 +150,7 @@ impl Persisted {
   }
 }
 
-/// The largest state file `cx.persisted` reads or writes.
+/// The largest state file `cx.saved_state` reads or writes.
 pub(crate) const MAX_STORED: u64 = 1024 * 1024;
 
 /// Runs a closure on the loop's thread soon.
@@ -159,7 +159,7 @@ type Later = dyn Fn(Box<dyn FnOnce()>);
 /// A write for the writer thread: the file and its new contents.
 type Job = (PathBuf, Vec<u8>);
 
-/// `cx.persisted`'s values, kept by key as `cx.persist`'s are, read from
+/// `cx.saved_state`'s values, kept by key as `cx.session_state`'s are, read from
 /// `file` on first use and written back off the loop's thread after each
 /// flush that changed one.
 pub(crate) struct Stored {
@@ -226,7 +226,7 @@ impl Stored {
         }));
       });
       if self.file.is_none() {
-        tracing::warn!("no XDG_STATE_HOME or HOME, so cx.persisted values last only this run");
+        tracing::warn!("no XDG_STATE_HOME or HOME, so cx.saved_state values last only this run");
       }
       let saved = self.file.as_deref().map(read_stored).unwrap_or_default();
       *self.last.borrow_mut() = serde_json::to_vec_pretty(&saved).unwrap_or_default();
@@ -246,7 +246,7 @@ impl Stored {
     };
     let bytes = match serde_json::to_vec_pretty(&kept.save_all()) {
       Ok(bytes) => bytes,
-      Err(error) => return tracing::error!(%error, "cx.persisted values can't be written"),
+      Err(error) => return tracing::error!(%error, "cx.saved_state values can't be written"),
     };
     if *self.last.borrow() == bytes {
       return;
@@ -256,7 +256,7 @@ impl Stored {
         tracing::error!(
           path = %file.display(),
           bytes = bytes.len(),
-          "cx.persisted values are over {MAX_STORED} bytes, so they aren't written"
+          "cx.saved_state values are over {MAX_STORED} bytes, so they aren't written"
         );
       }
       return;
@@ -271,7 +271,7 @@ impl Stored {
       {
         Ok(thread) => *writer = Some((sender, thread)),
         Err(error) => {
-          tracing::warn!(%error, "no thread to write cx.persisted values; writing on the loop");
+          tracing::warn!(%error, "no thread to write cx.saved_state values; writing on the loop");
           return report(write_bytes(file, &partial(file), &bytes), file);
         }
       }
@@ -317,7 +317,7 @@ fn write_on_thread(receiver: &mpsc::Receiver<Job>) {
 
 fn report(result: std::io::Result<()>, file: &Path) {
   if let Err(error) = result {
-    tracing::error!(path = %file.display(), %error, "can't write the cx.persisted values");
+    tracing::error!(path = %file.display(), %error, "can't write the cx.saved_state values");
   }
 }
 
@@ -327,7 +327,7 @@ fn partial(file: &Path) -> PathBuf {
   file.with_extension(format!("json.{}.partial", std::process::id()))
 }
 
-/// `cx.persisted`'s file: `<name>/state.json` in `$XDG_STATE_HOME` when
+/// `cx.saved_state`'s file: `<name>/state.json` in `$XDG_STATE_HOME` when
 /// that is an absolute path, else in `$HOME/.local/state`, where `name` is
 /// the file name of the shell's program, `argv[0]`. `None` without them.
 pub(crate) fn stored_file(
@@ -344,7 +344,7 @@ pub(crate) fn stored_file(
   Some(xdg.or_else(home)?.join(name).join("state.json"))
 }
 
-/// The values in `cx.persisted`'s `path`; none when it is missing. One
+/// The values in `cx.saved_state`'s `path`; none when it is missing. One
 /// that isn't a regular file, is over [`MAX_STORED`] or doesn't parse is
 /// logged, and moved to `state.json.bad` when it is a file, so it is
 /// logged once and a later write doesn't destroy it.
@@ -377,7 +377,7 @@ fn read_stored(path: &Path) -> Map<String, Value> {
       };
       tracing::warn!(
         path = %path.display(),
-        "the cx.persisted values aren't read, so defaults are used: {why}; the file is kept {kept}"
+        "the cx.saved_state values aren't read, so defaults are used: {why}; the file is kept {kept}"
       );
       Map::new()
     }
@@ -390,7 +390,7 @@ pub(crate) fn state_file() -> Option<PathBuf> {
   match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
     Some(dir) => Some(Path::new(&dir).join("crabshell").join("state.json")),
     None => {
-      tracing::warn!("no XDG_RUNTIME_DIR, so cx.persist values don't survive a reload");
+      tracing::warn!("no XDG_RUNTIME_DIR, so cx.session_state values don't survive a reload");
       None
     }
   }

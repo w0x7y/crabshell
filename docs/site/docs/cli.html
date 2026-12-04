@@ -188,8 +188,10 @@
           </li>
           <li>
             If it succeeds, the shell writes every
-            <a href="system.html#persist"><code>cx.persist</code></a> value to a
-            file and keeps running.
+            <a href="system.html#session-state"
+              ><code>cx.session_state</code></a
+            >
+            value to a file and keeps running.
           </li>
           <li>
             The new shell starts beside it, reads the saved values and draws
@@ -352,8 +354,8 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
             <tr>
               <td><code>$XDG_RUNTIME_DIR/crabshell/state.json</code></td>
               <td>
-                The <code>cx.persist</code> values, written for a reload and
-                removed when the new shell has read them.
+                The <code>cx.session_state</code> values, written for a reload
+                and removed when the new shell has read them.
               </td>
             </tr>
             <tr>
