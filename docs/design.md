@@ -1492,6 +1492,10 @@ Rules settled while building `crabshell-services` (0.9 gap fixes):
 - Desktop entries: `DesktopEntry::command` is what `launch` runs, split and expanded once when the list is read, by the same function `launch` uses. An `Exec` the spec's quoting refuses is split as a POSIX shell would, with no `$` or glob expansion, as GLib does; one that still makes no sense gives `[]`. The launch logs a refused `Exec`, not the read.
 - `restart_popup` gives a popup its whole timeout from now, as a replacement does. A held one stays held with its whole timeout left. A reload keeps the restarted time left.
 
+Rules settled while building `crabshell-services` (0.12 fixes):
+
+- Clock: each context that asks for a precision counts as one user until it goes. The clock's signal lives under its own child of the root, and when the last user goes its timer leaves the loop and the signal is disposed, so a seconds clock a closed panel asked for wakes nothing. A clock asked for again starts afresh. The system bus watcher starts once per shell.
+
 Rules settled while building the `Tray` widget (Phase 4, step 5):
 
 - `Tray::new()` takes `icon_size` (16 by default) and `menu_style`, the menu popup's style (light text on dark gray by default). Both take a value or a closure.

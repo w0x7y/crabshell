@@ -224,11 +224,36 @@ fn every_caller_shares_one_clock_per_precision() {
   let second = output.clock(Precision::Second);
   assert_ne!(second, minute);
   assert_eq!(shell.cx.clock(Precision::Second), second);
-  // They belong to the root, so an output going away leaves them.
+  // The root still asks for both, so an output going away leaves them.
   output.owner().dispose();
   assert!(second.try_get().is_some());
   assert_eq!(minute.get().subsec_nanosecond(), 0);
   assert_eq!(minute.get().second(), 0);
+}
+
+#[test]
+fn a_clock_stops_when_the_last_context_that_asked_goes() {
+  let runtime = Runtime::current();
+  let mut shell = Harness::new(offline());
+  let clocks = shell.cx.service::<Clocks>().expect("provided");
+  let (nodes, held) = (runtime.node_count(), Rc::strong_count(&clocks));
+  let panel = shell.cx.child();
+  let other = shell.cx.child();
+  let second = panel.clock(Precision::Second);
+  other.clock(Precision::Second);
+  other.clock(Precision::Minute);
+  // One user going leaves the clock to the other.
+  panel.owner().dispose();
+  assert!(second.try_get().is_some());
+  other.owner().dispose();
+  assert_eq!(second.try_get(), None);
+  assert_eq!(runtime.node_count(), nodes);
+  assert_eq!(Rc::strong_count(&clocks), held, "a timer still runs");
+  let wakeups = shell.run_until(Instant::now() + Duration::from_millis(1500));
+  assert_eq!(wakeups, 1, "only the run's own deadline");
+  // Asked again, it starts afresh.
+  let again = shell.cx.child().clock(Precision::Second);
+  assert_eq!(again.get().subsec_nanosecond(), 0);
 }
 
 #[test]
@@ -290,11 +315,17 @@ fn one_system_bus_watcher_serves_every_clock() {
   });
   let clocks = shell.cx.service::<Clocks>().expect("provided");
   let held = Rc::strong_count(&clocks);
+  let panel = shell.cx.child();
+  panel.clock(Precision::Minute);
+  // Each ask adds its user's hold. The first clock adds its timer and the
+  // one that starts the watcher a moment later; the second only its timer.
+  assert_eq!(Rc::strong_count(&clocks), held + 3);
+  panel.clock(Precision::Second);
+  assert_eq!(Rc::strong_count(&clocks), held + 5);
+  // A clock started again after every clock stopped starts no watcher.
+  panel.owner().dispose();
+  assert_eq!(Rc::strong_count(&clocks), held + 1);
   shell.cx.clock(Precision::Minute);
-  // The first clock adds its timer and the one that starts the watcher
-  // a moment later; the second only its timer.
-  assert_eq!(Rc::strong_count(&clocks), held + 2);
-  shell.cx.clock(Precision::Second);
   assert_eq!(Rc::strong_count(&clocks), held + 3);
 }
 
@@ -312,12 +343,13 @@ fn the_system_bus_is_reached_only_once_the_shell_has_started() {
   let clocks = shell.cx.service::<Clocks>().expect("provided");
   let held = Rc::strong_count(&clocks);
   shell.cx.clock(Precision::Day);
-  // The clock's timer and the timer that starts the watcher.
+  // The user's hold, the clock's timer and the timer that starts the
+  // watcher.
   shell.run_until(Instant::now() + Duration::from_millis(100));
-  assert_eq!(Rc::strong_count(&clocks), held + 2, "not reached yet");
+  assert_eq!(Rc::strong_count(&clocks), held + 3, "not reached yet");
   // The watcher ran and, with no bus there, ended.
   shell.run_until(Instant::now() + Duration::from_millis(300));
-  assert_eq!(Rc::strong_count(&clocks), held + 1);
+  assert_eq!(Rc::strong_count(&clocks), held + 2);
 }
 
 #[test]

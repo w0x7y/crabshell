@@ -257,6 +257,8 @@ pub trait ServicesExt {
   /// The time, truncated to `precision`: it changes on each whole second
   /// or minute and holds the one just passed, in the system time zone.
   /// Every caller asking for the same precision gets the same signal.
+  /// It ticks while a context that asked for it is there, and is disposed
+  /// with the last one, so ask in the context that shows it.
   ///
   /// A minute clock wakes the shell once a minute and at no other time.
   /// After a suspend, and when timedated changes the time zone, it is

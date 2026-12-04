@@ -1,6 +1,6 @@
 //! The clock: the time, truncated to a whole second, minute or day.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::future::poll_fn;
 use std::path::Path;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use calloop::RegistrationToken;
 use calloop::timer::TimeoutAction;
-use crabshell_reactive::{ReadSignal, Signal};
+use crabshell_reactive::{Owner, ReadSignal, Signal};
 use crabshell_ui::Cx;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
@@ -48,15 +48,22 @@ const WATCH_AFTER: Duration = if cfg!(test) {
 /// How early a timer may fire and still count as on its boundary.
 const EARLY: SignedDuration = SignedDuration::from_millis(50);
 
-/// The clocks of one shell: one per precision, each started on first use.
+/// The clocks of one shell: one per precision, each started on first use
+/// and stopped when the last context that asked for it goes.
 pub(crate) struct Clocks {
   shared: Rc<Shared>,
   started: RefCell<Vec<Clock>>,
+  /// Whether the system bus watcher was started, once per shell.
+  watching: Cell<bool>,
 }
 
 struct Clock {
   precision: Precision,
+  /// Holds `signal`, under the root, disposed with the last user.
+  owner: Owner,
   signal: Signal<Zoned>,
+  /// The contexts that asked for it and are still there.
+  users: usize,
   /// Its timer in the event loop, set for the next boundary.
   timer: Option<RegistrationToken>,
 }
@@ -64,6 +71,8 @@ struct Clock {
 /// `cx.clock(precision)`.
 pub(crate) fn clock(cx: &Cx, precision: Precision) -> ReadSignal<Zoned> {
   if let Some(clocks) = cx.service::<Clocks>() {
+    // Made first, so a disposed context panics before anything is counted.
+    cx.owner().signal(Release(Rc::clone(&clocks), precision));
     return clocks.get(precision);
   }
   static LOGGED: Once = Once::new();
@@ -80,18 +89,23 @@ impl Clocks {
     Clocks {
       shared,
       started: RefCell::new(Vec::new()),
+      watching: Cell::new(false),
     }
   }
 
-  /// The clock for `precision`, started if it is the first ask.
+  /// The clock for `precision`, started if nobody holds it, with one more
+  /// user counted.
   fn get(self: &Rc<Self>, precision: Precision) -> ReadSignal<Zoned> {
-    let started = self.started.borrow();
-    if let Some(clock) = started.iter().find(|clock| clock.precision == precision) {
+    let mut started = self.started.borrow_mut();
+    if let Some(clock) = started
+      .iter_mut()
+      .find(|clock| clock.precision == precision)
+    {
+      clock.users += 1;
       return clock.signal.read_only();
     }
-    let first = started.is_empty();
     drop(started);
-    if first
+    if !self.watching.replace(true)
       && let Some(bus) = self.shared.config.system_bus.clone()
       && let Some(event_loop) = self.shared.event_loop()
     {
@@ -106,14 +120,42 @@ impl Clocks {
       event_loop.insert_timer(Instant::now() + WATCH_AFTER, later);
     }
     let (shown, deadline) = current(precision, &self.zone());
-    let signal = self.shared.root.signal(shown);
+    let owner = self.shared.root.child();
+    let signal = owner.signal(shown);
     let timer = self.timer(precision, deadline);
     self.started.borrow_mut().push(Clock {
       precision,
+      owner,
       signal,
+      users: 1,
       timer,
     });
     signal.read_only()
+  }
+
+  /// Counts one user of the `precision` clock gone, and stops the clock
+  /// with the last: its timer leaves the loop and its signal is disposed.
+  fn release(&self, precision: Precision) {
+    let mut started = self.started.borrow_mut();
+    let Some(at) = started
+      .iter()
+      .position(|clock| clock.precision == precision)
+    else {
+      return;
+    };
+    started[at].users -= 1;
+    if started[at].users > 0 {
+      return;
+    }
+    let clock = started.remove(at);
+    // Released first: removing the timer drops its hold on the clocks.
+    drop(started);
+    if let Some(timer) = clock.timer
+      && let Some(event_loop) = self.shared.event_loop()
+    {
+      event_loop.remove(timer);
+    }
+    clock.owner.dispose();
   }
 
   /// Shows the right time at once and sets every timer afresh from the
@@ -169,7 +211,7 @@ impl Clocks {
   }
 
   /// Shows the boundary just passed on the `precision` clock and says
-  /// when to tick next. Stops once the clock's signal is disposed.
+  /// when to tick next. Stops if the clock is gone, as when the root goes.
   fn tick(&self, precision: Precision) -> TimeoutAction {
     let (shown, deadline) = current(precision, &self.zone());
     let started = self.started.borrow();
@@ -184,6 +226,16 @@ impl Clocks {
   /// timedated to say so, as under OpenRC.
   fn zone(&self) -> TimeZone {
     system_zone(self.shared.config.localtime.as_deref())
+  }
+}
+
+/// One user of a clock, kept in the context that asked. Dropped as that
+/// context goes, it counts the user gone.
+struct Release(Rc<Clocks>, Precision);
+
+impl Drop for Release {
+  fn drop(&mut self) {
+    self.0.release(self.1);
   }
 }
 
