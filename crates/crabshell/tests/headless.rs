@@ -856,6 +856,180 @@ fn a_hot_edge_wakes_nothing_while_the_pointer_is_elsewhere_or_rests_on_it() {
   assert_eq!(entered.get(), 1);
 }
 
+/// The corners' radius and color signals.
+type CornerSignals = (Signal<u32>, Signal<Color>);
+
+/// A shell with rounded corners of `radius` on every output over what
+/// `under` builds, and the radius and color signals.
+fn start_corners(
+  sway: &Sway,
+  radius: u32,
+  under: fn(&Cx, &Output) -> PanelWindow,
+) -> (Shell, Signal<u32>, Signal<Color>) {
+  let held: Rc<Cell<Option<CornerSignals>>> = Rc::default();
+  let hold = Rc::clone(&held);
+  let shell = Shell::new(sway.connect(), move |cx| {
+    let radius = cx.signal(radius);
+    let color = cx.signal(ScreenCorners::COLOR);
+    hold.set(Some((radius, color)));
+    cx.per_output(move |cx, output| {
+      let mut windows = ScreenCorners::new(move || radius.get())
+        .color(move || color.get())
+        .windows(cx, output);
+      windows.push(under(cx, output));
+      windows
+    });
+  })
+  .expect("the root closure runs");
+  let (radius, color) = held.get().expect("the root ran");
+  (shell, radius, color)
+}
+
+/// A gray background-layer panel over the whole output, so black corners
+/// show.
+fn backdrop(_cx: &Cx, output: &Output) -> PanelWindow {
+  PanelWindow::new(output)
+    .layer(Layer::Background)
+    .anchors(Edge::Top | Edge::Bottom | Edge::Left | Edge::Right)
+    .exclusive_zone(-1)
+    .style(Style::new().background(Color::rgb(0x80, 0x80, 0x80)))
+    .child(Spacer::new())
+}
+
+/// The four `side` square corners of `shot`, tiled two by two in their
+/// places.
+fn corners_of(shot: &Image, side: u32) -> Image {
+  let mut rgba = Vec::new();
+  for y in (0..side).chain(shot.height - side..shot.height) {
+    for x in (0..side).chain(shot.width - side..shot.width) {
+      let at = (y * shot.width + x) as usize * 4;
+      rgba.extend_from_slice(&shot.rgba[at..at + 4]);
+    }
+  }
+  Image {
+    rgba,
+    width: side * 2,
+    height: side * 2,
+  }
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn screen_corners_match_their_goldens_at_each_scale_and_follow_radius_and_color() {
+  let sway = Sway::start();
+  let (mut shell, radius, color) = start_corners(&sway, 20, backdrop);
+  run_until(&mut shell, "the corners and the backdrop", |platform| {
+    drawn(platform) == 5
+  });
+  for (scale, factor, suffix) in [
+    ("1", 1.0, "1x"),
+    ("1.25", 1.25, "1.25x"),
+    ("1.5", 1.5, "1.5x"),
+    ("1.75", 1.75, "1.75x"),
+    ("2", 2.0, "2x"),
+  ] {
+    sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
+    settle(&mut shell);
+    // The corner and four pixels of what is beside it.
+    let side = (20.0 * factor) as u32 + 4;
+    let shot = corners_of(&sway.screenshot("HEADLESS-1"), side);
+    check_golden(&format!("corners@{suffix}"), &shot, shot.height);
+  }
+
+  let background = rgb(&sway.screenshot("HEADLESS-1"), 960, 540);
+  color.set(Color::rgb(255, 0, 0));
+  settle(&mut shell);
+  assert_eq!(rgb(&sway.screenshot("HEADLESS-1"), 0, 0), [255, 0, 0]);
+  radius.set(0);
+  settle(&mut shell);
+  let shot = sway.screenshot("HEADLESS-1");
+  assert_eq!(rgb(&shot, 0, 0), background, "0 turns the corners off");
+  assert_eq!(rgb(&shot, 1919, 1079), background);
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_click_in_a_screen_corner_reaches_the_bar_below_at_each_scale() {
+  let sway = Sway::start();
+  let (mut shell, _, _) = start_corners(&sway, 32, counter::bar);
+  run_until(&mut shell, "the bar and the corners", |platform| {
+    drawn(platform) == 5
+  });
+  let mut pointer = VirtualPointer::new(&sway);
+  for (scale, factor) in [
+    ("1", 1.0),
+    ("1.25", 1.25),
+    ("1.5", 1.5),
+    ("1.75", 1.75),
+    ("2", 2.0),
+  ] {
+    sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
+    settle(&mut shell);
+    let id = shell
+      .platform()
+      .windows()
+      .find(|(_, window)| window.surface().height == 30)
+      .map(|(id, _)| id)
+      .expect("the bar is held");
+    let rect = button(shell.platform(), id, |button| button.rect());
+    let (x, y) = (rect.x as u32 + 1, rect.y as u32 + 1);
+    // Inside the top-left corner's square, where it paints.
+    let off_center = (32.0 - x as f32).hypot(32.0 - y as f32);
+    assert!(off_center > 33.0, "({x}, {y}) is in the painted part");
+    let layout = ((1920.0 / factor) as u32, (1080.0 / factor) as u32);
+    let before = label(shell.platform(), id);
+    pointer.move_to(x, y, layout);
+    pointer.click();
+    run_until(&mut shell, "the click on the bar", |platform| {
+      label(platform, id) != before
+    });
+  }
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn screen_corners_wake_nothing_while_idle() {
+  let sway = Sway::start();
+  let (mut shell, _, _) = start_corners(&sway, 12, counter::bar);
+  run_until(&mut shell, "the bar and the corners", |platform| {
+    drawn(platform) == 5
+  });
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "with corners shown");
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn screen_corners_come_and_go_with_their_output_and_free_their_nodes() {
+  let sway = Sway::start();
+  let runtime = Runtime::current();
+  let (mut shell, _, _) = start_corners(&sway, 12, backdrop);
+  run_until(&mut shell, "the first output's corners", |platform| {
+    drawn(platform) == 5
+  });
+  settle(&mut shell);
+  runtime.flush();
+  let nodes = runtime.node_count();
+
+  sway.msg(&["create_output"]);
+  run_until(&mut shell, "corners on the new output", |platform| {
+    drawn(platform) == 10 && on(platform, "HEADLESS-2") == 5
+  });
+  settle(&mut shell);
+  assert!(runtime.node_count() > nodes, "the new corners have nodes");
+
+  sway.msg(&["output", "HEADLESS-2", "unplug"]);
+  run_until(&mut shell, "the new output's corners to go", |platform| {
+    platform.windows().count() == 5 && platform.outputs().all(|output| output.name != "HEADLESS-2")
+  });
+  runtime.flush();
+  assert_eq!(
+    runtime.node_count(),
+    nodes,
+    "HEADLESS-2's corners are freed"
+  );
+}
+
 #[test]
 #[ignore = "needs headless Sway"]
 fn dragging_a_panels_handle_moves_it_inside_the_output_at_each_scale() {

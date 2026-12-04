@@ -81,6 +81,7 @@ mod popup;
 mod prop;
 mod region;
 mod rich;
+mod screen_corners;
 mod screencopy;
 mod scroll;
 mod scrolling;
@@ -135,6 +136,7 @@ pub use popup::{Adjust, Placement, PopupWindow};
 pub use prop::{IntoProp, Prop};
 pub use region::{Region, RegionOp, RegionShape};
 pub use rich::{MARKUP_CAP, Span, parse_markup};
+pub use screen_corners::ScreenCorners;
 #[doc(hidden)]
 pub use screencopy::dropped_captures;
 pub use screencopy::{CaptureFrame, CaptureRequest, CaptureSource, ScreencopyView};

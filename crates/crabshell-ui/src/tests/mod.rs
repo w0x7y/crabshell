@@ -46,6 +46,7 @@ mod primary;
 mod region;
 mod revision;
 mod rich;
+mod screen_corners;
 mod screencopy;
 mod scroll;
 mod select;
