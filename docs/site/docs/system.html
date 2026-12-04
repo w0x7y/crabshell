@@ -6,7 +6,7 @@
     <title>Programs, files and IPC | Crabshell docs</title>
     <meta
       name="description"
-      content="Run programs, read and write files, keep state across reloads, talk over Unix sockets, list installed applications and call your shell from the command line."
+      content="Run programs, read and write files, keep state across reloads and restarts, talk over Unix sockets, list installed applications and call your shell from the command line."
     />
     <script>
       try {
@@ -450,9 +450,10 @@ cx.ipc("launcher", "toggle", move |_args| {
   open.update(|open| *open = !*open);
   Ok(String::new())
 });
+let wallpaper = cx.saved_state("wallpaper", std::path::PathBuf::new());
 cx.ipc("wallpaper", "set", move |args| {
   let path = args.first().ok_or("give a path")?;
-  wallpaper.set(Some(path.into()));
+  wallpaper.set(path.into());
   Ok(format!("showing {path}"))
 });</code></pre>
         <pre><code class="sh">$ crabshell ipc launcher toggle

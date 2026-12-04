@@ -6,7 +6,7 @@
     <title>Drawing and images | Crabshell docs</title>
     <meta
       name="description"
-      content="Draw paths, arcs and graphs on a Canvas, show icons, images, animated GIFs and Video clips, and run custom WGSL shaders."
+      content="Draw paths, arcs and graphs on a Canvas, show icons, images with filters, wallpapers, animated GIFs and Video clips, and run custom WGSL shaders."
     />
     <script>
       try {
@@ -485,7 +485,7 @@ Image::new(move || wallpaper.get()).transition(ImageTransition::crossfade(FADE))
           (<code>Fit::Cover</code>) and crossfades over 600 ms when its source
           changes.
         </p>
-        <pre><code class="rs">let wall = cx.saved_state("wallpaper", PathBuf::from("/usr/share/backgrounds/default.png"));
+        <pre><code class="rs">let wall = cx.saved_state("wallpaper", std::path::PathBuf::from("/usr/share/backgrounds/default.png"));
 cx.per_output(move |cx, output| Wallpaper::new(move || wall.get()).window(cx, output));</code></pre>
         <p>
           Set <code>wall</code> from an
@@ -641,7 +641,7 @@ Image::new(move || picture.get())
         </p>
         <pre
           data-file="Cargo.toml"
-        ><code class="toml">crabshell = { version = "0.13", features = ["gpu"] }</code></pre>
+        ><code class="toml">crabshell = { version = "0.14", features = ["gpu"] }</code></pre>
         <pre><code class="rs">crabshell::run(|cx| {
   cx.set_renderer(RenderBackend::Gpu);
   cx.per_output(bar);
@@ -679,7 +679,9 @@ Image::new(move || picture.get())
             1080p wallpaper shader at 20 to 30 fps took 7 to 18% of a CPU core
             on an RTX 3080 Ti and kept the GPU busy, on top of the GPU
             renderer's memory. Animate small areas, pause while the widget is
-            covered, and use a still image for wallpapers.
+            covered (<a href="motion.html#desktop-visible"
+              ><code>cx.desktop_visible</code></a
+            >), and use a <a href="#wallpaper">still image</a> for wallpapers.
           </p>
         </div>
         <pre><code class="rs">let glass = ShaderEffect::liquid_glass()

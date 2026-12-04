@@ -6,7 +6,7 @@
     <title>Windows | Crabshell docs</title>
     <meta
       name="description"
-      content="Panels on every monitor, floating windows, popups and menus, input masks, blur and keyboard focus."
+      content="Panels on every monitor, floating windows, popups and menus, hot edges, draggable panels, popovers, input masks, blur and keyboard focus."
     />
     <script>
       try {
@@ -645,9 +645,9 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
           <code>margins</code> are ignored. The panel covers other panels'
           reserved space unless you set an <code>exclusive_zone</code>. The
           handle's press doesn't click it. Dragging needs the compositor's
-          relative pointer protocol, which Sway, Hyprland, niri, KDE and GNOME
-          all have. A <a href="#floating">floating window</a> moves with the
-          same <code>cx.start_move()</code>, done by the compositor.
+          relative pointer protocol, which Sway, Hyprland, niri and KDE all
+          have. A <a href="#floating">floating window</a> moves with the same
+          <code>cx.start_move()</code>, done by the compositor.
         </p>
         <h2 id="popovers">Popovers</h2>
         <p>

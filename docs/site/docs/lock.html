@@ -138,7 +138,7 @@ cx.session_lock(
           it.
         </p>
         <pre><code class="rs">let locked = match std::env::var_os("XDG_RUNTIME_DIR") {
-  Some(dir) =&gt; cx.json_file(PathBuf::from(dir).join("crabshell/lock.json"), false),
+  Some(dir) =&gt; cx.json_file(std::path::PathBuf::from(dir).join("crabshell/lock.json"), false),
   None =&gt; cx.signal(false),
 };
 cx.ipc("lock", "on", move |_| {

@@ -402,7 +402,7 @@ Button::new(Text::new("\u{f04b}").style(move || GLYPH.scale(if held.get() { 0.85
         </p>
         <pre><code class="rs">Icon::new("audio-volume-high").size(16)
 Icon::new("audio-volume-high-symbolic").tint(TEXT)
-Icon::new(move || if muted.get() { "audio-volume-muted" } else { "audio-volume-high" })</code></pre>
+Icon::new(move || IconSource::Name(if muted.get() { "audio-volume-muted" } else { "audio-volume-high" }.into()))</code></pre>
         <table>
           <thead>
             <tr>

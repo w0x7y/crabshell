@@ -207,7 +207,9 @@ cx.effect(move || {
           show something that costs nothing while hidden. Here a panel exists
           only while <code>open</code> is true.
         </p>
-        <pre><code class="rs">let shown: Rc&lt;RefCell&lt;Option&lt;Cx&gt;&gt;&gt; = Rc::default();
+        <pre><code class="rs">use std::{cell::RefCell, rc::Rc};
+
+let shown: Rc&lt;RefCell&lt;Option&lt;Cx&gt;&gt;&gt; = Rc::default();
 let parent = cx.clone();
 cx.effect(move || {
   if let Some(old) = shown.borrow_mut().take() {

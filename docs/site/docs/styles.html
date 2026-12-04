@@ -475,6 +475,16 @@ struct Theme {
   font: String,
 }
 
+impl Default for Theme {
+  fn default() -&gt; Self {
+    Theme {
+      background: Color::hex("#1e1e2e"),
+      text: Color::hex("#cdd6f4"),
+      font: "Inter".into(),
+    }
+  }
+}
+
 let theme = cx.json_file("/home/me/.config/crabshell/theme.json", Theme::default());
 PanelWindow::new(output).style(move || {
   theme.with(|t| {

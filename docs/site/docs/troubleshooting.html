@@ -54,9 +54,10 @@
         </p>
         <p>
           <strong>A method doesn't exist, or takes other arguments.</strong>
-          Check the <code>crabshell = "0.13"</code> line of your
-          <code>Cargo.toml</code>. These pages describe 0.13, and a new minor
-          version can change the API.
+          Check the <code>crabshell = "0.14"</code> line of your
+          <code>Cargo.toml</code>. These pages describe 0.14, and a new minor
+          version can change the API: each release lists its breaking changes at
+          the end of the design doc.
         </p>
         <p>
           <strong>The borrow checker complains about a closure.</strong> Three
@@ -244,6 +245,7 @@ cx.effect(move || if is_open.get() { build() });</code></pre>
         <p>
           <strong>State resets on every save.</strong> Only
           <a href="system.html#session-state"><code>cx.session_state</code></a>
+          and <a href="system.html#saved-state"><code>cx.saved_state</code></a>
           values survive a reload.
         </p>
         <p>

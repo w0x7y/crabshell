@@ -372,6 +372,14 @@ binds {
   Mod+D { spawn "crabshell" "ipc" "launcher" "toggle"; }
 }</code></pre>
         <p>
+          For a signal that opens something,
+          <a href="windows.html#popovers"
+            ><code>cx.ipc_toggle(target, open)</code></a
+          >
+          registers <code>toggle</code>, <code>open</code> and
+          <code>close</code> in one call.
+        </p>
+        <p>
           Sway's and niri's default configs already give <code>Mod+D</code> to
           their app launcher, so replace that binding or pick another key. If
           the compositor's <code>PATH</code> lacks <code>~/.cargo/bin</code>,

@@ -6,7 +6,7 @@
     <title>The crabshell command | Crabshell docs</title>
     <meta
       name="description"
-      content="The crabshell CLI: init, run, check and ipc, how a reload works, what happens on a crash, and the files and environment variables involved."
+      content="The crabshell CLI: init, run, check, ipc, use and preview, how a reload works, what happens on a crash, and the files and environment variables involved."
     />
     <script>
       try {
@@ -459,7 +459,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "0.13"
+crabshell = "0.14"
 
 [profile.dev]
 opt-level = 1
@@ -480,7 +480,7 @@ overflow-checks = false</code></pre>
           <code>[dependencies]</code>. To opt into the
           <a href="drawing.html#gpu">GPU renderer</a>, change the dependency
           line to
-          <code>crabshell = { version = "0.13", features = ["gpu"] }</code>. The
+          <code>crabshell = { version = "0.14", features = ["gpu"] }</code>. The
           config must build exactly one program.
         </p>
       </article>
