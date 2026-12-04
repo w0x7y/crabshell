@@ -1843,6 +1843,7 @@ None so far. The prelude adds `ScreenCorners`, so a config that also glob-import
 
 - `cx.icon_path` gives `None` for an icon file that `Icon` refuses, such as the SVGs with filters that Btrfs Assistant, Protontricks and Winetricks ship, so a config choosing between an icon and something else no longer gets a blank icon. `Icon::fallback` already drew for those; its docs now list the refusals.
 - A widget laid out past the window's right or bottom edge and moved into view by `translate`, `scale`, `rotate` or a 3D transform draws its background, border and clipped children, on both renderers. They used to vanish, while its text and unclipped images drew.
+- `crabshell use` no longer reports a config that didn't build as one whose shell didn't start. It counted a child the supervisor had forked for cargo, still named `crabshell`, as the new shell.
 
 ## Rules for AI agents
 

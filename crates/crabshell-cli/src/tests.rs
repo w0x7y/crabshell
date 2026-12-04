@@ -574,3 +574,14 @@ fn preview_parses_its_options_and_refuses_bad_ones() {
   );
   assert_eq!(numbered(Path::new("shot"), 1), PathBuf::from("shot-1"));
 }
+
+#[test]
+fn only_a_started_program_counts_as_a_shell_while_use_follows_a_reload() {
+  use super::switch::{Child, child};
+  assert_eq!(child("my-shell\n"), Child::Shell);
+  assert_eq!(child("cargo\n"), Child::Cargo);
+  // Forked but not yet started: it still bears the supervisor's name.
+  assert_eq!(child("crabshell\n"), Child::Unknown);
+  // Ended before its name was read.
+  assert_eq!(child(""), Child::Unknown);
+}

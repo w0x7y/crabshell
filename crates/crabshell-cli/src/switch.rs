@@ -223,13 +223,32 @@ fn children(pid: u32) -> Result<(Vec<u32>, bool), String> {
     .filter_map(|child| child.parse::<u32>().ok())
   {
     let comm = std::fs::read_to_string(format!("/proc/{child}/comm")).unwrap_or_default();
-    if comm.trim() == "cargo" {
-      building = true;
-    } else {
-      shells.push(child);
+    match self::child(&comm) {
+      Child::Cargo => building = true,
+      Child::Shell => shells.push(child),
+      Child::Unknown => {}
     }
   }
   Ok((shells, building))
+}
+
+/// What a child of the supervisor is, from its `/proc/<pid>/comm`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Child {
+  Cargo,
+  Shell,
+  /// Forked but not yet started, still named `crabshell`, or already gone:
+  /// counting it as a new shell made a failed build read as a shell that
+  /// didn't start.
+  Unknown,
+}
+
+pub(crate) fn child(comm: &str) -> Child {
+  match comm.trim() {
+    "cargo" => Child::Cargo,
+    "" | "crabshell" => Child::Unknown,
+    _ => Child::Shell,
+  }
 }
 
 /// Waits until the supervisor `pid` has built the new config and its new
