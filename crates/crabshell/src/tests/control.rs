@@ -29,36 +29,29 @@ fn commands_reach_the_shell_and_anything_else_is_skipped() {
   });
   let logs = capture_logs(|| {
     // A command split over two writes still counts once.
-    supervisor.write_all(b"sa").expect("written");
+    supervisor.write_all(b"hand").expect("written");
     run(&mut event_loop);
-    supervisor.write_all(b"ve\nreload\n").expect("written");
+    supervisor.write_all(b"off\nsave\n").expect("written");
     run(&mut event_loop);
     // And a command after the junk one still counts.
-    supervisor
-      .write_all(b"handoff\nexit\nalone\n")
-      .expect("written");
+    supervisor.write_all(b"exit\nalone\n").expect("written");
     run(&mut event_loop);
   });
   assert_eq!(
     *heard.borrow(),
-    [
-      Command::Save,
-      Command::Handoff,
-      Command::Exit,
-      Command::Alone
-    ]
+    [Command::Handoff, Command::Exit, Command::Alone]
   );
   assert!(
     logs.contains("the supervisor sent something unknown"),
     "{logs}"
   );
-  assert!(logs.contains("reload"), "{logs}");
+  assert!(logs.contains("save"), "{logs}");
 
   // The supervisor hangs up: the shell stops listening and runs on.
   drop(supervisor);
   let logs = capture_logs(|| run(&mut event_loop));
   assert!(logs.contains("the supervisor hung up"), "{logs}");
-  assert_eq!(heard.borrow().len(), 4);
+  assert_eq!(heard.borrow().len(), 3);
 }
 
 #[test]

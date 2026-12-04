@@ -457,9 +457,7 @@ struct Saved {
   /// left until it expires, `None` for never.
   showing: Vec<(u32, Option<u64>)>,
   /// The whole timeout of each popup that expires, in milliseconds, for
-  /// its countdown bar. A shell from 0.8.2 or before kept none, and then
-  /// the time left counts as whole.
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  /// its countdown bar.
   whole: Vec<(u32, u64)>,
   /// The shell's name on the bus while it served, so the next one takes
   /// the name over and asks it for what came after the save.

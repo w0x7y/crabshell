@@ -226,7 +226,7 @@ API rules settled while building `crabshell` (Phase 5, step 1):
 
 - `cx.session_state`'s signal lives under the root owner, so it outlasts the context that asked and any output. The same key gives the same signal. The same key with another type is logged and gets a signal under the asking context that isn't kept.
 - `run` reads `$XDG_RUNTIME_DIR/crabshell/state.json` before `root` and removes it, so a shell started later, as after a crash, starts fresh. Without `XDG_RUNTIME_DIR`, nothing is saved, and that is logged.
-- On `save`, the values are written to a new file beside `state.json` that then replaces it, in a directory only the user can read (a looser one is tightened, a symlink refused), and the shell exits with 0. A value whose `Serialize` fails or panics is logged and left out. A saved value whose `Deserialize` fails or panics is logged, and the default is used.
+- On `handoff`, the values are written to a new file beside `state.json` that then replaces it, in a directory only the user can read (a looser one is tightened, a symlink refused), and the shell says `saved`; on `exit` it exits with 0. A value whose `Serialize` fails or panics is logged and left out. A saved value whose `Deserialize` fails or panics is logged, and the default is used.
 - The shell sends `ready` once every panel it shows has committed a frame, or, when it shows none, once the startup judgement passed. A panel waiting for its output, or refused by layer-shell, isn't waited for. An unknown command is logged and skipped. If the supervisor hangs up, the shell runs on alone.
 - `Shell::new` starts with no saved values. Only `run` reads the file and follows the supervisor.
 
@@ -608,7 +608,7 @@ Rules settled while building the watcher and reload (Phase 5, step 4):
 - The watcher starts before the first build, so an edit saved during it isn't lost. It sees `Cargo.toml` in the config directory and every file under `src/`, including directories made later and what a symlink there points at. A directory moved out of `src/` stops being watched, and a lost-events overflow rescans `src/`. Other files in the config directory, such as `Cargo.lock`, are ignored, and so are hidden files, `~` backups, Emacs's `#name#` auto-saves and Vim's `4913` probe. A build starts 300 ms after the last change.
 - Cargo's progress goes to stderr as it builds. The compiler's warnings and errors print when it ends, and the notification's body is the first error's message, such as `this file contains an unclosed delimiter`. A build that fails before the compiler runs says `cargo failed; its message is above`.
 - A build whose program cargo calls fresh, at the same path as the newest build, changes nothing, so the shell isn't reloaded. That holds while `last-good` runs too: the fresh build is the one that kept crashing.
-- To reload, the supervisor writes `handoff`, and starts the newest build once the shell answers `saved`. A shell that never said `can-hand-off`, as one from 0.7, gets `save` and is replaced when it exits. A shell that never connected gets SIGTERM, and one that hasn't answered or ended 5 s after the ask, or exited 5 s after `exit`, gets SIGKILL.
+- To reload, the supervisor writes `handoff`, and starts the newest build once the shell answers `saved`. A shell that never said `can-hand-off`, or never connected, gets SIGTERM without saving, and one that hasn't answered or ended 5 s after the ask, or exited 5 s after `exit`, gets SIGKILL.
 - A new build starts over: no crashes counted, and it replaces `last-good` if that was running.
 - Each notification opens its own session-bus connection, which closes after the call, so an idle supervisor stays asleep. A server gets 25 s to answer, timed by a loop timer. A failure, such as no notification server, is logged. The body escapes `&`, `<` and `>`, since servers read it as markup. The supervisor notifies when an edit doesn't build, when the first build fails and `last-good` starts, and when it falls back to `last-good`.
 - The supervisor logs each build's duration, and the time from the old shell's `saved` to the new one's `ready`.
@@ -631,7 +631,7 @@ Rules settled for the reload handoff (Phase 19):
 - The new shell says `ready` only once it has taken the notifications over, so none is lost or doubled. SIGTERM during a swap ends both shells, then `run`.
 - Told to stop, the supervisor sends each shell SIGTERM and SIGKILL 5 s later. If the old shell exits while the new one is being replaced, the newest build starts at once rather than as a crash's restart.
 - A program `cx.process` starts in the new shell waits for `alone` too, so the old shell's run is never doubled.
-- A shell reports `locked` and `unlocked` on the control socket as a session lock begins (`State::Asked` / `State::Locked`) and once the compositor confirms its unlock (`wl_display.sync`). While locked, the shell refuses `handoff` and `exit` by answering `locked`, and the supervisor cancels any reload kill timer and defers the reload (or ends an unready new shell quietly without notifying, or holds `exit` if the new shell is already ready) until `unlocked`. Legacy `save` keeps its exit-at-once behavior for pre-0.8 supervisors.
+- A shell reports `locked` and `unlocked` on the control socket as a session lock begins (`State::Asked` / `State::Locked`) and once the compositor confirms its unlock (`wl_display.sync`). While locked, the shell refuses `handoff` and `exit` by answering `locked`, and the supervisor cancels any reload kill timer and defers the reload (or ends an unready new shell quietly without notifying, or holds `exit` if the new shell is already ready) until `unlocked`.
 
 Rules settled for `crabshell use` (0.14):
 
@@ -1609,7 +1609,7 @@ Rules settled while building `crabshell-services` (Phase 19):
 Rules settled while building `crabshell-services` (0.9 gap fixes):
 
 - Notifications: `Timeout::Default` is 5 s until `set_default_timeout`, which applies to popups that arrive or are replaced after it; those showing keep their countdown. A timeout too long for the clock to hold shows until dismissed.
-- Notifications: `hold_popup` stops a popup's countdown, and no timer runs for a held popup. A popup replaced while held stays held with its whole timeout. A reload resumes held popups with the time they had left, and saves each popup's whole timeout beside it; a save from 0.8 has none, and then the time left counts as whole.
+- Notifications: `hold_popup` stops a popup's countdown, and no timer runs for a held popup. A popup replaced while held stays held with its whole timeout. A reload resumes held popups with the time they had left, and saves each popup's whole timeout beside it.
 - Notifications: `hide_popup` ends a popup as expiry does: it stays in the history unless transient, and only a transient one's app and `on_closed` hear `Expired`.
 - Notifications: `on_notification` handlers run on the main thread, untracked and with nothing borrowed, before the popups change; one that panics is logged with where it was given and removed.
 - Notifications: `popup_time_left` isn't a signal; a countdown bar reads it in a binding that `cx.frames` ticks while the popup counts and isn't held. It is `None` for a popup that never expires, has a zero timeout or isn't showing.
@@ -1804,6 +1804,10 @@ A clock's signal now goes with the last context that asked for it. A config that
 Struct literals of `ImageFilters` need the new `pixelate`, `halftone` and `dither` fields.
 
 The prelude adds `Location`, `Units`, `Condition`, `Weather`, `Wallpaper`, `HotEdge`, `Reveal` and the other names "API rules settled in 0.14" lists. A config that also glob-imports a module with one of those names, such as `std::panic::*` with its `Location`, must import the one it means by name.
+
+The control socket's `save` command is gone, so the shell reloads only through `handoff`, which a shell built on 0.7 or older doesn't know: `crabshell run` ends such a shell without saving its `cx.session_state` values, and a shell built on 0.14 ignores `save` from a `crabshell` older than 0.8. Update the `crabshell-cli` you run along with the library.
+
+A notifications handoff from a shell built on 0.8.2 or older isn't read, so the first reload onto 0.14 drops the notifications that shell held.
 
 On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what the widget draws, as on the CPU, where it used to be the box's shadow, so text and icons with one look different there.
 

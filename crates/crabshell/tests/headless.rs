@@ -2590,14 +2590,32 @@ fn accept_ready(listener: &std::os::unix::net::UnixListener) -> std::os::unix::n
   stream
 }
 
+/// Reloads with no new shell beside: tells the shell `handoff`, waits for
+/// `saved`, then tells it `exit`.
+fn save_and_exit(supervisor: &mut std::os::unix::net::UnixStream) {
+  use std::io::{Read, Write};
+
+  supervisor
+    .write_all(b"handoff\n")
+    .expect("told to hand off");
+  let mut said = Vec::new();
+  let mut byte = [0_u8; 1];
+  while !said.ends_with(b"saved\n") {
+    supervisor
+      .read_exact(&mut byte)
+      .expect("the shell says saved");
+    said.push(byte[0]);
+  }
+  supervisor.write_all(b"exit\n").expect("told to exit");
+}
+
 /// The shell's half of a reload: it says `ready` on the supervisor's
-/// socket once its bar has drawn, saves its persisted values and exits
-/// with 0 on `save`, and the next shell starts from them.
+/// socket once its bar has drawn, saves its `cx.session_state` values on
+/// `handoff` and exits with 0 on `exit`, and the next shell starts from
+/// them.
 #[test]
 #[ignore = "needs headless Sway"]
 fn a_reload_saves_the_count_and_the_next_shell_starts_from_it() {
-  use std::io::Write;
-
   let sway = Sway::start();
   sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1"]);
   let socket = sway.runtime_dir().join("control.sock");
@@ -2617,7 +2635,7 @@ fn a_reload_saves_the_count_and_the_next_shell_starts_from_it() {
   pointer.move_to(30, 15, (1920, 1080));
   pointer.click();
   std::thread::sleep(Duration::from_millis(500));
-  supervisor.write_all(b"save\n").expect("told to save");
+  save_and_exit(&mut supervisor);
   let status = first.exit_status().expect("the shell exits");
   assert_eq!(status.code(), Some(0));
   assert_eq!(saved_count(), 1);
@@ -2628,7 +2646,7 @@ fn a_reload_saves_the_count_and_the_next_shell_starts_from_it() {
     !state.exists(),
     "the next shell read the file and removed it"
   );
-  supervisor.write_all(b"save\n").expect("told to save");
+  save_and_exit(&mut supervisor);
   let status = second.exit_status().expect("the shell exits");
   assert_eq!(status.code(), Some(0));
   assert_eq!(saved_count(), 1, "it started from the saved count");
@@ -2639,8 +2657,6 @@ fn a_reload_saves_the_count_and_the_next_shell_starts_from_it() {
 #[test]
 #[ignore = "needs headless Sway"]
 fn a_reload_keeps_the_notifications_and_their_ids_go_on() {
-  use std::io::Write;
-
   let sway = Sway::start();
   sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1"]);
   let socket = sway.runtime_dir().join("control.sock");
@@ -2686,14 +2702,14 @@ fn a_reload_keeps_the_notifications_and_their_ids_go_on() {
   let mut first = ExampleBar::start(&sway, "desktop", true, &env);
   let mut supervisor = accept_ready(&listener);
   assert_eq!(notify("kept"), "(uint32 1,)");
-  supervisor.write_all(b"save\n").expect("told to save");
+  save_and_exit(&mut supervisor);
   assert_eq!(first.exit_status().and_then(|s| s.code()), Some(0));
   assert_eq!(saved(), [(1, String::from("kept"))]);
 
   let mut second = ExampleBar::start(&sway, "desktop", true, &env);
   let mut supervisor = accept_ready(&listener);
   assert_eq!(notify("next"), "(uint32 2,)", "the ids go on");
-  supervisor.write_all(b"save\n").expect("told to save");
+  save_and_exit(&mut supervisor);
   assert_eq!(second.exit_status().and_then(|s| s.code()), Some(0));
   let both = [(1, String::from("kept")), (2, String::from("next"))];
   assert_eq!(saved(), both, "the next shell kept the first one's");
@@ -2823,7 +2839,7 @@ fn an_ipc_handler_answers_and_its_socket_goes_at_a_reload() {
   assert_eq!(reply, "{\"ok\":\"2\"}\n");
   shell.wait_for("the count is 2");
 
-  supervisor.write_all(b"save\n").expect("told to save");
+  save_and_exit(&mut supervisor);
   let status = shell.exit_status().expect("the shell exits");
   assert_eq!(status.code(), Some(0));
   assert!(!socket.exists(), "the shell removed its socket");
@@ -4308,42 +4324,6 @@ fn a_surface_builder_that_panics_is_logged_and_its_output_is_still_covered() {
   });
   let platform = shell.platform();
   assert!(shown_on(platform, "HEADLESS-1").is_some() && shown_on(platform, "HEADLESS-2").is_some());
-}
-
-/// The shell's half of a reload while locked: the session stays locked as
-/// the first shell exits, and the next, starting from the persisted
-/// `locked`, locks it again.
-#[test]
-#[ignore = "needs headless Sway"]
-fn a_shell_reloaded_while_locked_locks_again_from_its_persisted_value() {
-  use std::io::Write;
-
-  run_as_child();
-  let sway = Sway::start();
-  let socket = sway.runtime_dir().join("control.sock");
-  let listener = std::os::unix::net::UnixListener::bind(&socket).expect("the control socket");
-  let control = socket.to_str().expect("a UTF-8 path");
-  let test = "a_shell_reloaded_while_locked_locks_again_from_its_persisted_value";
-  let env = [(CHILD, "lock"), ("CRABSHELL_CONTROL", control)];
-
-  let mut first = ExampleBar::spawn(&sway, this_as_shell(test), &env);
-  let mut supervisor = accept_ready(&listener);
-  assert_eq!(ipc_call(&sway, "lock", "on"), "{\"ok\":\"\"}\n");
-  first.wait_for("the session is locked: true");
-  supervisor.write_all(b"save\n").expect("told to save");
-  assert_eq!(
-    first.exit_status().and_then(|status| status.code()),
-    Some(0)
-  );
-  // The session stays locked between the two shells.
-  wait_for_shot(&sway, "HEADLESS-1", "Sway's red", |shot| {
-    mostly(shot, [0xff, 0x00, 0x00])
-  });
-
-  let second = ExampleBar::spawn(&sway, this_as_shell(test), &env);
-  let _supervisor = accept_ready(&listener);
-  let line = second.wait_for("the session is locked: true");
-  eprintln!("the next shell: {line}");
 }
 
 /// While a shell holds a session lock, it tells the supervisor `locked`,

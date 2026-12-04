@@ -1083,7 +1083,7 @@ fn a_saved_state_that_doesnt_fit_is_logged_and_starts_empty() {
   assert_eq!(
     crate::save_state(&shell.cx),
     Some(serde_json::json!({
-      "notifications": { "next_id": 1, "history": [], "showing": [] }
+      "notifications": { "next_id": 1, "history": [], "showing": [], "whole": [] }
     }))
   );
 }
@@ -1113,7 +1113,7 @@ fn restored_notifications_keep_to_the_caps_of_ones_that_arrive() {
   big["actions"] = (0..20)
     .map(|n| serde_json::json!([format!("{n}{long}"), long]))
     .collect();
-  let saved = serde_json::json!({ "next_id": 2, "history": [big], "showing": [] });
+  let saved = serde_json::json!({ "next_id": 2, "history": [big], "showing": [], "whole": [] });
   crate::restore_state(&shell.cx, serde_json::json!({ "notifications": saved }));
   let notifications = shell.cx.notifications();
   shell.run_until(Instant::now() + Duration::from_millis(20));
@@ -1148,6 +1148,7 @@ fn a_restored_popup_that_expired_in_the_swap_tells_its_app() {
     "next_id": 3,
     "history": [kept(1, "gone".into(), true), kept(2, "stays".into(), false)],
     "showing": [[1, 0], [2, null]],
+    "whole": [],
   });
   crate::restore_state(&shell.cx, serde_json::json!({ "notifications": saved }));
   let notifications = shell.cx.notifications();
@@ -1823,15 +1824,4 @@ fn a_reload_keeps_a_held_popup_with_its_time_left_counting() {
   );
   let popups = notifications.popups();
   wait_for(&mut shell, "it to expire", || ids(popups).is_empty());
-
-  // One saved by a shell before these fields counts its time left as whole.
-  let mut shell = Harness::new(offline());
-  let saved = serde_json::json!({
-    "next_id": 2, "history": [kept(1, "old".into(), false)], "showing": [[1, 900]],
-  });
-  crate::restore_state(&shell.cx, serde_json::json!({ "notifications": saved }));
-  let notifications = shell.cx.notifications();
-  let (_, whole) = notifications.popup_time_left(1).expect("counting");
-  assert_eq!(whole, Duration::from_millis(900));
-  shell.run_until(Instant::now() + Duration::from_millis(10));
 }

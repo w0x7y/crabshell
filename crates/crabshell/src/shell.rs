@@ -438,9 +438,8 @@ impl Shell {
   }
 
   /// Follows the supervisor on `stream`: tells it when the shell is
-  /// ready, and on `handoff` writes the persisted values to `file` and
-  /// runs on until told `exit`, or on `save` writes them and exits, with
-  /// 0 either way.
+  /// ready, and on `handoff` writes the `cx.session_state` values to
+  /// `file` and runs on until told `exit`, when it exits with 0.
   pub(crate) fn follow_supervisor(&mut self, stream: UnixStream, file: Option<std::path::PathBuf>) {
     let Some(service) = self.cx.service::<Service>() else {
       return;
@@ -495,11 +494,6 @@ impl Shell {
             service.go_alone(&cx);
           }
           return;
-        }
-        control::Command::Save => {
-          stop_services(&cx);
-          save(&cx);
-          tracing::info!("the supervisor asked for a reload; exiting");
         }
         control::Command::Exit => {
           if cx

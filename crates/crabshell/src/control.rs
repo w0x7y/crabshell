@@ -2,11 +2,10 @@
 //! line per message. The shell says `can-hand-off` when it connects,
 //! `ready` once each of its windows has drawn a frame, and `locked` /
 //! `unlocked` while it holds a session lock so reloads wait until it
-//! unlocks. Told `handoff`, it saves its persisted values and says
-//! `saved`, and runs on until the new shell is ready and it is told
-//! `exit`. Told `save`, as a supervisor from before the handoff says,
-//! it saves and exits at once. Told `alone`, it takes what only one
-//! process can hold, which a shell saved for a handoff waits for.
+//! unlocks. Told `handoff`, it saves its `cx.session_state` values and
+//! says `saved`, and runs on until the new shell is ready and it is told
+//! `exit`. Told `alone`, it takes what only one process can hold, which
+//! a shell saved for a handoff waits for.
 //! `cx.reload()` says `reload`.
 
 use std::io::{ErrorKind, Read, Write};
@@ -37,8 +36,6 @@ pub(crate) fn connect() -> Option<UnixStream> {
 /// What the supervisor tells the shell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
-  /// Save and exit.
-  Save,
   /// Save and run on, saying `saved`.
   Handoff,
   /// Exit, now that the new shell is ready.
@@ -112,7 +109,6 @@ pub(crate) fn listen<D: 'static>(
               continue;
             }
             match line.as_slice() {
-              b"save" => on_command(Command::Save),
               b"handoff" => on_command(Command::Handoff),
               b"exit" => on_command(Command::Exit),
               b"alone" => on_command(Command::Alone),

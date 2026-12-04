@@ -254,9 +254,8 @@ fn a_new_config_checks_clean_and_a_mistake_fails_the_check() {
 /// `ready` only once a file `go` appears and then stays up, and anything
 /// else stays up and follows the supervisor. Told `handoff`, it appends
 /// its process id to `saves` and says `saved`; told `exit`, it appends its
-/// process id and the time to `exits` and exits 0; told `save`, it appends
-/// to `saves` and exits 0. `old` is a shell from before the handoff: it
-/// doesn't say `can-hand-off` or know `handoff`. `reload` asks for a
+/// process id and the time to `exits` and exits 0. `mute` never says
+/// `can-hand-off` and ignores `handoff`. `reload` asks for a
 /// reload on its first start. Told `alone`, it appends its process id
 /// and the time to `alones`. `stray` starts a copy of itself that
 /// connects and says `ready` in its place, and stays quiet itself. Beside
@@ -299,7 +298,7 @@ fn main() {
   let say = |control: &mut Option<std::os::unix::net::UnixStream>, line: &[u8]| {
     control.iter_mut().for_each(|stream| stream.write_all(line).expect("said"));
   };
-  if mode.trim() != "old" {
+  if mode.trim() != "mute" {
     say(&mut control, b"can-hand-off\n");
   }
   let beside = std::env::var_os("CRABSHELL_BESIDE").is_some_and(|value| value == "1");
@@ -363,14 +362,10 @@ fn main() {
         let pid = std::process::id();
         let locked = mode.trim() == "lock" && dir.join("lock").exists();
         match line.as_deref().unwrap_or_default() {
-          "save" => {
-            append(dir.join("saves"), format!("{pid}\n"));
-            std::process::exit(0);
-          }
           "handoff" if locked => {
             say(&mut control, b"locked\n");
           }
-          "handoff" if mode.trim() != "old" => {
+          "handoff" if mode.trim() != "mute" => {
             append(dir.join("saves"), format!("{pid}\n"));
             say(&mut control, b"saved\n");
           }
@@ -776,21 +771,24 @@ fn an_edit_starts_the_new_build_beside_the_old_shell_until_it_is_ready() {
 }
 
 #[test]
-fn a_shell_from_before_the_handoff_saves_and_exits_first() {
-  let home = Home::new("reload-old");
-  home.fake_config("old");
+fn a_shell_that_cant_hand_off_is_ended_without_saving() {
+  let home = Home::new("reload-mute");
+  home.fake_config("mute");
   let supervised = home.supervise();
   let first = home.wait_for_starts(1, Duration::from_secs(60))[0].1;
   home.edit(|code| code + "// an edit\n");
   let starts = home.wait_for_starts(2, Duration::from_secs(60));
   assert_eq!(starts.len(), 2, "{starts:?}");
-  assert_eq!(home.saves(), [first], "the old shell saved");
+  assert!(home.saves().is_empty(), "nothing saved");
   assert!(!alive(first));
   std::thread::sleep(Duration::from_millis(300));
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
-  assert!(log.contains("asking the shell to save and exit"), "{log}");
+  assert!(
+    log.contains("the shell can't hand off, so it ends without saving"),
+    "{log}"
+  );
   assert!(log.contains("reloaded with"), "{log}");
   assert!(!log.contains("reloaded with no gap"), "{log}");
 }

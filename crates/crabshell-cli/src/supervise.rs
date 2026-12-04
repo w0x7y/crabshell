@@ -116,8 +116,8 @@ struct Supervisor {
   shell: Option<(Child, Instant)>,
   /// The running shell's end of the control socket, once it connects.
   control: Option<UnixStream>,
-  /// The running shell said `can-hand-off`: a reload asks it to save and
-  /// run on, rather than to save and exit.
+  /// The running shell said `can-hand-off`, so a reload asks it to save
+  /// and run on; one that didn't is ended without saving.
   can_hand_off: bool,
   /// The running shell was told `alone`.
   told_alone: bool,
@@ -141,8 +141,8 @@ struct Supervisor {
   restart_timer: Option<RegistrationToken>,
   /// The timer that rebuilds once the files are quiet.
   debounce_timer: Option<RegistrationToken>,
-  /// A new build waits for the old shell to save, or with `save`, to
-  /// end; the timer kills it if it takes too long.
+  /// A new build waits for the old shell to save, or to end when it
+  /// can't hand off; the timer kills it if it takes too long.
   reloading: Option<RegistrationToken>,
   /// When the old shell ended in a reload, until the new one is ready.
   reload_gap: Option<Instant>,
@@ -952,21 +952,12 @@ impl Supervisor {
       return self.start();
     };
     let pid = Pid::from_child(child);
-    let command: &[u8] = if self.can_hand_off {
-      b"handoff\n"
-    } else {
-      b"save\n"
-    };
-    let asked = self
-      .control
-      .as_mut()
-      .is_some_and(|stream| stream.write_all(command).is_ok());
-    if asked && self.can_hand_off {
+    let asked = self.can_hand_off
+      && (self.control.as_mut()).is_some_and(|stream| stream.write_all(b"handoff\n").is_ok());
+    if asked {
       log("asking the shell to save for a reload");
-    } else if asked {
-      log("asking the shell to save and exit");
     } else {
-      log("the shell isn't connected, so it ends without saving");
+      log("the shell can't hand off, so it ends without saving");
       let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
     }
     let timer =
