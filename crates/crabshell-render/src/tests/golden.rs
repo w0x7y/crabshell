@@ -501,7 +501,7 @@ fn dashes() {
 
 /// Fails unless the fonts the text goldens were drawn with are the ones
 /// fontconfig picks here: other fonts draw other pixels.
-fn check_fonts() {
+pub(super) fn check_fonts() {
   let mut scene = Scene::new();
   let bold = Style::new().font(Font::new("sans-serif", 13.0).weight(700));
   let italic = Style::new().font(Font::new("sans-serif", 13.0).italic());
@@ -1532,48 +1532,52 @@ fn wall_picker() {
 #[test]
 fn content_shadows() {
   check_fonts();
-  check("content_shadows", 220.0, 48.0, |scene| {
-    let soft = Shadow::new(0.0, 2.0, 4.0, Color::rgba(0, 0, 0, 220)).follow_content();
-    let sharp = Shadow::new(1.0, 1.0, 0.0, Color::hex("#f38ba8"))
-      .spread(1.0)
-      .follow_content();
-    let glow = Shadow::new(0.0, 0.0, 6.0, Color::hex("#89b4fa"))
-      .spread(2.0)
-      .follow_content()
-      .cut_out();
-    scene
-      .panel()
-      .style(
-        Style::new()
-          .background(Color::hex("#45475a"))
-          .color(Color::hex("#cdd6f4")),
-      )
-      .child(
-        Row::new()
-          .padding(6, 10)
-          .gap(12)
-          .align(Align::Center)
-          .child(
-            Text::new("14:05").style(
-              Style::new()
-                .font(Font::new("sans-serif", 22.0))
-                .shadow(soft),
-            ),
-          )
-          .child(
-            Icon::new(fixture("shapes.svg").as_path())
-              .size(32)
-              .style(Style::new().shadow(sharp)),
-          )
-          .child(
-            Text::new("glow").style(
-              Style::new()
-                .color(Color::rgba(255, 255, 255, 140))
-                .shadow(glow),
-            ),
+  check("content_shadows", 220.0, 48.0, content_shadows_panel);
+}
+
+/// The window `content_shadows` draws, which the GPU's test holds to the
+/// same images.
+pub(super) fn content_shadows_panel(scene: &Scene) -> crabshell_ui::PanelWindow {
+  let soft = Shadow::new(0.0, 2.0, 4.0, Color::rgba(0, 0, 0, 220)).follow_content();
+  let sharp = Shadow::new(1.0, 1.0, 0.0, Color::hex("#f38ba8"))
+    .spread(1.0)
+    .follow_content();
+  let glow = Shadow::new(0.0, 0.0, 6.0, Color::hex("#89b4fa"))
+    .spread(2.0)
+    .follow_content()
+    .cut_out();
+  scene
+    .panel()
+    .style(
+      Style::new()
+        .background(Color::hex("#45475a"))
+        .color(Color::hex("#cdd6f4")),
+    )
+    .child(
+      Row::new()
+        .padding(6, 10)
+        .gap(12)
+        .align(Align::Center)
+        .child(
+          Text::new("14:05").style(
+            Style::new()
+              .font(Font::new("sans-serif", 22.0))
+              .shadow(soft),
           ),
-      )
-  });
+        )
+        .child(
+          Icon::new(fixture("shapes.svg").as_path())
+            .size(32)
+            .style(Style::new().shadow(sharp)),
+        )
+        .child(
+          Text::new("glow").style(
+            Style::new()
+              .color(Color::rgba(255, 255, 255, 140))
+              .shadow(glow),
+          ),
+        ),
+    )
 }
 
 /// A translucent rounded box with a border, larger than a tile at every

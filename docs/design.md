@@ -1121,6 +1121,12 @@ Rules settled while building `crabshell-render` (synthetic bold):
 - On the GPU, a synthetic bold run is drawn twice through Vello, the second time shifted right by the width. That matches the CPU for pixel fonts and is close for curves. A glyph drawn through the swash image fallback isn't bolded.
 - The synthetic bold tests also bundle Noto Sans Bold, subset to `Hil `, so the exact bold face that must lose is there whatever the host's fontconfig. `synthetic_bold@1x.png` and `@2x.png` pin a pixel font (Departure Mono, subset to `Hil `) regular and bold. swash's CFF hinting moves edges by up to a 64th of a pixel, so a pixel font is crisp within 8/255, not exactly.
 
+Rules settled while building `crabshell-render` (0.14, GPU content shadows):
+
+- On the GPU, a content shadow was the box's shadow, so text and icons cast a rectangle. Now the node's contents, masks included, are rendered offscreen through Vello over the node's `inner_bounds`, and WGSL passes cast the shadow from their alpha as the CPU does: the offset and spread rounded to buffer pixels, the spread as the most or least alpha across then down, then a Gaussian of half the blur across then down, cut to 3 deviations, tinted, and cut out by the contents' alpha when asked. The shadow is drawn under the contents in the layer that carries the node's opacity.
+- It is a true Gaussian where the CPU uses three boxes from a deviation of 2 pixels and works on 2- or 4-pixel blocks from a blur of 8, so the two differ by a few levels inside a soft shadow. `content_shadows@*.png` holds both renderers: on the GPU, under 1% of pixels may differ by more than 48/255, from Vello's glyph antialiasing.
+- Each casting node keeps four `Rgba8Unorm` textures of its area, grown in 64-pixel steps and dropped after 64 draws that don't use them, like a 3D layer's. An area past 4096 pixels a side or 4 Mi pixels casts no shadow on the GPU.
+
 ## Wayland platform
 
 `crabshell-wayland` uses `smithay-client-toolkit` (sctk) on a single-threaded `calloop` event loop. Everything that touches widgets or signals runs on that one thread.

@@ -106,6 +106,88 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Bytes between two passes' uniforms in a content shadow's buffer, the
+/// widest offset alignment wgpu asks for.
+const SHADOW_SLOT: u64 = 256;
+
+/// One content shadow pass's uniforms (`4 * vec4<f32>`).
+const SHADOW_UNIFORM_BYTES: u64 = 64;
+
+/// One pass of a content shadow over a Vello-rendered subtree's alpha, a
+/// line at a time across or down, as the CPU renderer's cast does: a
+/// spread takes the most or least alpha within `radius`, a blur a Gaussian
+/// of deviation `sigma`. The first pass reads the subtree `offset` back,
+/// and the last tints the alpha with the shadow's color, cut out under the
+/// subtree's own alpha when asked.
+const SHADOW_WGSL: &str = r#"
+struct Pass {
+  step: vec4<f32>,  // direction x, y; offset x, y
+  args: vec4<f32>,  // radius, sigma, kind (0 grow, 1 shrink, 2 blur), cut out
+  size: vec4<f32>,  // width, height, last pass, 0
+  color: vec4<f32>, // straight shadow color
+};
+
+@group(0) @binding(0) var<uniform> p: Pass;
+@group(0) @binding(1) var input: texture_2d<f32>;
+@group(0) @binding(2) var source: texture_2d<f32>;
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {
+  let x = f32((idx & 1u) * 2u);
+  let y = f32(((idx >> 1u) & 1u) * 2u);
+  return vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+}
+
+fn inside(at: vec2<i32>) -> bool {
+  return at.x >= 0 && at.y >= 0 && f32(at.x) < p.size.x && f32(at.y) < p.size.y;
+}
+
+fn alpha(at: vec2<i32>) -> f32 {
+  if (!inside(at)) {
+    return 0.0;
+  }
+  return textureLoad(input, at, 0).a;
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let here = vec2<i32>(floor(pos.xy));
+  if (!inside(here)) {
+    return vec4<f32>(0.0);
+  }
+  let dir = vec2<i32>(p.step.xy);
+  let start = here - vec2<i32>(p.step.zw);
+  let radius = i32(p.args.x);
+  var value = 0.0;
+  if (p.args.z < 0.5) {
+    for (var k = -radius; k <= radius; k++) {
+      value = max(value, alpha(start + dir * k));
+    }
+  } else if (p.args.z < 1.5) {
+    value = 1.0;
+    for (var k = -radius; k <= radius; k++) {
+      value = min(value, alpha(start + dir * k));
+    }
+  } else {
+    let sigma = max(p.args.y, 0.001);
+    var total = 0.0;
+    for (var k = -radius; k <= radius; k++) {
+      let weight = exp(-f32(k * k) / (2.0 * sigma * sigma));
+      value += weight * alpha(start + dir * k);
+      total += weight;
+    }
+    value /= total;
+  }
+  if (p.size.z < 0.5) {
+    return vec4<f32>(value);
+  }
+  if (p.args.w > 0.5) {
+    value *= 1.0 - textureLoad(source, here, 0).a;
+  }
+  return vec4<f32>(p.color.rgb, p.color.a * value);
+}
+"#;
+
 const SHADER_PRELUDE: &str = r#"
 struct Uniforms {
   resolution: vec2<f32>,
@@ -195,6 +277,36 @@ struct ProjectiveTarget {
   used: u64,
 }
 
+/// How a content shadow is cast, in buffer pixels: the offset and spread
+/// rounded as the CPU rounds them, and the blur's deviation.
+pub(super) struct ShadowCast {
+  pub(super) offset: (f32, f32),
+  pub(super) spread: f32,
+  pub(super) sigma: f32,
+  pub(super) color: Color,
+  pub(super) cut_out: bool,
+}
+
+/// Lazily initialized pipeline for content shadow passes.
+struct ShadowPipeline {
+  bind_layout: wgpu::BindGroupLayout,
+  pipeline: wgpu::RenderPipeline,
+}
+
+/// Reusable textures for one widget's content shadow: the subtree Vello
+/// renders, two to pass the alpha between, and the tinted shadow
+/// registered with Vello.
+struct ShadowTarget {
+  size: (u32, u32),
+  _textures: [wgpu::Texture; 4],
+  source: wgpu::TextureView,
+  between: [wgpu::TextureView; 2],
+  out: wgpu::TextureView,
+  image: ImageData,
+  uniform: wgpu::Buffer,
+  used: u64,
+}
+
 /// Manages custom WGSL pipelines, offscreen targets registered with Vello,
 /// 3D projective warp targets, and uploaded input textures (`tex0` / `tex1`).
 /// Allocates nothing until the first `ShaderEffect` or 3D widget draws.
@@ -207,6 +319,8 @@ pub(super) struct ShaderEngine {
   inputs: HashMap<InputKey, InputTexture>,
   proj_pipeline: Option<ProjectivePipeline>,
   proj_targets: HashMap<u64, ProjectiveTarget>,
+  shadow_pipeline: Option<ShadowPipeline>,
+  shadow_targets: HashMap<u64, ShadowTarget>,
   frame: u64,
 }
 
@@ -665,6 +779,214 @@ impl ShaderEngine {
     Some(target.dst_image.clone())
   }
 
+  /// Renders `sub_scene`, the subtree at `path` over a `(width, height)`
+  /// area, offscreen and casts `cast` from its alpha: spread across then
+  /// down when it has a spread, blurred across then down, then tinted.
+  /// Returns the shadow over the same area, registered with `vello`, or
+  /// `None` when the area is too large or Vello fails.
+  #[allow(clippy::too_many_arguments)]
+  pub(super) fn render_shadow(
+    &mut self,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    vello: &mut vello::Renderer,
+    path: &str,
+    sub_scene: &mut Scene,
+    (width, height): (u32, u32),
+    cast: &ShadowCast,
+  ) -> Option<ImageData> {
+    if !Self::supports_size((width, height)) {
+      return None;
+    }
+    let key = hash_wgsl(path);
+    let frame = self.frame;
+    if self
+      .shadow_targets
+      .get(&key)
+      .is_none_or(|t| width > t.size.0 || height > t.size.1)
+    {
+      if let Some(old) = self.shadow_targets.remove(&key) {
+        vello.unregister_texture(old.image);
+      }
+      let grown = (
+        width.next_multiple_of(64).min(MAX_SHADER_SIDE),
+        height.next_multiple_of(64).min(MAX_SHADER_SIDE),
+      );
+      let size = if Self::supports_size(grown) {
+        grown
+      } else {
+        (width, height)
+      };
+      let texture = |usage| {
+        device.create_texture(&wgpu::TextureDescriptor {
+          label: Some("crabshell-shadow"),
+          size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+          },
+          mip_level_count: 1,
+          sample_count: 1,
+          dimension: wgpu::TextureDimension::D2,
+          format: wgpu::TextureFormat::Rgba8Unorm,
+          usage,
+          view_formats: &[],
+        })
+      };
+      let pass = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+      let textures = [
+        texture(wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING),
+        texture(pass),
+        texture(pass),
+        texture(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC),
+      ];
+      let view =
+        |index: usize| textures[index].create_view(&wgpu::TextureViewDescriptor::default());
+      let (source, between, out) = (view(0), [view(1), view(2)], view(3));
+      let image = vello.register_texture(textures[3].clone());
+      let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("crabshell-shadow-uniforms"),
+        size: 4 * SHADOW_SLOT,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+      });
+      self.shadow_targets.insert(
+        key,
+        ShadowTarget {
+          size,
+          _textures: textures,
+          source,
+          between,
+          out,
+          image,
+          uniform,
+          used: frame,
+        },
+      );
+    }
+    let pipe = self
+      .shadow_pipeline
+      .get_or_insert_with(|| shadow_pipeline(device));
+    let target = self.shadow_targets.get_mut(&key)?;
+    target.used = frame;
+    preserve_image_atlas(sub_scene);
+    if let Err(error) = vello.render_to_texture(
+      device,
+      queue,
+      sub_scene,
+      &target.source,
+      &RenderParams {
+        base_color: PenikoColor::TRANSPARENT,
+        width,
+        height,
+        antialiasing_method: AaConfig::Area,
+      },
+    ) {
+      tracing::warn!(%error, "vello content shadow render failed");
+      return None;
+    }
+
+    // Each pass: direction, radius, sigma and kind; the CPU skips a blur
+    // under a quarter pixel.
+    let mut passes = Vec::with_capacity(4);
+    if cast.spread != 0.0 {
+      let kind = if cast.spread > 0.0 { 0.0 } else { 1.0 };
+      passes.push(([1.0, 0.0], cast.spread.abs(), 0.0, kind));
+      passes.push(([0.0, 1.0], cast.spread.abs(), 0.0, kind));
+    }
+    let radius = if cast.sigma >= 0.25 {
+      (3.0 * cast.sigma).ceil()
+    } else {
+      0.0
+    };
+    passes.push(([1.0, 0.0], radius, cast.sigma, 2.0));
+    passes.push(([0.0, 1.0], radius, cast.sigma, 2.0));
+    let last = passes.len() - 1;
+    let color = cast.color;
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+      label: Some("crabshell-shadow-encoder"),
+    });
+    for (index, ([x, y], radius, sigma, kind)) in passes.into_iter().enumerate() {
+      let (dx, dy) = if index == 0 { cast.offset } else { (0.0, 0.0) };
+      let floats: [f32; 16] = [
+        x,
+        y,
+        dx,
+        dy,
+        radius,
+        sigma,
+        kind,
+        if cast.cut_out { 1.0 } else { 0.0 },
+        width as f32,
+        height as f32,
+        if index == last { 1.0 } else { 0.0 },
+        0.0,
+        f32::from(color.r) / 255.0,
+        f32::from(color.g) / 255.0,
+        f32::from(color.b) / 255.0,
+        f32::from(color.a) / 255.0,
+      ];
+      let mut bytes = [0u8; SHADOW_UNIFORM_BYTES as usize];
+      for (slot, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
+        *slot = value.to_le_bytes();
+      }
+      let offset = index as u64 * SHADOW_SLOT;
+      queue.write_buffer(&target.uniform, offset, &bytes);
+      let input = match index {
+        0 => &target.source,
+        _ => &target.between[(index - 1) % 2],
+      };
+      let output = match index {
+        _ if index == last => &target.out,
+        _ => &target.between[index % 2],
+      };
+      let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("crabshell-shadow-bg"),
+        layout: &pipe.bind_layout,
+        entries: &[
+          wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+              buffer: &target.uniform,
+              offset,
+              size: wgpu::BufferSize::new(SHADOW_UNIFORM_BYTES),
+            }),
+          },
+          wgpu::BindGroupEntry {
+            binding: 1,
+            resource: wgpu::BindingResource::TextureView(input),
+          },
+          wgpu::BindGroupEntry {
+            binding: 2,
+            resource: wgpu::BindingResource::TextureView(&target.source),
+          },
+        ],
+      });
+      let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("crabshell-shadow-pass"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+          view: output,
+          depth_slice: None,
+          resolve_target: None,
+          ops: wgpu::Operations {
+            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            store: wgpu::StoreOp::Store,
+          },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+      });
+      pass.set_pipeline(&pipe.pipeline);
+      pass.set_bind_group(0, &bind_group, &[]);
+      pass.draw(0..3, 0..1);
+    }
+    queue.submit([encoder.finish()]);
+    vello.mark_override_image_dirty(&target.image);
+    Some(target.image.clone())
+  }
+
   /// Evicts unused shader targets (unregistering them from Vello) and stale
   /// uploaded input textures.
   pub(super) fn finish_frame(&mut self, vello: &mut vello::Renderer) {
@@ -689,6 +1011,17 @@ impl ShaderEngine {
     for id in stale_proj {
       if let Some(old) = self.proj_targets.remove(&id) {
         vello.unregister_texture(old.dst_image);
+      }
+    }
+    let stale_shadows: Vec<u64> = self
+      .shadow_targets
+      .iter()
+      .filter(|(_, t)| t.used < keep_since)
+      .map(|(&id, _)| id)
+      .collect();
+    for id in stale_shadows {
+      if let Some(old) = self.shadow_targets.remove(&id) {
+        vello.unregister_texture(old.image);
       }
     }
     self.inputs.retain(|_, tex| tex.used >= keep_since);
@@ -868,6 +1201,76 @@ fn ensure_shared<'a>(
       fallback_view,
     }
   })
+}
+
+/// The content shadow pipeline: a uniform slot and two unfilterable
+/// textures, the pass's input and the subtree for cutting out.
+fn shadow_pipeline(device: &wgpu::Device) -> ShadowPipeline {
+  let texture = |binding| wgpu::BindGroupLayoutEntry {
+    binding,
+    visibility: wgpu::ShaderStages::FRAGMENT,
+    ty: wgpu::BindingType::Texture {
+      sample_type: wgpu::TextureSampleType::Float { filterable: false },
+      view_dimension: wgpu::TextureViewDimension::D2,
+      multisampled: false,
+    },
+    count: None,
+  };
+  let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    label: Some("crabshell-shadow-bgl"),
+    entries: &[
+      wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+          ty: wgpu::BufferBindingType::Uniform,
+          has_dynamic_offset: false,
+          min_binding_size: wgpu::BufferSize::new(SHADOW_UNIFORM_BYTES),
+        },
+        count: None,
+      },
+      texture(1),
+      texture(2),
+    ],
+  });
+  let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+    label: Some("crabshell-shadow-pl"),
+    bind_group_layouts: &[Some(&bind_layout)],
+    immediate_size: 0,
+  });
+  let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    label: Some("crabshell-shadow-shader"),
+    source: wgpu::ShaderSource::Wgsl(SHADOW_WGSL.into()),
+  });
+  let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    label: Some("crabshell-shadow-pipeline"),
+    layout: Some(&pipeline_layout),
+    vertex: wgpu::VertexState {
+      module: &module,
+      entry_point: Some("vs_main"),
+      compilation_options: Default::default(),
+      buffers: &[],
+    },
+    fragment: Some(wgpu::FragmentState {
+      module: &module,
+      entry_point: Some("fs_main"),
+      compilation_options: Default::default(),
+      targets: &[Some(wgpu::ColorTargetState {
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        blend: None,
+        write_mask: wgpu::ColorWrites::ALL,
+      })],
+    }),
+    primitive: wgpu::PrimitiveState::default(),
+    depth_stencil: None,
+    multisample: wgpu::MultisampleState::default(),
+    multiview_mask: None,
+    cache: None,
+  });
+  ShadowPipeline {
+    bind_layout,
+    pipeline,
+  }
 }
 
 fn compile_pipeline(

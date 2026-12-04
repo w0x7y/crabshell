@@ -22,7 +22,8 @@ use vello::peniko::{
 };
 use vello::{Glyph, Scene};
 
-use super::{GpuCache, shader::ShaderEngine};
+use super::GpuCache;
+use super::shader::{ShaderEngine, ShadowCast};
 use crate::damage::PixelRect;
 use crate::draw::{self, BlurredBox, Corners, fit_dash};
 use crate::icons::{Drawn, Icons};
@@ -282,7 +283,7 @@ impl Encoder<'_, '_> {
     let region = node.mask_region();
     let content_shadow = style
       .shadow
-      .filter(|shadow| shadow.follow_content && shadow.casts_from_content());
+      .filter(|shadow| shadow.casts_from_content() && shadow.color.a > 0);
     let bounds_px = self
       .px_rect(node.inner_bounds())
       .or_else(|| self.px_rect(node.rect()));
@@ -339,30 +340,108 @@ impl Encoder<'_, '_> {
         return;
       };
       if let Some(shadow) = content_shadow {
-        // Approximate content shadow under the masked/isolated node by
-        // drawing the node's box shadow when no mask alters its silhouette.
-        if mask.is_none() && region.is_none() {
-          self.outer_shadow(node.rect(), style, &shadow);
-        }
+        // The shadow goes under the content in the same layer, so the
+        // node's opacity covers both, as on the CPU.
+        self.scene.push_layer(
+          Fill::NonZero,
+          BlendMode::default(),
+          opacity,
+          self.transform,
+          &clip_rect,
+        );
+        self.content_shadow(node, style, &shadow, clip_rect);
+        self.masked_contents(node, style, clip_rect, 1.0);
+        self.scene.pop_layer();
+      } else {
+        self.masked_contents(node, style, clip_rect, opacity);
       }
-      self.scene.push_layer(
-        Fill::NonZero,
-        BlendMode::default(),
-        opacity,
-        self.transform,
-        &clip_rect,
-      );
-      self.node_contents(node, style);
-      if let (Some(mask), Some(area)) = (mask, box_px) {
-        self.apply_style_mask(area, &mask);
-      }
-      if let (Some(region), Some(area)) = (region, box_px) {
-        self.apply_region_mask(node.rect(), area, region);
-      }
-      self.scene.pop_layer();
     } else {
       self.node_contents(node, style);
     }
+  }
+
+  /// Draws `node`'s contents in a layer over `clip_rect` at `opacity`,
+  /// kept only inside its style's mask and its mask region.
+  fn masked_contents(
+    &mut self,
+    node: NodeView<'_>,
+    style: &Style,
+    clip_rect: KurboRect,
+    opacity: f32,
+  ) {
+    self.scene.push_layer(
+      Fill::NonZero,
+      BlendMode::default(),
+      opacity,
+      self.transform,
+      &clip_rect,
+    );
+    self.node_contents(node, style);
+    let box_px = self.px_rect(node.rect());
+    if let (Some(mask), Some(area)) = (style.mask, box_px) {
+      self.apply_style_mask(area, &mask);
+    }
+    if let (Some(region), Some(area)) = (node.mask_region(), box_px) {
+      self.apply_region_mask(node.rect(), area, region);
+    }
+    self.scene.pop_layer();
+  }
+
+  /// Draws the `shadow` that `node`'s masked contents cast over `area`, in
+  /// buffer pixels: the contents are rendered offscreen and their alpha
+  /// spread, blurred and tinted on the GPU, as the CPU's cast does.
+  fn content_shadow(
+    &mut self,
+    node: NodeView<'_>,
+    style: &Style,
+    shadow: &Shadow,
+    area: KurboRect,
+  ) {
+    let (width, height) = (area.width() as u32, area.height() as u32);
+    let mut sub_scene = Scene::new();
+    {
+      let mut sub = Encoder {
+        scene: &mut sub_scene,
+        window: self.window,
+        width: self.width,
+        height: self.height,
+        scale: self.scale,
+        dirty: PixelRect::new(0, 0, width, height),
+        transform: Affine::translate((-area.x0, -area.y0)),
+        fonts: self.fonts,
+        glyphs: self.glyphs,
+        icons: self.icons,
+        cache: self.cache,
+        shaders: self.shaders,
+        in_transform: true,
+        clip: None,
+      };
+      sub.masked_contents(node, style, area, 1.0);
+    }
+    let scale = self.scale;
+    let cast = ShadowCast {
+      offset: ((shadow.x * scale).round(), (shadow.y * scale).round()),
+      spread: (shadow.spread * scale).round(),
+      sigma: shadow.blur.max(0.0) * scale / 2.0,
+      color: shadow.color,
+      cut_out: shadow.cut_out,
+    };
+    let shaders = &mut *self.shaders;
+    let Some(image) = shaders.engine.render_shadow(
+      shaders.device,
+      shaders.queue,
+      shaders.vello,
+      node.path(),
+      &mut sub_scene,
+      (width, height),
+      &cast,
+    ) else {
+      return;
+    };
+    self.scene.draw_image(
+      &ImageBrush::new(image),
+      self.transform * Affine::translate((area.x0, area.y0)),
+    );
   }
 
   /// Preloads skipped images under opacity 0, matching CPU `Painter::skip`.

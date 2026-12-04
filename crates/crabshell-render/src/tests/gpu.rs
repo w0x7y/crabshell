@@ -1084,4 +1084,79 @@ mod accelerated {
       "cached capture vanished after a 3D solid-only GPU frame"
     );
   }
+
+  /// A content shadow is cast by the glyphs and the icon, not their
+  /// boxes: the GPU draws `content_shadows` as the CPU's goldens show it,
+  /// up to the edges where Vello's antialiasing differs.
+  #[test]
+  fn gpu_content_shadows_follow_glyphs_like_the_cpu_goldens() {
+    super::super::golden::check_fonts();
+    for (scale, suffix) in [(1.0, "1x"), (1.5, "1.5x"), (2.0, "2x")] {
+      let mut gpu = gpu_scene();
+      let panel = super::super::golden::content_shadows_panel(&gpu);
+      let window = gpu.window(panel, 220.0, 48.0);
+      let drawn = gpu.full(&window, scale);
+      let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/golden/content_shadows@{suffix}.png"));
+      let (golden, width, height) = super::super::read_png(&path).expect("the CPU's golden");
+      assert_eq!((width, height), (drawn.width, drawn.height));
+      let golden = super::super::premultiplied(&golden);
+      let far = drawn
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(golden.as_chunks::<4>().0)
+        .filter(|(a, b)| !close(**a, **b, 48))
+        .count();
+      let share = far as f64 / f64::from(width * height);
+      assert!(
+        share < 0.01,
+        "{:.1}% of pixels at {suffix} are far from the CPU's content shadows",
+        share * 100.0
+      );
+    }
+  }
+
+  /// A cut out content shadow leaves the translucent content that casts
+  /// it clear, and still shows past it, as on the CPU.
+  #[test]
+  fn gpu_cut_out_content_shadow_leaves_its_content_clear() {
+    let build = || {
+      PanelWindow::new(&Output::new("DP-1"))
+        .style(Style::new().background(Color::rgb(20, 20, 30)))
+        .child(
+          Row::new().padding(10, 10).align(Align::Start).child(
+            Row::new().style(
+              Style::new()
+                .width(40.0)
+                .height(20.0)
+                .background(Color::rgba(255, 255, 255, 60))
+                .shadow(
+                  Shadow::new(6.0, 6.0, 0.0, Color::rgb(255, 0, 0))
+                    .follow_content()
+                    .cut_out(),
+                ),
+            ),
+          ),
+        )
+    };
+    let mut cpu = Scene::new();
+    let cpu_win = cpu.window(build(), 80.0, 50.0);
+    let mut gpu = gpu_scene();
+    let gpu_win = gpu.window(build(), 80.0, 50.0);
+    for scale in [1.0, 1.5, 2.0] {
+      let cpu_buf = cpu.full(&cpu_win, scale);
+      let gpu_buf = gpu.full(&gpu_win, scale);
+      // Inside the box over its shadow, then the shadow past the box.
+      for (x, y) in [(40.0, 25.0), (52.0, 33.0)] {
+        let (x, y) = ((x * scale) as u32, (y * scale) as u32);
+        let (want, got) = (cpu_buf.pixel(x, y), gpu_buf.pixel(x, y));
+        assert!(
+          close(want, got, 3),
+          "at ({x}, {y}) and {scale}x: cpu={want:?} gpu={got:?}"
+        );
+      }
+    }
+  }
 }
