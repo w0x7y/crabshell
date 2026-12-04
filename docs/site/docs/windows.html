@@ -697,7 +697,6 @@ cx.per_output(move |cx, output| {
   PanelWindow::new(output)
     .anchors(Edge::Top | Edge::Left | Edge::Right)
     .height(30)
-    .focus_grab(open)
     .child(Button::new(Text::new("menu")).on_click(move |_| open.update(|open| *open = !*open)))
 });</code></pre>
         <p>
@@ -710,9 +709,10 @@ cx.per_output(move |cx, output| {
         <p>
           A click outside closes it on Hyprland, through
           <code>hyprland-focus-grab-v1</code>. Other compositors don't offer a
-          grab to panels, so there Escape, the button and IPC close it. Giving
-          the bar <code>.focus_grab(open)</code> too keeps a click on its button
-          from closing the popover and opening it again.
+          grab to panels, so there Escape, the button and IPC close it. The
+          popover's own grab is enough, and the bar with the button needs none:
+          on Hyprland 0.57, giving the bar <code>.focus_grab(open)</code> too
+          closed the popover the instant it opened.
         </p>
         <h2 id="wall-picker">Wallpaper picker</h2>
         <p>

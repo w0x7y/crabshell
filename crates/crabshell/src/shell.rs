@@ -1088,9 +1088,10 @@ pub trait ShellExt {
   /// they have moved out after `open` turns false. Nothing of them exists
   /// while closed, so a closed popover costs nothing. Escape closes it,
   /// and so does a click elsewhere where the compositor has
-  /// `hyprland-focus-grab-v1`; give the bar whose button toggles it
-  /// `.focus_grab(open)` too, so that click toggles it instead of closing
-  /// and opening it again. A panic in `build` is logged as
+  /// `hyprland-focus-grab-v1`, through the popover's own grab. A button on
+  /// a bar toggles it without a grab on the bar; on Hyprland 0.57 a bar
+  /// given `.focus_grab(open)` closed the popover as it opened. A panic in
+  /// `build` is logged as
   /// [`per_output`](Self::per_output)'s are.
   ///
   /// ```no_run
@@ -1111,7 +1112,6 @@ pub trait ShellExt {
   ///         PanelWindow::new(output)
   ///             .anchors(Edge::Top | Edge::Left | Edge::Right)
   ///             .height(30)
-  ///             .focus_grab(open)
   ///             .child(Button::new(Text::new("dashboard")).on_click(toggle))
   ///     });
   /// });
