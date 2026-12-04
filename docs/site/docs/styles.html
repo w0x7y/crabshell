@@ -249,7 +249,10 @@ const QUOTE: Font = BODY.italic();</code></pre>
           To ship a font with your config, call
           <code>cx.add_font(include_bytes!("fonts/Inter.ttf"))</code> before the
           first window. The shell uses it for that family, weight and slant
-          without asking fontconfig, which also makes the first frame faster.
+          without asking fontconfig, which also makes the first frame faster. A
+          font with one weight still draws bold: a weight of 600 or more asked
+          of a face at least 300 lighter widens each glyph by a 24th of the size
+          in whole pixels, so a pixel font stays on its grid.
         </p>
         <p>
           Use <code>Font::axes</code> for variable font axes such as optical

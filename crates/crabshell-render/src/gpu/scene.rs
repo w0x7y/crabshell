@@ -9,7 +9,7 @@ use crabshell_ui::{
   Affine as UiAffine, CanvasOp, CanvasView, Cap, CaptureView, Color, Content, Fit, Gradient,
   GradientShape, IconView, ImageTransition, ImageView, InputView, Join, Mask, NodeView, Paint,
   Path as UiPath, PathCommand, Point as UiPoint, Projective, Radii, Rect, Region, RegionOp,
-  RegionShape, ShaderView, Shadow, Size, Span, Style, TextView, WindowView,
+  RegionShape, ShaderView, Shadow, Size, Span, Style, TextView, WindowView, synthetic_bold,
 };
 use tiny_skia::Pixmap;
 use vello::kurbo::{
@@ -1348,21 +1348,32 @@ impl Encoder<'_, '_> {
             .contains(CacheKeyFlags::FAKE_ITALIC)
             .then(|| Affine::new([1.0, 0.0, 14.0_f64.to_radians().tan(), 1.0, 0.0, 0.0]));
           let peniko_color = to_peniko_color(color);
-          let vello_glyphs = batch.iter().map(|g| Glyph {
-            id: u32::from(g.glyph_id),
-            x: origin_x + (g.x + g.x_offset) * scale,
-            y: baseline - g.y_offset * scale,
-          });
-          self
-            .scene
-            .draw_glyphs(&font_data)
-            .normalized_coords(&coords)
-            .font_size(first.font_size * scale)
-            .hint(text.hinting() == crabshell_ui::TextHinting::Normal)
-            .transform(self.transform)
-            .glyph_transform(skew)
-            .brush(peniko_color)
-            .draw(Fill::NonZero, vello_glyphs);
+          let bold = synthetic_bold(
+            self.fonts,
+            first.font_id,
+            first.font_weight,
+            first.font_size,
+          ) * scale;
+          // Synthetic bold draws the glyphs again, shifted right by the
+          // width it adds, as the CPU's outlines grow to the right.
+          let shifts: &[f32] = if bold > 0.0 { &[0.0, bold] } else { &[0.0] };
+          for &shift in shifts {
+            let vello_glyphs = batch.iter().map(|g| Glyph {
+              id: u32::from(g.glyph_id),
+              x: origin_x + (g.x + g.x_offset) * scale + shift,
+              y: baseline - g.y_offset * scale,
+            });
+            self
+              .scene
+              .draw_glyphs(&font_data)
+              .normalized_coords(&coords)
+              .font_size(first.font_size * scale)
+              .hint(text.hinting() == crabshell_ui::TextHinting::Normal)
+              .transform(self.transform)
+              .glyph_transform(skew)
+              .brush(peniko_color)
+              .draw(Fill::NonZero, vello_glyphs);
+          }
         } else {
           // Fallback through SwashCache if font bytes can't be obtained directly.
           for g in batch {

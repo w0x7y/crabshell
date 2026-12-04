@@ -17,7 +17,9 @@ use cosmic_text::{
 use crabshell_ui::{
   Affine, CaptureView, Color, Content, IconView, ImageView, InputView, NodeView, Point, Projective,
   Radii, Rect, Shadow, Size, Span, Style, SubpixelOrder, TextSystem, TextView, WindowView,
+  synthetic_bold,
 };
+use swash::zeno::Format;
 use tiny_skia::{
   FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, PathBuilder, PathSegment, Pixmap,
   PixmapMut, PixmapPaint, Stroke, StrokeDash, Transform,
@@ -120,8 +122,8 @@ pub enum RenderBackend {
 /// caches.
 pub struct Renderer {
   glyphs: SwashCache,
-  /// Lazily allocated cache for optional 1x LCD subpixel masks.
-  subpixel_glyphs: SubpixelCache,
+  /// Lazily allocated cache for 1x LCD subpixel masks and synthetic bold.
+  swash_glyphs: SwashGlyphs,
   /// Subpixel antialiasing layout for 1x CPU text on opaque surfaces.
   subpixel: SubpixelOrder,
   icons: Icons,
@@ -170,7 +172,7 @@ impl Renderer {
   pub fn new() -> Renderer {
     Renderer {
       glyphs: SwashCache::new(),
-      subpixel_glyphs: SubpixelCache::default(),
+      swash_glyphs: SwashGlyphs::default(),
       subpixel: SubpixelOrder::None,
       icons: Icons::new(),
       scratch: Vec::new(),
@@ -550,7 +552,7 @@ impl Renderer {
           top: area.y as f32,
         },
         glyphs: &mut self.glyphs,
-        subpixel_glyphs: &mut self.subpixel_glyphs,
+        swash_glyphs: &mut self.swash_glyphs,
         subpixel: self.subpixel,
         icons: &mut self.icons,
         fonts: &mut fonts,
@@ -572,8 +574,8 @@ impl Renderer {
       self.glyphs.image_cache.clear();
       self.glyphs.outline_command_cache.clear();
     }
-    if self.subpixel_glyphs.images.len() > GLYPH_CACHE_LIMIT {
-      self.subpixel_glyphs.images.clear();
+    if self.swash_glyphs.images.len() > GLYPH_CACHE_LIMIT {
+      self.swash_glyphs.images.clear();
     }
     Ok(plan.report)
   }
@@ -742,7 +744,7 @@ impl Grid {
 struct Painter<'a> {
   grid: Grid,
   glyphs: &'a mut SwashCache,
-  subpixel_glyphs: &'a mut SubpixelCache,
+  swash_glyphs: &'a mut SwashGlyphs,
   subpixel: SubpixelOrder,
   icons: &'a mut Icons,
   fonts: &'a mut FontSystem,
@@ -780,7 +782,7 @@ impl Painter<'_> {
     Painter {
       grid,
       glyphs: &mut *self.glyphs,
-      subpixel_glyphs: &mut *self.subpixel_glyphs,
+      swash_glyphs: &mut *self.swash_glyphs,
       subpixel: self.subpixel,
       icons: &mut *self.icons,
       fonts: &mut *self.fonts,
@@ -2054,8 +2056,16 @@ impl Painter<'_> {
           continue;
         }
         let physical = glyph.physical((x, baseline), scale);
-        let Some(image) = (if use_subpixel {
-          self.subpixel_glyphs.get(self.fonts, physical.cache_key)
+        let bold = synthetic_bold(
+          self.fonts,
+          glyph.font_id,
+          glyph.font_weight,
+          glyph.font_size,
+        );
+        let Some(image) = (if use_subpixel || bold > 0.0 {
+          self
+            .swash_glyphs
+            .get(self.fonts, physical.cache_key, use_subpixel, bold * scale)
         } else {
           self
             .glyphs
@@ -2975,33 +2985,51 @@ fn blend_mask(
   }
 }
 
-/// Lazily initialized cache of horizontal LCD subpixel glyph masks.
+/// Lazily initialized cache of the glyph masks drawn here rather than by
+/// cosmic-text: horizontal LCD subpixel masks and synthetic bold, keyed
+/// by the extra width in buffer pixels too.
 #[derive(Default)]
-struct SubpixelCache {
+struct SwashGlyphs {
   context: Option<swash::scale::ScaleContext>,
-  images: HashMap<CacheKey, Option<SwashImage>>,
+  images: HashMap<(CacheKey, bool, u32), Option<SwashImage>>,
 }
 
-impl SubpixelCache {
-  fn get(&mut self, fonts: &mut FontSystem, key: CacheKey) -> Option<&SwashImage> {
-    if !self.images.contains_key(&key) {
+impl SwashGlyphs {
+  fn get(
+    &mut self,
+    fonts: &mut FontSystem,
+    key: CacheKey,
+    subpixel: bool,
+    bold: f32,
+  ) -> Option<&SwashImage> {
+    let entry = (key, subpixel, bold.to_bits());
+    if !self.images.contains_key(&entry) {
       let context = self
         .context
         .get_or_insert_with(swash::scale::ScaleContext::new);
-      let image = rasterize_subpixel(fonts, context, key);
-      self.images.insert(key, image);
+      let format = match subpixel {
+        true => Format::Subpixel,
+        false => Format::Alpha,
+      };
+      let image = rasterize(fonts, context, key, format, bold);
+      self.images.insert(entry, image);
     }
-    self.images.get(&key).and_then(Option::as_ref)
+    self.images.get(&entry).and_then(Option::as_ref)
   }
 }
 
-fn rasterize_subpixel(
+/// `key`'s glyph as a `format` mask, `bold` buffer pixels wider unless it
+/// is a color glyph.
+fn rasterize(
   fonts: &mut FontSystem,
   context: &mut swash::scale::ScaleContext,
   key: CacheKey,
+  format: Format,
+  bold: f32,
 ) -> Option<SwashImage> {
+  use swash::scale::image::Content as ImageContent;
   use swash::scale::{Render, Source, StrikeWith};
-  use swash::zeno::{Angle, Format, Transform as ZenoTransform, Vector};
+  use swash::zeno::{Angle, Mask as ZenoMask, Origin, Transform as ZenoTransform, Vector};
 
   let font = fonts.get_font_instance(key.font_id, key.font_weight, key.font_variations)?;
   let swash_font = font.as_swash();
@@ -3026,21 +3054,49 @@ fn rasterize_subpixel(
   } else {
     Vector::new(key.x_bin.as_float(), key.y_bin.as_float())
   };
+  let skew = key
+    .flags
+    .contains(CacheKeyFlags::FAKE_ITALIC)
+    .then(|| ZenoTransform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0)));
+  let color = scaler.has_color_outlines() || scaler.has_color_bitmaps();
+  if bold > 0.0
+    && !color
+    && let Some(mut outline) = scaler.scale_outline(key.glyph_id)
+  {
+    // swash moves right edges by twice the strength and leaves left ones.
+    outline.embolden(bold / 2.0, 0.0);
+    if let Some(skew) = &skew {
+      outline.transform(skew);
+    }
+    // Sized first, as swash does: zeno's `render` places a bottom-left
+    // origin mask one height too low.
+    let mut data = Vec::new();
+    let placement = ZenoMask::new(outline.path())
+      .format(format)
+      .origin(Origin::BottomLeft)
+      .offset(offset)
+      .render_offset(offset)
+      .inspect(|format, width, height| data.resize(format.buffer_size(width, height), 0))
+      .render_into(&mut data, None);
+    let content = match format {
+      Format::Alpha => ImageContent::Mask,
+      _ => ImageContent::SubpixelMask,
+    };
+    return Some(SwashImage {
+      source: Source::Outline,
+      content,
+      placement,
+      data,
+    });
+  }
   Render::new(&[
     Source::ColorOutline(0),
     Source::ColorBitmap(StrikeWith::BestFit),
     Source::Outline,
   ])
-  .format(Format::Subpixel)
+  .format(format)
   .offset(offset)
-  .transform(if key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
-    Some(ZenoTransform::skew(
-      Angle::from_degrees(14.0),
-      Angle::from_degrees(0.0),
-    ))
-  } else {
-    None
-  })
+  .transform(skew)
   .render(&mut scaler, key.glyph_id)
 }
 

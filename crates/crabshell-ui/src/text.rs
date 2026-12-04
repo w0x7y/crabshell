@@ -289,21 +289,26 @@ impl Fonts {
 
   /// The name to ask cosmic-text for to get `font`'s family, weight and
   /// slant: a bundled family of that name, or else the file fontconfig
-  /// matches, loaded the first time. `None`, logged once, if no font
-  /// could be loaded.
+  /// matches, loaded the first time, unless that is another family and a
+  /// bundled face of this one has the slant. `None`, logged once, if no
+  /// font could be loaded.
   pub(crate) fn family(&mut self, font: &Font) -> Option<Rc<str>> {
     let key = (font.family, font.weight, font.italic);
     if let Some(name) = self.families.get(&key) {
       return name.clone();
     }
-    if let Some(name) = self.bundled(font) {
+    if let Some(name) = self.bundled(font, false) {
       self.families.insert(key, Some(Rc::clone(&name)));
       return Some(name);
     }
     let matched = self
       .fontconfig()
       .and_then(|fontconfig| match_font(fontconfig, font, None));
-    let name = matched.and_then(|file| self.load(file));
+    let name = match matched.and_then(|file| self.load(file)) {
+      Some(name) if name.eq_ignore_ascii_case(font.family) => Some(name),
+      // The bundled face draws a weight it lacks, bolder if need be.
+      other => self.bundled(font, true).or(other),
+    };
     match &name {
       Some(name) => tracing::debug!(requested = font.family, family = %name, "font loaded"),
       None => tracing::warn!(
@@ -316,14 +321,14 @@ impl Fonts {
   }
 
   /// The database's name for `font`'s family if a bundled face of it
-  /// draws its weight and slant: italic or oblique for italic text,
-  /// upright for the rest.
-  fn bundled(&self, font: &Font) -> Option<Rc<str>> {
+  /// draws its slant, italic or oblique for italic text and upright for
+  /// the rest, and its weight unless `any_weight`.
+  fn bundled(&self, font: &Font, any_weight: bool) -> Option<Rc<str>> {
     let db = self.fonts.db();
     self
       .bundled
       .iter()
-      .filter(|(_, (low, high))| (*low..=*high).contains(&font.weight))
+      .filter(|(_, (low, high))| any_weight || (*low..=*high).contains(&font.weight))
       .filter_map(|(&id, _)| db.face(id))
       .filter(|face| (face.style != fontdb::Style::Normal) == font.italic)
       .flat_map(|face| &face.families)
@@ -419,18 +424,7 @@ impl Fonts {
       line_height,
     } = node.buffer.metrics();
     let weight = Weight(font.weight);
-    let face = self.family(&font).and_then(|name| {
-      self.fonts.db().query(&Query {
-        families: &[Family::Name(&name)],
-        weight,
-        style: if font.italic {
-          fontdb::Style::Italic
-        } else {
-          fontdb::Style::Normal
-        },
-        ..Query::default()
-      })
-    });
+    let face = self.family(&font).and_then(|name| self.face(&name, &font));
     let variations = self.variations(&font);
     let variant = self.fonts.variations_id(&variations);
     let (ascent, descent) = face
@@ -448,6 +442,20 @@ impl Fonts {
       line_height,
       ink: self.ink(&node),
     }
+  }
+
+  /// The face cosmic-text draws `font` from in the family named `name`.
+  fn face(&self, name: &str, font: &Font) -> Option<ID> {
+    self.fonts.db().query(&Query {
+      families: &[Family::Name(name)],
+      weight: Weight(font.weight),
+      style: if font.italic {
+        fontdb::Style::Italic
+      } else {
+        fontdb::Style::Normal
+      },
+      ..Query::default()
+    })
   }
 
   /// Interns only a bounded number of variants, since shaped glyphs keep their IDs.
@@ -516,10 +524,16 @@ impl Fonts {
         };
         let x = glyph.x + glyph.font_size * glyph.x_offset;
         let y = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
+        let bold = synthetic_bold(
+          &mut self.fonts,
+          glyph.font_id,
+          glyph.font_weight,
+          glyph.font_size,
+        );
         ink = [
           ink[0].min(x + found.x),
           ink[1].min(y + found.y),
-          ink[2].max(x + found.right()),
+          ink[2].max(x + found.right() + bold),
           ink[3].max(y + found.bottom()),
         ];
       }
@@ -622,16 +636,43 @@ impl Default for Fonts {
 /// The weights a face draws, lowest and highest: its weight axis if it is a
 /// variable font, else its one weight.
 fn weights(db: &Database, face: &FaceInfo) -> (u16, u16) {
+  let font = cosmic_text::Font::new(db, face.id, face.weight);
+  font
+    .and_then(|font| weight_axis(&font))
+    .unwrap_or((face.weight.0, face.weight.0))
+}
+
+/// The lowest and highest weights of `font`'s weight axis, if it has one.
+fn weight_axis(font: &cosmic_text::Font) -> Option<(u16, u16)> {
   let wght = u32::from_be_bytes(*b"wght");
-  let axis = cosmic_text::Font::new(db, face.id, face.weight).and_then(|font| {
-    let axis = font
-      .as_swash()
-      .variations()
-      .find(|axis| axis.tag() == wght)?;
-    // Weights are 1 to 1000, so the conversions can't overflow.
-    Some((axis.min_value() as u16, axis.max_value() as u16))
-  });
-  axis.unwrap_or((face.weight.0, face.weight.0))
+  let axis = font
+    .as_swash()
+    .variations()
+    .find(|axis| axis.tag() == wght)?;
+  // Weights are 1 to 1000, so the conversions can't overflow.
+  Some((axis.min_value() as u16, axis.max_value() as u16))
+}
+
+/// How many pixels wider than face `id` draws it a glyph of `weight` at
+/// `size` is drawn: bold made up for a weight of 600 or more asked of a
+/// face at least 300 lighter, as browsers do, else 0. It is a 24th of the
+/// size in whole pixels, at least 1, so pixel fonts keep to their grid.
+pub fn synthetic_bold(fonts: &mut FontSystem, id: ID, weight: Weight, size: f32) -> f32 {
+  if weight.0 < 600 {
+    return 0.0;
+  }
+  let Some(face_weight) = fonts.db().face(id).map(|face| face.weight) else {
+    return 0.0;
+  };
+  let heaviest = fonts
+    .get_font(id, face_weight)
+    .and_then(|font| weight_axis(&font))
+    .map_or(face_weight.0, |(_, high)| high);
+  // A face's weight comes from its file, so it may be past 1000.
+  match heaviest.saturating_add(300) <= weight.0 {
+    true => (size / 24.0).round().max(1.0),
+    false => 0.0,
+  }
 }
 
 fn source_path(source: &Source) -> Option<&PathBuf> {
@@ -758,10 +799,20 @@ fn attrs<'a>(font: &Font, family: Option<&'a str>, text: &mut Fonts) -> Attrs<'a
   if font.italic {
     attrs = attrs.style(cosmic_text::Style::Italic);
   }
+  // Synthetic bold widens every advance by as much as it widens the ink.
+  let bold = family
+    .and_then(|name| text.face(name, font))
+    .map_or(0.0, |id| {
+      synthetic_bold(&mut text.fonts, id, Weight(font.weight), font_size(font))
+    });
+  let spacing = match font.letter_spacing.is_finite() {
+    true => font.letter_spacing + bold,
+    false => bold,
+  };
   // cosmic-text counts letter spacing in ems. Taking back at most half
   // an em keeps glyphs within the em the ink box allows left of the text.
-  if font.letter_spacing.is_finite() && font.letter_spacing != 0.0 {
-    attrs = attrs.letter_spacing((font.letter_spacing / font_size(font)).max(-0.5));
+  if spacing != 0.0 {
+    attrs = attrs.letter_spacing((spacing / font_size(font)).max(-0.5));
   }
   if !font.features.is_empty() {
     let mut features = FontFeatures::new();

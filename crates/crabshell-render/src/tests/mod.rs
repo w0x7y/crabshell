@@ -35,6 +35,7 @@ mod shapes;
 mod skipped;
 mod status;
 mod straight;
+mod synthetic_bold;
 mod theme;
 mod transform;
 mod transitions;

@@ -140,6 +140,8 @@ pub use style::{
   Border, Color, ColorParseError, Font, FontAxis, FontFeature, Gradient, GradientShape, Mask,
   Padding, Radii, Shadow, Style, SubpixelOrder, TextAlign, TextHinting,
 };
+#[doc(hidden)]
+pub use text::synthetic_bold;
 pub use text::{TextMetrics, TextRun, TextSystem};
 pub use text_area::TextArea;
 pub use text_input::{FieldState, Preedit, TextInput};
