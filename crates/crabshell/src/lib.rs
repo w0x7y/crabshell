@@ -60,6 +60,7 @@ mod icon_theme;
 mod ipc;
 mod per_output;
 mod persist;
+mod popover;
 mod shell;
 mod switch_log;
 #[cfg(target_env = "gnu")]
@@ -129,9 +130,9 @@ pub mod prelude {
     ImageStatus, ImageTransition, IntoProp, Join, Justify, Key, KeyEvent, KeyboardFocus, Layer,
     ListView, Margins, Mask, Matrix4, Menu, MenuEntry, MenuToggle, Modifiers, Output, Padding,
     Paint, PanelWindow, Path, PathAnimation, PathView, Pen, Pinch, PinchPhase, Point,
-    PointerButton, PopupWindow, Radii, Rect, Region, Row, ScreencopyView, ScrollSource, ScrollView,
-    SessionLock, ShaderEffect, Shadow, Size, Slider, Spacer, Span, Spring, Stack, Step, Stroke,
-    Style, SubpixelOrder, SwipeView, TableColumn, TableView, Text, TextAlign, TextArea,
+    PointerButton, PopupWindow, Radii, Rect, Region, Reveal, Row, ScreencopyView, ScrollSource,
+    ScrollView, SessionLock, ShaderEffect, Shadow, Size, Slider, Spacer, Span, Spring, Stack, Step,
+    Stroke, Style, SubpixelOrder, SwipeView, TableColumn, TableView, Text, TextAlign, TextArea,
     TextHinting, TextInput, TextMetrics, Timer, Transition, WallPicker, WallPickerKeys,
     WallPickerStyle, Wheel, WheelAxis, Widget, parse_markup,
   };

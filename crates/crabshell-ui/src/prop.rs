@@ -137,6 +137,7 @@ value_props!(
   ImageTransition,
   Vec<PathBuf>,
   crate::WallPickerStyle,
+  crate::Reveal,
   Color,
   [f32; 4],
 );

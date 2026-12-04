@@ -958,6 +958,153 @@ fn dragging_a_panels_handle_moves_it_inside_the_output_at_each_scale() {
   runtime.flush();
 }
 
+/// A 300 by 200 popover tied to the signal it returns, on every output.
+fn start_popover(sway: &Sway) -> (Shell, Signal<bool>) {
+  let held: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
+  let hold = Rc::clone(&held);
+  let shell = Shell::new(sway.connect(), move |cx| {
+    let open = cx.signal(false);
+    hold.set(Some(open));
+    cx.popover(open, Reveal::Slide(Edge::Top), |_cx, output| {
+      PanelWindow::new(output)
+        .anchors(Edge::Top)
+        .width(300)
+        .height(200)
+        .style(Style::new().background(Color::rgb(0x20, 0x20, 0x20)))
+        .child(Text::new("popover"))
+    });
+  })
+  .expect("the root closure runs");
+  (shell, held.get().expect("the root ran"))
+}
+
+/// How many of the shell's windows have committed a frame.
+fn drawn(platform: &Platform) -> usize {
+  platform
+    .windows()
+    .filter(|(id, _)| {
+      platform
+        .window_info(*id)
+        .is_some_and(|info| info.commits > 0)
+    })
+    .count()
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_popover_exists_only_while_open_and_escape_closes_it_at_each_scale() {
+  let sway = Sway::start();
+  let runtime = Runtime::current();
+  let (mut shell, open) = start_popover(&sway);
+  settle(&mut shell);
+  runtime.flush();
+  let nodes = runtime.node_count();
+  assert_eq!(
+    shell.platform().windows().count(),
+    0,
+    "closed, nothing is built"
+  );
+  wakes_nothing(&mut shell, "while closed");
+
+  let mut keyboard = VirtualKeyboard::new(&sway);
+  for scale in ["1", "1.25", "1.5", "1.75", "2"] {
+    sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
+    open.set(true);
+    run_until(&mut shell, "the popover", |platform| drawn(platform) == 1);
+    let id = shown_on(shell.platform(), "HEADLESS-1").expect("shown");
+    let info = shell.platform().window_info(id).expect("held");
+    assert_eq!(info.size, Some((300, 200)), "at {scale}");
+    settle(&mut shell);
+    // It holds the keyboard, so Escape reaches it.
+    keyboard.tap(keys::ESC);
+    run_until(&mut shell, "Escape to close it", |_| !open.get_untracked());
+    let closed = Instant::now();
+    run_until(&mut shell, "the popover to go", |platform| {
+      platform.windows().count() == 0
+    });
+    // It slides out for 200 ms before it goes; a timer can't fire early.
+    assert!(closed.elapsed() >= Duration::from_millis(150), "at {scale}");
+    runtime.flush();
+    assert_eq!(runtime.node_count(), nodes, "freed at {scale}");
+  }
+
+  // Open, it follows the outputs.
+  sway.msg(&["output", "HEADLESS-1", "scale", "1"]);
+  open.set(true);
+  sway.msg(&["create_output"]);
+  run_until(&mut shell, "a popover on each output", |platform| {
+    drawn(platform) == 2
+  });
+  sway.msg(&["output", "HEADLESS-2", "unplug"]);
+  run_until(&mut shell, "the second to go", |platform| {
+    platform.windows().count() == 1
+  });
+  open.set(false);
+  run_until(&mut shell, "both to go", |platform| {
+    platform.windows().count() == 0
+  });
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "closed again");
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn ipc_toggle_opens_and_closes_a_popover_from_the_command_line() {
+  run_as_child();
+  let sway = Sway::start();
+  let shell = ExampleBar::spawn(
+    &sway,
+    this_as_shell("ipc_toggle_opens_and_closes_a_popover_from_the_command_line"),
+    &[(CHILD, "popover")],
+  );
+  shell.wait_for("open is false");
+  assert_eq!(ipc_call(&sway, "popover", "toggle"), "{\"ok\":\"\"}\n");
+  shell.wait_for("open is true");
+  ipc_call(&sway, "popover", "toggle");
+  shell.wait_for("open is false");
+  ipc_call(&sway, "popover", "open");
+  shell.wait_for("open is true");
+  ipc_call(&sway, "popover", "close");
+  shell.wait_for("open is false");
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_panicking_popover_build_is_logged_with_its_call_site_and_the_shell_runs_on() {
+  let sway = Sway::start();
+  let logs = Logs::default();
+  let _guard = logs.install();
+  let held: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
+  let hold = Rc::clone(&held);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    let open = cx.signal(false);
+    hold.set(Some(open));
+    cx.popover(open, Reveal::Pop, |_cx, _output| -> PanelWindow {
+      panic!("no popover")
+    });
+    cx.per_output(counter::bar);
+  })
+  .expect("the root closure runs");
+  let open = held.get().expect("the root ran");
+  run_until(&mut shell, "the bar", |platform| {
+    shown_on(platform, "HEADLESS-1").is_some()
+  });
+  open.set(true);
+  let result = panic::catch_unwind(AssertUnwindSafe(|| {
+    run_until(&mut shell, "the panic's log line", |_| {
+      logs.text().contains("no popover")
+    });
+  }));
+  assert!(result.is_ok(), "a panic escaped Shell::dispatch");
+  let text = logs.text();
+  assert!(
+    text.contains("per_output[HEADLESS-1] (called at crates/crabshell/tests/headless.rs:"),
+    "logged with the config's call site: {text}"
+  );
+  settle(&mut shell);
+  assert_eq!(shell.platform().windows().count(), 1, "the bar stays");
+}
+
 /// The font file the bundled-font tests read, as a config would bundle it.
 const BUNDLED_FONT: &str = "/usr/share/fonts/dejavu/DejaVuSans.ttf";
 
@@ -2127,6 +2274,14 @@ fn run_as_child() {
               .size(32)
               .tint(Color::rgb(255, 0, 0)),
           )
+      });
+    }),
+    Ok("popover") => crabshell::run(|cx| {
+      let open = cx.signal(false);
+      cx.effect(move || eprintln!("open is {}", open.get()));
+      cx.ipc_toggle("popover", open);
+      cx.popover(open, Reveal::Pop, |_cx, output| {
+        PanelWindow::new(output).width(100).height(100)
       });
     }),
     Ok("ipc") => crabshell::run(|cx| {

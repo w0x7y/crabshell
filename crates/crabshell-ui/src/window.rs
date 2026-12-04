@@ -214,6 +214,7 @@ pub struct PanelWindow {
   pub(crate) hints: Hints,
   pub(crate) on_key: Option<KeyHandler>,
   pub(crate) position: Option<Signal<Point>>,
+  pub(crate) popover: Option<(Signal<bool>, Prop<crate::Reveal>)>,
   pub(crate) style: Option<Prop<Style>>,
   pub(crate) child: Option<Box<dyn Widget>>,
 }
@@ -235,6 +236,7 @@ impl PanelWindow {
       hints: Hints::default(),
       on_key: None,
       position: None,
+      popover: None,
       style: None,
       child: None,
     }
@@ -524,15 +526,16 @@ impl Window {
   ///
   /// [`Runtime::flush`]: crabshell_reactive::Runtime::flush
   pub fn new(cx: &Cx, mut panel: PanelWindow) -> Window {
-    // Describe the whole tree first: that runs the user's `into_element`
-    // code, which must not see the tree borrowed or subscribe whatever
-    // effect is building this window.
-    let child = untrack(|| panel.child.take().map(|child| child.into_element()));
     let path: Rc<str> = format!("PanelWindow[{}]", panel.output.name).into();
     let cx = cx
       .child()
       .named(path.to_string())
       .at(Rc::new(Anchor::default()));
+    untrack(|| crate::popover::mount(&cx, &mut panel, &path));
+    // Describe the whole tree first: that runs the user's `into_element`
+    // code, which must not see the tree borrowed or subscribe whatever
+    // effect is building this window.
+    let child = untrack(|| panel.child.take().map(|child| child.into_element()));
     let owner = cx.owner();
     let output = panel.output.clone();
     let tree =

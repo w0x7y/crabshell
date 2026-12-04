@@ -76,6 +76,7 @@ mod layout;
 mod lock;
 mod menu;
 mod panel_move;
+mod popover;
 mod popup;
 mod prop;
 mod region;
@@ -129,6 +130,7 @@ pub use input::{
 pub use keyboard::{Clipboard, Key, KeyEvent, Modifiers};
 pub use lock::{Lock, SessionLock};
 pub use menu::{Menu, MenuEntry, MenuToggle};
+pub use popover::Reveal;
 pub use popup::{Adjust, Placement, PopupWindow};
 pub use prop::{IntoProp, Prop};
 pub use region::{Region, RegionOp, RegionShape};

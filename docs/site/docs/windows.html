@@ -648,6 +648,45 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
           all have. A <a href="#floating">floating window</a> moves with the
           same <code>cx.start_move()</code>, done by the compositor.
         </p>
+        <h2 id="popovers">Popovers</h2>
+        <p>
+          <code>cx.popover</code> is the panel that drops out of a bar: it
+          exists only while its <code>open</code> signal is true, moves in and
+          out, takes the keyboard while open and closes on Escape.
+          <code>cx.ipc_toggle</code> lets the command line open and close it:
+        </p>
+        <pre><code class="rs">let open = cx.signal(false);
+cx.ipc_toggle("dashboard", open); // crabshell ipc dashboard toggle
+cx.popover(open, Reveal::Slide(Edge::Top), |cx, output| {
+  PanelWindow::new(output)
+    .anchors(Edge::Top)
+    .margins(Margins::new(36, 0, 0, 0))
+    .width(420)
+    .height(300)
+    .style(PANEL)
+    .child(dashboard(cx))
+});
+cx.per_output(move |cx, output| {
+  PanelWindow::new(output)
+    .anchors(Edge::Top | Edge::Left | Edge::Right)
+    .height(30)
+    .focus_grab(open)
+    .child(Button::new(Text::new("menu")).on_click(move |_| open.update(|open| *open = !*open)))
+});</code></pre>
+        <p>
+          <code>Reveal::Slide(edge)</code> slides the panel's content and style
+          in from that edge of the panel; <code>Reveal::Pop</code> fades it in
+          while it grows from 90%. Both take 200 ms. While closed there is no
+          window, binding or timer at all, so build what the popover shows
+          inside <code>build</code> and it costs nothing until it opens.
+        </p>
+        <p>
+          A click outside closes it on Hyprland, through
+          <code>hyprland-focus-grab-v1</code>. Other compositors don't offer a
+          grab to panels, so there Escape, the button and IPC close it. Giving
+          the bar <code>.focus_grab(open)</code> too keeps a click on its button
+          from closing the popover and opening it again.
+        </p>
         <h2 id="wall-picker">Wallpaper picker</h2>
         <p>
           <code>WallPicker</code> is a ready-made overlay for choosing a

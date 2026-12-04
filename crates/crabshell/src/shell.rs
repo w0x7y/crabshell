@@ -13,7 +13,9 @@ use calloop::{Interest, Mode};
 use crabshell_reactive::{Owner, ReadSignal, Runtime, Signal};
 use crabshell_render::IconLookup;
 use crabshell_services::Sway;
-use crabshell_ui::{Color, Cx, FloatingWindow, IntoProp, Lock, Output, SessionLock, Window};
+use crabshell_ui::{
+  Color, Cx, FloatingWindow, IntoProp, Lock, Output, Reveal, SessionLock, Window,
+};
 use crabshell_wayland::{
   Event, EventLoop, LoopSignal, OutputInfo, Platform, RenderBackend, Toplevel, WindowId, Windowset,
   WindowsetProjection,
@@ -1085,6 +1087,53 @@ pub trait ShellExt {
   /// shows and hides it meanwhile.
   fn floating(&self, window: FloatingWindow);
 
+  /// Shows the panels `build` gives for each output while `open` is true,
+  /// as [popovers](crabshell_ui::PanelWindow::popover) that move in as
+  /// `reveal` says, and frees them, with everything `build` made, once
+  /// they have moved out after `open` turns false. Nothing of them exists
+  /// while closed, so a closed popover costs nothing. Escape closes it,
+  /// and so does a click elsewhere where the compositor has
+  /// `hyprland-focus-grab-v1`; give the bar whose button toggles it
+  /// `.focus_grab(open)` too, so that click toggles it instead of closing
+  /// and opening it again. A panic in `build` is logged as
+  /// [`per_output`](Self::per_output)'s are.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// crabshell::run(|cx| {
+  ///     let open = cx.signal(false);
+  ///     cx.ipc_toggle("dashboard", open);
+  ///     cx.popover(open, Reveal::Slide(Edge::Top), |_cx, output| {
+  ///         PanelWindow::new(output)
+  ///             .anchors(Edge::Top)
+  ///             .width(400)
+  ///             .height(300)
+  ///             .child(Text::new("dashboard"))
+  ///     });
+  ///     cx.per_output(move |_cx, output| {
+  ///         let toggle = move |_: &Cx| open.update(|open| *open = !*open);
+  ///         PanelWindow::new(output)
+  ///             .anchors(Edge::Top | Edge::Left | Edge::Right)
+  ///             .height(30)
+  ///             .focus_grab(open)
+  ///             .child(Button::new(Text::new("dashboard")).on_click(toggle))
+  ///     });
+  /// });
+  /// ```
+  #[track_caller]
+  fn popover<W: IntoPanels>(
+    &self,
+    open: Signal<bool>,
+    reveal: impl IntoProp<Reveal>,
+    build: impl Fn(&Cx, &Output) -> W + 'static,
+  );
+
+  /// Lets `crabshell ipc <target> toggle`, `open` and `close` set `open`,
+  /// as a popover's. Each sets it only when that changes it.
+  #[track_caller]
+  fn ipc_toggle(&self, target: &str, open: Signal<bool>);
+
   /// Whether the user has been idle for `timeout`: `true` once no key,
   /// pointer or touch input came for that long, and `false` again as soon
   /// as one does. The compositor says when, so nothing wakes the shell
@@ -1358,43 +1407,85 @@ pub trait ShellExt {
   );
 }
 
+/// [`ShellExt::per_output`], with `at` for the call site its log lines
+/// name.
+pub(crate) fn per_output_at<W: IntoPanels>(
+  cx: &Cx,
+  f: impl Fn(&Cx, &Output) -> W + 'static,
+  at: &'static Location<'static>,
+) {
+  let Some(service) = cx.service::<Service>() else {
+    tracing::error!(
+      "cx.per_output at {at} needs the shell crabshell::run starts; nothing is built"
+    );
+    return;
+  };
+  // When this context's owner goes, the builder's windows are removed
+  // soon after, without waiting for an output to come or go.
+  let on_dead = {
+    let state = Rc::clone(&service.per_output);
+    let (idle, signal) = (Rc::clone(&service.idle), service.signal.clone());
+    Box::new(move || {
+      schedule(&idle, &signal, "per_output's cleanup", move |platform| {
+        per_output::sweep(&state, &mut Shown(platform));
+      });
+    })
+  };
+  let builder = service.per_output.borrow_mut().register(
+    cx.clone(),
+    Rc::new(move |cx: &Cx, output: &Output| f(cx, output).into_panels()),
+    at,
+    on_dead,
+  );
+  // The outputs there already are built for once the loop runs; the
+  // ones announced later, when they are.
+  let state = Rc::clone(&service.per_output);
+  service.with_platform("per_output", move |platform| {
+    let outputs: Vec<String> = platform
+      .outputs()
+      .map(|output| output.name.clone())
+      .collect();
+    per_output::existing(&state, &mut Shown(platform), builder, &outputs);
+  });
+}
+
+/// [`ShellExt::ipc`], with `at` for the call site its log lines name.
+pub(crate) fn ipc_at(
+  cx: &Cx,
+  target: &str,
+  function: &str,
+  handler: impl Fn(&[String]) -> Result<String, String> + 'static,
+  at: &'static Location<'static>,
+) {
+  let Some(service) = cx.service::<Service>() else {
+    return tracing::error!(
+      "cx.ipc at {at} needs the shell crabshell::run starts; nothing is registered"
+    );
+  };
+  service
+    .ipc
+    .register(cx, target, function, Box::new(handler), at);
+}
+
 impl ShellExt for Cx {
   #[track_caller]
   fn per_output<W: IntoPanels>(&self, f: impl Fn(&Cx, &Output) -> W + 'static) {
-    let at = Location::caller();
-    let Some(service) = self.service::<Service>() else {
-      tracing::error!(
-        "cx.per_output at {at} needs the shell crabshell::run starts; nothing is built"
-      );
-      return;
-    };
-    // When this context's owner goes, the builder's windows are removed
-    // soon after, without waiting for an output to come or go.
-    let on_dead = {
-      let state = Rc::clone(&service.per_output);
-      let (idle, signal) = (Rc::clone(&service.idle), service.signal.clone());
-      Box::new(move || {
-        schedule(&idle, &signal, "per_output's cleanup", move |platform| {
-          per_output::sweep(&state, &mut Shown(platform));
-        });
-      })
-    };
-    let builder = service.per_output.borrow_mut().register(
-      self.clone(),
-      Rc::new(move |cx: &Cx, output: &Output| f(cx, output).into_panels()),
-      at,
-      on_dead,
-    );
-    // The outputs there already are built for once the loop runs; the
-    // ones announced later, when they are.
-    let state = Rc::clone(&service.per_output);
-    service.with_platform("per_output", move |platform| {
-      let outputs: Vec<String> = platform
-        .outputs()
-        .map(|output| output.name.clone())
-        .collect();
-      per_output::existing(&state, &mut Shown(platform), builder, &outputs);
-    });
+    per_output_at(self, f, Location::caller());
+  }
+
+  #[track_caller]
+  fn popover<W: IntoPanels>(
+    &self,
+    open: Signal<bool>,
+    reveal: impl IntoProp<Reveal>,
+    build: impl Fn(&Cx, &Output) -> W + 'static,
+  ) {
+    crate::popover::show(self, open, reveal.into_prop(), build, Location::caller());
+  }
+
+  #[track_caller]
+  fn ipc_toggle(&self, target: &str, open: Signal<bool>) {
+    crate::popover::ipc_toggle(self, target, open, Location::caller());
   }
 
   fn outputs(&self) -> ReadSignal<Vec<OutputInfo>> {
@@ -1657,15 +1748,7 @@ impl ShellExt for Cx {
     function: &str,
     handler: impl Fn(&[String]) -> Result<String, String> + 'static,
   ) {
-    let at = Location::caller();
-    let Some(service) = self.service::<Service>() else {
-      return tracing::error!(
-        "cx.ipc at {at} needs the shell crabshell::run starts; nothing is registered"
-      );
-    };
-    service
-      .ipc
-      .register(self, target, function, Box::new(handler), at);
+    ipc_at(self, target, function, handler, Location::caller());
   }
 
   fn exit(&self, code: i32) -> ! {

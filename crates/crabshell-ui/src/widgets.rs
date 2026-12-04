@@ -55,6 +55,13 @@ pub trait Widget: 'static {
   fn into_element(self: Box<Self>) -> Element;
 }
 
+/// So a child kept boxed can be handed on as one.
+impl Widget for Box<dyn Widget> {
+  fn into_element(self: Box<Self>) -> Element {
+    (*self).into_element()
+  }
+}
+
 /// What a [`Widget`] turns into: plain data, with every child already turned
 /// into its element. Only this crate's widgets create one.
 pub struct Element {

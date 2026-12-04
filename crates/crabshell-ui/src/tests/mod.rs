@@ -39,6 +39,7 @@ mod menu;
 mod panel_move;
 mod placement;
 mod pointer;
+mod popover;
 mod popup;
 mod pressed;
 mod primary;

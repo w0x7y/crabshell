@@ -806,6 +806,7 @@ impl Tree {
       hints,
       on_key,
       position,
+      popover: _,
       style,
       child: _,
     } = panel;
