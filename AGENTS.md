@@ -36,6 +36,8 @@ User code (bindings, effects, event handlers, `per_output` builders, listeners) 
 
 I'm new to Rust and review every change through agents, so make your work reviewable: one crate per task, about 500 changed lines per commit, and a plain-words reason for each Rust choice in your report (`Rc` or `Arc`, a lifetime, `Box<dyn Trait>` or generics). Build the smallest thing that fully does the job; _yagni_ beats architecture that only looks impressive. Say in the report what I must check by hand on a real screen. Don't add a widget, service or option the design doc doesn't list; propose it in your report instead.
 
+Breaking changes are free until I say otherwise: Crabshell has no users to protect yet. When an API, a name or a saved format changes, change it outright in the same commit, update every example, test, template, doc and site page that used it, and list the break under the release's "Breaking changes" in `docs/design.md`. The old form is gone: no deprecated alias, compatibility shim, migration reader or fallback kept for old configs or old files.
+
 Treat this file as good defaults. What I say in the conversation overrides it.
 
 ## A small glossary

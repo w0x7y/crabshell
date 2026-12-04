@@ -34,6 +34,8 @@ change `~/.config/crabshell/src/main.rs` while `crabshell run` runs. each save r
 
 to try someone else's config, `crabshell use <dir>` backs yours up to `~/.local/state/crabshell/backups`, moves theirs in and waits for `crabshell run` to swap it in. `crabshell use --restore` puts yours back. `crabshell preview <dir>` builds a config, runs it in a private headless sway and saves a screenshot, without touching your session; add `--ipc <target> <function>` to shoot it again after a call. it needs sway and grim even if you run hyprland
 
+crabshell is young and changes its api whenever that makes it better, so a new release can break your config. before upgrading, read that release's breaking changes at the end of [the design doc](docs/design.md) and update your config to match
+
 ### a config
 
 ```rust

@@ -1336,19 +1336,6 @@ pub trait ShellExt {
   where
     T: Serialize + DeserializeOwned + 'static;
 
-  /// The old name of [`session_state`](Self::session_state), kept for one
-  /// release so configs written for 0.13 still build.
-  #[deprecated(
-    since = "0.14.0",
-    note = "renamed to `session_state`; `saved_state` keeps values across restarts"
-  )]
-  fn persist<T>(&self, key: &str, default: T) -> Signal<T>
-  where
-    T: Serialize + DeserializeOwned + 'static,
-  {
-    self.session_state(key, default)
-  }
-
   /// A signal whose value survives restarts as well as reloads, kept in
   /// `$XDG_STATE_HOME/<name>/state.json` (`~/.local/state` without it),
   /// where `<name>` is the shell program's file name, the config crate's

@@ -1801,6 +1801,12 @@ An exhaustive `match` over `IconSource` needs an arm for the new `Bytes` variant
 
 A clock's signal now goes with the last context that asked for it. A config that asks for a clock in a short-lived context and reads it from a longer-lived one gets `None` from `try_get` after that context goes; ask for it in the context that reads it.
 
+### Breaking changes in 0.14
+
+`cx.persist` is renamed `cx.session_state`; the new `cx.saved_state` keeps a value on disk across restarts. Configs that call `cx.persist` must use the new name.
+
+`ImageFilters` adds `pixelate`, `halftone` and `dither`, which breaks struct literals that list every field.
+
 ## Rules for AI agents
 
 They live in [AGENTS.md](../AGENTS.md), with the commands that test a change.

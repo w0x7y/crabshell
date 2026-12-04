@@ -188,11 +188,19 @@ $ cargo run --release -p crabshell --example launcher</code></pre>
         <p>
           Run <code>cargo install --locked crabshell-cli</code> again to update
           the command, and <code>cargo update</code> in
-          <code>~/.config/crabshell</code> for the newest 0.13 library. To
+          <code>~/.config/crabshell</code> for the newest 0.14 library. To
           remove everything, run <code>cargo uninstall crabshell-cli</code> and
           delete <code>~/.config/crabshell</code> and
           <code>~/.cache/crabshell</code>.
         </p>
+        <div class="warn">
+          <p>
+            Crabshell is young and changes its API whenever that makes it
+            better, so a new release can break your config. Before you update,
+            read that release's breaking changes at the end of the design doc
+            and change your config to match.
+          </p>
+        </div>
       </article>
     </main>
   </body>
