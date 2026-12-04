@@ -7438,3 +7438,93 @@ fn a_wallpaper_on_an_output_plugged_in_later_covers_it_and_goes_with_it() {
   runtime.flush();
   assert_eq!(runtime.node_count(), nodes, "its owner was disposed");
 }
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn the_desktop_shows_until_a_window_or_a_lock_covers_it_and_ends_with_its_context() {
+  let sway = Sway::start();
+  let runtime = Runtime::current();
+  type Kept = Option<(Cx, Signal<bool>, ReadSignal<bool>, usize)>;
+  let kept: Rc<std::cell::RefCell<Kept>> = Rc::default();
+  let hold = Rc::clone(&kept);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    // The window list lives under the root, shared by every caller.
+    let _ = cx.toplevels();
+    let before = Runtime::current().node_count();
+    let child = cx.child();
+    let on = child.signal(false);
+    child.session_lock(lock_screen(move || on.get()));
+    let shown = child.desktop_visible("HEADLESS-1");
+    *hold.borrow_mut() = Some((child, on, shown, before));
+  })
+  .expect("the root closure runs");
+  let (on, shown) = kept
+    .borrow()
+    .as_ref()
+    .map(|(_, on, shown, _)| (*on, *shown))
+    .expect("the root ran");
+  settle(&mut shell);
+  assert!(shown.get_untracked(), "an empty desktop shows");
+
+  // Outside Hyprland, niri and Sway's IPC, as this in-process shell is,
+  // the windows come from wlr-foreign-toplevel-management.
+  let window = AppWindow::new(&sway, "app", "one");
+  run_until(&mut shell, "the window to cover it", |_| {
+    !shown.get_untracked()
+  });
+  drop(window);
+  run_until(&mut shell, "the window to go", |_| shown.get_untracked());
+
+  on.set(true);
+  run_until(&mut shell, "the lock to cover it", |_| {
+    !shown.get_untracked()
+  });
+  on.set(false);
+  run_until(&mut shell, "the unlock", |_| shown.get_untracked());
+
+  let (child, _, _, before) = kept.borrow_mut().take().expect("the root ran");
+  child.owner().dispose();
+  run_until(&mut shell, "the idle watch to end", |platform| {
+    platform.idle_watches() == 0 && platform.session_locks() == 0
+  });
+  runtime.flush();
+  assert_eq!(runtime.node_count(), before, "everything it made is freed");
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_desktop_visible_signal_wakes_nothing_while_nothing_changes() {
+  let sway = Sway::start();
+  let mut shell = Shell::new(sway.connect(), |cx| {
+    cx.per_output(|cx, output| {
+      let shown = cx.desktop_visible(&output.name());
+      PanelWindow::new(output)
+        .anchors(Edge::Top | Edge::Left | Edge::Right)
+        .height(20)
+        .child(Text::new(move || {
+          if shown.get() { "shown" } else { "covered" }.to_string()
+        }))
+    });
+  })
+  .expect("the root closure runs");
+  run_until(&mut shell, "the bar's first frame", |platform| {
+    shown_on(platform, "HEADLESS-1").is_some()
+  });
+  settle(&mut shell);
+  let before = shell.platform().stats();
+  let waited = Instant::now();
+  shell
+    .dispatch(Some(Duration::from_secs(5)))
+    .expect("the connection works");
+  let waited = waited.elapsed();
+  assert!(
+    waited >= Duration::from_millis(4950),
+    "something woke the loop after {waited:?}"
+  );
+  let after = shell.platform().stats();
+  assert_eq!(
+    after.wayland_wakeups, before.wayland_wakeups,
+    "Wayland events"
+  );
+  assert_eq!(after.commits, before.commits, "frames");
+}

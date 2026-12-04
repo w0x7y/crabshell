@@ -1,5 +1,6 @@
 mod events;
 mod headless;
+mod occupied;
 mod outputs;
 
 use std::cell::Cell;

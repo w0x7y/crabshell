@@ -327,6 +327,7 @@ impl Shell {
       clipboard: Cell::new(None),
       control: OnceCell::new(),
       locked: Cell::new(false),
+      screen_locked: cx.signal(false),
       alone: Cell::new(!beside),
       until_alone: RefCell::default(),
       renderer_override,
@@ -601,6 +602,9 @@ impl Shell {
       return;
     };
     service.locked.set(locked);
+    // Set after this dispatch's flush, so a wakeup runs its effects.
+    service.screen_locked.set(locked);
+    service.signal.wakeup();
     if let Some(writer) = service.control.get() {
       control::send(writer, if locked { "locked" } else { "unlocked" });
     }
@@ -719,6 +723,8 @@ struct Service {
   /// Whether any session lock holds the compositor, asked to, or waits
   /// for an unlock to finish.
   locked: Cell<bool>,
+  /// `locked` as a signal, for `cx.desktop_visible`.
+  screen_locked: Signal<bool>,
   /// False while the shell runs beside the one a reload replaces, until
   /// the supervisor says `alone`.
   alone: Cell<bool>,
@@ -1305,6 +1311,32 @@ pub trait ShellExt {
   where
     T: Serialize + DeserializeOwned + 'static;
 
+  /// Whether the desktop on `output`, such as `DP-1`, shows: `true` while
+  /// its shown workspace holds no window, the user has given input in the
+  /// last 5 minutes, as [`idle_monitor`](Self::idle_monitor) tells, and no
+  /// session lock of this shell holds the screen. A desktop widget pauses
+  /// its meters and animations while it is `false`.
+  ///
+  /// Windows come from Hyprland's, niri's or Sway's IPC when the shell runs
+  /// under one, told by `HYPRLAND_INSTANCE_SIGNATURE`, `NIRI_SOCKET` or
+  /// `SWAYSOCK`, and elsewhere from wlr-foreign-toplevel-management: any
+  /// window on the output that isn't minimized covers it, so a compositor
+  /// that keeps a hidden workspace's windows on its output counts them.
+  /// Everything it follows is told by the compositor, so nothing wakes the
+  /// shell while nothing changes. It lasts as long as this context. A lock
+  /// another program holds isn't seen.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// fn clock(cx: &Cx, output: &Output) -> Text {
+  ///     let shown = cx.desktop_visible(&output.name());
+  ///     let frames = cx.frames(move || shown.get());
+  ///     Text::new(move || format!("{:.0}", frames.get().as_secs_f32()))
+  /// }
+  /// ```
+  fn desktop_visible(&self, output: &str) -> ReadSignal<bool>;
+
   /// Lets the command line call `handler` as `crabshell ipc <target>
   /// <function> [args...]`, for as long as this context lives. It gets the
   /// arguments, and its `Ok` text is printed or its `Err` text reported
@@ -1606,6 +1638,16 @@ impl ShellExt for Cx {
       .stored
       .signal(key, default)
       .unwrap_or_else(|default| self.signal(default))
+  }
+
+  fn desktop_visible(&self, output: &str) -> ReadSignal<bool> {
+    let Some(service) = self.service::<Service>() else {
+      tracing::error!("cx.desktop_visible needs the shell crabshell::run starts; it stays false");
+      return self.signal(false).read_only();
+    };
+    let covered = crate::desktop::covered(self, output);
+    let idle = self.idle_monitor(crate::desktop::IDLE);
+    crate::desktop::visible(self, covered, idle, service.screen_locked.read_only())
   }
 
   #[track_caller]

@@ -194,3 +194,21 @@ fn a_command_sent_as_a_kind_goes_unwanted_still_runs() {
   }
   assert!(lost.is_empty(), "lost {} of 20: {lost:?}", lost.len());
 }
+
+#[test]
+#[ignore = "needs sway and swaymsg; run by hand"]
+fn occupied_workspaces_follow_a_window_in_the_private_sway() {
+  let (sway, mut shell) = start();
+  let occupied = shell.cx.sway().occupied_workspaces();
+  let workspaces = shell.cx.sway().workspaces();
+  shell.run_until("the first lists", || !workspaces.get_untracked().is_empty());
+  assert_eq!(occupied.get_untracked(), Vec::<String>::new());
+  let window = private::AppWindow::new(&sway, "app", "one");
+  shell.run_until("the window's workspace", || {
+    occupied.get_untracked() == ["1"]
+  });
+  sway.msg(&["move", "container", "to", "workspace", "2"]);
+  shell.run_until("the window to move", || occupied.get_untracked() == ["2"]);
+  drop(window);
+  shell.run_until("the window to go", || occupied.get_untracked().is_empty());
+}

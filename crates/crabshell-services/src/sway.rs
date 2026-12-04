@@ -239,6 +239,17 @@ impl Sway {
     }
   }
 
+  /// The names of the workspaces that hold a window, tiling or floating,
+  /// from Sway's tree, kept current from its window events. Empty while
+  /// Sway isn't connected. Sway is asked on the first call, so a bar that
+  /// never asks doesn't wake for windows.
+  pub fn occupied_workspaces(&self) -> ReadSignal<Vec<String>> {
+    match &self.service {
+      Some(service) => service.occupied(),
+      None => self.owner.signal(Vec::new()).read_only(),
+    }
+  }
+
   /// When the workspace event that led to the current list arrived, so
   /// the shell can log how long a switch took to reach the screen.
   /// `None` for a list that followed no event, such as the first.
@@ -358,6 +369,9 @@ struct State {
   /// `None` until a config asks for the outputs, so a bar that shows only
   /// workspaces never subscribes to output events.
   outputs: Option<Signal<Vec<SwayOutput>>>,
+  /// `None` until a config asks which workspaces hold windows, so nothing
+  /// else subscribes to window events.
+  occupied: Option<Signal<Vec<String>>>,
   changed_at: Option<Instant>,
   /// The config's handlers, in the order given.
   listeners: Vec<Listener>,
@@ -392,6 +406,44 @@ struct Connection {
   awaiting: usize,
 }
 
+/// A node of `GET_TREE`'s answer, with only what tells whether a
+/// workspace holds windows.
+#[derive(Deserialize)]
+struct Node {
+  #[serde(default)]
+  name: Option<String>,
+  #[serde(rename = "type", default)]
+  kind: String,
+  #[serde(default)]
+  nodes: Vec<Node>,
+  #[serde(default)]
+  floating_nodes: Vec<Node>,
+}
+
+impl Node {
+  /// Adds the names of the workspaces under this node that hold a window
+  /// to `names`, leaving out the scratchpad's.
+  fn occupied(&self, names: &mut Vec<String>) {
+    if self.kind == "workspace" {
+      let name = self.name.as_deref().unwrap_or_default();
+      let windows = !self.nodes.is_empty() || !self.floating_nodes.is_empty();
+      if windows && name != "__i3_scratch" {
+        names.push(name.to_owned());
+      }
+      return;
+    }
+    for node in &self.nodes {
+      node.occupied(names);
+    }
+  }
+}
+
+/// The `change` of a window event.
+#[derive(Deserialize)]
+struct Change {
+  change: String,
+}
+
 /// Sway's answer to a `SUBSCRIBE` or to one command.
 #[derive(Deserialize)]
 struct Outcome {
@@ -418,6 +470,7 @@ impl Service {
     *self.state.borrow_mut() = Some(State {
       workspaces,
       outputs: None,
+      occupied: None,
       changed_at: None,
       listeners: Vec::new(),
       next_listener: 0,
@@ -450,6 +503,24 @@ impl Service {
       self.flush_with(state);
     }
     outputs.read_only()
+  }
+
+  /// The workspaces with windows, asking Sway if this is the first ask.
+  fn occupied(self: &Rc<Self>) -> ReadSignal<Vec<String>> {
+    let mut state = self.state.borrow_mut();
+    let state = state.as_mut().expect("invariant: started by cx.sway()");
+    if let Some(occupied) = state.occupied {
+      return occupied.read_only();
+    }
+    let occupied = self.shared.root.signal(Vec::new());
+    state.occupied = Some(occupied);
+    let wanted = state.wanted();
+    if let Some(connection) = state.connection.as_mut() {
+      connection.subscribe(&wanted);
+      connection.request(ipc::GET_TREE, b"");
+      self.flush_with(state);
+    }
+    occupied.read_only()
   }
 
   /// Adds a handler, subscribing to the kinds no other wants yet. Its id.
@@ -586,6 +657,9 @@ impl Service {
     connection.request(ipc::GET_WORKSPACES, b"");
     if state.outputs.is_some() {
       connection.request(ipc::GET_OUTPUTS, b"");
+    }
+    if state.occupied.is_some() {
+      connection.request(ipc::GET_TREE, b"");
     }
     state.connection = Some(connection);
     self.flush_with(&mut *state);
@@ -737,6 +811,9 @@ impl Service {
     if let Some(outputs) = state.outputs {
       replace(outputs, Vec::new());
     }
+    if let Some(occupied) = state.occupied {
+      replace(occupied, Vec::new());
+    }
     self.retry_later();
   }
 
@@ -798,6 +875,9 @@ impl State {
     if self.outputs.is_some() {
       wanted.push("output");
     }
+    if self.occupied.is_some() {
+      wanted.push("window");
+    }
     for kind in self.listeners.iter().flat_map(|listener| &listener.kinds) {
       let name = kind.wire().1;
       if !wanted.contains(&name) {
@@ -817,6 +897,7 @@ impl State {
     };
     let now = Instant::now();
     let mut outputs_changed = false;
+    let mut windows_moved = false;
     while let Some((kind, payload)) = ipc::decode(&mut connection.inbox)? {
       // Events have the high bit set; anything else answers a request.
       if kind & 0x8000_0000 == 0 {
@@ -841,6 +922,16 @@ impl State {
             }
           }
           Err(error) => tracing::warn!(%error, "a bad output list from Sway"),
+        },
+        ipc::GET_TREE => match serde_json::from_slice::<Node>(&payload) {
+          Ok(tree) => {
+            if let Some(occupied) = self.occupied {
+              let mut names = Vec::new();
+              tree.occupied(&mut names);
+              replace(occupied, names);
+            }
+          }
+          Err(error) => tracing::warn!(%error, "a bad tree from Sway"),
         },
         ipc::SUBSCRIBE => match serde_json::from_slice::<Outcome>(&payload) {
           Ok(Outcome { success: true, .. }) => {}
@@ -873,6 +964,13 @@ impl State {
           let outputs = self.outputs.is_some()
             && matches!(kind, SwayEventKind::Workspace | SwayEventKind::Output);
           outputs_changed |= outputs;
+          // Only these change which workspaces hold windows; a title
+          // change, the commonest, doesn't.
+          let moved = self.occupied.is_some()
+            && kind == SwayEventKind::Window
+            && serde_json::from_slice::<Change>(&payload)
+              .is_ok_and(|event| matches!(event.change.as_str(), "new" | "close" | "move"));
+          windows_moved |= moved;
           let listened = self
             .listeners
             .iter()
@@ -884,7 +982,10 @@ impl State {
               }
               _ => tracing::warn!(?kind, "a bad event from Sway"),
             }
-          } else if kind != SwayEventKind::Workspace && !outputs {
+          } else if kind != SwayEventKind::Workspace
+            && !outputs
+            && !(kind == SwayEventKind::Window && self.occupied.is_some())
+          {
             connection.stale = true;
           }
         }
@@ -894,6 +995,9 @@ impl State {
     // them.
     if outputs_changed {
       connection.request(ipc::GET_OUTPUTS, b"");
+    }
+    if windows_moved {
+      connection.request(ipc::GET_TREE, b"");
     }
     Ok(events)
   }

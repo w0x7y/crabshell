@@ -351,6 +351,26 @@ Row::new().style(move || {
           its layer is kept between frames from its first moving frame instead
           of redrawing its children.
         </p>
+        <h2 id="desktop-visible">Pausing while nobody sees it</h2>
+        <p>
+          <code>cx.desktop_visible(output)</code> is a
+          <code>ReadSignal&lt;bool&gt;</code>, true while the desktop on that
+          monitor shows: its shown workspace holds no window, the user gave
+          input in the last 5 minutes, and no lock screen of the shell covers
+          it. Run a desktop widget's meters and animations only while it is
+          true.
+        </p>
+        <pre><code class="rs">let shown = cx.desktop_visible(&amp;output.name());
+// Spins once every 4 s, only while the desktop shows.
+let spin = cx.cycle(move || shown.get(), Transition::new(4000));</code></pre>
+        <p>
+          Under Hyprland, niri and Sway the windows come from the compositor's
+          IPC. Elsewhere they come from wlr-foreign-toplevel-management, where
+          any window on the monitor that isn't minimized counts, even one on a
+          hidden workspace if the compositor keeps it there. The compositor
+          tells every change, so the signal wakes nothing while nothing changes.
+          A lock screen from another program isn't seen.
+        </p>
       </article>
     </main>
   </body>

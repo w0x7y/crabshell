@@ -155,6 +155,15 @@ Row::new().gap(4).children_keyed(
           working connection that drops is retried every 2 s.
         </p>
         <p>
+          <code>occupied_workspaces()</code> names the workspaces that hold a
+          window, tiling or floating, from Sway's tree. Sway is asked for it on
+          the first call and again when a window opens, closes or moves, never
+          for a title change, so a bar that doesn't call it never hears of
+          windows.
+        </p>
+        <pre><code class="rs">let occupied = cx.sway().occupied_workspaces();
+let dot = move |name: &amp;str| occupied.with(|names| names.iter().any(|n| n == name));</code></pre>
+        <p>
           Sway deletes an empty workspace once it isn't shown. For a fixed set
           of numbered slots, build them yourself and look each one up in the
           list.
