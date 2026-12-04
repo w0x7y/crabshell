@@ -2175,6 +2175,113 @@ fn a_floating_window_shows_closes_comes_back_and_opens_popups() {
   });
 }
 
+/// The Sway node titled `title`: its type and its rectangle as x, y,
+/// width and height, which Sway lists before the name.
+fn sway_node(sway: &Sway, title: &str) -> (String, [i32; 4]) {
+  let tree = sway_tree(sway);
+  let name = tree
+    .find(&format!("\"name\":\"{title}\""))
+    .expect("the node");
+  let node = &tree[..name];
+  let value = |from: &str, key: &str| {
+    let value = &from[from.rfind(&format!("\"{key}\":")).expect("the key") + key.len() + 3..];
+    value[..value.find([',', '}']).expect("its end")]
+      .trim_matches('"')
+      .to_string()
+  };
+  let rect = &node[node.rfind("\"rect\":{").expect("its rect")..];
+  let rect = &rect[..=rect.find('}').expect("its end")];
+  let side = |key| value(rect, key).parse().expect("a number");
+  (
+    value(node, "type"),
+    [side("x"), side("y"), side("width"), side("height")],
+  )
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_title_bar_drags_the_window_and_its_x_closes_it() {
+  const TITLE: &str = "crabshell-title-bar";
+  let sway = Sway::start();
+  sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1"]);
+  // Sway would draw its title bar on this window, but for ours.
+  sway.msg(&["default_floating_border", "normal"]);
+  let mut pointer = VirtualPointer::new(&sway);
+  let mut shell = Shell::new(&sway);
+  shell.wait_for_bar("HEADLESS-1");
+  let cx = Cx::new(shell.runtime.new_owner());
+  let open = cx.signal(true);
+  let square = Style::new().width(20.0).height(20.0);
+  let floating = FloatingWindow::new()
+    .title(TITLE)
+    .width(300)
+    .height(200)
+    // A fixed size floats it on Sway and Hyprland.
+    .min_size((300, 200))
+    .max_size((300, 200))
+    .visible(move || open.get())
+    .on_close(move |_| open.set(false))
+    .style(Style::new().background(Color::hex("#c0c0c0")))
+    .title_bar(
+      Row::new()
+        .style(Style::new().background(Color::hex("#000080")))
+        .child(Text::new("title"))
+        .child(Spacer::new())
+        .child(
+          Button::new(Text::new("X"))
+            .style(square)
+            .on_click(|cx| cx.close_window()),
+        ),
+    )
+    .child(Text::new("body"));
+  let id = shell
+    .event_loop
+    .platform()
+    .add_window(Window::floating(&cx, floating));
+  run_until(&mut shell.event_loop, "the floating window", |platform| {
+    platform
+      .window_info(id)
+      .is_some_and(|info| info.commits > 0)
+  });
+  // Sway floats it and, asked for none, draws no title bar or border
+  // around it, which would make it 304 by 227.
+  let (kind, [x, y, width, height]) = sway_node(&sway, TITLE);
+  assert_eq!((kind.as_str(), width, height), ("floating_con", 300, 200));
+
+  // A press on the title starts a drag. A virtual pointer's clicks never
+  // reached a toplevel on Sway, so Sway's own cursor presses.
+  pointer.move_to(960, 600, (1920, 1080));
+  settle(&mut shell.event_loop);
+  let at = |x: i32, y: i32| {
+    sway.msg(&["seat", "-", "cursor", "set", &x.to_string(), &y.to_string()]);
+  };
+  at(x + 10, y + 10);
+  sway.msg(&["seat", "-", "cursor", "press", "button1"]);
+  settle(&mut shell.event_loop);
+  // Sway's cursor commands warp without dragging; the virtual pointer's
+  // motion drags.
+  pointer.move_to((x + 110) as u32, (y + 60) as u32, (1920, 1080));
+  // The virtual pointer's position may round a pixel off.
+  let near = |at: i32, to: i32| (to - 1..=to + 1).contains(&at);
+  run_until(&mut shell.event_loop, "the window to move", |_| {
+    let [at_x, at_y, ..] = sway_node(&sway, TITLE).1;
+    near(at_x, x + 100) && near(at_y, y + 50)
+  });
+  sway.msg(&["seat", "-", "cursor", "release", "button1"]);
+  settle(&mut shell.event_loop);
+
+  // The X closes it: on_close hides it.
+  let [x, y, ..] = sway_node(&sway, TITLE).1;
+  at(x + 290, y + 10);
+  sway.msg(&["seat", "-", "cursor", "press", "button1"]);
+  sway.msg(&["seat", "-", "cursor", "release", "button1"]);
+  run_until(&mut shell.event_loop, "the window to close", |_| {
+    !open.get_untracked()
+  });
+  settle(&mut shell.event_loop);
+  assert!(!sway_tree(&sway).contains(TITLE));
+}
+
 /// Adds a panel covering HEADLESS-1 in the bottom layer, below every
 /// other window, and waits for it. Returns how many clicks reached it.
 fn add_floor(shell: &mut Shell, cx: &Cx) -> Signal<u32> {

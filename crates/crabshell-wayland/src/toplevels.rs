@@ -27,10 +27,14 @@ impl Platform {
     entry.window.take_surface_changed();
     let wl_surface = self.compositor.create_surface(&self.qh);
     let fractional = self.scale_objects(&wl_surface);
-    // Title bars and borders are the compositor's, where it draws them.
-    let toplevel = self
-      .xdg
-      .create_window(wl_surface, WindowDecorations::RequestServer, &self.qh);
+    // Title bars and borders are the compositor's, where it draws them,
+    // unless the window draws its own, so there are never two.
+    let decorations = if config.title_bar {
+      WindowDecorations::RequestClient
+    } else {
+      WindowDecorations::RequestServer
+    };
+    let toplevel = self.xdg.create_window(wl_surface, decorations, &self.qh);
     apply(&toplevel, config, None);
     // An empty commit asks for the first configure.
     toplevel.commit();
