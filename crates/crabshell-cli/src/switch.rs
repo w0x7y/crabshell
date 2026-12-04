@@ -4,7 +4,7 @@
 //! after a verified backup, and the supervisor's own rebuild and reload
 //! pick them up. Its children in `/proc` say how that went.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -21,6 +21,11 @@ pub(crate) enum Use {
 /// Entries at the top of a config that are never copied, backed up or
 /// replaced: build output, and the user's own repository.
 const KEPT: [&str; 2] = ["target", ".git"];
+
+/// Entries at the top of a config crate that `use` always copies: what
+/// cargo builds from, and the usual place for pictures and fonts a config
+/// builds in or reads beside itself.
+const BUILT: [&str; 5] = ["Cargo.toml", "Cargo.lock", "build.rs", "src", "assets"];
 
 /// Where a switch stages the new config and parks the old one, inside the
 /// config directory so the renames stay on one filesystem. Hidden, so the
@@ -68,12 +73,31 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
     }
     None => Vec::new(),
   };
+  // A backup is put back whole; a config crate brings only what it builds from.
+  let only = match what {
+    Use::Dir(_) => {
+      let only = built_from(&source);
+      let left: Vec<String> = top_names(&source)
+        .into_iter()
+        .filter(|name| !skipped(name) && !only.contains(name))
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+      if !left.is_empty() {
+        crate::log(&format!(
+          "left out {}; `crabshell use` copies only what the config builds from",
+          left.join(", ")
+        ));
+      }
+      Some(only)
+    }
+    _ => None,
+  };
   let backup = back_up(config, backups)?;
   let saved = match &backup {
     Some(backup) => format!("; the config you had is in {}", backup.display()),
     None => String::new(),
   };
-  put_in_place(&source, config).map_err(|error| {
+  put_in_place(&source, config, only.as_deref()).map_err(|error| {
     let back = match &backup {
       Some(backup) => format!(
         "; `crabshell use {}` puts your config back",
@@ -269,7 +293,7 @@ fn back_up(config: &Path, backups: &Path) -> Result<Option<PathBuf>, String> {
   // Renamed once checked, so a half-made backup is never the newest.
   let partial = backups.join(format!("{name}.partial"));
   let _ = std::fs::remove_dir_all(&partial);
-  let checked = copy_tree(config, &partial, true)
+  let checked = copy_tree(config, &partial, true, None)
     .and_then(|()| Ok(listing(config, true)? == listing(&partial, false)?));
   match checked {
     Ok(true) => {}
@@ -329,18 +353,20 @@ fn skipped(name: &OsStr) -> bool {
 }
 
 /// Copies the tree at `from` to a new directory `to`, symlinks as
-/// symlinks, leaving out [`skipped`] entries at the top.
-fn copy_tree(from: &Path, to: &Path, top: bool) -> std::io::Result<()> {
+/// symlinks, leaving out [`skipped`] entries at the top, and with `only`,
+/// any top entry it doesn't name.
+fn copy_tree(from: &Path, to: &Path, top: bool, only: Option<&[OsString]>) -> std::io::Result<()> {
   std::fs::create_dir(to)?;
   for entry in std::fs::read_dir(from)? {
     let entry = entry?;
-    if top && skipped(&entry.file_name()) {
+    let name = entry.file_name();
+    if top && (skipped(&name) || only.is_some_and(|only| !only.contains(&name))) {
       continue;
     }
-    let (path, copy) = (entry.path(), to.join(entry.file_name()));
+    let (path, copy) = (entry.path(), to.join(&name));
     let kind = entry.file_type()?;
     if kind.is_dir() {
-      copy_tree(&path, &copy, false)?;
+      copy_tree(&path, &copy, false, None)?;
     } else if kind.is_symlink() {
       std::os::unix::fs::symlink(std::fs::read_link(&path)?, &copy)?;
     } else if kind.is_file() {
@@ -397,11 +423,12 @@ fn walk(
   Ok(())
 }
 
-/// Makes `config` hold what `source` holds, but for [`KEPT`] entries. The
+/// Makes `config` hold what `source` holds, but for [`KEPT`] entries and,
+/// with `only`, top entries it doesn't name. The
 /// new config is copied in beside the old first, then each entry is
 /// renamed into place, `src` and `Cargo.toml` last: the supervisor builds
 /// 300 ms after its last change to them, by when the rest has arrived.
-fn put_in_place(source: &Path, config: &Path) -> std::io::Result<()> {
+fn put_in_place(source: &Path, config: &Path, only: Option<&[OsString]>) -> std::io::Result<()> {
   std::fs::create_dir_all(config)?;
   let (staged, parked) = (config.join(STAGED), config.join(PARKED));
   // Left by a switch that was stopped halfway.
@@ -410,7 +437,7 @@ fn put_in_place(source: &Path, config: &Path) -> std::io::Result<()> {
       std::fs::remove_dir_all(dir)?;
     }
   }
-  copy_tree(source, &staged, true)?;
+  copy_tree(source, &staged, true, only)?;
   std::fs::create_dir(&parked)?;
   for entry in std::fs::read_dir(config)? {
     let name = entry?.file_name();
@@ -430,4 +457,66 @@ fn put_in_place(source: &Path, config: &Path) -> std::io::Result<()> {
   }
   std::fs::remove_dir(&staged)?;
   std::fs::remove_dir_all(&parked)
+}
+
+/// The names at the top of `dir`, sorted.
+fn top_names(dir: &Path) -> Vec<OsString> {
+  let mut names: Vec<OsString> = std::fs::read_dir(dir)
+    .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+    .unwrap_or_default();
+  names.sort();
+  names
+}
+
+/// The top entries of the config crate at `dir`, a canonical path, that
+/// its build reads: [`BUILT`], and those a `path = "..."` or `build = "..."`
+/// in its `Cargo.toml` or a plain string in an `include_bytes!` or
+/// `include_str!` under `src` names.
+fn built_from(dir: &Path) -> Vec<OsString> {
+  let mut named: Vec<PathBuf> = Vec::new();
+  let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
+  for key in ["path", "build"] {
+    named.extend(strings_after(&manifest, key, '=').map(|path| dir.join(path)));
+  }
+  // Symlinks aren't followed, so a loop can't keep the walk going.
+  let mut dirs = vec![dir.join("src")];
+  while let Some(at) = dirs.pop() {
+    for entry in std::fs::read_dir(&at).into_iter().flatten().flatten() {
+      let (path, kind) = (entry.path(), entry.file_type());
+      if kind.as_ref().is_ok_and(std::fs::FileType::is_dir) {
+        dirs.push(path);
+      } else if path.extension() == Some(OsStr::new("rs"))
+        && let Ok(text) = std::fs::read_to_string(&path)
+      {
+        for include in ["include_bytes!", "include_str!"] {
+          named.extend(strings_after(&text, include, '(').map(|file| at.join(file)));
+        }
+      }
+    }
+  }
+  let mut names: Vec<OsString> = BUILT.iter().map(OsString::from).collect();
+  for path in named {
+    // Canonical, so `..` is resolved; one outside `dir` isn't copied.
+    let top = path.canonicalize().ok().and_then(|path| {
+      let inside = path.strip_prefix(dir).ok()?;
+      inside
+        .components()
+        .next()
+        .map(|top| top.as_os_str().to_owned())
+    });
+    if let Some(top) = top.filter(|top| !names.contains(top)) {
+      names.push(top);
+    }
+  }
+  names
+}
+
+/// Each string literal in `text` that follows `word`, spaces and `then`,
+/// as in `path = "x"` or `include_bytes!("x")`. A line scan, not a parser.
+fn strings_after<'a>(text: &'a str, word: &'a str, then: char) -> impl Iterator<Item = &'a str> {
+  text.match_indices(word).filter_map(move |(at, _)| {
+    let rest = text[at + word.len()..].trim_start();
+    let rest = rest.strip_prefix(then)?.trim_start().strip_prefix('"')?;
+    rest.split_once('"').map(|(found, _)| found)
+  })
 }

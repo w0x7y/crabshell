@@ -253,12 +253,21 @@ $ crabshell use --list
 $ crabshell use --restore</code></pre>
         <p>
           <code>target/</code> and <code>.git/</code> stay where they are.
-          <code>use</code> refuses a directory that isn't a config, meaning a
-          <code>Cargo.toml</code> that depends on <code>crabshell</code> and a
-          <code>src/main.rs</code>, and it refuses while
-          <code>crabshell run</code> is building. A path dependency in the new
-          config must be absolute or inside it, since the files move. If the new
-          config doesn't build, the old shell keeps running,
+          <code>use</code> copies only what the config builds from:
+          <code>Cargo.toml</code>, <code>Cargo.lock</code>,
+          <code>build.rs</code>, <code>src/</code> and <code>assets/</code>,
+          plus any other top-level file or directory that a
+          <code>path = "..."</code> or <code>build = "..."</code> in
+          <code>Cargo.toml</code>, or a plain string in an
+          <code>include_bytes!</code> or <code>include_str!</code> under
+          <code>src/</code>, points into. It names what it left out, such as a
+          showcase's videos and screenshots. Keep files the shell reads at run
+          time in <code>assets/</code>. <code>use</code> refuses a directory
+          that isn't a config, meaning a <code>Cargo.toml</code> that depends on
+          <code>crabshell</code> and a <code>src/main.rs</code>, and it refuses
+          while <code>crabshell run</code> is building. A path dependency in the
+          new config must be absolute or inside it, since the files move. If the
+          new config doesn't build, the old shell keeps running,
           <code>use</code> exits with 1, and <code>crabshell check</code> shows
           the errors.
         </p>

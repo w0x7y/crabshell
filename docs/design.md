@@ -637,6 +637,7 @@ Rules settled for `crabshell use` (0.14):
 
 - The supervisor watches one directory and can't be told to watch another, so `use` moves the new config's files into the config directory. It copies the new config into a hidden `.crabshell-use-new` there, parks each old entry it replaces or lacks in `.crabshell-use-old`, renames each new entry into place with `src` and `Cargo.toml` last, then removes both. The supervisor builds 300 ms after its last change, by when every file has arrived.
 - `target/` and `.git/` at the top of either directory are never copied, backed up or replaced.
+- From a config crate it copies only the top-level entries the build reads: `Cargo.toml`, `Cargo.lock`, `build.rs`, `src/` and `assets/`, and any other that a `path = "..."` or `build = "..."` in `Cargo.toml`, or a plain string literal in an `include_bytes!` or `include_str!` under `src/`, resolves into; a path outside the directory, or one built with `concat!`, adds nothing. It logs the names it left out. The old config's other entries are backed up and removed as before, and `--restore` puts a backup back whole.
 - First it copies the config to `$XDG_STATE_HOME/crabshell/backups/<YYYYMMDD-HHMMSS>` in UTC (`~/.local/state` without the variable), in a directory only the user can read. It compares the copy with the config byte for byte and only then renames it from `.partial`; a copy that doesn't match switches nothing. Crabshell never removes a backup, since one may be the only copy of the user's config: `use --list` lists them, oldest first, and old ones go with `rm -r`.
 - `--restore` puts the newest backup back the same way, backing up what it replaces first, so a second `--restore` goes back again.
 - It refuses a directory without a `Cargo.toml` that depends on `crabshell` and a `src/main.rs`, the config directory or one inside or around it, and any switch while the supervisor's cargo runs. The files move, so a path dependency in the new `Cargo.toml` must be absolute or inside the new config.
@@ -1817,6 +1818,7 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 - `crabshell use` prints every line it says, the last one too, on stderr with the `crabshell:` prefix.
 - `crabshell preview` checks the config directory before looking for `sway`, so a wrong directory is named even where Sway isn't installed.
 - `crabshell preview --ipc` passes the words after the function, up to the next `--` option, as the call's arguments, as `crabshell ipc` does.
+- `crabshell use` copies only what a config builds from, not a showcase's videos and screenshots, and names what it left out.
 
 ## Rules for AI agents
 

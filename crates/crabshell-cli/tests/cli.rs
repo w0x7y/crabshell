@@ -1653,10 +1653,34 @@ fn use_backs_up_the_config_and_puts_the_new_one_in_its_place() {
   fake_source(&source, "fn main() {}");
   std::fs::create_dir_all(source.join(".git")).expect("a repo");
   std::fs::write(source.join(".git/HEAD"), "the showcase's").expect("written");
+  // Built in: a file a source names, and one the build script reads.
+  std::fs::create_dir_all(source.join("src/ui")).expect("a module");
+  std::fs::write(
+    source.join("src/ui/wall.rs"),
+    "const WALL: &[u8] = include_bytes! ( \"../../wall.png\" );",
+  )
+  .expect("written");
+  std::fs::write(source.join("wall.png"), "a picture").expect("written");
+  std::fs::write(source.join("build.rs"), "fn main() {}").expect("written");
+  std::fs::write(source.join("Cargo.lock"), "# locked").expect("written");
+  // Not built from: what a showcase keeps beside its config.
+  std::fs::create_dir_all(source.join("captures")).expect("captures");
+  std::fs::write(source.join("captures/demo.mp4"), "a video").expect("written");
+  std::fs::write(source.join("README.md"), "a showcase").expect("written");
 
   let done = home.run(&["use", source.to_str().expect("UTF-8")]);
   assert!(done.status.success(), "{}", text(&done.stderr));
   let said = text(&done.stderr);
+  assert!(
+    said.contains("crabshell: left out README.md, captures; "),
+    "{said}"
+  );
+  assert_eq!(read(config.join("wall.png")), "a picture");
+  assert_eq!(read(config.join("build.rs")), "fn main() {}");
+  assert_eq!(read(config.join("Cargo.lock")), "# locked");
+  assert!(config.join("src/ui/wall.rs").is_file());
+  assert!(!config.join("captures").exists(), "the videos stay out");
+  assert!(!config.join("README.md").exists());
   assert!(said.contains("crabshell: switched to "), "{said}");
   assert!(
     said.contains("\ncrabshell: no `crabshell run` is running"),
@@ -1689,7 +1713,17 @@ fn use_backs_up_the_config_and_puts_the_new_one_in_its_place() {
   left.sort();
   assert_eq!(
     left,
-    [".git", "Cargo.toml", "assets", "crabshell", "src", "target"]
+    [
+      ".git",
+      "Cargo.lock",
+      "Cargo.toml",
+      "assets",
+      "build.rs",
+      "crabshell",
+      "src",
+      "target",
+      "wall.png"
+    ]
   );
 
   let backups = home.backups();

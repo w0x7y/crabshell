@@ -33,7 +33,9 @@ commands:
   ipc TARGET FUNCTION [ARGS...]
                      call one of them and print what it says
   use DIR            back up the config, put the config crate at DIR in its
-                     place, and wait for `crabshell run` to reload it
+                     place (only what it builds from: Cargo.toml, Cargo.lock,
+                     build.rs, src, assets and what those name), and wait for
+                     `crabshell run` to reload it
   use --restore      put the newest backup back the same way
   use --list         list the backups, oldest first
   preview [DIR] [--output PATH] [--size WxH] [--scale S]
