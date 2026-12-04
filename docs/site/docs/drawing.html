@@ -469,6 +469,14 @@ Image::new(move || wallpaper.get()).transition(ImageTransition::crossfade(FADE))
           <code>ffmpeg</code> process. No LGPL libraries are linked, and a shell
           that never mounts a <code>Video</code> starts nothing.
         </p>
+        <div class="warn">
+          <p>
+            Every frame is decoded by ffmpeg. A 1080p wallpaper loop at 24 fps
+            took about 90% of a CPU core across the shell and ffmpeg, and ffmpeg
+            held 540 MiB. Use video for short clips in panels, not as a
+            wallpaper.
+          </p>
+        </div>
         <pre><code class="rs">Video::new("/path/to/clip.mp4")
   .width(320)
   .height(180)
@@ -596,6 +604,14 @@ Image::new(move || picture.get())
           <code>CRABSHELL_RENDERER=cpu</code> or <code>gpu</code> overrides the
           backend at startup.
         </p>
+        <div class="warn">
+          <p>
+            The GPU renderer costs memory even when nothing moves. A shell used
+            about 53 MiB on an AMD integrated GPU and 350 to 490 MiB with
+            NVIDIA's driver, against about 20 MiB on the CPU. Keep the CPU
+            renderer unless you have measured that you need the GPU.
+          </p>
+        </div>
         <h2 id="shaders">Custom WGSL shaders</h2>
         <p>
           <code>ShaderEffect::new(wgsl)</code> runs a custom WGSL fragment
@@ -609,6 +625,15 @@ Image::new(move || picture.get())
           <code>image</code> and <code>image2</code>. Both take a value or a
           closure of <code>Option&lt;IconSource&gt;</code>.
         </p>
+        <div class="warn">
+          <p>
+            An animated shader redraws its widget every frame. A full-screen
+            1080p wallpaper shader at 20 to 30 fps took 7 to 18% of a CPU core
+            on an RTX 3080 Ti and kept the GPU busy, on top of the GPU
+            renderer's memory. Animate small areas, pause while the widget is
+            covered, and use a still image for wallpapers.
+          </p>
+        </div>
         <pre><code class="rs">let glass = ShaderEffect::liquid_glass()
   .style(Style::new().radius(14.0).padding(8, 12))
   .child(Text::new("Status"));
