@@ -479,3 +479,45 @@ fn a_kept_build_keeps_its_name_for_the_state_directory() {
   );
   let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn use_parses_a_directory_restore_or_list() {
+  use super::switch::Use;
+  assert_eq!(
+    parse(&args("use /a/b")),
+    Ok(Task::Use(Use::Dir(PathBuf::from("/a/b"))))
+  );
+  assert_eq!(parse(&args("use --restore")), Ok(Task::Use(Use::Restore)));
+  assert_eq!(parse(&args("use --list")), Ok(Task::Use(Use::List)));
+  for line in ["use", "use a b", "use --list a", "use --force"] {
+    assert!(parse(&args(line)).is_err(), "{line}");
+  }
+}
+
+#[test]
+fn backups_are_named_for_the_utc_time() {
+  use super::switch::stamp;
+  assert_eq!(stamp(0), "19700101-000000");
+  assert_eq!(stamp(951_782_400), "20000229-000000");
+  assert_eq!(stamp(1_764_806_399), "20251203-235959");
+}
+
+#[test]
+fn a_config_is_a_manifest_that_depends_on_crabshell() {
+  use super::switch::depends_on_crabshell;
+  for manifest in [
+    "[dependencies]\ncrabshell = \"0.13\"\n",
+    "[dependencies]\n  crabshell= { path = \"/src\" }\n",
+    "[dependencies]\ncrabshell.workspace = true\n",
+    "[dependencies.crabshell]\nversion = \"0.13\"\n",
+  ] {
+    assert!(depends_on_crabshell(manifest), "{manifest}");
+  }
+  for manifest in [
+    "[dependencies]\ncrabshell-services = \"0.13\"\n",
+    "# crabshell = \"0.13\"\n",
+    "[package]\nname = \"crabshell\"\n",
+  ] {
+    assert!(!depends_on_crabshell(manifest), "{manifest}");
+  }
+}

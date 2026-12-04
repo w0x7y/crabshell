@@ -1522,3 +1522,248 @@ fn locking_as_the_new_shell_is_ready_holds_exit_until_unlocked() {
   assert_eq!(code, Some(0), "{log}");
   assert!(!log.contains("killing it"), "{log}");
 }
+
+/// A config crate for `crabshell use` at `dir`, with `main` as its
+/// program. It depends on a stub `crabshell` beside it, so it builds in
+/// seconds, and has assets and a `target/` that mustn't be copied.
+fn fake_source(dir: &Path, main: &str) {
+  std::fs::create_dir_all(dir.join("src")).expect("a source");
+  std::fs::create_dir_all(dir.join("crabshell/src")).expect("a stub");
+  std::fs::create_dir_all(dir.join("assets")).expect("assets");
+  std::fs::create_dir_all(dir.join("target")).expect("a target");
+  std::fs::write(
+    dir.join("Cargo.toml"),
+    "[package]\nname = \"fake-shell\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+     [dependencies]\ncrabshell = { path = \"crabshell\" }\n\n[workspace]\n",
+  )
+  .expect("written");
+  std::fs::write(
+    dir.join("crabshell/Cargo.toml"),
+    "[package]\nname = \"crabshell\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+  )
+  .expect("written");
+  std::fs::write(dir.join("crabshell/src/lib.rs"), "").expect("written");
+  std::fs::write(dir.join("src/main.rs"), main).expect("written");
+  std::fs::write(dir.join("assets/wall.txt"), "a wallpaper").expect("written");
+  std::fs::write(dir.join("target/junk"), "build output").expect("written");
+}
+
+impl Home {
+  /// The backups `crabshell use` made, oldest first.
+  fn backups(&self) -> Vec<std::path::PathBuf> {
+    let dir = self.0.join(".local/state/crabshell/backups");
+    let mut found: Vec<_> = std::fs::read_dir(dir)
+      .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+      .unwrap_or_default();
+    found.sort();
+    found
+  }
+}
+
+fn read(path: impl AsRef<Path>) -> String {
+  std::fs::read_to_string(path.as_ref())
+    .unwrap_or_else(|error| panic!("{:?}: {error}", path.as_ref()))
+}
+
+#[test]
+fn use_refuses_what_isnt_a_config_and_the_config_itself() {
+  let home = Home::new("use-refuse");
+  std::fs::create_dir_all(home.config().join("src")).expect("a config");
+  std::fs::write(home.config().join("Cargo.toml"), "[package]\n").expect("written");
+  std::fs::write(home.config().join("src/main.rs"), "// mine").expect("written");
+  let plain = home.0.join("plain");
+  std::fs::create_dir_all(plain.join("src")).expect("a crate");
+  std::fs::write(
+    plain.join("Cargo.toml"),
+    "[dependencies]\ncrabshell-services = \"0.13\"\n",
+  )
+  .expect("written");
+  std::fs::write(plain.join("src/main.rs"), "fn main() {}").expect("written");
+  fake_source(&home.config().join("inside"), "fn main() {}");
+  let config = home.config();
+  for (dir, why) in [
+    (home.0.join("missing"), "can't read"),
+    (plain, "isn't a Crabshell config"),
+    (config.clone(), "is the config directory"),
+    (config.join("inside"), "is the config directory"),
+  ] {
+    let done = home.run(&["use", dir.to_str().expect("UTF-8")]);
+    assert_eq!(done.status.code(), Some(1), "{dir:?}");
+    assert!(
+      text(&done.stderr).contains(why),
+      "{dir:?}: {}",
+      text(&done.stderr)
+    );
+  }
+  let restore = home.run(&["use", "--restore"]);
+  assert_eq!(restore.status.code(), Some(1));
+  assert!(
+    text(&restore.stderr).contains("no backups"),
+    "{}",
+    text(&restore.stderr)
+  );
+  assert!(home.run(&["use", "--list"]).status.success());
+  for line in [
+    &["use"][..],
+    &["use", "a", "b"][..],
+    &["use", "--list", "a"][..],
+  ] {
+    assert_eq!(home.run(line).status.code(), Some(2), "{line:?}");
+  }
+  assert!(home.backups().is_empty(), "nothing backed up");
+  assert_eq!(
+    read(config.join("src/main.rs")),
+    "// mine",
+    "nothing changed"
+  );
+}
+
+#[test]
+fn use_backs_up_the_config_and_puts_the_new_one_in_its_place() {
+  let home = Home::new("use-switch");
+  let config = home.config();
+  for dir in ["src/deep", "target", ".git"] {
+    std::fs::create_dir_all(config.join(dir)).expect("a config");
+  }
+  std::fs::write(config.join("Cargo.toml"), "[package]\n").expect("written");
+  std::fs::write(config.join("src/main.rs"), "// mine").expect("written");
+  std::fs::write(config.join("src/deep/x.rs"), "// deep").expect("written");
+  std::fs::write(config.join("notes.txt"), "notes").expect("written");
+  std::fs::write(config.join("target/kept"), "build output").expect("written");
+  std::fs::write(config.join(".git/HEAD"), "mine").expect("written");
+  let source = home.0.join("showcase");
+  fake_source(&source, "fn main() {}");
+  std::fs::create_dir_all(source.join(".git")).expect("a repo");
+  std::fs::write(source.join(".git/HEAD"), "the showcase's").expect("written");
+
+  let done = home.run(&["use", source.to_str().expect("UTF-8")]);
+  assert!(done.status.success(), "{}", text(&done.stderr));
+  assert!(
+    text(&done.stdout).contains("no `crabshell run`"),
+    "{}",
+    text(&done.stdout)
+  );
+  assert_eq!(
+    read(config.join("Cargo.toml")),
+    read(source.join("Cargo.toml"))
+  );
+  assert_eq!(read(config.join("src/main.rs")), "fn main() {}");
+  assert_eq!(read(config.join("assets/wall.txt")), "a wallpaper");
+  assert!(config.join("crabshell/src/lib.rs").is_file());
+  assert!(
+    !config.join("notes.txt").exists(),
+    "what the new config lacks goes"
+  );
+  assert!(!config.join("src/deep").exists());
+  assert!(!config.join("target/junk").exists(), "target isn't copied");
+  assert_eq!(
+    read(config.join("target/kept")),
+    "build output",
+    "nor replaced"
+  );
+  assert_eq!(read(config.join(".git/HEAD")), "mine", "nor .git");
+  let mut left: Vec<String> = std::fs::read_dir(&config)
+    .expect("the config")
+    .flatten()
+    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+    .collect();
+  left.sort();
+  assert_eq!(
+    left,
+    [".git", "Cargo.toml", "assets", "crabshell", "src", "target"]
+  );
+
+  let backups = home.backups();
+  assert_eq!(backups.len(), 1, "{backups:?}");
+  assert_eq!(read(backups[0].join("src/main.rs")), "// mine");
+  assert_eq!(read(backups[0].join("src/deep/x.rs")), "// deep");
+  assert_eq!(read(backups[0].join("notes.txt")), "notes");
+  assert!(!backups[0].join("target").exists(), "without target/");
+  let list = home.run(&["use", "--list"]);
+  assert_eq!(text(&list.stdout), format!("{}\n", backups[0].display()));
+
+  let restored = home.run(&["use", "--restore"]);
+  assert!(restored.status.success(), "{}", text(&restored.stderr));
+  assert_eq!(read(config.join("src/main.rs")), "// mine");
+  assert_eq!(read(config.join("src/deep/x.rs")), "// deep");
+  assert_eq!(read(config.join("notes.txt")), "notes");
+  assert!(!config.join("assets").exists());
+  // What it replaced is backed up too, so a second --restore goes back.
+  let backups = home.backups();
+  assert_eq!(backups.len(), 2, "{backups:?}");
+  assert_eq!(read(backups[1].join("src/main.rs")), "fn main() {}");
+}
+
+#[test]
+fn use_reloads_the_running_shell_and_says_how_it_went() {
+  let home = Home::new("use-reload");
+  home.fake_config("stay");
+  let supervised = home.supervise();
+  let first = home.wait_for_starts(1, Duration::from_secs(60))[0].1;
+  let showcase = home.0.join("showcase");
+  fake_source(&showcase, FAKE_SHELL);
+  let done = home.run(&["use", showcase.to_str().expect("UTF-8")]);
+  assert!(
+    done.status.success(),
+    "{}\n{}",
+    text(&done.stderr),
+    supervised.log()
+  );
+  assert!(
+    text(&done.stdout).contains("the shell runs it now"),
+    "{}",
+    text(&done.stdout)
+  );
+  assert!(!alive(first), "the old shell is gone");
+  // The new config's own record, since the old one's went with it.
+  let second = home.wait_for_starts(1, Duration::from_secs(5))[0].1;
+  assert!(alive(second));
+
+  let broken = home.0.join("broken");
+  fake_source(&broken, "fn main() {");
+  let failed = home.run(&["use", broken.to_str().expect("UTF-8")]);
+  assert_eq!(failed.status.code(), Some(1), "{}", text(&failed.stdout));
+  assert!(
+    text(&failed.stderr).contains("didn't build"),
+    "{}",
+    text(&failed.stderr)
+  );
+  assert!(
+    text(&failed.stderr).contains("use --restore"),
+    "{}",
+    text(&failed.stderr)
+  );
+  assert!(alive(second), "the running shell stays");
+
+  let restored = home.run(&["use", "--restore"]);
+  assert!(restored.status.success(), "{}", text(&restored.stderr));
+  assert!(!alive(second), "replaced by the restored build");
+  assert_eq!(read(home.config().join("src/main.rs")), FAKE_SHELL);
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
+#[test]
+fn use_refuses_while_the_supervisor_builds() {
+  let home = Home::new("use-building");
+  home.fake_config("stay");
+  std::fs::write(
+    home.config().join("build.rs"),
+    "fn main() {\n  std::thread::sleep(std::time::Duration::from_secs(5));\n}\n",
+  )
+  .expect("a slow build");
+  let supervised = home.supervise();
+  wait_in_log(&supervised, "Compiling fake-shell", Duration::from_secs(60));
+  let showcase = home.0.join("showcase");
+  fake_source(&showcase, "fn main() {}");
+  let done = home.run(&["use", showcase.to_str().expect("UTF-8")]);
+  assert_eq!(done.status.code(), Some(1));
+  assert!(
+    text(&done.stderr).contains("is building"),
+    "{}",
+    text(&done.stderr)
+  );
+  assert!(home.backups().is_empty());
+  assert!(home.config().join("build.rs").is_file(), "nothing changed");
+}

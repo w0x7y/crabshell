@@ -563,12 +563,13 @@ Two processes run. The `crabshell` CLI, installed once per machine, is the super
 
 Started without the supervisor on glibc, `crabshell::run` first starts the program again, with `GLIBC_TUNABLES` fixing malloc's `mmap` threshold at 131072 unless it sets one already, as the supervisor does; otherwise a freed wallpaper's memory stays in use. So code in `main` before `run` runs twice: keep `main` to the `run` call. In secure mode, as a setuid program, or when it can't start again, it logs why and runs on as it is. The logged time to the first frame counts from the first start, about 3 ms more.
 
-The CLI has four commands; v0.1 had the first three:
+The CLI has five commands; v0.1 had the first three:
 
 - `crabshell init [--template NAME] [--path DIR]` copies a starter config into `~/.config/crabshell/` (`sway`, `hyprland`, `niri` or `minimal`; default `sway`). It refuses if the directory already exists.
 - `crabshell run` builds the config, starts the shell, watches for edits and supervises.
 - `crabshell check` runs `cargo check` and prints errors, for editors and scripts.
 - `crabshell ipc [<target> <function> [args...]]` calls a running shell's `cx.ipc` handlers, or lists them (Phase 10).
+- `crabshell use <dir>` backs up the config and puts the config crate at `<dir>` in its place, and the running `crabshell run` reloads it (0.14). `--restore` puts the newest backup back, and `--list` lists the backups.
 
 What `crabshell run` does:
 
@@ -629,6 +630,15 @@ Rules settled for the reload handoff (Phase 19):
 - Told to stop, the supervisor sends each shell SIGTERM and SIGKILL 5 s later. If the old shell exits while the new one is being replaced, the newest build starts at once rather than as a crash's restart.
 - A program `cx.process` starts in the new shell waits for `alone` too, so the old shell's run is never doubled.
 - A shell reports `locked` and `unlocked` on the control socket as a session lock begins (`State::Asked` / `State::Locked`) and once the compositor confirms its unlock (`wl_display.sync`). While locked, the shell refuses `handoff` and `exit` by answering `locked`, and the supervisor cancels any reload kill timer and defers the reload (or ends an unready new shell quietly without notifying, or holds `exit` if the new shell is already ready) until `unlocked`. Legacy `save` keeps its exit-at-once behavior for pre-0.8 supervisors.
+
+Rules settled for `crabshell use` (0.14):
+
+- The supervisor watches one directory and can't be told to watch another, so `use` moves the new config's files into the config directory. It copies the new config into a hidden `.crabshell-use-new` there, parks each old entry it replaces or lacks in `.crabshell-use-old`, renames each new entry into place with `src` and `Cargo.toml` last, then removes both. The supervisor builds 300 ms after its last change, by when every file has arrived.
+- `target/` and `.git/` at the top of either directory are never copied, backed up or replaced.
+- First it copies the config to `$XDG_STATE_HOME/crabshell/backups/<YYYYMMDD-HHMMSS>` in UTC (`~/.local/state` without the variable), in a directory only the user can read. It compares the copy with the config byte for byte and only then renames it from `.partial`; a copy that doesn't match switches nothing. Crabshell never removes a backup, since one may be the only copy of the user's config: `use --list` lists them, oldest first, and old ones go with `rm -r`.
+- `--restore` puts the newest backup back the same way, backing up what it replaces first, so a second `--restore` goes back again.
+- It refuses a directory without a `Cargo.toml` that depends on `crabshell` and a `src/main.rs`, the config directory or one inside or around it, and any switch while the supervisor's cargo runs. The files move, so a path dependency in the new `Cargo.toml` must be absolute or inside the new config.
+- It finds the supervisor by its control socket's name and follows it through its children in `/proc`: cargo while it builds, then the new shell beside the old one. It exits 0 once the new shell has replaced every old one, and 1 when 7 s pass with neither, saying whether the build failed or the new shell didn't start. The supervisor is unchanged and the control socket gets no new message. With no supervisor running, `use` only switches the files.
 
 Panic handling inside the shell:
 

@@ -89,6 +89,23 @@
               <td>Calls one and prints what it returns.</td>
             </tr>
             <tr>
+              <td><code>crabshell use DIR</code></td>
+              <td>
+                Backs up your config and puts the config at
+                <code>DIR</code> in its place. A running
+                <code>crabshell run</code> reloads it. See
+                <a href="#use">Switching configs</a>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>crabshell use --restore</code></td>
+              <td>Puts the newest backup back the same way.</td>
+            </tr>
+            <tr>
+              <td><code>crabshell use --list</code></td>
+              <td>Lists the backups, oldest first.</td>
+            </tr>
+            <tr>
               <td><code>crabshell help</code></td>
               <td>Shows the usage.</td>
             </tr>
@@ -205,6 +222,34 @@
           <code>crabshell run</code> takes that as the session ending and stops
           with status 0.
         </p>
+        <h2 id="use">Switching configs</h2>
+        <p>
+          <code>crabshell use</code> tries another config without losing yours.
+          It copies <code>~/.config/crabshell</code> to a backup, checks the
+          copy, then moves the other config's files in. A running
+          <code>crabshell run</code> rebuilds and swaps the shell as it does on
+          a save, and <code>use</code> waits for it and says how it went.
+        </p>
+        <pre><code class="sh">$ crabshell use ~/src/aether
+switched to /home/me/src/aether; the shell runs it now
+$ crabshell use --list
+/home/me/.local/state/crabshell/backups/20261204-153012
+$ crabshell use --restore</code></pre>
+        <p>
+          <code>target/</code> and <code>.git/</code> stay where they are.
+          <code>use</code> refuses a directory that isn't a config, meaning a
+          <code>Cargo.toml</code> that depends on <code>crabshell</code> and a
+          <code>src/main.rs</code>, and it refuses while
+          <code>crabshell run</code> is building. A path dependency in the new
+          config must be absolute. If the new config doesn't build, the old
+          shell keeps running, <code>use</code> exits with 1, and
+          <code>crabshell check</code> shows the errors.
+        </p>
+        <p>
+          <code>--restore</code> backs up what it replaces too, so running it
+          twice goes back. Backups are never deleted for you; remove old ones
+          with <code>rm -r</code>.
+        </p>
         <h2 id="logs">Logs</h2>
         <p>
           Everything goes to standard error. Lines from
@@ -255,6 +300,13 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
               <td>
                 A copy of the newest build that ran for a minute after saying
                 <code>ready</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>~/.local/state/crabshell/backups/</code></td>
+              <td>
+                What <code>crabshell use</code> replaced, one directory each,
+                named for the UTC time. Follows <code>XDG_STATE_HOME</code>.
               </td>
             </tr>
             <tr>

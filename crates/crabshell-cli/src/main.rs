@@ -11,6 +11,7 @@ mod ipc;
 mod notify;
 mod policy;
 mod supervise;
+mod switch;
 mod watch;
 
 use std::path::{Path, PathBuf};
@@ -30,6 +31,10 @@ commands:
   ipc                list the functions the running shell offers
   ipc TARGET FUNCTION [ARGS...]
                      call one of them and print what it says
+  use DIR            back up the config, put the config crate at DIR in its
+                     place, and wait for `crabshell run` to reload it
+  use --restore      put the newest backup back the same way
+  use --list         list the backups, oldest first
   help               show this
 ";
 
@@ -93,6 +98,7 @@ enum Task {
   Check,
   Run,
   Ipc(ipc::Ask),
+  Use(switch::Use),
   Help,
 }
 
@@ -117,6 +123,7 @@ fn main() -> ExitCode {
     Task::Check => check(),
     Task::Run => run(),
     Task::Ipc(ask) => ipc::run(&ask),
+    Task::Use(what) => use_config(&what),
     Task::Help => {
       print!("{USAGE}");
       Ok(ExitCode::SUCCESS)
@@ -140,11 +147,15 @@ fn parse(args: &[String]) -> Result<Task, String> {
       function: (*function).to_owned(),
       args: args[3..].to_vec(),
     })),
+    ["use", "--restore"] => Ok(Task::Use(switch::Use::Restore)),
+    ["use", "--list"] => Ok(Task::Use(switch::Use::List)),
+    ["use", dir] if !dir.starts_with('-') => Ok(Task::Use(switch::Use::Dir(PathBuf::from(dir)))),
     ["help" | "--help" | "-h"] => Ok(Task::Help),
     [] => Err(String::from("no command given")),
-    ["check" | "run" | "ipc" | "help" | "--help" | "-h", ..] => {
-      Err(format!("can't make sense of `{}`", args.join(" ")))
-    }
+    [
+      "check" | "run" | "ipc" | "use" | "help" | "--help" | "-h",
+      ..,
+    ] => Err(format!("can't make sense of `{}`", args.join(" "))),
     [command, ..] => Err(format!("unknown command `{command}`")),
   }
 }
@@ -181,6 +192,12 @@ fn config_dir() -> Result<PathBuf, String> {
 /// `~/.cache/crabshell/target`.
 fn target_dir() -> Result<PathBuf, String> {
   base_dir("XDG_CACHE_HOME", ".cache").map(|dir| dir.join("crabshell").join("target"))
+}
+
+/// Where `crabshell use` keeps backups: `$XDG_STATE_HOME/crabshell/backups`,
+/// or `~/.local/state/crabshell/backups`.
+fn backups_dir() -> Result<PathBuf, String> {
+  base_dir("XDG_STATE_HOME", ".local/state").map(|dir| dir.join("crabshell").join("backups"))
 }
 
 /// The XDG base directory `variable` names, or `fallback` under `HOME`.
@@ -277,6 +294,11 @@ fn config_with_manifest() -> Result<PathBuf, String> {
 /// Builds the config and supervises the shell it makes.
 fn run() -> Result<ExitCode, String> {
   supervise::run(&config_with_manifest()?, &target_dir()?).map(|()| ExitCode::SUCCESS)
+}
+
+/// Runs `crabshell use` on the config, with backups in the state directory.
+fn use_config(what: &switch::Use) -> Result<ExitCode, String> {
+  switch::run(what, &config_dir()?, &backups_dir()?)
 }
 
 /// Runs `cargo check` on the config, its output passed straight through.
