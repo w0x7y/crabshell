@@ -35,6 +35,22 @@ fn a_bold_span_is_wider_than_the_same_text_regular() {
   assert_eq!(width(&plain), width(&regular));
 }
 
+/// The weight and slant each glyph of `node` is drawn from.
+fn faces(fonts: &mut Fonts, node: &TextNode) -> Vec<(u16, bool)> {
+  let db = fonts.font_system().db();
+  node
+    .runs()
+    .flat_map(|run| run.glyphs.into_owned())
+    .map(|glyph| {
+      let face = db.face(glyph.font_id).expect("a loaded face");
+      (
+        glyph.font_weight.0,
+        face.style != cosmic_text::fontdb::Style::Normal,
+      )
+    })
+    .collect()
+}
+
 #[test]
 fn spans_take_their_own_face_and_otherwise_the_texts() {
   let mut fonts = Fonts::new();
@@ -45,19 +61,19 @@ fn spans_take_their_own_face_and_otherwise_the_texts() {
   ];
   // A bold text keeps its weight in a span that only sets italic.
   let node = rich(&mut fonts, spans, FONT.weight(600));
-  let db = fonts.font_system().db();
-  let faces: Vec<_> = node
-    .runs()
-    .flat_map(|run| run.glyphs.into_owned())
-    .map(|glyph| {
-      let face = db.face(glyph.font_id).expect("a loaded face");
-      (
-        glyph.font_weight.0,
-        face.style != cosmic_text::fontdb::Style::Normal,
-      )
-    })
-    .collect();
-  assert_eq!(faces, vec![(600, false), (700, false), (600, true)]);
+  // Each span draws as plain text in its own font does; which face that
+  // is (600, or a static family's 700) depends on the installed fonts.
+  let plain = |fonts: &mut Fonts, font: Font| {
+    let node = rich(fonts, vec![Span::new("x")], font);
+    faces(fonts, &node)[0]
+  };
+  let expected = vec![
+    plain(&mut fonts, FONT.weight(600)),
+    plain(&mut fonts, FONT.weight(700)),
+    plain(&mut fonts, FONT.weight(600).italic()),
+  ];
+  assert_eq!(faces(&mut fonts, &node), expected);
+  assert!(expected[2].1, "the italic span draws from an italic face");
 }
 
 #[test]
