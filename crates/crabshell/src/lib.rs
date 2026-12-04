@@ -113,6 +113,9 @@ pub mod prelude {
     TrayMenu, TrayStatus, UPower, Urgency, Video, WifiMode, WifiNetwork, WifiSecurity, Workspace,
   };
   pub use crabshell_services::{Backlight, Brightness, Logind};
+  pub use crabshell_services::{
+    Condition, CurrentWeather, DailyWeather, HourlyWeather, Location, Units, Weather,
+  };
   pub use crabshell_services::{PipeWire, PwLink, PwLinkGroup, PwLinkState, PwNode};
   pub use crabshell_ui::{
     Adjust, Align, Anchors, Animate, Animation, AnimationController, Border, Button, Canvas, Cap,

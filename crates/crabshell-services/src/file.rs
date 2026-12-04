@@ -523,7 +523,7 @@ pub(crate) fn open_file(path: &Path) -> Result<std::fs::File, FileError> {
 /// renamed over it, making its directory if it is missing. A link is
 /// followed, so the file it names is replaced, and a file's permissions
 /// are kept.
-fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
   use std::os::unix::fs::OpenOptionsExt;
 
   if let Some(dir) = path.parent()

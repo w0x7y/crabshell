@@ -143,6 +143,9 @@ pub(crate) fn offline() -> Config {
     proc: PathBuf::from("/nonexistent/crabshell-proc"),
     sys: PathBuf::from("/nonexistent/crabshell-sys"),
     root: PathBuf::from("/nonexistent/crabshell-root"),
+    weather_cache: None,
+    forecast_api: String::from("http://127.0.0.1:9/forecast"),
+    geocoding_api: String::from("http://127.0.0.1:9/search"),
     stats_delay: Duration::ZERO,
     stats_panic: false,
   }

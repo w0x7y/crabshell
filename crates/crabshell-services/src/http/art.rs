@@ -291,7 +291,7 @@ pub(crate) fn file_path(url: &str) -> Option<PathBuf> {
 
 /// The cache's name for `url`: FNV-1a, which stays the same across Rust
 /// releases, unlike std's hasher.
-fn key(url: &str) -> String {
+pub(crate) fn key(url: &str) -> String {
   let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
   for byte in url.bytes() {
     hash ^= u64::from(byte);

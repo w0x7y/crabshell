@@ -901,6 +901,42 @@ Text::new(move || {
           a moment after the bar. Uptime comes from the clock you already show,
           so nothing polls.
         </p>
+        <h2 id="weather">Weather</h2>
+        <pre><code class="rs">let weather = cx.weather(Location::Place("Berlin".into()), Units::Metric);
+Row::new()
+  .child(Icon::new(move || {
+    let now = weather.get().current;
+    let name = now.map_or("weather-overcast", |n| n.condition.icon_name(n.is_day));
+    IconSource::Name(format!("{name}-symbolic"))
+  }))
+  .child(Text::new(move || match weather.get().current {
+    Some(now) =&gt; format!("{:.0}°", now.temperature),
+    None =&gt; "–".into(),
+  }))</code></pre>
+        <p>
+          The forecast comes from
+          <a href="https://open-meteo.com">Open-Meteo</a>, which needs no key.
+          <code>Weather</code> has <code>current</code>, <code>hourly</code> for
+          the next 24 hours and <code>daily</code> for the next 7 days, each
+          with a <code>Condition</code> and the temperature in °C, or °F with
+          <code>Units::Imperial</code>. <code>Location::Coordinates</code> takes
+          a latitude and longitude, and <code>Location::Place</code> a name it
+          looks up once.
+        </p>
+        <p>
+          It fetches while a context that asked lives, at once and then every 30
+          minutes, and never once none does. The last reply is cached, so a
+          restart shows it at once. A failed fetch keeps the forecast and sets
+          <code>error</code>; <code>fetched</code> says how old it is.
+        </p>
+        <div class="warn">
+          <p>
+            <strong>Your location goes to open-meteo.com.</strong> Pass a city
+            rather than your exact coordinates if that matters to you.
+            Open-Meteo's data is CC BY 4.0, so a config that shares its screen
+            should credit open-meteo.com.
+          </p>
+        </div>
         <h2 id="locale">Date names</h2>
         <pre><code class="rs">let locale = cx.locale();
 let clock = cx.clock(Precision::Minute);

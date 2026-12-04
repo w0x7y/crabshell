@@ -51,6 +51,7 @@ mod testing;
 mod tray;
 mod video;
 mod watch;
+mod weather;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::future::{Future, poll_fn};
@@ -114,6 +115,9 @@ pub use tray::{
   MenuEntry, MenuToggle, Tray, TrayCategory, TrayHost, TrayItem, TrayMenu, TrayStatus,
 };
 pub use video::Video;
+pub use weather::{
+  Condition, CurrentWeather, DailyWeather, HourlyWeather, Location, Units, Weather,
+};
 
 /// Makes the services reachable from `cx` and every context made from it.
 /// The shell calls this once, with its root context and its event loop.
@@ -157,6 +161,7 @@ fn provide_with<D: 'static>(cx: &Cx, handle: &LoopHandle<'static, D>, config: Co
   cx.provide(brightness::Service::new(Rc::clone(&shared), logind));
   cx.provide(a11y::Service::new(Rc::clone(&shared)));
   cx.provide(video::Service::new(Rc::clone(&shared)));
+  cx.provide(weather::Service::new(Rc::clone(&shared)));
 }
 
 /// Lets the services ask the compositor for activation tokens for the
@@ -471,6 +476,21 @@ pub trait ServicesExt {
   /// shares it, and nothing reads it again.
   fn system_info(&self) -> ReadSignal<SystemInfo>;
 
+  /// The weather at `location` in `units`, from Open-Meteo, which needs
+  /// no key: the conditions now, the next 24 hours and the next 7 days.
+  /// It is fetched through `curl` on the loop's next turn and every 30
+  /// minutes while a context that asked for it lives, and not at all once
+  /// none does. Callers asking for the same location and units share it.
+  ///
+  /// The last good reply is cached in `$XDG_CACHE_HOME/crabshell`, so a
+  /// restart shows it at once and, within 30 minutes of that fetch,
+  /// waits for it to age before fetching. A failed fetch keeps the
+  /// forecast, sets [`Weather::error`] and tries again after a minute,
+  /// then twice as long each time, up to 30 minutes.
+  ///
+  /// The location, or the place name, goes to open-meteo.com.
+  fn weather(&self, location: Location, units: Units) -> ReadSignal<Weather>;
+
   /// greetd, for a greeter: makes a session for a user, answers its
   /// questions and starts it, over the socket `GREETD_SOCK` names. One
   /// connection per shell, made at the first request; it wakes the shell
@@ -641,6 +661,10 @@ impl ServicesExt for Cx {
 
   fn system_info(&self) -> ReadSignal<SystemInfo> {
     system_info::system_info(self)
+  }
+
+  fn weather(&self, location: Location, units: Units) -> ReadSignal<Weather> {
+    weather::weather(self, location, units)
   }
 
   fn greetd(&self) -> Greetd {
@@ -1043,6 +1067,12 @@ struct Config {
   /// Where the system's files are, `/`, for os-release and the package
   /// databases.
   root: PathBuf,
+  /// Where `cx.weather` caches replies, `$XDG_CACHE_HOME/crabshell`.
+  /// `None` for no cache.
+  weather_cache: Option<PathBuf>,
+  /// Open-Meteo's forecast and geocoding endpoints.
+  forecast_api: String,
+  geocoding_api: String,
   /// A pause before each stats read, so tests can make sensors slow.
   #[cfg(test)]
   stats_delay: Duration,
@@ -1106,6 +1136,9 @@ impl Config {
       proc: PathBuf::from("/proc"),
       sys: PathBuf::from("/sys"),
       root: PathBuf::from("/"),
+      weather_cache: http::art::cache_dir().and_then(|dir| Some(dir.parent()?.to_owned())),
+      forecast_api: String::from("https://api.open-meteo.com/v1/forecast"),
+      geocoding_api: String::from("https://geocoding-api.open-meteo.com/v1/search"),
       #[cfg(test)]
       stats_delay: Duration::ZERO,
       #[cfg(test)]
