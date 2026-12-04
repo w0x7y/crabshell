@@ -507,6 +507,11 @@ API rules settled in 0.14:
 - A spectrum wakes the shell 40 times a second while its target plays. When a sink or stream stops playing, its bars fall to 0 within 0.6 s and nothing wakes; a source's spectrum records all the time, as its peaks do.
 - The prelude adds `Wallpaper`, `HotEdge`, `Reveal`, `SystemInfo`, `Weather`, `CurrentWeather`, `HourlyWeather`, `DailyWeather`, `Condition`, `Location` and `Units`.
 
+API rules settled in 0.15:
+
+- `ScreenCorners::new(radius).color(color).windows(cx, output)` gives four `PanelWindow`s that round the output's corners, top left first and clockwise, for `per_output` to return beside the bar. Each is `radius` logical pixels square, anchored to its corner, in the overlay layer, with an exclusive zone of -1, an empty input region so every click reaches what is under it, no keyboard, and the namespace `crabshell-corners`. It paints the area between the screen's corner and a quarter circle of `radius` around the square's inner corner, antialiased at the window's scale, in `ScreenCorners::COLOR`, black, unless `color` sets another. `radius` and `color` take a value or a closure; a radius of 0 leaves four clear one-pixel windows, since layer-shell refuses a side of 0 there. The closures run in memos named `PanelWindow[<output>].radius` and `.color`, so a panic is logged with that path and the corners draw nothing.
+- The prelude adds `ScreenCorners`.
+
 ### Keybinds
 
 A shell window gets keys only while it has the keyboard, so a key that works anywhere is bound in the compositor's config, which tells the shell one of two ways. On any compositor the binding runs `crabshell ipc <target> <function>`, which calls the handler a config registered with `cx.ipc`:
@@ -968,6 +973,10 @@ Rules settled while building `crabshell-ui` (0.14):
 - `HotEdge` is a `PanelWindow` holding a `Button` whose `hovered` signal an effect watches. A dwell arms a `cx.after` in a child context made at each touch and disposed when the pointer leaves, so nothing waits and nothing wakes while the pointer is elsewhere.
 - A dragged panel follows the pointer's relative motion, which the platform hands to `Window::move_by`, and not the pointer's place on the panel: that place shifts as the compositor moves the panel, and events sent before and after a move can't be told apart. The drag keeps fractions of a pixel, so slow motion adds up, and only the margins round. Motion past an edge is dropped, so the panel follows at once when the pointer turns back.
 - A popover's motion is a style on its `Stack`, worked out each frame from one `cx.animate`, with a transition of 0 of its own so the style's fade doesn't lag it. The animation waits for the body's first `geometry`, as `WallPicker`'s bloom does. `cx.popover` keeps the panels for `Reveal::TRANSITION` after `open` turns false with one stopped `cx.after`, restarted at each close and stopped at each open, so nothing runs while it is shut.
+
+Rules settled while building `crabshell-ui` (0.15):
+
+- `ScreenCorners` lives in `crabshell-ui` beside `HotEdge`, since it uses nothing of `crabshell`'s. Each corner is a `PanelWindow` holding a `Canvas` that fills one path, a line from the screen's corner and a 90-degree arc. One memo for the radius and one for the color serve all four windows, so an equal value repaints nothing, and nothing in them wakes the loop: the canvas paints when it is laid out, resized or rescaled, and when a memo changes.
 
 ## Rendering
 
@@ -1819,6 +1828,10 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 - `crabshell preview` checks the config directory before looking for `sway`, so a wrong directory is named even where Sway isn't installed.
 - `crabshell preview --ipc` passes the words after the function, up to the next `--` option, as the call's arguments, as `crabshell ipc` does.
 - `crabshell use` copies only what a config builds from, not a showcase's videos and screenshots, and names what it left out.
+
+### Breaking changes in 0.15
+
+None so far. The prelude adds `ScreenCorners`, so a config that also glob-imports a module with a `ScreenCorners` of its own must import the one it means by name.
 
 ## Rules for AI agents
 

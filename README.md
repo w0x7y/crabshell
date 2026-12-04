@@ -70,7 +70,7 @@ every widget property takes a value or a closure. a closure runs again when a si
 ### features
 
 ~ windows: bars, docks, launchers, popups, floating windows, lock screens and greetd greeters\
-~ window helpers: hot screen edges that open a panel when the pointer touches them, panels you drag by a handle, and popovers that slide or pop open and close on escape\
+~ window helpers: hot screen edges that open a panel when the pointer touches them, panels you drag by a handle, popovers that slide or pop open and close on escape, and rounded screen corners, which sway and hyprland don't draw\
 ~ compositors: sway, hyprland, niri and ext-workspace-v1 workspaces, toplevels and live captures, with exact window capture ids on hyprland 0.57, typed hyprland commands that speak lua or hyprlang, and the workspaces that hold windows on sway\
 ~ services: tray, audio and pipewire's link graph, notifications, network, bluetooth, battery, media players, clipboard, system stats, system info, weather, http and screen reader support\
 ~ audio visualizer: a cava-style spectrum of any sink, source or app, asleep while nothing plays\

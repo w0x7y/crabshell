@@ -644,6 +644,30 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
           Its namespace is <code>crabshell-hot-edge</code>, for compositor
           rules.
         </p>
+        <h2 id="screen-corners">Rounded screen corners</h2>
+        <p>
+          Sway and Hyprland round windows, not the screen.
+          <code>ScreenCorners</code> rounds the monitor itself: four small
+          overlay panels, one per corner, each painting the area outside a
+          quarter circle. Return its windows from <code>per_output</code>
+          with the bar:
+        </p>
+        <pre><code class="rs">cx.per_output(move |cx, output| {
+  let mut windows = ScreenCorners::new(move || if rounded.get() { 12 } else { 0 })
+    .color(move || theme.get().background)
+    .windows(cx, output);
+  windows.push(bar(cx, output));
+  windows
+});</code></pre>
+        <p>
+          The radius is in logical pixels, and the color is black by default.
+          Both take a value or a closure, so a radius of 0 turns the corners off
+          and the color can follow a theme. The corners reserve no space, take
+          no keys and let every click through to what is under them. Each draws
+          once, and again only when its radius, color or the monitor's scale
+          changes. Their namespace is <code>crabshell-corners</code>, for
+          compositor rules.
+        </p>
         <h2 id="draggable-panels">Draggable panels</h2>
         <p>
           Give a panel a <code>position</code> signal and call
