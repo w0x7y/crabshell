@@ -1812,6 +1812,7 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 ### Fixes in 0.14.1
 
 - An `Image` or `Wallpaper` whose source turns to nothing, such as `from_source`'s `None`, fades the old picture out over its transition instead of keeping it.
+- The docs say `Image::pixelate` fills each block with its middle pixel, as it always has, not its average color.
 
 ## Rules for AI agents
 

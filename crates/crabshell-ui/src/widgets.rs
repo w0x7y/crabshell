@@ -210,8 +210,8 @@ pub struct ImageFilters {
   /// A Gaussian blur's standard deviation in logical pixels, as CSS's
   /// `blur()`.
   pub blur: f32,
-  /// The side of the blocks [`Image::pixelate`] fills with one color, in
-  /// logical pixels; 0 is off.
+  /// The side of the blocks [`Image::pixelate`] fills with each block's
+  /// middle pixel, in logical pixels; 0 is off.
   pub pixelate: f32,
   /// How far apart [`Image::halftone`]'s dots are, in logical pixels; 0
   /// is off.
@@ -1159,7 +1159,8 @@ impl Image {
   }
 
   /// Fills square blocks `size` logical pixels a side with each block's
-  /// average color, for a pixel-art look; 0, the default, is off. The
+  /// middle pixel, nearest-neighbor rather than an average, for a
+  /// pixel-art look; 0, the default, is off. The
   /// blocks are whole buffer pixels, the size times the scale rounded half
   /// away from zero, laid from the picture's corner. A number that isn't
   /// finite or is at most 0 counts as off.
