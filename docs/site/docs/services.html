@@ -205,6 +205,27 @@ Button::new(Text::new(move || match sink.get() {
           A meter wakes the shell 25 times a second while its target plays, so
           build one only while it is on screen.
         </p>
+        <h3 id="spectrum">Visualizer</h3>
+        <p>
+          <code>cx.audio().spectrum(target, bands)</code> is a
+          <code>ReadSignal&lt;Vec&lt;f32&gt;&gt;</code> with one level from 0 to
+          1 per band, lowest first, spaced by pitch from 50 Hz to 10 kHz. It
+          takes the same targets as <code>peaks</code>. This draws a bar per
+          band from the default sink:
+        </p>
+        <pre><code class="rs">const BAR: Style = Style::new().background(ACCENT).width(4.0).radius(2.0);
+
+let sink = cx.audio().default_sink();
+let levels = cx.audio().spectrum(move || sink.get().map(|s| PeakTarget::Sink(s.name)), 24);
+let mut bars = Row::new().gap(2).align(Align::End);
+for band in 0..24 {
+    bars = bars.child(Row::new().style(move || BAR.height(2.0 + 22.0 * levels.get()[band])));
+}</code></pre>
+        <p>
+          It wakes the shell 40 times a second while its target plays. When
+          playback stops, the bars fall to zero within 0.6 s, then nothing
+          wakes.
+        </p>
         <h2 id="tray">Tray</h2>
         <p>
           The <code>Tray</code> widget shows one icon per tray item, in the
