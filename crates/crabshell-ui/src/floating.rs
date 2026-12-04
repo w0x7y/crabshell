@@ -8,12 +8,12 @@ use crabshell_reactive::{Signal, untrack};
 
 use crate::access::AccessEvent;
 use crate::cx::{Anchor, Cx};
-use crate::input::{Handler, run_isolated};
+use crate::input::{CursorShape, Handler, run_isolated};
 use crate::prop::{IntoProp, Prop};
 use crate::region::Region;
 use crate::style::Style;
 use crate::tree::{Tree, borrow};
-use crate::widgets::Widget;
+use crate::widgets::{Button, Column, Stack, Widget};
 use crate::window::{Anchors, Hints, Output, Window};
 
 pub(crate) type CloseHandler = Rc<Handler<dyn Fn(&Cx)>>;
@@ -44,6 +44,7 @@ pub struct FloatingWindow {
   pub(crate) hints: Hints,
   pub(crate) on_close: Option<CloseHandler>,
   pub(crate) style: Option<Prop<Style>>,
+  pub(crate) title_bar: Option<Box<dyn Widget>>,
   pub(crate) child: Option<Box<dyn Widget>>,
 }
 
@@ -71,6 +72,7 @@ impl FloatingWindow {
       hints: Hints::default(),
       on_close: None,
       style: None,
+      title_bar: None,
       child: None,
     }
   }
@@ -208,7 +210,30 @@ impl FloatingWindow {
     self
   }
 
-  /// Sets the window's one child, which fills the window.
+  /// Draws the window's own title bar: `bar` goes above the child, and a
+  /// press on it that no button inside takes lets the user drag the
+  /// window, as [`Cx::start_move`] does. The window then asks the
+  /// compositor for no title bar of its own. Put a close button in it
+  /// with [`Cx::close_window`]; the child keeps its own height unless its
+  /// style grows.
+  ///
+  /// ```
+  /// use crabshell_ui::{Button, FloatingWindow, Row, Spacer, Text};
+  ///
+  /// let notes = FloatingWindow::new().title("Notes").title_bar(
+  ///     Row::new()
+  ///         .child(Text::new("Notes"))
+  ///         .child(Spacer::new())
+  ///         .child(Button::new(Text::new("X")).on_click(|cx| cx.close_window())),
+  /// );
+  /// ```
+  pub fn title_bar(mut self, bar: impl Widget) -> FloatingWindow {
+    self.title_bar = Some(Box::new(bar));
+    self
+  }
+
+  /// Sets the window's one child, which fills the window, or with a
+  /// [`title_bar`](Self::title_bar) goes below it.
   pub fn child(mut self, child: impl Widget) -> FloatingWindow {
     self.child = Some(Box::new(child));
     self
@@ -234,6 +259,9 @@ pub struct FloatingConfig {
   pub fullscreen: bool,
   /// Whether it should have a surface: visible, and not closed since.
   pub shown: bool,
+  /// Whether it draws its own title bar, so it asks for none from the
+  /// compositor.
+  pub title_bar: bool,
 }
 
 /// What a widget asked of the floating window it is in. Moving and
@@ -259,6 +287,7 @@ pub(crate) struct FloatingState {
   maximized: bool,
   fullscreen: bool,
   visible: bool,
+  title_bar: bool,
   /// Closed with no `on_close`: hidden until `visible` turns false.
   dismissed: bool,
   /// Kept in the reactive runtime, which drops the user's closure when the
@@ -282,7 +311,23 @@ impl Window {
   /// Builds `window` under a new child owner of `cx`, as
   /// [`Window::new`] does for a panel.
   pub fn floating(cx: &Cx, mut window: FloatingWindow) -> Window {
-    let child = untrack(|| window.child.take().map(|child| child.into_element()));
+    let title_bar = window.title_bar.is_some();
+    let child = match window.title_bar.take() {
+      Some(bar) => {
+        // A button centers its child, so the Stack stretches the bar across.
+        let bar = Stack::new().style(Style::new().grow(1.0)).child(bar);
+        let bar = Button::new(bar)
+          .cursor(CursorShape::Default)
+          .on_press(|cx| cx.start_move());
+        let column = Column::new().child(bar);
+        Some(Box::new(match window.child.take() {
+          Some(child) => column.child(child),
+          None => column,
+        }) as Box<dyn Widget>)
+      }
+      None => window.child.take(),
+    };
+    let child = untrack(|| child.map(|child| child.into_element()));
     let path: Rc<str> = "FloatingWindow".into();
     let cx = cx
       .child()
@@ -299,7 +344,7 @@ impl Window {
         path,
       ))
     });
-    borrow(&tree).mount_floating(window, child, on_close);
+    borrow(&tree).mount_floating(window, child, on_close, title_bar);
     Window { tree, owner }
   }
 
@@ -326,32 +371,14 @@ impl Window {
       maximized: floating.maximized,
       fullscreen: floating.fullscreen,
       shown: floating.visible && !floating.dismissed,
+      title_bar: floating.title_bar,
     })
   }
 
   /// The user or compositor asked this floating window to close: its
   /// `on_close` runs, or without one it hides.
   pub fn request_close(&self) {
-    let call = {
-      let mut tree = borrow(&self.tree);
-      let root = tree.root;
-      let Some(floating) = tree.floating.as_mut() else {
-        return;
-      };
-      let handler = untrack(|| floating.on_close.try_with(Option::clone)).flatten();
-      let Some(handler) = handler else {
-        floating.dismissed = true;
-        tree.surface.changed = true;
-        tree.access_event(|_| AccessEvent::WindowsChanged);
-        return;
-      };
-      let Some(node) = tree.node(root) else {
-        return;
-      };
-      (node.cx.clone(), Rc::clone(&node.path), handler)
-    };
-    let (cx, path, handler) = call;
-    run_isolated(&path, "on_close", handler, |f| f(&cx));
+    close(&self.tree);
   }
 
   /// Takes what the window's widgets asked of it since the last call.
@@ -365,7 +392,41 @@ impl Window {
   }
 }
 
+/// Closes the floating window `tree` is: its `on_close` runs, or it hides.
+fn close(tree: &RefCell<Tree>) {
+  let call = {
+    let mut tree = borrow(tree);
+    let root = tree.root;
+    let Some(floating) = tree.floating.as_mut() else {
+      return tracing::warn!("close_window works only in a floating window");
+    };
+    let handler = untrack(|| floating.on_close.try_with(Option::clone)).flatten();
+    let Some(handler) = handler else {
+      floating.dismissed = true;
+      tree.surface.changed = true;
+      tree.access_event(|_| AccessEvent::WindowsChanged);
+      return;
+    };
+    let Some(node) = tree.node(root) else {
+      return;
+    };
+    (node.cx.clone(), Rc::clone(&node.path), handler)
+  };
+  let (cx, path, handler) = call;
+  run_isolated(&path, "on_close", handler, |f| f(&cx));
+}
+
 impl Cx {
+  /// Closes the floating window this widget is in, as the compositor's
+  /// close does: its `on_close` runs, or without one it hides until
+  /// `visible` turns false and true again. For a title bar's close button.
+  pub fn close_window(&self) {
+    match self.anchor.as_ref().and_then(|anchor| anchor.get()) {
+      Some((tree, _)) => close(&tree),
+      None => tracing::warn!("close_window needs a widget's context in a floating window"),
+    }
+  }
+
   /// Lets the user drag the floating window this widget is in, as by a
   /// title bar. Call it from a button's `on_press`, while the pointer
   /// button is held.
@@ -411,6 +472,7 @@ impl Tree {
     window: FloatingWindow,
     child: Option<crate::widgets::Element>,
     on_close: Signal<Option<CloseHandler>>,
+    title_bar: bool,
   ) {
     let (width, height) = FloatingWindow::DEFAULT_SIZE;
     self.floating = Some(FloatingState {
@@ -422,6 +484,7 @@ impl Tree {
       maximized: false,
       fullscreen: false,
       visible: true,
+      title_bar,
       dismissed: false,
       on_close,
       requests: Vec::new(),
@@ -439,6 +502,7 @@ impl Tree {
       hints,
       on_close: _,
       style,
+      title_bar: _,
       child: _,
     } = window;
     self.bind_opt(root, title, "title", |tree, root, value| {

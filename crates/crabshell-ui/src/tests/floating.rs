@@ -2,8 +2,8 @@
 
 use super::{Counter, Harness, capture_logs};
 use crate::{
-  Button, Edge, FloatingConfig, FloatingWindow, Icon, Point, PointerButton, Size, Text, Window,
-  WindowRequest,
+  Button, CursorShape, Edge, FloatingConfig, FloatingWindow, Icon, Point, PointerButton, Row, Size,
+  Spacer, Style, Text, Window, WindowRequest,
 };
 
 fn shown(window: &Window) -> FloatingConfig {
@@ -44,6 +44,7 @@ fn settings_reach_the_config_and_changes_are_reported() {
       maximized: false,
       fullscreen: false,
       shown: true,
+      title_bar: false,
     }
   );
   big.set(true);
@@ -150,7 +151,10 @@ fn dropping_a_floating_window_frees_what_it_made() {
   let before = h.runtime.node_count();
   let window = build(
     &mut h,
-    FloatingWindow::new().on_close(|_| {}).child(Text::new("x")),
+    FloatingWindow::new()
+      .on_close(|_| {})
+      .title_bar(Text::new("title"))
+      .child(Text::new("x")),
   );
   drop(window);
   assert_eq!(h.runtime.node_count(), before);
@@ -268,4 +272,102 @@ fn a_floating_window_takes_a_compositor_opacity_and_visible_mask_too() {
       "{logs}"
     );
   }
+}
+
+/// A 20-pixel title bar: the title, then an X at 180..200 that runs `x`.
+fn title_bar(x: impl Fn(&crate::Cx) + 'static) -> Row {
+  const SQUARE: Style = Style::new().width(20.0).height(20.0);
+  Row::new()
+    .child(Text::new("Notepad"))
+    .child(Spacer::new())
+    .child(Button::new(Text::new("X")).style(SQUARE).on_click(x))
+}
+
+fn click(window: &Window, x: f32, y: f32) {
+  window.pointer_motion(Point::new(x, y));
+  window.pointer_button(PointerButton::Left, true);
+  window.pointer_button(PointerButton::Left, false);
+}
+
+#[test]
+fn a_title_bar_press_starts_a_move_and_its_x_closes_the_window() {
+  let mut h = Harness::new();
+  let open = h.cx.signal(true);
+  let window = build(
+    &mut h,
+    FloatingWindow::new()
+      .visible(move || open.get())
+      .on_close(move |_| open.set(false))
+      .title_bar(title_bar(|cx| cx.close_window()))
+      .child(Text::new("body")),
+  );
+  assert!(shown(&window).title_bar, "it asks for no server title bar");
+  // Pressing the title moves the window; the press alone asks.
+  window.pointer_motion(Point::new(10.0, 10.0));
+  assert_eq!(
+    window.cursor(),
+    CursorShape::Default,
+    "an arrow, not a hand"
+  );
+  window.pointer_button(PointerButton::Left, true);
+  assert_eq!(window.take_requests(), [WindowRequest::Move]);
+  window.pointer_button(PointerButton::Left, false);
+  // The body below the bar doesn't.
+  click(&window, 10.0, 40.0);
+  assert!(window.take_requests().is_empty());
+  // The X takes its own press, so it closes without a move.
+  click(&window, 190.0, 10.0);
+  assert!(window.take_requests().is_empty());
+  h.frame(&window);
+  assert!(!shown(&window).shown, "on_close hid it");
+
+  // Without an on_close, the X hides it as the compositor's close does.
+  let plain = build(
+    &mut h,
+    FloatingWindow::new().title_bar(title_bar(|cx| cx.close_window())),
+  );
+  click(&plain, 190.0, 10.0);
+  assert!(!shown(&plain).shown);
+}
+
+#[test]
+fn a_panic_behind_the_x_is_logged_and_the_title_bar_still_moves() {
+  let mut h = Harness::new();
+  let window = build(
+    &mut h,
+    FloatingWindow::new()
+      .on_close(|_| panic!("close failure"))
+      .title_bar(title_bar(|cx| cx.close_window())),
+  );
+  let logs = capture_logs(|| click(&window, 190.0, 10.0));
+  assert!(
+    logs.contains("handler FloatingWindow.on_close panicked and is disabled"),
+    "{logs}"
+  );
+  let window = build(
+    &mut h,
+    FloatingWindow::new().title_bar(title_bar(|_| panic!("x failure"))),
+  );
+  let logs = capture_logs(|| click(&window, 190.0, 10.0));
+  assert!(
+    logs
+      .contains("handler FloatingWindow/Column/Button[0]/Stack/Row[0]/Button[2].on_click panicked"),
+    "{logs}"
+  );
+  window.pointer_motion(Point::new(10.0, 10.0));
+  window.pointer_button(PointerButton::Left, true);
+  assert_eq!(window.take_requests(), [WindowRequest::Move]);
+  assert!(shown(&window).shown);
+}
+
+#[test]
+fn close_window_outside_a_floating_window_is_logged() {
+  let mut h = Harness::new();
+  let row = Row::new().child(Button::new(Text::new("x")).on_click(|cx| cx.close_window()));
+  let window = h.window(h.panel().child(row), 200.0, 30.0);
+  let logs = capture_logs(|| click(&window, 2.0, 10.0));
+  assert!(
+    logs.contains("close_window works only in a floating window"),
+    "{logs}"
+  );
 }
