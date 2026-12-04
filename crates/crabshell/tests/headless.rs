@@ -7292,3 +7292,149 @@ fn the_gpu_renderer_draws_a_bar_matches_cpu_pixels_and_sleeps_when_idle() {
     "all reactive nodes freed on drop"
   );
 }
+
+/// A PNG `width` by `height` whose `split` columns on the left are `left`
+/// and the rest `right`, as a config would bundle a wallpaper.
+fn split_png(width: u32, height: u32, split: u32, left: [u8; 3], right: [u8; 3]) -> Vec<u8> {
+  let mut bytes = Vec::new();
+  let mut encoder = png::Encoder::new(&mut bytes, width, height);
+  encoder.set_color(png::ColorType::Rgb);
+  encoder.set_depth(png::BitDepth::Eight);
+  let row: Vec<u8> = (0..width)
+    .flat_map(|x| if x < split { left } else { right })
+    .collect();
+  let mut writer = encoder.write_header().expect("the PNG header");
+  writer
+    .write_image_data(&row.repeat(height as usize))
+    .expect("the PNG pixels");
+  writer.finish().expect("the PNG ends");
+  bytes
+}
+
+/// Whether `pixel` is within 2 of `color` in each channel.
+fn near(pixel: [u8; 3], color: [u8; 3]) -> bool {
+  pixel.iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 2)
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_wallpaper_covers_its_output_at_each_scale_and_changes_to_a_file() {
+  const RED: [u8; 3] = [255, 0, 0];
+  const BLUE: [u8; 3] = [0, 0, 255];
+  const GREEN: [u8; 3] = [0, 255, 0];
+  // A 4:1 picture, red on its left 3/8, on a 16:9 output. Cover scales
+  // it to the output's height and crops 5/16 of its width off each side,
+  // so red ends 7/32 across; Fill would end it 3/8 across, and Contain
+  // would leave the top and bottom bare.
+  let bundled: &'static [u8] = Box::leak(split_png(64, 16, 24, RED, BLUE).into_boxed_slice());
+  let dir = std::env::temp_dir().join(format!("crabshell-wallpaper-{}", std::process::id()));
+  std::fs::create_dir_all(&dir).expect("made");
+  let green = dir.join("green.png");
+  std::fs::write(&green, split_png(4, 4, 0, GREEN, GREEN)).expect("written");
+  for scale in ["1", "1.25", "1.5", "1.75", "2"] {
+    let sway = Sway::start();
+    sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
+    let from_file: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
+    let mut shell = Shell::new(sway.connect(), {
+      let (from_file, green) = (Rc::clone(&from_file), green.clone());
+      move |cx| {
+        let file = cx.signal(false);
+        from_file.set(Some(file));
+        cx.per_output(move |cx, output| {
+          let green = green.clone();
+          Wallpaper::from_source(move || {
+            Some(if file.get() {
+              IconSource::File(green.clone())
+            } else {
+              IconSource::Bytes(bundled)
+            })
+          })
+          // Longer than the default, so a decode slowed by a busy
+          // machine leaves frames of it to see.
+          .transition(ImageTransition::crossfade(Transition::new(3000)))
+          .window(cx, output)
+        });
+      }
+    })
+    .expect("the root closure runs");
+    run_until(&mut shell, "the wallpaper's first frame", |platform| {
+      shown_on(platform, "HEADLESS-1").is_some()
+    });
+    settle(&mut shell);
+    // grim's shot is the logical size times the scale, rounded down.
+    let shot = sway.screenshot("HEADLESS-1");
+    let (w, h) = (shot.width, shot.height);
+    assert!(w >= 1919 && h >= 1079, "a {w}x{h} shot at {scale}");
+    // Away from 7/32, where the colors blend as they are scaled.
+    for (x, color) in [(0, RED), (w / 10, RED), (w * 3 / 10, BLUE), (w - 1, BLUE)] {
+      for y in [0, h / 2, h - 1] {
+        assert!(
+          near(rgb(&shot, x, y), color),
+          "at scale {scale}, ({x}, {y}) is {:?}",
+          rgb(&shot, x, y)
+        );
+      }
+    }
+    from_file.get().expect("root ran").set(true);
+    let deadline = Instant::now() + TIMEOUT;
+    let mut blended = false;
+    loop {
+      // The shell draws only while it dispatches, never while grim runs.
+      let step = Instant::now();
+      while step.elapsed() < Duration::from_millis(150) {
+        shell
+          .dispatch(Some(Duration::from_millis(10)))
+          .expect("the connection works");
+      }
+      let corner = rgb(&sway.screenshot("HEADLESS-1"), w - 1, h - 1);
+      if near(corner, GREEN) {
+        break;
+      }
+      // The crossfade shows frames between the two.
+      blended |= !near(corner, BLUE);
+      assert!(
+        Instant::now() < deadline,
+        "the file never came in at {scale}"
+      );
+    }
+    assert!(blended, "no crossfade at {scale}");
+  }
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_wallpaper_on_an_output_plugged_in_later_covers_it_and_goes_with_it() {
+  let sway = Sway::start();
+  let runtime = Runtime::current();
+  let bundled: &'static [u8] =
+    Box::leak(split_png(4, 4, 0, [0, 0, 255], [0, 0, 255]).into_boxed_slice());
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    cx.per_output(move |cx, output| {
+      Wallpaper::from_source(Some(IconSource::Bytes(bundled))).window(cx, output)
+    });
+  })
+  .expect("the root closure runs");
+  run_until(&mut shell, "the first wallpaper", |platform| {
+    shown_on(platform, "HEADLESS-1").is_some()
+  });
+  settle(&mut shell);
+  runtime.flush();
+  let nodes = runtime.node_count();
+  sway.msg(&["create_output"]);
+  sway.msg(&["output", "HEADLESS-2", "mode", "1280x720", "scale", "1.5"]);
+  run_until(&mut shell, "a wallpaper on the new output", |platform| {
+    shown_on(platform, "HEADLESS-2").is_some()
+  });
+  settle(&mut shell);
+  let shot = sway.screenshot("HEADLESS-2");
+  for (x, y) in [(0, 0), (shot.width - 1, shot.height - 1)] {
+    assert!(near(rgb(&shot, x, y), [0, 0, 255]), "({x}, {y})");
+  }
+  sway.msg(&["output", "HEADLESS-2", "unplug"]);
+  run_until(&mut shell, "the second wallpaper to go", |platform| {
+    platform.windows().count() == 1
+  });
+  runtime.flush();
+  assert_eq!(runtime.node_count(), nodes, "its owner was disposed");
+}
