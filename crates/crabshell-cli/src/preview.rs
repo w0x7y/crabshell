@@ -25,8 +25,8 @@ pub(crate) struct Ask {
   /// The output's size in pixels.
   pub(crate) size: (u32, u32),
   pub(crate) scale: f64,
-  /// Each `--ipc TARGET FUNCTION`, called in order.
-  pub(crate) calls: Vec<(String, String)>,
+  /// Each `--ipc TARGET FUNCTION [ARGS...]`, called in order.
+  pub(crate) calls: Vec<(String, String, Vec<String>)>,
 }
 
 /// The signals that stop a preview early.
@@ -83,7 +83,7 @@ pub(crate) fn run(
   let mut session = Session::start(&sway, ask)?;
   session.start_shell(&built.program)?;
   session.capture(&ask.output)?;
-  for (count, (target, function)) in ask.calls.iter().enumerate() {
+  for (count, (target, function, args)) in ask.calls.iter().enumerate() {
     let socket = ipc::socket_path(
       Some(session.dir.as_os_str()),
       Some(session.display.as_ref()),
@@ -92,11 +92,13 @@ pub(crate) fn run(
     let call = ipc::Ask::Call {
       target: target.clone(),
       function: function.clone(),
-      args: Vec::new(),
+      args: args.clone(),
     };
+    let words = [target, function].into_iter().chain(args);
+    let asked = words.map(String::as_str).collect::<Vec<_>>().join(" ");
     let reply = ipc::ask(&socket, ipc::request(&call), ipc::TIMEOUT)
-      .map_err(|problem| format!("`{target} {function}` failed: {problem}"))?;
-    println!("{target} {function}: {}", reply.trim_end());
+      .map_err(|problem| format!("`{asked}` failed: {problem}"))?;
+    println!("{asked}: {}", reply.trim_end());
     session.capture(&numbered(&ask.output, count + 1))?;
   }
   Ok(ExitCode::SUCCESS)

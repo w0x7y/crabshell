@@ -537,7 +537,7 @@ fn preview_parses_its_options_and_refuses_bad_ones() {
   );
   assert_eq!(
     parse(&args(
-      "preview /src/aether --size 800x600 --scale 1.5 --output /tmp/a.png --ipc bar open --ipc bar close"
+      "preview /src/aether --size 800x600 --scale 1.5 --output /tmp/a.png --ipc panel open music -5 --ipc bar close --size 800x600"
     )),
     Ok(Task::Preview(Ask {
       dir: Some(PathBuf::from("/src/aether")),
@@ -545,8 +545,12 @@ fn preview_parses_its_options_and_refuses_bad_ones() {
       size: (800, 600),
       scale: 1.5,
       calls: vec![
-        (String::from("bar"), String::from("open")),
-        (String::from("bar"), String::from("close")),
+        (
+          String::from("panel"),
+          String::from("open"),
+          vec![String::from("music"), String::from("-5")],
+        ),
+        (String::from("bar"), String::from("close"), Vec::new()),
       ],
     }))
   );
@@ -556,6 +560,7 @@ fn preview_parses_its_options_and_refuses_bad_ones() {
     "preview --scale 0",
     "preview --scale nan",
     "preview --ipc bar",
+    "preview --ipc bar --size 800x600",
     "preview --output",
     "preview a b",
     "preview --size 800x600 dir",

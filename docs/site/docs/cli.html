@@ -109,7 +109,7 @@
               <td>
                 <code
                   >crabshell preview [DIR] [--output PATH] [--size WxH] [--scale
-                  S] [--ipc TARGET FUNCTION]...</code
+                  S] [--ipc TARGET FUNCTION [ARGS...]]...</code
                 >
               </td>
               <td>
@@ -274,12 +274,15 @@ $ crabshell use --restore</code></pre>
           its own with a private session bus, and saves a PNG of the screen once
           the shell says it is ready. Each <code>--ipc</code> calls one of the
           shell's <code>cx.ipc</code> functions and saves another screenshot, so
-          panels that open on a call can be seen too.
+          panels that open on a call can be seen too. It takes a target, a
+          function and any arguments after them, as
+          <code>crabshell ipc</code> does, up to the next option that starts
+          with <code>--</code>.
         </p>
         <pre><code class="sh">$ crabshell preview ~/src/aether --size 2560x1440 --scale 1.5 \
-    --output aether.png --ipc launcher toggle --ipc launcher toggle
+    --output aether.png --ipc panel open music --ipc launcher toggle
 saved aether.png
-launcher toggle:
+panel open music:
 saved aether-1.png
 launcher toggle:
 saved aether-2.png</code></pre>

@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 
 use common::{Home, checkout, text};
 
-/// A bar that turns from blue to red when `crabshell ipc bar redden` asks.
+/// A bar that turns from blue to red when `crabshell ipc bar redden` asks,
+/// and says the arguments it got.
 const BAR: &str = r#"use crabshell::prelude::*;
 
 const BLUE: Style = Style::new().background(Color::rgb(0x20, 0x40, 0xa0));
@@ -31,9 +32,9 @@ const RED: Style = Style::new().background(Color::rgb(0xc0, 0x20, 0x20));
 fn main() {
   crabshell::run(|cx| {
     let red = cx.signal(false);
-    cx.ipc("bar", "redden", move |_| {
+    cx.ipc("bar", "redden", move |args| {
       red.set(true);
-      Ok(String::from("reddened"))
+      Ok(format!("reddened {}", args.join(",")))
     });
     cx.per_output(move |_, output| {
       PanelWindow::new(output)
@@ -175,20 +176,25 @@ fn preview_shoots_the_config_before_and_after_each_ipc_call() {
         "preview",
         "--output",
         shot.to_str().expect("UTF-8"),
-        "--size",
-        "800x600",
         "--scale",
         "2",
         "--ipc",
         "bar",
         "redden",
+        "now",
+        "-5",
+        "--size",
+        "800x600",
       ],
     ),
   );
   let pid = child.id();
   let (code, stdout, stderr) = wait(&home, child, Duration::from_secs(1200));
   assert_eq!(code, Some(0), "{stderr}");
-  assert!(stdout.contains("bar redden: reddened"), "{stdout}");
+  assert!(
+    stdout.contains("bar redden now -5: reddened now,-5"),
+    "{stdout}"
+  );
   // 40 logical pixels high at scale 2: the bar covers row 70, not row 90.
   let (top, size) = pixel(&shot, 400, 70);
   assert_eq!(size, (800, 600), "the asked size, in pixels");

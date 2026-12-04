@@ -36,11 +36,13 @@ commands:
                      place, and wait for `crabshell run` to reload it
   use --restore      put the newest backup back the same way
   use --list         list the backups, oldest first
-  preview [DIR] [--output PATH] [--size WxH] [--scale S] [--ipc TARGET FN]...
+  preview [DIR] [--output PATH] [--size WxH] [--scale S]
+          [--ipc TARGET FN [ARGS...]]...
                      build the config (or the one at DIR), run it in a
                      private headless Sway and save a screenshot to PATH
                      (default crabshell-preview.png), and one more after each
-                     IPC call. Needs sway and grim; Hyprland can't preview
+                     IPC call, whose arguments run up to the next -- option.
+                     Needs sway and grim; Hyprland can't preview
   help               show this
 ";
 
@@ -225,10 +227,19 @@ fn parse_preview(rest: &[&str], full: &[String]) -> Result<Task, String> {
       }
       ("--ipc", Some(target)) => {
         let function = rest.get(i + 2).ok_or_else(unclear)?;
+        if target.starts_with("--") || function.starts_with("--") {
+          return Err(unclear());
+        }
+        // Its arguments run up to the next `--` option.
+        let args: Vec<String> = rest[i + 3..]
+          .iter()
+          .take_while(|word| !word.starts_with("--"))
+          .map(|word| (*word).to_owned())
+          .collect();
+        i += 1 + args.len();
         ask
           .calls
-          .push(((*target).to_owned(), (*function).to_owned()));
-        i += 1;
+          .push(((*target).to_owned(), (*function).to_owned(), args));
       }
       (dir, _) if ask.dir.is_none() && i == 0 && !dir.starts_with('-') => {
         ask.dir = Some(PathBuf::from(dir));
