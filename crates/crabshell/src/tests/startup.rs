@@ -177,10 +177,18 @@ fn a_shell_beside_the_old_one_waits_for_alone() {
   let event_loop = EventLoop::with_connection(connection).expect("the platform starts");
   let mut shell = None;
   let logs = super::capture_logs(|| {
-    let built = Shell::build(event_loop, serde_json::Map::new(), None, true, None, |cx| {
-      let _ = cx.global_shortcut("crabshell", "launcher", "Show the launcher");
-      cx.per_output(|_: &Cx, _: &Output| Vec::new());
-    });
+    let built = Shell::build(
+      event_loop,
+      serde_json::Map::new(),
+      None,
+      None,
+      true,
+      None,
+      |cx| {
+        let _ = cx.global_shortcut("crabshell", "launcher", "Show the launcher");
+        cx.per_output(|_: &Cx, _: &Output| Vec::new());
+      },
+    );
     let mut built = built.expect("root runs");
     judge(&mut built);
     shell = Some(built);
@@ -205,4 +213,45 @@ fn a_shell_beside_the_old_one_waits_for_alone() {
     logs.contains("global shortcuts are never pressed"),
     "{logs}"
   );
+}
+
+/// `cx.persisted` through a shell: a value set in root reaches the state
+/// file through the loop and the writer thread, and the next shell reads it.
+#[test]
+fn a_persisted_value_reaches_the_state_file_and_the_next_shell() {
+  let dir = std::env::temp_dir().join(format!("crabshell-persisted-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
+  let file = dir.join("state.json");
+  let shell_with = |root: Box<dyn FnOnce(&Cx)>| {
+    let (fake, stream) = Fake::start(Globals::default());
+    let connection = Connection::from_socket(stream).expect("a connection");
+    let event_loop = EventLoop::with_connection(connection).expect("the platform starts");
+    let shell = Shell::build(
+      event_loop,
+      serde_json::Map::new(),
+      Some(file.clone()),
+      None,
+      false,
+      None,
+      root,
+    );
+    (fake, shell.expect("root runs"))
+  };
+  let (_fake, mut shell) = shell_with(Box::new(|cx| cx.persisted("theme", 0_u32).set(3)));
+  let deadline = Instant::now() + Duration::from_secs(5);
+  while std::fs::read_to_string(&file).map_or(true, |text| !text.contains('3')) {
+    assert!(Instant::now() < deadline, "never written");
+    shell
+      .dispatch(Some(Duration::from_millis(5)))
+      .expect("the connection works");
+  }
+  drop(shell);
+  let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+  let (_fake, shell) = shell_with(Box::new({
+    let seen = std::rc::Rc::clone(&seen);
+    move |cx| seen.set(cx.persisted("theme", 0_u32).get_untracked())
+  }));
+  assert_eq!(seen.get(), 3);
+  drop(shell);
+  let _ = std::fs::remove_dir_all(&dir);
 }

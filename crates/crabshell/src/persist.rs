@@ -1,13 +1,21 @@
 //! `cx.persist`: values that survive a reload. The shell keeps one map of
 //! them, by key, under the root owner. On `save` it writes them to a file,
 //! which the next shell reads on startup.
+//!
+//! `cx.persisted` keeps a second map the same way, in a [`Stored`]: read
+//! from the config's state file on first use and written back after each
+//! flush that changed a value, so it survives restarts too.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
+use std::ffi::OsString;
+use std::io::Read;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+use std::sync::mpsc;
+use std::thread::JoinHandle;
 
 use crabshell_reactive::{Owner, Signal};
 use serde::Serialize;
@@ -30,6 +38,8 @@ pub(crate) struct Persisted {
   root: Owner,
   values: RefCell<HashMap<String, Kept>>,
   saved: RefCell<Map<String, Value>>,
+  /// Called in the flush after any kept value changes or is made, if set.
+  changed: Option<Rc<dyn Fn()>>,
 }
 
 impl Persisted {
@@ -39,6 +49,7 @@ impl Persisted {
       root,
       values: RefCell::default(),
       saved: RefCell::new(saved),
+      changed: None,
     }
   }
 
@@ -85,6 +96,14 @@ impl Persisted {
       None => default,
     };
     let signal = self.root.signal(initial);
+    if let Some(changed) = &self.changed {
+      let changed = Rc::clone(changed);
+      // Its first run counts too: the value may be set before it.
+      self.root.effect(move || {
+        signal.with(|_| ());
+        changed();
+      });
+    }
     let saver: Saver = Rc::new(move || {
       signal
         .try_with(|value| serde_json::to_value(value).ok())
@@ -120,6 +139,248 @@ impl Persisted {
       }
     }
     saved
+  }
+
+  /// [`save`](Self::save), with the saved values no one asked for yet, so
+  /// a key a context builds later isn't lost by a write before it.
+  fn save_all(&self) -> Map<String, Value> {
+    let mut all = self.saved.borrow().clone();
+    all.extend(self.save());
+    all
+  }
+}
+
+/// The largest state file `cx.persisted` reads or writes.
+pub(crate) const MAX_STORED: u64 = 1024 * 1024;
+
+/// Runs a closure on the loop's thread soon.
+type Later = dyn Fn(Box<dyn FnOnce()>);
+
+/// A write for the writer thread: the file and its new contents.
+type Job = (PathBuf, Vec<u8>);
+
+/// `cx.persisted`'s values, kept by key as `cx.persist`'s are, read from
+/// `file` on first use and written back off the loop's thread after each
+/// flush that changed one.
+pub(crate) struct Stored {
+  root: Owner,
+  file: Option<PathBuf>,
+  /// Runs a closure on the loop's thread after the current flush.
+  later: Rc<Later>,
+  kept: OnceCell<Persisted>,
+  me: Weak<Stored>,
+  /// Whether a write waits for `later`.
+  scheduled: Cell<bool>,
+  /// Whether a write too big was logged.
+  too_big: Cell<bool>,
+  /// The file's contents as last read or written, so a flush that
+  /// changed nothing, as the first, writes nothing.
+  last: RefCell<Vec<u8>>,
+  writer: RefCell<Option<(mpsc::Sender<Job>, JoinHandle<()>)>>,
+}
+
+impl Stored {
+  /// Values in `file`, or only in memory without one. `later` runs a
+  /// closure on the loop's thread soon, after the current flush.
+  pub(crate) fn new(
+    root: Owner,
+    file: Option<PathBuf>,
+    later: impl Fn(Box<dyn FnOnce()>) + 'static,
+  ) -> Rc<Stored> {
+    Rc::new_cyclic(|me| Stored {
+      root,
+      file,
+      later: Rc::new(later),
+      kept: OnceCell::new(),
+      me: me.clone(),
+      scheduled: Cell::new(false),
+      too_big: Cell::new(false),
+      last: RefCell::default(),
+      writer: RefCell::default(),
+    })
+  }
+
+  /// The signal for `key`, as [`Persisted::signal`] gives it.
+  pub(crate) fn signal<T>(&self, key: &str, default: T) -> Result<Signal<T>, T>
+  where
+    T: Serialize + DeserializeOwned + 'static,
+  {
+    self.kept().signal(key, default)
+  }
+
+  /// The values, read from the file the first time.
+  fn kept(&self) -> &Persisted {
+    self.kept.get_or_init(|| {
+      let me = self.me.clone();
+      let changed: Rc<dyn Fn()> = Rc::new(move || {
+        let Some(stored) = me.upgrade() else { return };
+        if stored.scheduled.replace(true) {
+          return;
+        }
+        let me = Rc::downgrade(&stored);
+        (stored.later)(Box::new(move || {
+          // `finish` may have written it already.
+          if let Some(stored) = me.upgrade().filter(|stored| stored.scheduled.get()) {
+            stored.write();
+          }
+        }));
+      });
+      if self.file.is_none() {
+        tracing::warn!("no XDG_STATE_HOME or HOME, so cx.persisted values last only this run");
+      }
+      let saved = self.file.as_deref().map(read_stored).unwrap_or_default();
+      *self.last.borrow_mut() = serde_json::to_vec_pretty(&saved).unwrap_or_default();
+      Persisted {
+        changed: Some(changed),
+        ..Persisted::new(self.root, saved)
+      }
+    })
+  }
+
+  /// Hands every value to the writer thread, started on first use. A
+  /// file over [`MAX_STORED`] is logged once and not written.
+  fn write(&self) {
+    self.scheduled.set(false);
+    let (Some(file), Some(kept)) = (&self.file, self.kept.get()) else {
+      return;
+    };
+    let bytes = match serde_json::to_vec_pretty(&kept.save_all()) {
+      Ok(bytes) => bytes,
+      Err(error) => return tracing::error!(%error, "cx.persisted values can't be written"),
+    };
+    if *self.last.borrow() == bytes {
+      return;
+    }
+    if bytes.len() as u64 > MAX_STORED {
+      if !self.too_big.replace(true) {
+        tracing::error!(
+          path = %file.display(),
+          bytes = bytes.len(),
+          "cx.persisted values are over {MAX_STORED} bytes, so they aren't written"
+        );
+      }
+      return;
+    }
+    *self.last.borrow_mut() = bytes.clone();
+    let mut writer = self.writer.borrow_mut();
+    if writer.is_none() {
+      let (sender, receiver) = mpsc::channel::<Job>();
+      match std::thread::Builder::new()
+        .name("crabshell-state".into())
+        .spawn(move || write_on_thread(&receiver))
+      {
+        Ok(thread) => *writer = Some((sender, thread)),
+        Err(error) => {
+          tracing::warn!(%error, "no thread to write cx.persisted values; writing on the loop");
+          return report(write_bytes(file, &partial(file), &bytes), file);
+        }
+      }
+    }
+    if let Some((sender, _)) = writer.as_ref() {
+      let _ = sender.send((file.clone(), bytes));
+    }
+  }
+
+  /// Writes what waits and lets the writer thread finish, before the
+  /// shell exits or hands over to a new one.
+  pub(crate) fn finish(&self) {
+    if self.scheduled.get() {
+      self.write();
+    }
+    let writer = self.writer.borrow_mut().take();
+    if let Some((sender, thread)) = writer {
+      drop(sender);
+      let _ = thread.join();
+    }
+  }
+}
+
+/// The writer thread: writes the newest of what waits, until the shell
+/// drops its sender. A failure is logged once until a write works again.
+fn write_on_thread(receiver: &mpsc::Receiver<Job>) {
+  let mut failed = false;
+  while let Ok(mut write) = receiver.recv() {
+    while let Ok(newer) = receiver.try_recv() {
+      write = newer;
+    }
+    let (file, bytes) = write;
+    match write_bytes(&file, &partial(&file), &bytes) {
+      Ok(()) => failed = false,
+      Err(error) if !failed => {
+        failed = true;
+        report(Err(error), &file);
+      }
+      Err(_) => {}
+    }
+  }
+}
+
+fn report(result: std::io::Result<()>, file: &Path) {
+  if let Err(error) = result {
+    tracing::error!(path = %file.display(), %error, "can't write the cx.persisted values");
+  }
+}
+
+/// The file a write goes through, one per process, since an old and a new
+/// shell may both write during a reload.
+fn partial(file: &Path) -> PathBuf {
+  file.with_extension(format!("json.{}.partial", std::process::id()))
+}
+
+/// `cx.persisted`'s file: `<name>/state.json` in `$XDG_STATE_HOME` when
+/// that is an absolute path, else in `$HOME/.local/state`, where `name` is
+/// the file name of the shell's program, `argv[0]`. `None` without them.
+pub(crate) fn stored_file(
+  xdg: Option<OsString>,
+  home: Option<OsString>,
+  program: Option<OsString>,
+) -> Option<PathBuf> {
+  let name = Path::new(&program?).file_name()?.to_owned();
+  let xdg = xdg.map(PathBuf::from).filter(|dir| dir.is_absolute());
+  let home = || {
+    let home = home.filter(|home| !home.is_empty())?;
+    Some(PathBuf::from(home).join(".local").join("state"))
+  };
+  Some(xdg.or_else(home)?.join(name).join("state.json"))
+}
+
+/// The values in `cx.persisted`'s `path`; none when it is missing. One
+/// that isn't a regular file, is over [`MAX_STORED`] or doesn't parse is
+/// logged, and moved to `state.json.bad` when it is a file, so it is
+/// logged once and a later write doesn't destroy it.
+fn read_stored(path: &Path) -> Map<String, Value> {
+  let read = || -> Result<Map<String, Value>, String> {
+    let meta = std::fs::metadata(path).map_err(|error| error.to_string())?;
+    if !meta.is_file() {
+      return Err(String::from("it isn't a regular file"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+      .and_then(|file| file.take(MAX_STORED + 1).read_to_end(&mut bytes))
+      .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_STORED {
+      return Err(format!("it is over {MAX_STORED} bytes"));
+    }
+    serde_json::from_slice(&bytes).map_err(|error| format!("it doesn't parse: {error}"))
+  };
+  match read() {
+    Ok(values) => values,
+    Err(_) if !path.exists() => Map::new(),
+    Err(why) => {
+      let bad = path.with_extension("json.bad");
+      let moved = std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
+        && std::fs::rename(path, &bad).is_ok();
+      let kept = if moved {
+        bad.display().to_string()
+      } else {
+        String::from("in place")
+      };
+      tracing::warn!(
+        path = %path.display(),
+        "the cx.persisted values aren't read, so defaults are used: {why}; the file is kept {kept}"
+      );
+      Map::new()
+    }
   }
 }
 
@@ -161,14 +422,23 @@ pub(crate) fn load(path: &Path) -> Map<String, Value> {
 /// it whole, in a directory only this user can read. A directory that is
 /// a symlink is refused, and one others can read is made private first.
 pub(crate) fn write(path: &Path, values: &Map<String, Value>) -> std::io::Result<()> {
+  write_bytes(
+    path,
+    &path.with_extension("json.partial"),
+    &serde_json::to_vec(values)?,
+  )
+}
+
+/// Writes `bytes` to `path` through `partial`, flushed to disk before it
+/// replaces `path`, in a private directory as [`write`] does.
+fn write_bytes(path: &Path, partial: &Path, bytes: &[u8]) -> std::io::Result<()> {
   use std::io::Write;
   use std::os::unix::fs::OpenOptionsExt;
 
   if let Some(dir) = path.parent() {
     private_dir(dir)?;
   }
-  let partial = path.with_extension("json.partial");
-  match std::fs::remove_file(&partial) {
+  match std::fs::remove_file(partial) {
     Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
     _ => {}
   }
@@ -177,10 +447,11 @@ pub(crate) fn write(path: &Path, values: &Map<String, Value>) -> std::io::Result
     .write(true)
     .create_new(true)
     .mode(0o600)
-    .open(&partial)?;
-  file.write_all(&serde_json::to_vec(values)?)?;
+    .open(partial)?;
+  file.write_all(bytes)?;
+  file.sync_all()?;
   drop(file);
-  std::fs::rename(&partial, path)
+  std::fs::rename(partial, path)
 }
 
 /// Creates `dir` for this user only. One that is a symlink is refused,

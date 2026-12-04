@@ -28,7 +28,7 @@ use crate::control;
 use crate::icon_theme;
 use crate::ipc::Ipc;
 use crate::per_output::{self, Host, IntoPanels, PerOutput};
-use crate::persist::{self, Persisted};
+use crate::persist::{self, Persisted, Stored};
 use crate::switch_log::SwitchLog;
 
 /// The exit status when the config is broken: the root closure panicked,
@@ -95,6 +95,11 @@ pub fn run(root: impl FnOnce(&Cx)) -> ! {
   }
   let file = persist::state_file();
   let saved = file.as_deref().map(persist::load).unwrap_or_default();
+  let stored = persist::stored_file(
+    std::env::var_os("XDG_STATE_HOME"),
+    std::env::var_os("HOME"),
+    std::env::args_os().next(),
+  );
   let ipc = crate::ipc::socket_path(
     std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
     std::env::var_os("WAYLAND_DISPLAY").as_deref(),
@@ -106,7 +111,16 @@ pub fn run(root: impl FnOnce(&Cx)) -> ! {
   if let Some(problem) = renderer_problem {
     tracing::warn!("{problem}");
   }
-  let mut shell = match Shell::build(event_loop, saved, ipc, beside, renderer_override, root) {
+  let built = Shell::build(
+    event_loop,
+    saved,
+    stored,
+    ipc,
+    beside,
+    renderer_override,
+    root,
+  );
+  let mut shell = match built {
     Ok(shell) => shell,
     Err(error) => {
       tracing::error!(%error, "the shell couldn't start");
@@ -233,16 +247,25 @@ impl Shell {
   ///
   /// If `root` panics. The panic is logged too.
   pub fn new(event_loop: EventLoop, root: impl FnOnce(&Cx)) -> Result<Shell, Error> {
-    Shell::build(event_loop, serde_json::Map::new(), None, false, None, root)
+    Shell::build(
+      event_loop,
+      serde_json::Map::new(),
+      None,
+      None,
+      false,
+      None,
+      root,
+    )
   }
 
   /// [`new`](Self::new), with `cx.persist` values starting from `saved`,
-  /// `cx.ipc` handlers served at `ipc`, `beside` the old shell of a reload
+  /// `cx.persisted` values kept in `stored`, `cx.ipc` handlers served at `ipc`, `beside` the old shell of a reload
   /// until the supervisor says `alone`, and an optional environment
   /// `renderer_override` from `CRABSHELL_RENDERER`.
   pub(crate) fn build(
     mut event_loop: EventLoop,
     mut saved: serde_json::Map<String, serde_json::Value>,
+    stored: Option<std::path::PathBuf>,
     ipc: Option<std::path::PathBuf>,
     beside: bool,
     renderer_override: Option<RenderBackend>,
@@ -284,6 +307,12 @@ impl Shell {
     cx.provide(Service {
       outputs: outputs.read_only(),
       persisted: Rc::new(Persisted::new(cx.owner(), saved)),
+      stored: {
+        let (idle, signal) = (idle_inserter(&event_loop), event_loop.signal());
+        Stored::new(cx.owner(), stored, move |write| {
+          schedule(&idle, &signal, "cx.persisted's write", move |_| write());
+        })
+      },
       per_output: Rc::clone(&state),
       idle: idle_inserter(&event_loop),
       handle: {
@@ -421,6 +450,8 @@ impl Shell {
     }
     let cx = self.cx.clone();
     let save = move |cx: &Cx| {
+      // The new shell reads the state file as it starts.
+      service.stored.finish();
       let mut values = service.persisted.save();
       if let Some(state) = crabshell_services::save_state(cx) {
         values.insert(persist::SERVICES_KEY.to_owned(), state);
@@ -660,6 +691,8 @@ struct Service {
   outputs: ReadSignal<Vec<OutputInfo>>,
   /// What `cx.persist` hands out, and saves on reload.
   persisted: Rc<Persisted>,
+  /// What `cx.persisted` hands out, and keeps in the config's state file.
+  stored: Rc<Stored>,
   per_output: Rc<RefCell<PerOutput<WindowId>>>,
   /// Puts a request in an idle callback, which gets the platform, while
   /// the loop is there. It holds the loop weakly, so a context kept
@@ -918,6 +951,7 @@ pub(crate) fn request(
 fn stop_services(cx: &Cx) {
   if let Some(service) = cx.service::<Service>() {
     service.ipc.remove_socket();
+    service.stored.finish();
   }
   remove_clipboard_files(cx);
   crabshell_services::stop_programs(cx);
@@ -1245,6 +1279,32 @@ pub trait ShellExt {
   where
     T: Serialize + DeserializeOwned + 'static;
 
+  /// A signal whose value survives restarts as well as reloads, kept in
+  /// `$XDG_STATE_HOME/<name>/state.json` (`~/.local/state` without it),
+  /// where `<name>` is the shell program's file name, the config crate's
+  /// name. It starts from the saved value, or `default` when there is none
+  /// or it no longer fits `T`. After a flush that changed any of these
+  /// values, they are all written on a thread of their own, through a new
+  /// file that replaces the old one. A file that doesn't parse or is over
+  /// 1 MiB is logged once, moved to `state.json.bad`, and the defaults are
+  /// used. The same key gives the same signal, which lives as long as the
+  /// shell; the same key with another type is logged and gets a signal of
+  /// this context that isn't kept. Its keys are apart from
+  /// [`persist`](Self::persist)'s.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// fn dark_toggle(cx: &Cx) -> Button {
+  ///     let dark = cx.persisted("dark", true);
+  ///     Button::new(Text::new(move || if dark.get() { "dark" } else { "light" }.to_string()))
+  ///         .on_click(move |_| dark.update(|dark| *dark = !*dark))
+  /// }
+  /// ```
+  fn persisted<T>(&self, key: &str, default: T) -> Signal<T>
+  where
+    T: Serialize + DeserializeOwned + 'static;
+
   /// Lets the command line call `handler` as `crabshell ipc <target>
   /// <function> [args...]`, for as long as this context lives. It gets the
   /// arguments, and its `Ok` text is printed or its `Err` text reported
@@ -1531,6 +1591,23 @@ impl ShellExt for Cx {
       .unwrap_or_else(|default| self.signal(default))
   }
 
+  fn persisted<T>(&self, key: &str, default: T) -> Signal<T>
+  where
+    T: Serialize + DeserializeOwned + 'static,
+  {
+    let Some(service) = self.service::<Service>() else {
+      tracing::error!(
+        key,
+        "cx.persisted needs the shell crabshell::run starts; the value isn't kept"
+      );
+      return self.signal(default);
+    };
+    service
+      .stored
+      .signal(key, default)
+      .unwrap_or_else(|default| self.signal(default))
+  }
+
   #[track_caller]
   fn ipc(
     &self,
@@ -1553,6 +1630,7 @@ impl ShellExt for Cx {
     tracing::info!(code, "the config ends the shell");
     if let Some(service) = self.service::<Service>() {
       service.ipc.remove_socket();
+      service.stored.finish();
     }
     crabshell_services::stop_programs(self);
     remove_clipboard_files(self);

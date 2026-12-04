@@ -67,6 +67,7 @@ every widget property takes a value or a closure. a closure runs again when a si
 ~ compositors: sway, hyprland, niri and ext-workspace-v1 workspaces, toplevels and live captures, with exact window capture ids on hyprland 0.57\
 ~ services: tray, audio and pipewire's link graph, notifications, network, bluetooth, battery, media players, clipboard, system stats, system info, weather, http and screen reader support\
 ~ drawing and motion: variable font axes, gradients, shadows, masks, canvas, image filters, video (via external `ffmpeg`), custom wgsl shaders with capture input, 3d card stacks, keyframe, spring and path animations, and a slanted wallpaper picker\
+~ settings: `cx.persisted` keeps values across restarts in `$XDG_STATE_HOME/<config>/state.json`\
 ~ live updates: reloads that never blank the bar, plus json themes that update with no rebuild\
 ~ rendering: ~20 MiB cpu renderer by default (with optional hinting and 1x subpixel aa), plus an optional gpu backend (`--features gpu`)\
 ~ performance warning: the gpu backend, animated shaders and video cost far more than a still bar. with nvidia's driver the gpu backend alone holds 350–490 MiB, a full-screen animated shader takes 7–18% of a core, and a 1080p video wallpaper about 90%. use still images for wallpapers

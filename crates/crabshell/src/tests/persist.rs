@@ -1,12 +1,16 @@
 //! `cx.persist`'s values: kept by key under the root owner, saved as JSON,
 //! and read back by the next shell.
 
-use crabshell_reactive::Runtime;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use crabshell_reactive::{Owner, Runtime};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::capture_logs;
-use crate::persist::{self, Persisted};
+use super::{Removed, capture_logs};
+use crate::persist::{self, Persisted, Stored};
 
 fn saved(pairs: &[(&str, Value)]) -> Map<String, Value> {
   pairs
@@ -182,4 +186,176 @@ fn the_file_is_written_whole_read_once_and_private() {
   std::os::unix::fs::symlink(dir.join("real"), crabshell).expect("a link");
   assert!(persist::write(&file, &saved(&[])).is_err());
   let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A [`Stored`] on `file` whose writes wait in the queue it returns, as
+/// they wait for the loop in a shell.
+fn stored(root: Owner, file: Option<PathBuf>) -> (Rc<Stored>, Rc<RefCell<Vec<Later>>>) {
+  let queue: Rc<RefCell<Vec<Later>>> = Rc::default();
+  let pending = Rc::clone(&queue);
+  let stored = Stored::new(root, file, move |write| pending.borrow_mut().push(write));
+  (stored, queue)
+}
+
+type Later = Box<dyn FnOnce()>;
+
+fn run_queue(queue: &RefCell<Vec<Later>>) {
+  let writes: Vec<Later> = queue.borrow_mut().drain(..).collect();
+  writes.into_iter().for_each(|write| write());
+}
+
+fn read_json(path: &std::path::Path) -> Value {
+  serde_json::from_slice(&std::fs::read(path).expect("the file")).expect("JSON")
+}
+
+fn temp_dir(name: &str) -> Removed {
+  let dir = std::env::temp_dir().join(format!("crabshell-{name}-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
+  Removed(dir)
+}
+
+#[test]
+fn a_persisted_value_is_written_once_per_flush_and_read_after_a_restart() {
+  let runtime = Runtime::current();
+  let dir = temp_dir("stored");
+  let file = dir.join("my-shell").join("state.json");
+  std::fs::create_dir_all(file.parent().expect("a directory")).expect("made");
+  std::fs::write(&file, r#"{"later": 7}"#).expect("written");
+  let nodes = runtime.node_count();
+  let root = runtime.new_owner();
+  let (first, queue) = stored(root, Some(file.clone()));
+  let dark = first.signal("dark", false).expect("kept");
+  let size = first.signal("size", 10_u32).expect("kept");
+  runtime.flush();
+  run_queue(&queue);
+  first.finish();
+  assert_eq!(
+    read_json(&file),
+    json!({"dark": false, "size": 10, "later": 7}),
+    "new keys are written with their defaults"
+  );
+  let modified = std::fs::metadata(&file)
+    .and_then(|meta| meta.modified())
+    .expect("a time");
+  runtime.flush();
+  run_queue(&queue);
+  first.finish();
+  let unchanged = std::fs::metadata(&file)
+    .and_then(|meta| meta.modified())
+    .expect("a time");
+  assert_eq!(modified, unchanged, "nothing changed, nothing written");
+  dark.set(true);
+  size.set(12);
+  size.set(14);
+  runtime.flush();
+  assert_eq!(queue.borrow().len(), 1, "one write for the flush");
+  run_queue(&queue);
+  first.finish();
+  // A key nobody asked for this run is kept.
+  assert_eq!(
+    read_json(&file),
+    json!({"dark": true, "size": 14, "later": 7})
+  );
+  root.dispose();
+  assert_eq!(runtime.node_count(), nodes, "everything went with the root");
+
+  let root = runtime.new_owner();
+  let (next, _) = stored(root, Some(file.clone()));
+  assert!(next.signal("dark", false).expect("kept").get_untracked());
+  assert_eq!(
+    next.signal("size", 10_u32).expect("kept").get_untracked(),
+    14
+  );
+  root.dispose();
+}
+
+#[test]
+fn a_persisted_write_waiting_for_the_loop_is_done_by_finish() {
+  let runtime = Runtime::current();
+  let dir = temp_dir("stored-finish");
+  let file = dir.join("state.json");
+  let root = runtime.new_owner();
+  let (stored, queue) = stored(root, Some(file.clone()));
+  stored.signal("dark", false).expect("kept").set(true);
+  runtime.flush();
+  stored.finish();
+  assert_eq!(read_json(&file), json!({"dark": true}));
+  // The queued write finds nothing left to do.
+  std::fs::remove_file(&file).expect("removed");
+  run_queue(&queue);
+  stored.finish();
+  assert!(!file.exists());
+  root.dispose();
+}
+
+#[test]
+fn a_corrupt_or_oversized_state_file_is_logged_once_and_set_aside() {
+  let runtime = Runtime::current();
+  let dir = temp_dir("stored-bad");
+  let file = dir.join("state.json");
+  let bad = dir.join("state.json.bad");
+  std::fs::create_dir_all(&*dir).expect("made");
+  let big = format!(
+    r#"{{"dark": "{}"}}"#,
+    "x".repeat(persist::MAX_STORED as usize)
+  );
+  for (contents, why) in [("{not json", "doesn't parse"), (big.as_str(), "over")] {
+    std::fs::write(&file, contents).expect("written");
+    let root = runtime.new_owner();
+    let logs = capture_logs(|| {
+      let (stored, _) = stored(root, Some(file.clone()));
+      assert!(!stored.signal("dark", false).expect("kept").get_untracked());
+      stored.signal("size", 1_u32).expect("kept");
+    });
+    assert_eq!(logs.matches("aren't read").count(), 1, "{logs}");
+    assert!(logs.contains(why), "{logs}");
+    assert!(!file.exists() && bad.exists(), "set aside, not overwritten");
+    root.dispose();
+  }
+}
+
+#[test]
+fn a_persisted_value_whose_serialize_panics_is_left_out_of_the_write() {
+  let runtime = Runtime::current();
+  let dir = temp_dir("stored-panic");
+  let file = dir.join("state.json");
+  let root = runtime.new_owner();
+  let (stored, queue) = stored(root, Some(file.clone()));
+  let logs = capture_logs(|| {
+    stored
+      .signal("touchy", Touchy(1))
+      .expect("kept")
+      .set(Touchy(2));
+    stored.signal("dark", false).expect("kept").set(true);
+    runtime.flush();
+    run_queue(&queue);
+    stored.finish();
+  });
+  assert!(logs.contains("Serialize panicked"), "{logs}");
+  assert_eq!(read_json(&file), json!({"dark": true}));
+  root.dispose();
+}
+
+#[test]
+fn the_state_file_is_named_after_the_program_in_the_state_home() {
+  let file = |xdg: Option<&str>, home: Option<&str>, program: Option<&str>| {
+    persist::stored_file(
+      xdg.map(Into::into),
+      home.map(Into::into),
+      program.map(Into::into),
+    )
+  };
+  let path = |p: &str| Some(PathBuf::from(p));
+  assert_eq!(
+    file(Some("/s"), Some("/h"), Some("/c/target/debug/my-shell")),
+    path("/s/my-shell/state.json")
+  );
+  assert_eq!(
+    file(Some("rel"), Some("/h"), Some("my-shell")),
+    path("/h/.local/state/my-shell/state.json"),
+    "a relative XDG_STATE_HOME is ignored"
+  );
+  assert_eq!(file(None, None, Some("my-shell")), None);
+  assert_eq!(file(None, Some("/h"), None), None);
+  assert_eq!(file(None, Some("/h"), Some("/")), None);
 }

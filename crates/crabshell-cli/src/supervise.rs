@@ -6,9 +6,12 @@
 //! on a calloop loop that sleeps until a shell exits or talks, a file
 //! changes or a timer is due.
 
+use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -344,6 +347,13 @@ impl Supervisor {
     }
     self.ending = None;
     let mut command = Command::new(&program);
+    // The shell names its state directory after argv[0], so last-good
+    // runs under the build's name.
+    if self.policy.binary == Binary::LastGood
+      && let Some(name) = self.build_name()
+    {
+      command.arg0(name);
+    }
     if self.old.is_some() {
       command.env(BESIDE, "1");
     }
@@ -413,7 +423,7 @@ impl Supervisor {
     // The program that ran, which a newer build at the same path may
     // have replaced on disk.
     let ran = PathBuf::from(format!("/proc/{}/exe", child.id()));
-    match keep(&ran, &self.last_good) {
+    match keep(&ran, &self.last_good, self.build_name()) {
       Ok(()) => log(&format!(
         "the shell ran {} s after it said ready, so its build is kept as {}",
         HEALTHY_AFTER.as_secs(),
@@ -423,6 +433,17 @@ impl Supervisor {
         "can't keep the build as {}: {error}",
         self.last_good.display()
       )),
+    }
+  }
+
+  /// The build's file name, or the one kept beside `last-good` when the
+  /// first build failed.
+  fn build_name(&self) -> Option<OsString> {
+    match &self.build {
+      Some(build) => build.file_name().map(OsString::from),
+      None => std::fs::read(name_file(&self.last_good))
+        .ok()
+        .map(OsString::from_vec),
     }
   }
 
@@ -1209,11 +1230,24 @@ fn private_dir(dir: &Path) -> Result<(), String> {
 }
 
 /// Copies `program` to `last_good` through a file beside it, so a crash
-/// mid-copy never leaves half a program there.
-fn keep(program: &Path, last_good: &Path) -> std::io::Result<()> {
+/// mid-copy never leaves half a program there, and keeps its `name`.
+pub(crate) fn keep(
+  program: &Path,
+  last_good: &Path,
+  name: Option<OsString>,
+) -> std::io::Result<()> {
   let partial = last_good.with_file_name("last-good.partial");
   std::fs::copy(program, &partial)?;
-  std::fs::rename(&partial, last_good)
+  std::fs::rename(&partial, last_good)?;
+  match name {
+    Some(name) => std::fs::write(name_file(last_good), name.as_bytes()),
+    None => Ok(()),
+  }
+}
+
+/// Where the name of the build kept as `last_good` is kept.
+pub(crate) fn name_file(last_good: &Path) -> PathBuf {
+  last_good.with_file_name("last-good.name")
 }
 
 /// Builds the config, and logs how long it took.

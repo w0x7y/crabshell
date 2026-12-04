@@ -56,6 +56,7 @@ fn renderer_override_ignores_config_set_renderer() {
       event_loop,
       serde_json::Map::new(),
       None,
+      None,
       false,
       Some(RenderBackend::Cpu),
       |cx| {

@@ -461,3 +461,21 @@ fn the_shell_gets_a_fixed_mmap_threshold_added_to_the_users_tunables() {
     assert_eq!(Some(tunables(old)), own);
   }
 }
+
+#[test]
+fn a_kept_build_keeps_its_name_for_the_state_directory() {
+  use crate::supervise::{keep, name_file};
+
+  let dir = std::env::temp_dir().join(format!("crabshell-cli-keep-{}", std::process::id()));
+  std::fs::create_dir_all(&dir).expect("made");
+  let program = dir.join("my-shell");
+  std::fs::write(&program, "binary").expect("written");
+  let last_good = dir.join("last-good");
+  keep(&program, &last_good, Some("my-shell".into())).expect("kept");
+  assert_eq!(std::fs::read(&last_good).expect("copied"), b"binary");
+  assert_eq!(
+    std::fs::read(name_file(&last_good)).expect("named"),
+    b"my-shell"
+  );
+  let _ = std::fs::remove_dir_all(&dir);
+}

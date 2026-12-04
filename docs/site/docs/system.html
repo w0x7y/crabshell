@@ -382,12 +382,34 @@ let open = cx.persist(&amp;format!("drawer open on {}", output.name()), false);<
           saved one no longer fits, the default is used and that is logged once.
           The type needs <code>Serialize</code> and <code>Deserialize</code>.
         </p>
+        <h2 id="persisted">Settings that survive a restart</h2>
+        <p>
+          <code>cx.persisted(key, default)</code> works the same way, but keeps
+          its values on disk, in
+          <code>$XDG_STATE_HOME/&lt;name&gt;/state.json</code>
+          (<code>~/.local/state</code> without it), where
+          <code>&lt;name&gt;</code> is your config crate's name, the shell
+          program's file name. Use it for settings a user picks, such as a theme
+          or a wallpaper.
+        </p>
+        <pre><code class="rs">let dark = cx.persisted("dark", true);
+Button::new(Text::new(move || if dark.get() { "dark" } else { "light" }.to_string()))
+    .on_click(move |_| dark.update(|dark| *dark = !*dark))</code></pre>
+        <p>
+          After a flush that changed any of them, every value is written once,
+          on a thread of its own, through a new file that replaces the old one.
+          A file that doesn't parse or is over 1 MiB is logged once and moved to
+          <code>state.json.bad</code>, and the defaults are used. The same key
+          gives the same signal, and its keys are apart from
+          <code>cx.persist</code>'s.
+        </p>
         <table>
           <thead>
             <tr>
               <th>After</th>
               <th><code>cx.signal</code></th>
               <th><code>cx.persist</code></th>
+              <th><code>cx.persisted</code></th>
               <th><code>cx.json_file</code></th>
             </tr>
           </thead>
@@ -397,17 +419,20 @@ let open = cx.persist(&amp;format!("drawer open on {}", output.name()), false);<
               <td>Lost</td>
               <td>Kept</td>
               <td>Kept</td>
+              <td>Kept</td>
             </tr>
             <tr>
               <td>A crash, or a restart of the shell</td>
               <td>Lost</td>
               <td>Lost</td>
               <td>Kept</td>
+              <td>Kept</td>
             </tr>
             <tr>
               <td>A reboot</td>
               <td>Lost</td>
               <td>Lost</td>
+              <td>Kept</td>
               <td>
                 Kept, unless the file is under <code>$XDG_RUNTIME_DIR</code>
               </td>
