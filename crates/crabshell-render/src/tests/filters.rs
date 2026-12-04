@@ -13,6 +13,9 @@ const NONE: ImageFilters = ImageFilters {
   contrast: 1.0,
   saturation: 1.0,
   blur: 0.0,
+  pixelate: 0.0,
+  halftone: 0.0,
+  dither: 0,
   decode_size: None,
 };
 

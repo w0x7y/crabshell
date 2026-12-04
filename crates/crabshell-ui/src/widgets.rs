@@ -178,6 +178,9 @@ pub(crate) struct ImageProps {
   pub(crate) contrast: Option<Prop<f32>>,
   pub(crate) saturation: Option<Prop<f32>>,
   pub(crate) blur: Option<Prop<f32>>,
+  pub(crate) pixelate: Option<Prop<f32>>,
+  pub(crate) halftone: Option<Prop<f32>>,
+  pub(crate) dither: Option<Prop<u32>>,
   pub(crate) decode_size: Option<Prop<Option<(u32, u32)>>>,
   pub(crate) playing: Option<Prop<bool>>,
   pub(crate) transition: Option<Prop<ImageTransition>>,
@@ -200,6 +203,15 @@ pub struct ImageFilters {
   /// A Gaussian blur's standard deviation in logical pixels, as CSS's
   /// `blur()`.
   pub blur: f32,
+  /// The side of the blocks [`Image::pixelate`] fills with one color, in
+  /// logical pixels; 0 is off.
+  pub pixelate: f32,
+  /// How far apart [`Image::halftone`]'s dots are, in logical pixels; 0
+  /// is off.
+  pub halftone: f32,
+  /// The levels per channel [`Image::dither`] leaves, 2 to 255; 0 is
+  /// off.
+  pub dither: u32,
   /// The most logical pixels across and down the picture is made at
   /// before the other filters run, from [`Image::decode_size`]; a side of
   /// 0 doesn't limit that side.
@@ -214,6 +226,9 @@ impl Default for ImageFilters {
       contrast: 1.0,
       saturation: 1.0,
       blur: 0.0,
+      pixelate: 0.0,
+      halftone: 0.0,
+      dither: 0,
       decode_size: None,
     }
   }
@@ -1038,6 +1053,9 @@ impl Image {
         contrast: None,
         saturation: None,
         blur: None,
+        pixelate: None,
+        halftone: None,
+        dither: None,
         decode_size: None,
         playing: None,
         transition: None,
@@ -1130,6 +1148,40 @@ impl Image {
   /// blurred GIF shows its first frame, still.
   pub fn blur(mut self, blur: impl IntoProp<f32>) -> Image {
     self.image.blur = Some(blur.into_prop());
+    self
+  }
+
+  /// Fills square blocks `size` logical pixels a side with each block's
+  /// average color, for a pixel-art look; 0, the default, is off. The
+  /// blocks are whole buffer pixels, the size times the scale rounded half
+  /// away from zero, laid from the picture's corner. A number that isn't
+  /// finite or is at most 0 counts as off.
+  pub fn pixelate(mut self, size: impl IntoProp<f32>) -> Image {
+    self.image.pixelate = Some(size.into_prop());
+    self
+  }
+
+  /// Redraws the picture as a grid of round dots `cell` logical pixels
+  /// apart, as print or the Nothing look does; 0, the default, is off.
+  /// Each dot has its cell's average color, and its area follows the
+  /// cell's luminance, so white fills the cell and black leaves it
+  /// clear. Between the dots the picture is clear, so what is behind the
+  /// image shows; a [`tint`](Image::tint) or `saturation(0.0)` gives
+  /// dots of one color. The cell is whole buffer pixels, as
+  /// [`pixelate`](Image::pixelate)'s blocks are. A number that isn't
+  /// finite or is at most 0 counts as off.
+  pub fn halftone(mut self, cell: impl IntoProp<f32>) -> Image {
+    self.image.halftone = Some(cell.into_prop());
+    self
+  }
+
+  /// Reduces each color channel to `levels` evenly spaced values with
+  /// ordered (8x8 Bayer) dithering, for a retro look; 0, the default, is
+  /// off, and so are 1 and anything past 255. The pattern repeats every
+  /// 8 logical pixels, or every 8 blocks under
+  /// [`pixelate`](Image::pixelate), so it keeps its look at any scale.
+  pub fn dither(mut self, levels: impl IntoProp<u32>) -> Image {
+    self.image.dither = Some(levels.into_prop());
     self
   }
 

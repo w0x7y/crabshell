@@ -70,7 +70,7 @@ fn filter_values_reach_the_view_and_ones_that_arent_numbers_count_as_unchanged()
       contrast: 2.0,
       saturation: 0.0,
       blur: 4.0,
-      decode_size: None,
+      ..ImageFilters::default()
     }
   );
   assert!(!playing);
@@ -101,6 +101,87 @@ fn filter_values_reach_the_view_and_ones_that_arent_numbers_count_as_unchanged()
   assert!(
     filters.blur.is_sign_positive(),
     "never -0, for the cache key"
+  );
+}
+
+#[test]
+fn stylizing_filters_reach_the_view_and_silly_values_count_as_off() {
+  let mut h = Harness::new();
+  let cell = h.cx.signal(4.0_f32);
+  let image = |pixelate, halftone, dither| {
+    Image::new("a.png")
+      .pixelate(pixelate)
+      .halftone(halftone)
+      .dither(dither)
+  };
+  let row = Row::new()
+    .child(image(3.0, 2.5, 4))
+    .child(image(f32::NAN, f32::INFINITY, 1))
+    .child(image(-1.0, 0.0, 256))
+    .child(image(f32::NEG_INFINITY, -0.0, 255))
+    .child(Image::new("a.png").halftone(move || cell.get()));
+  let window = h.window(h.panel().child(row), 400.0, 64.0);
+  let stylized = |index| {
+    let (filters, _, _) = image_at(&window, &[0, index]);
+    (filters.pixelate, filters.halftone, filters.dither)
+  };
+  assert_eq!(stylized(0), (3.0, 2.5, 4));
+  assert_eq!(stylized(1), (0.0, 0.0, 0), "not finite or one level is off");
+  assert_eq!(stylized(2), (0.0, 0.0, 0), "at most 0 or 256 levels is off");
+  assert_eq!(stylized(3), (0.0, 0.0, 255));
+  assert!(
+    stylized(3).1.is_sign_positive(),
+    "never -0, for the cache key"
+  );
+  // A change repaints the image without a layout.
+  let rect = super::rect_at(&window, &[0, 4]);
+  window.take_damage();
+  cell.set(6.0);
+  h.runtime.flush();
+  assert!(!window.needs_layout());
+  assert_eq!(window.take_damage(), vec![rect]);
+  assert_eq!(stylized(4).1, 6.0);
+}
+
+#[test]
+fn a_panicking_stylizing_filter_is_logged_with_its_path() {
+  let mut h = Harness::new();
+  let fail = h.cx.signal(false);
+  let blocks = h.cx.signal(2.0_f32);
+  let row = Row::new()
+    .child(
+      Image::new("a.png")
+        .pixelate(move || blocks.get())
+        .halftone(move || {
+          assert!(!fail.get(), "halftone failure");
+          3.0
+        })
+        .dither(move || {
+          assert!(!fail.get(), "dither failure");
+          2
+        }),
+    )
+    .child(Image::new("b.png"));
+  let window = h.window(h.panel().child(row), 200.0, 64.0);
+  let logs = capture_logs(|| {
+    fail.set(true);
+    h.frame(&window);
+  });
+  for name in ["halftone", "dither"] {
+    assert!(
+      logs.contains(&format!(
+        "effect PanelWindow[DP-1]/Row/Image[0].{name} panicked and is disabled"
+      )),
+      "{logs}"
+    );
+  }
+  // The other bindings keep working.
+  blocks.set(5.0);
+  h.frame(&window);
+  let (filters, _, _) = image_at(&window, &[0, 0]);
+  assert_eq!(
+    (filters.pixelate, filters.halftone, filters.dither),
+    (5.0, 3.0, 2)
   );
 }
 

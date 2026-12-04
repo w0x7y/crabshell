@@ -446,6 +446,19 @@ impl Tree {
       let value = filter_value(value, 0.0);
       tree.update_image(id, |image| repaint(&mut image.filters.blur, value));
     });
+    self.bind_opt(id, props.pixelate, "pixelate", |tree, id, value| {
+      let value = filter_value(value, 0.0);
+      tree.update_image(id, |image| repaint(&mut image.filters.pixelate, value));
+    });
+    self.bind_opt(id, props.halftone, "halftone", |tree, id, value| {
+      let value = filter_value(value, 0.0);
+      tree.update_image(id, |image| repaint(&mut image.filters.halftone, value));
+    });
+    self.bind_opt(id, props.dither, "dither", |tree, id, value| {
+      // One level, or 256 and up, leaves nothing to dither.
+      let value = if (2..=255).contains(&value) { value } else { 0 };
+      tree.update_image(id, |image| repaint(&mut image.filters.dither, value));
+    });
     self.bind_opt(id, props.decode_size, "decode_size", |tree, id, value| {
       tree.update_image(id, |image| repaint(&mut image.filters.decode_size, value));
     });
