@@ -502,7 +502,8 @@ cx.per_output(move |cx, output| Wallpaper::new(move || wall.get()).window(cx, ou
           <code>transition</code> change the defaults. A crossfade holds two
           decoded pictures for its length, and waits at its start until the new
           one is decoded. A source that can't be loaded ends the transition at
-          once.
+          once. A source of <code>None</code> plays the transition backward on
+          the old picture, so a crossfade fades it out.
         </p>
         <p>
           A plain <code>Image</code> draws at its <code>width</code> and

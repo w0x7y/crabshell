@@ -159,6 +159,15 @@ impl Memo {
   }
 }
 
+/// Whether `source` is an empty path or icon name, which shows nothing.
+fn is_empty(source: &IconSource) -> bool {
+  match source {
+    IconSource::File(path) => path.as_os_str().is_empty(),
+    IconSource::Name(name) => name.is_empty(),
+    IconSource::Pixels(_) | IconSource::Bytes(_) => false,
+  }
+}
+
 /// What an image with a transition shows.
 #[derive(Default)]
 struct Shown {
@@ -742,6 +751,19 @@ impl Icons {
     let shown = self.transitions.entry(image.id).or_default();
     shown.used = self.frame;
     shown.window = self.window;
+    if count == 0 && is_empty(image.source) {
+      // Nothing comes in, so the transition plays backward on the picture
+      // it leaves.
+      shown.good = None;
+      let (Some(Some(left)), Some((_, t))) = (from, image.leaving) else {
+        return None;
+      };
+      return frame(&self.cache, &left, 0).map(|to| Drawn::Two {
+        from: None,
+        to,
+        t: 1.0 - t,
+      });
+    }
     if count == 0 {
       // Keeps the old picture, and ends the transition coming in.
       if image.leaving.is_some() {
@@ -1173,13 +1195,8 @@ impl Icons {
   ) -> Key {
     let (key, length) = self.key(source, image, size, scale);
     if !self.cache.contains_key(&key) {
-      let empty = match source {
-        IconSource::File(path) => path.as_os_str().is_empty(),
-        IconSource::Name(name) => name.is_empty(),
-        IconSource::Pixels(_) | IconSource::Bytes(_) => false,
-      };
       // An empty source is the image's Empty status, not a failure.
-      if !log || empty {
+      if !log || is_empty(source) {
         // Counted as logged already.
         self.failed.insert(key.clone());
       }

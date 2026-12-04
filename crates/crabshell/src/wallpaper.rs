@@ -47,7 +47,7 @@ impl Wallpaper {
   /// A wallpaper of an [`IconSource`], or a closure that returns an
   /// `Option` of one, as [`Image::from_source`] shows it, such as
   /// `IconSource::Bytes(include_bytes!("../wall.png"))`. `None` shows
-  /// nothing.
+  /// nothing, and the transition fades the old picture out.
   pub fn from_source(source: impl IntoProp<Option<IconSource>>) -> Wallpaper {
     Wallpaper::of(Image::from_source(source))
   }

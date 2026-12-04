@@ -975,3 +975,53 @@ fn a_memo_whose_picture_left_the_cache_looks_it_up_again() {
     "decoded again"
   );
 }
+
+#[test]
+fn a_transition_to_an_empty_source_fades_the_old_picture_out() {
+  let dir = dir("to-empty");
+  let red = picture(&dir, "red.png", (8, 8), |_, _| RED);
+  let mut scene = Scene::new();
+  let gone = scene.cx.signal(false);
+  let source = crabshell_ui::IconSource::File(red.clone());
+  let panel = scene.panel().child(
+    Image::from_source(move || (!gone.get()).then(|| source.clone()))
+      .transition(ImageTransition::crossfade(LINEAR))
+      .width(8)
+      .height(8)
+      .fit(Fit::Fill),
+  );
+  let window = scene.window(panel, 8.0, 8.0);
+  assert_eq!(scene.full(&window, 1.0).pixel(4, 4), RED);
+  gone.set(true);
+  scene.frame(&window);
+  let start = Instant::now();
+  advance_animations(start);
+  advance_animations(start + Duration::from_millis(50));
+  scene.frame(&window);
+  let got = scene.full(&window, 1.0).pixel(4, 4);
+  assert!(
+    got
+      .iter()
+      .zip([128, 0, 0, 128])
+      .all(|(a, b)| a.abs_diff(b) <= 1),
+    "half faded out: {got:?}"
+  );
+  assert!(!advance_animations(start + Duration::from_secs(10)));
+  scene.frame(&window);
+  assert_eq!(scene.full(&window, 1.0).pixel(4, 4), [0; 4], "and gone");
+  drop(window);
+
+  // The renderer plays the transition backward on the old picture.
+  let mut icons = icons();
+  icons.image(&view(&red, None), (4, 4), 1.0);
+  icons.end_frame();
+  let empty = PathBuf::new();
+  match icons.image(&view(&empty, Some((&red, 0.25))), (4, 4), 1.0) {
+    Some(Drawn::Two { from: None, to, t }) => {
+      assert_eq!((red_at(to, 1, 1), t), (255, 0.75), "played backward");
+    }
+    _ => panic!("the old picture going out"),
+  }
+  icons.end_frame();
+  assert!(icons.image(&view(&empty, None), (4, 4), 1.0).is_none());
+}

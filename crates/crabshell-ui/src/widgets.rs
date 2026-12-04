@@ -1226,8 +1226,10 @@ impl Image {
   /// animation clock, repainting only the image's box. A new source
   /// mid-transition starts again from the picture most of the box shows:
   /// the one leaving before halfway, the one coming in from halfway on.
-  /// A new source that can't be loaded keeps the old picture; the clock
-  /// still runs and repaints the box for the transition's length, since
+  /// An empty source, such as [`from_source`](Image::from_source)'s
+  /// `None`, plays the transition backward on the old picture, so a
+  /// crossfade fades it out. A new source that can't be loaded keeps the
+  /// old picture; the clock still runs and repaints the box for the transition's length, since
   /// only the renderer learns the file is bad.
   pub fn transition(mut self, transition: impl IntoProp<ImageTransition>) -> Image {
     self.image.transition = Some(transition.into_prop());
