@@ -478,6 +478,11 @@ API rules settled in 0.12:
 - `ShaderEffect::capture(move || capture.frame())` uses an explicit screenshot for `tex0` and follows new `refresh()` results. `capture_crop` takes the source's logical rectangle. Both take a value or a closure. `image` is a fallback and `image2` stays in `tex1`. An output capture includes the shell's visible windows.
 - `Style::depth_sort(true)` orders overlapping child planes of equal `z` by their transformed center depth. The nearest draws and hits last. Each child draws as one plane, so intersecting cards need a different layout.
 
+API rules settled in 0.13:
+
+- `SystemStats::disks` gives a `DiskUsage` per mounted block-device filesystem, with `mount_point`, `device`, `filesystem` and `total`, `free` and `available` bytes, so a config shows disk use without running `df`. `free` counts the blocks kept for root; `available` is what a user can still write.
+- The prelude adds `DiskUsage`.
+
 ## Process model and reload
 
 Two processes run. The `crabshell` CLI, installed once per machine, is the supervisor. The shell is the user's own compiled binary, which links the `crabshell` library.
@@ -1308,7 +1313,7 @@ v0.1 had four services in `crabshell-services`, and Phase 9 added six; the phase
 | HTTP              | `cx.http_get(url)` gives an `Http`: `body`, `error`, `loading`, `refresh`, `stopped`, `max_size`, `timeout`. `cx.cover_art(url)` gives a picture's file.                                                                                                                                                                                                                                                                                                                    | The system's `curl`                                                         | none                          |
 | logind            | `preparing_for_sleep()`. `delay_sleep_until(ready)`, `power_off`, `reboot`, `suspend`, `hibernate`.                                                                                                                                                                                                                                                                                                                                                                         | logind on the system bus                                                    | `zbus`                        |
 | Brightness        | `devices()` gives `Backlight`s with name, brightness and max_brightness. `set(name, value)`.                                                                                                                                                                                                                                                                                                                                                                                | `/sys/class/backlight`, set through logind                                  | `inotify`, `zbus`             |
-| System stats      | `cx.system_stats(period)` gives CPU use, memory and temperatures.                                                                                                                                                                                                                                                                                                                                                                                                           | `/proc/stat`, `/proc/meminfo`, `/sys/class/hwmon`                           | none                          |
+| System stats      | `cx.system_stats(period)` gives CPU use, memory, temperatures and disks.                                                                                                                                                                                                                                                                                                                                                                                                    | `/proc/stat`, `/proc/meminfo`, `/sys/class/hwmon`                           | none                          |
 | Locale            | `cx.locale()` gives month and day names and `strftime`.                                                                                                                                                                                                                                                                                                                                                                                                                     | glibc, through `locale -k LC_TIME`                                          | none                          |
 
 ### Workspaces
@@ -1460,6 +1465,7 @@ Rules settled while building `crabshell-services` (Phase 18):
 - Folders are watched with the shared directory mask, so a write shows once its file is closed. A folder reached through a link isn't followed when its target is removed and made again, as with a file.
 - Stats are read on one thread, started with the first sampler and ended with the last, since an NVMe sensor can take 100 ms to answer. A tick while a read runs is skipped, and a panic there is logged and gives an empty sample. They read regular files only, 64 KiB each, and count guest time in user time. Sensors are synced against `/sys/class/hwmon` on each sample (keeping cached labels on unchanged sensors and discovering hot-added chips or sensors on awake chips), and a chip whose `runtime_status` is `suspended` isn't read, so a sleeping GPU stays asleep.
 - The same worker samples up to 256 interfaces from `/proc/net/dev` and up to 32 DRM cards from sysfs. It skips GPU reads unless the card is active. Before Linux 6.13, AMD GPU load is only read when runtime suspend is disabled. The default sampler runs no GPU tools.
+- Disks: the same worker reads `/proc/self/mountinfo`, at most 64 KiB, dropping a line the cap cuts, and keeps mounts whose source is a `/dev` node, except `squashfs` and `erofs` images. That leaves out pseudo filesystems (proc, sysfs, tmpfs, overlay), snaps, network mounts and ZFS datasets. Mounts that share a device number, as bind mounts and one btrfs volume's subvolumes do, are one entry at the shortest mount point. At most 64 are listed, in mount point order, each through `statvfs`. One that fails is skipped and logged once, and one with no blocks is skipped. A hung device blocks the stats thread, not the loop.
 - Locale: one `locale -k LC_TIME` run with `LC_ALL` set, on a thread, its output capped at 64 KiB.
 - Sound: WAV is parsed in-house, PCM U8, S16, S24, S32 and F32, 1 to 8 channels, up to 16 MiB, unknown chunks skipped. A stream plays with `media.role` `event` and goes once drained.
 
@@ -1635,6 +1641,10 @@ Struct literals need new fields in `SystemStats` (`network`, `gpus`), `HyprlandT
 `CaptureSource` adds `ToplevelIdentifier`. Exhaustive matches need to handle it.
 
 Custom renderers that name `cosmic_text` types from `TextSystem`, `TextView` or `TextRun` need the `frus-cosmic-text` package, which adds variable font axis support. The Rust library name stays `cosmic_text`.
+
+### Breaking changes in 0.13
+
+Struct literals of `SystemStats` need the new `disks` field. `..Default::default()` keeps working.
 
 ## Rules for AI agents
 

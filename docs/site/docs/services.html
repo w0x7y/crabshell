@@ -821,7 +821,7 @@ logind.delay_sleep_until(move || shown.get());</code></pre>
           <code>set(name, value)</code> goes through logind, so it needs no
           root.
         </p>
-        <h2 id="stats">CPU, memory and temperatures</h2>
+        <h2 id="stats">CPU, memory, temperatures and disks</h2>
         <pre><code class="rs">let stats = cx.system_stats(Duration::from_secs(2));
 Text::new(move || format!("{:.0}%", stats.get().cpu * 100.0))</code></pre>
         <p>
@@ -856,6 +856,26 @@ Text::new(move || format!("{:.0}%", stats.get().cpu * 100.0))</code></pre>
           <code>None</code>, as for a sleeping GPU or a driver that doesn't
           publish them in sysfs.
         </p>
+        <p>
+          <code>disks</code> lists each mounted block-device filesystem once, at
+          its shortest mount point, so <code>/</code> and <code>/home</code> on
+          one btrfs volume show as <code>/</code>. Each
+          <code>DiskUsage</code> has <code>mount_point</code>,
+          <code>device</code>, <code>filesystem</code>, and <code>total</code>,
+          <code>free</code> and <code>available</code> in bytes.
+          <code>available</code> is what you can still write; tmpfs, network
+          mounts and snap images aren't listed.
+        </p>
+        <pre><code class="rs">Text::new(move || {
+  stats.with(|s| {
+    s.disks
+      .iter()
+      .find(|d| d.mount_point == "/")
+      .map_or_else(String::new, |d| {
+        format!("{:.0}%", 100.0 - d.available as f64 * 100.0 / d.total as f64)
+      })
+  })
+})</code></pre>
         <p>
           On the proprietary NVIDIA driver, ask <code>nvidia-smi</code> from a
           <a href="system.html#process"><code>cx.process</code></a> in the

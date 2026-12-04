@@ -106,7 +106,7 @@ pub use socket::Socket;
 pub use socket_server::SocketServer;
 #[doc(hidden)]
 pub use spawn::{FIRST_START, shell_tunables};
-pub use stats::{GpuStats, NetworkThroughput, SystemStats, Temperature};
+pub use stats::{DiskUsage, GpuStats, NetworkThroughput, SystemStats, Temperature};
 pub use sway::{Sway, SwayEvent, SwayEventKind, SwayOutput, Workspace};
 pub use tray::{
   MenuEntry, MenuToggle, Tray, TrayCategory, TrayHost, TrayItem, TrayMenu, TrayStatus,

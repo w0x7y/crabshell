@@ -35,6 +35,7 @@ const MAX_CPUS: usize = 256;
 const MAX_TEMPERATURES: usize = 64;
 const MAX_INTERFACES: usize = 256;
 const MAX_GPUS: usize = 32;
+const MAX_DISKS: usize = 64;
 /// The most read from one file.
 const MAX_READ: u64 = 64 * 1024;
 /// The most entries looked at in one sysfs directory.
@@ -65,6 +66,27 @@ pub struct SystemStats {
   pub network: Vec<NetworkThroughput>,
   /// DRM cards in card number order, up to 32.
   pub gpus: Vec<GpuStats>,
+  /// Mounted block-device filesystems in mount point order, up to 64.
+  pub disks: Vec<DiskUsage>,
+}
+
+/// One mounted filesystem's space, from [`SystemStats::disks`]. Each
+/// filesystem is listed once, at its shortest mount point, so `/` and
+/// `/home` on one btrfs volume are one entry at `/`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiskUsage {
+  /// Where it is mounted, such as `/`.
+  pub mount_point: String,
+  /// The block device, such as `/dev/nvme0n1p2`.
+  pub device: String,
+  /// The filesystem type, such as `btrfs`.
+  pub filesystem: String,
+  /// Its size in bytes.
+  pub total: u64,
+  /// Free bytes, counting those reserved for root.
+  pub free: u64,
+  /// Bytes a normal user can still write.
+  pub available: u64,
 }
 
 /// A temperature sensor's reading, from [`SystemStats::temperatures`].
@@ -402,6 +424,7 @@ impl Sampler {
     self.temperatures(&mut stats);
     self.network(&mut stats, Instant::now());
     self.gpus(&mut stats);
+    self.disks(&mut stats);
     stats
   }
 
@@ -585,6 +608,65 @@ impl Sampler {
         gpu.vram_total = self.gpu_metric(&device.join("mem_info_vram_total"), u64::MAX);
       }
       stats.gpus.push(gpu);
+    }
+  }
+
+  /// Mounts whose source is a `/dev` node, except read-only images, one
+  /// per device number. `statvfs` may block on a hung device, but this
+  /// runs on the stats thread, never the loop's.
+  fn disks(&mut self, stats: &mut SystemStats) {
+    let Some(text) = self.read_file(&self.proc.join("self/mountinfo"), true) else {
+      return;
+    };
+    // A read cut at the cap ends inside a line, which is dropped.
+    let whole = &text[..text.rfind('\n').map_or(0, |end| end + 1)];
+    if whole.len() < text.len() {
+      self.once(
+        "mountinfo",
+        "mountinfo is over 64 KiB; later mounts are left out",
+      );
+    }
+    let mut by_device: HashMap<&str, (String, &str, String)> = HashMap::new();
+    for line in whole.lines() {
+      let Some((device, mount_point, filesystem, source)) = parse_mount(line) else {
+        continue;
+      };
+      if !source.starts_with("/dev/") || matches!(filesystem, "squashfs" | "erofs") {
+        continue;
+      }
+      let shorter = by_device
+        .get(device)
+        .is_none_or(|(known, _, _)| (mount_point.len(), &mount_point) < (known.len(), known));
+      if shorter {
+        by_device.insert(device, (mount_point, filesystem, source));
+      }
+    }
+    let mut mounts: Vec<_> = by_device.into_values().collect();
+    mounts.sort_unstable();
+    if mounts.len() > MAX_DISKS {
+      self.once("disks", "there are over 64 disks; the rest are left out");
+    }
+    for (mount_point, filesystem, device) in mounts.into_iter().take(MAX_DISKS) {
+      let fs = match rustix::fs::statvfs(mount_point.as_str()) {
+        Ok(fs) => fs,
+        Err(error) => {
+          let detail = format!("can't read the space on {mount_point}: {error}");
+          self.once(format!("statvfs {mount_point}"), detail);
+          continue;
+        }
+      };
+      if fs.f_blocks == 0 {
+        continue;
+      }
+      let bytes = |blocks: u64| blocks.saturating_mul(fs.f_frsize);
+      stats.disks.push(DiskUsage {
+        mount_point,
+        device,
+        filesystem: filesystem.to_owned(),
+        total: bytes(fs.f_blocks),
+        free: bytes(fs.f_bfree),
+        available: bytes(fs.f_bavail),
+      });
     }
   }
 
@@ -787,6 +869,45 @@ fn network_counters(line: &str) -> Option<(&str, u64, u64)> {
   let rx = words.next()?.parse().ok()?;
   let tx = words.nth(7)?.parse().ok()?;
   (!name.is_empty() && name.len() < 16).then_some((name, rx, tx))
+}
+
+/// A `/proc/self/mountinfo` line's device number, mount point, filesystem
+/// type and source. The fields after the optional ones follow a `-`.
+fn parse_mount(line: &str) -> Option<(&str, String, &str, String)> {
+  let mut words = line.split(' ');
+  let device = words.nth(2)?;
+  let mount_point = unescape(words.nth(1)?);
+  let mut after = words.skip(1).skip_while(|word| *word != "-").skip(1);
+  let filesystem = after.next().filter(|word| !word.is_empty())?;
+  let source = unescape(after.next()?);
+  Some((device, mount_point, filesystem, source))
+}
+
+/// Undoes the kernel's octal escapes, such as `\040` for a space.
+fn unescape(field: &str) -> String {
+  let bytes = field.as_bytes();
+  let mut out = Vec::with_capacity(bytes.len());
+  let mut at = 0;
+  while at < bytes.len() {
+    let octal = bytes.get(at + 1..at + 4).filter(|digits| {
+      bytes[at] == b'\\' && digits.iter().all(|digit| (b'0'..=b'7').contains(digit))
+    });
+    match octal {
+      Some(digits) => {
+        out.push(
+          digits
+            .iter()
+            .fold(0_u8, |n, d| n.wrapping_mul(8).wrapping_add(d - b'0')),
+        );
+        at += 4;
+      }
+      _ => {
+        out.push(bytes[at]);
+        at += 1;
+      }
+    }
+  }
+  String::from_utf8_lossy(&out).into_owned()
 }
 
 fn kernel_has_non_waking_gpu_load(release: &str) -> bool {

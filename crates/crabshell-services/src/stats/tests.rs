@@ -268,6 +268,112 @@ fn a_file_is_read_up_to_64_kib() {
   assert_eq!(sampler(&dir).sample().memory_total, 0);
 }
 
+/// A `/proc/self/mountinfo` line for a mount of `source` at `at`.
+fn mount(dev: &str, at: &Path, filesystem: &str, source: &str) -> String {
+  let at = at.display().to_string().replace(' ', "\\040");
+  format!("36 25 {dev} / {at} rw,relatime shared:1 - {filesystem} {source} rw\n")
+}
+
+#[test]
+fn disks_are_block_devices_once_each_at_their_shortest_mount_point() {
+  let dir = TempDir::new();
+  let root = dir.path().join("root");
+  let spaced = dir.path().join("my disk");
+  for at in [root.join("home"), dir.path().join("efi"), spaced.clone()] {
+    std::fs::create_dir_all(at).unwrap();
+  }
+  let text = [
+    // Two btrfs subvolumes of one volume, the deeper one first.
+    mount("0:27", &root.join("home"), "btrfs", "/dev/nvme0n1p2"),
+    mount("0:27", &root, "btrfs", "/dev/nvme0n1p2"),
+    mount("259:1", &dir.path().join("efi"), "vfat", "/dev/nvme0n1p1"),
+    mount("8:17", &spaced, "ext4", "/dev/sdb1"),
+    mount("0:22", dir.path(), "proc", "proc"),
+    mount("0:23", dir.path(), "tmpfs", "tmpfs"),
+    mount("0:24", dir.path(), "overlay", "overlay"),
+    mount("7:0", dir.path(), "squashfs", "/dev/loop0"),
+    mount("0:50", dir.path(), "nfs4", "server:/export"),
+    String::from("junk line\n"),
+  ]
+  .concat();
+  write(dir.path(), "proc/self/mountinfo", &text);
+  let disks = sampler(&dir).sample().disks;
+  let listed: Vec<_> = disks
+    .iter()
+    .map(|disk| {
+      (
+        disk.mount_point.as_str(),
+        disk.device.as_str(),
+        disk.filesystem.as_str(),
+      )
+    })
+    .collect();
+  let (efi, spaced, root) = (
+    dir.path().join("efi").display().to_string(),
+    spaced.display().to_string(),
+    root.display().to_string(),
+  );
+  assert_eq!(
+    listed,
+    [
+      (efi.as_str(), "/dev/nvme0n1p1", "vfat"),
+      (spaced.as_str(), "/dev/sdb1", "ext4"),
+      (root.as_str(), "/dev/nvme0n1p2", "btrfs"),
+    ]
+  );
+  let fs = rustix::fs::statvfs(dir.path()).unwrap();
+  let disk = &disks[0];
+  assert_eq!(disk.total, fs.f_blocks * fs.f_frsize);
+  assert!(disk.available <= disk.free && disk.free <= disk.total && disk.total > 0);
+}
+
+#[test]
+fn an_unreadable_mount_is_skipped_and_logged_once() {
+  let dir = TempDir::new();
+  let text = mount("8:1", &dir.path().join("gone"), "ext4", "/dev/sda1")
+    + &mount("8:2", dir.path(), "ext4", "/dev/sda2");
+  write(dir.path(), "proc/self/mountinfo", &text);
+  let mut sampler = sampler(&dir);
+  let logs = capture_logs(|| {
+    for _ in 0..2 {
+      let disks = sampler.sample().disks;
+      assert_eq!(disks.len(), 1);
+      assert_eq!(disks[0].device, "/dev/sda2");
+    }
+  });
+  assert_eq!(logs.matches("gone").count(), 1, "{logs}");
+}
+
+#[test]
+fn disks_are_capped_and_a_cut_mountinfo_line_is_dropped() {
+  let dir = TempDir::new();
+  let mut text = String::new();
+  for n in 0..70 {
+    text += &mount(
+      &format!("8:{n}"),
+      dir.path(),
+      "ext4",
+      &format!("/dev/sd{n}"),
+    );
+  }
+  let mut sampler = sampler(&dir);
+  write(dir.path(), "proc/self/mountinfo", &text);
+  let logs = capture_logs(|| assert_eq!(sampler.sample().disks.len(), 64));
+  assert_eq!(logs.matches("over 64 disks").count(), 1, "{logs}");
+
+  // The 64 KiB read ends inside the last line's source.
+  let last = mount("9:9", dir.path(), "ext4", "/dev/sdz9");
+  let cut = last.find("/dev/sd").unwrap() + "/dev/sd".len();
+  let filler = mount("0:1", dir.path(), "proc", "proc");
+  let room = 64 * 1024 - cut;
+  let mut text = filler.repeat((room - 1) / filler.len());
+  text += &" ".repeat(room - text.len() - 1);
+  text += "\n";
+  text += &last;
+  write(dir.path(), "proc/self/mountinfo", &text);
+  assert!(sampler.sample().disks.is_empty());
+}
+
 fn fake(dir: &TempDir) -> Config {
   let proc = dir.path().join("proc");
   write(

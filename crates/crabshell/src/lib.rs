@@ -100,7 +100,7 @@ pub mod prelude {
     AudioChannel, AudioNode, AudioStream, AuthRequest, AuthState, BatteryState, Bluetooth,
     BluetoothAdapter, BluetoothAdapterState, BluetoothAgent, BluetoothDevice, BluetoothDeviceState,
     CloseReason, ConnectionFailReason, Connectivity, DesktopAction, DesktopEntries, DesktopEntry,
-    DeviceKind, FileError, FileErrorKind, FileView, FolderEntry, FolderView, GpuStats,
+    DeviceKind, DiskUsage, FileError, FileErrorKind, FileView, FolderEntry, FolderView, GpuStats,
     GreetMessage, GreetState, Greetd, Http, HttpError, HttpErrorKind, Hyprland, HyprlandEvent,
     HyprlandMonitor, HyprlandToplevel, HyprlandWorkspace, IntoCommand, LoopStatus, Mpris, Network,
     NetworkDevice, NetworkKind, NetworkState, NetworkThroughput, Niri, NiriKeyboardLayouts,
