@@ -8,7 +8,7 @@ use std::rc::Rc;
 use crabshell_reactive::{Owner, Runtime, Signal, untrack};
 
 use crate::cx::{Anchor, Cx};
-use crate::geometry::{Rect, Size};
+use crate::geometry::{Point, Rect, Size};
 use crate::input::Handler;
 use crate::keyboard::{KeyEvent, KeyHandler};
 use crate::prop::{IntoProp, Prop};
@@ -213,6 +213,7 @@ pub struct PanelWindow {
   pub(crate) namespace: Option<Prop<String>>,
   pub(crate) hints: Hints,
   pub(crate) on_key: Option<KeyHandler>,
+  pub(crate) position: Option<Signal<Point>>,
   pub(crate) style: Option<Prop<Style>>,
   pub(crate) child: Option<Box<dyn Widget>>,
 }
@@ -233,6 +234,7 @@ impl PanelWindow {
       namespace: None,
       hints: Hints::default(),
       on_key: None,
+      position: None,
       style: None,
       child: None,
     }
@@ -408,6 +410,23 @@ impl PanelWindow {
     self
   }
 
+  /// Places the panel's top-left corner at `position` on its output, in
+  /// logical pixels, and lets the user drag it: `cx.start_move()` from a
+  /// button's `on_press` moves the panel with the pointer until the left
+  /// button comes up, writing `position` as it goes, and that press
+  /// neither clicks nor drags the button. The panel is anchored to the top
+  /// and left edges, so [`anchors`](Self::anchors) and
+  /// [`margins`](Self::margins) are ignored, and its exclusive zone is -1
+  /// unless set, so other panels' zones don't shift it. It shows inside
+  /// its output, at whole logical pixels, while `position` keeps what was
+  /// set. A `position` from `cx.persist` keeps the place across reloads.
+  /// It needs `zwp_relative_pointer_manager_v1` to drag; without it, that
+  /// is logged once.
+  pub fn position(mut self, position: Signal<Point>) -> PanelWindow {
+    self.position = Some(position);
+    self
+  }
+
   /// Sets the window's style. Its color and font are inherited by every
   /// [`Text`](crate::Text) in the window that doesn't set its own.
   pub fn style(mut self, style: impl IntoProp<Style>) -> PanelWindow {
@@ -535,17 +554,7 @@ impl Window {
   pub fn surface(&self) -> SurfaceConfig {
     let tree = self.tree.borrow();
     let surface = &tree.surface;
-    let (fit_w, fit_h) = tree.fit_axes();
-    let width = if fit_w {
-      surface.fitted.0
-    } else {
-      surface.width
-    };
-    let height = if fit_h {
-      surface.fitted.1
-    } else {
-      surface.height
-    };
+    let (width, height) = tree.requested_size();
     let exclusive_zone = surface.exclusive_zone.unwrap_or_else(|| {
       let thickness = match surface.anchors.edge() {
         Some(Edge::Top | Edge::Bottom) => height,
@@ -554,13 +563,23 @@ impl Window {
       };
       i32::try_from(thickness).unwrap_or(i32::MAX)
     });
+    // A panel with a position hangs from the top-left corner, over
+    // other panels' zones unless it sets its own.
+    let (anchors, margins, exclusive_zone) = match tree.placed() {
+      Some(at) => (
+        Edge::Top | Edge::Left,
+        Margins::new(at.y as i32, 0, 0, at.x as i32),
+        surface.exclusive_zone.unwrap_or(-1),
+      ),
+      None => (surface.anchors, surface.margins, exclusive_zone),
+    };
     SurfaceConfig {
-      anchors: surface.anchors,
+      anchors,
       width,
       height,
       exclusive_zone,
       layer: surface.layer,
-      margins: surface.margins,
+      margins,
       keyboard_focus: surface.keyboard_focus,
       namespace: surface.namespace.clone(),
       mask: surface.mask.clone(),

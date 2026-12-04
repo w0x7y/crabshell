@@ -96,6 +96,9 @@ impl Platform {
     if let Some(pinch) = pointer.pinch {
       pinch.destroy();
     }
+    if let Some(relative) = pointer.relative {
+      relative.destroy();
+    }
     if let Some(shapes) = pointer.shapes {
       shapes.destroy();
     }
@@ -331,6 +334,7 @@ impl Platform {
       shapes,
       pinch,
       pinch_state: None,
+      relative: None,
       cursor: Cursor::default(),
     });
   }
@@ -413,7 +417,7 @@ impl PointerHandler for Platform {
   fn pointer_frame(
     &mut self,
     _: &Connection,
-    _: &QueueHandle<Self>,
+    qh: &QueueHandle<Self>,
     pointer: &WlPointer,
     events: &[PointerEvent],
   ) {
@@ -468,6 +472,7 @@ impl PointerHandler for Platform {
     for (asked, seat, serial, id) in primary {
       self.primary_asked(Some(asked), &seat, serial, id);
     }
+    self.follow_move(pointer, qh);
   }
 }
 

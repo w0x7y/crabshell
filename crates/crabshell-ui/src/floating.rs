@@ -390,6 +390,13 @@ impl Cx {
       return tracing::warn!("{request:?} needs a widget's context in a floating window");
     };
     let mut tree = borrow(&tree);
+    // A panel with a position moves itself.
+    if request == WindowRequest::Move
+      && tree.floating.is_none()
+      && tree.surface.position_signal.is_some()
+    {
+      return tree.start_panel_move();
+    }
     match tree.floating.as_mut() {
       Some(floating) => floating.requests.push(request),
       None => tracing::warn!("{request:?} works only in a floating window"),

@@ -959,6 +959,9 @@ impl Tree {
   }
 
   fn button(&mut self, button: PointerButton, pressed: bool, time: u32, touch: bool) -> Vec<Call> {
+    if button == PointerButton::Left && !pressed {
+      self.surface.moving = None;
+    }
     if pressed {
       self.press(button, time, touch)
     } else {
@@ -1288,6 +1291,7 @@ impl Tree {
   /// click, and nothing is hovered.
   pub(crate) fn leave(&mut self) -> Vec<Call> {
     self.pointer.position = None;
+    self.surface.moving = None;
     self.release_bar();
     self.flick_release(None);
     if let Some(id) = self.pointer.gesture.take() {

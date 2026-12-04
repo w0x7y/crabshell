@@ -75,6 +75,7 @@ mod keyed;
 mod layout;
 mod lock;
 mod menu;
+mod panel_move;
 mod popup;
 mod prop;
 mod region;

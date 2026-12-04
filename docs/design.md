@@ -502,6 +502,8 @@ API rules settled in 0.14:
 - `Sway::occupied_workspaces()` names the workspaces holding a window, tiling or floating, from `GET_TREE`, leaving out the scratchpad. The service subscribes to window events and asks for the tree only once a config calls it, and asks again after a `new`, `close` or `move` window event, never a `title` or `focus` one. A tree that doesn't parse is logged and the list kept; a lost connection empties it, as the other lists.
 - The prelude adds `Wallpaper`.
 - `HotEdge::new(output, edge).window(cx)` gives a transparent `PanelWindow` one logical pixel thick along that edge of the output, in the overlay layer, taking no keys. Its exclusive zone is -1, so it reserves nothing and a bar's zone on the same edge doesn't push it off the edge; it takes clicks only on its one pixel. `on_enter` runs when the pointer touches the edge and stays for `dwell` (0, at once, by default), once per touch; leaving sooner runs nothing. `dwell` and `span((start, length))` take a value or a closure, and the span covers part of the edge, from its left or top end. Return the window from `per_output` beside the bar; a setting such as `.layer(Layer::Top)` may follow it. A panic in `on_enter` is logged as `PanelWindow[<output>].on_enter` and turns it off.
+- `PanelWindow::position(signal)` places the panel's top-left corner at the signal's `Point` on its output, in logical pixels, and anchors it to the top and left edges, so `anchors` and `margins` are ignored; its exclusive zone is -1 unless set, so other panels' zones don't shift it. It shows inside its output at whole pixels, and the signal keeps whatever was set. `cx.start_move()` from a button's `on_press` in such a panel drags it with the pointer until the left button comes up, writing the signal as it goes and keeping the panel inside the output; that press neither clicks nor drags the button. Give it a `cx.persist` signal to keep the place across reloads. In a floating window, `cx.start_move()` still hands the move to the compositor.
+- `Point` is `Serialize` and `Deserialize`, so `cx.persist` keeps one.
 - The prelude adds `HotEdge`.
 
 ### Keybinds
@@ -940,6 +942,7 @@ Rules settled while building `crabshell-ui` (0.11):
 Rules settled while building `crabshell-ui` (0.14):
 
 - `HotEdge` is a `PanelWindow` holding a `Button` whose `hovered` signal an effect watches. A dwell arms a `cx.after` in a child context made at each touch and disposed when the pointer leaves, so nothing waits and nothing wakes while the pointer is elsewhere.
+- A dragged panel follows the pointer's relative motion, which the platform hands to `Window::move_by`, and not the pointer's place on the panel: that place shifts as the compositor moves the panel, and events sent before and after a move can't be told apart. The drag keeps fractions of a pixel, so slow motion adds up, and only the margins round. Motion past an edge is dropped, so the panel follows at once when the pointer turns back.
 
 ## Rendering
 
@@ -1381,6 +1384,10 @@ Rules settled while building `crabshell-wayland` (0.9.7, the workspace switch):
 Rules settled while building `crabshell-wayland` (0.11):
 
 - `Platform::set_renderer(backend)` switches the renderer backend and returns the active backend (`RenderBackend::Cpu` when GPU rendering isn't compiled in or no adapter is available). Every shown surface is repainted whole only when the active backend actually changes. `Platform::snapshot` keeps its own CPU `Renderer::new()` as a reference renderer without initializing a second GPU device.
+
+Rules settled while building `crabshell-wayland` (0.14):
+
+- While a panel the pointer is over is being dragged, the seat's pointer gets a `zwp_relative_pointer_v1`, destroyed when the drag ends, so the protocol costs nothing otherwise. Without the manager, a drag logs once and the panel stays. Each pass tells every window its output's logical size, which keeps a dragged panel inside it.
 
 ## Services
 

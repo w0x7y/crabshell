@@ -421,6 +421,13 @@ pub(crate) struct Surface {
   pub(crate) opacity_logged: bool,
   /// The part the compositor is told holds anything to see.
   pub(crate) visible_mask: Option<Region>,
+  /// A panel's place on its output, from its `position` signal.
+  pub(crate) position: Option<Point>,
+  pub(crate) position_signal: Option<Signal<Point>>,
+  /// Its output's logical size, as the platform last said.
+  pub(crate) bounds: Option<Size>,
+  /// Where a panel being dragged has got to, in fractions of a pixel.
+  pub(crate) moving: Option<Point>,
   /// Something changed since the platform last read the settings.
   pub(crate) changed: bool,
 }
@@ -447,6 +454,10 @@ impl Default for Surface {
       compositor_opacity: 1.0,
       opacity_logged: false,
       visible_mask: None,
+      position: None,
+      position_signal: None,
+      bounds: None,
+      moving: None,
       changed: false,
     }
   }
@@ -747,6 +758,24 @@ impl Tree {
 
   /// Which panel sides fit their content: each side left at 0 and not
   /// anchored to both opposite edges while `fit_content` is true.
+  /// The size a panel asks for: its own sides, or the fitted ones.
+  pub(crate) fn requested_size(&self) -> (u32, u32) {
+    let (fit_w, fit_h) = self.fit_axes();
+    let surface = &self.surface;
+    (
+      if fit_w {
+        surface.fitted.0
+      } else {
+        surface.width
+      },
+      if fit_h {
+        surface.fitted.1
+      } else {
+        surface.height
+      },
+    )
+  }
+
   pub(crate) fn fit_axes(&self) -> (bool, bool) {
     if !self.surface.fit_content || self.popup.is_some() || self.floating.is_some() {
       return (false, false);
@@ -776,10 +805,24 @@ impl Tree {
       namespace,
       hints,
       on_key,
+      position,
       style,
       child: _,
     } = panel;
     self.keyboard.handler = on_key;
+    // A dragged panel hangs from the top-left corner instead.
+    let (anchors, margins) = match position {
+      Some(signal) => {
+        self.surface.anchors = crate::Edge::Top | crate::Edge::Left;
+        self.surface.position_signal = Some(signal);
+        let at = (move || signal.get()).into_prop();
+        self.bind(root, at, "position", |tree, _, at| {
+          tree.surface.set(|s| &mut s.position, Some(at));
+        });
+        (None, None)
+      }
+      None => (anchors, margins),
+    };
     self.bind_opt(root, anchors, "anchors", |tree, _, value| {
       tree.surface.set(|s| &mut s.anchors, value);
       if tree.surface.fit_content {

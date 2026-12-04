@@ -64,6 +64,7 @@ mod keyboard;
 mod lock;
 mod outputs;
 mod pacing;
+mod panel_move;
 mod platform;
 mod pointer;
 mod popups;

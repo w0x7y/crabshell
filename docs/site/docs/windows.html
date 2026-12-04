@@ -618,6 +618,36 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
           overlay layer, above fullscreen windows; add
           <code>.layer(Layer::Top)</code> to the window to keep it under them.
         </p>
+        <h2 id="draggable-panels">Draggable panels</h2>
+        <p>
+          Give a panel a <code>position</code> signal and call
+          <code>cx.start_move()</code> from a handle's <code>on_press</code>.
+          The panel then follows the pointer until the button comes up, stays
+          inside its monitor, and writes where it ended up to the signal. A
+          signal from <code>cx.persist</code> keeps the place across reloads:
+        </p>
+        <pre><code class="rs">fn notes(cx: &amp;Cx, output: &amp;Output) -> PanelWindow {
+  let at = cx.persist(&amp;format!("notes on {}", output.name()), Point::new(40.0, 40.0));
+  PanelWindow::new(output)
+    .width(320)
+    .height(240)
+    .position(at)
+    .child(
+      Column::new()
+        .child(Button::new(Text::new("Notes")).on_press(|cx| cx.start_move()))
+        .child(Text::new("drag me by the title")),
+    )
+}</code></pre>
+        <p>
+          The position is the panel's top-left corner, in logical pixels from
+          the monitor's top-left, so <code>anchors</code> and
+          <code>margins</code> are ignored. The panel covers other panels'
+          reserved space unless you set an <code>exclusive_zone</code>. The
+          handle's press doesn't click it. Dragging needs the compositor's
+          relative pointer protocol, which Sway, Hyprland, niri, KDE and GNOME
+          all have. A <a href="#floating">floating window</a> moves with the
+          same <code>cx.start_move()</code>, done by the compositor.
+        </p>
         <h2 id="wall-picker">Wallpaper picker</h2>
         <p>
           <code>WallPicker</code> is a ready-made overlay for choosing a

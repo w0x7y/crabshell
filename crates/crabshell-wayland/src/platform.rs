@@ -29,6 +29,8 @@ use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_man
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
 use wayland_protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1;
 use wayland_protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gestures_v1::ZwpPointerGesturesV1;
+use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1;
+use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::ZwpRelativePointerV1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
@@ -293,6 +295,8 @@ pub(crate) struct SeatPointer {
   /// For touchpad pinch gestures, when the compositor offers `zwp_pointer_gestures_v1`.
   pub(crate) pinch: Option<ZwpPointerGesturePinchV1>,
   pub(crate) pinch_state: Option<ActivePinch>,
+  /// While a panel it is over is dragged.
+  pub(crate) relative: Option<ZwpRelativePointerV1>,
   pub(crate) cursor: Cursor,
 }
 
@@ -334,6 +338,8 @@ pub struct Platform {
   fractional: Option<(WpFractionalScaleManagerV1, WpViewporter)>,
   pub(crate) cursor_shapes: Option<CursorShapeManager>,
   pub(crate) pointer_gestures: Option<ZwpPointerGesturesV1>,
+  /// For dragging panels, when the compositor offers it.
+  pub(crate) relative_pointers: Option<ZwpRelativePointerManagerV1>,
   /// Outputs with names, in the order they came.
   pub(crate) known: Vec<(WlOutput, OutputInfo)>,
   listener: Option<Listener<Platform>>,
@@ -490,6 +496,7 @@ impl Platform {
       seats: SeatState::new(globals, &qh),
       cursor_shapes: CursorShapeManager::bind(globals, &qh).ok(),
       pointer_gestures: globals.bind(&qh, 1..=3, ()).ok(),
+      relative_pointers: globals.bind(&qh, 1..=1, ()).ok(),
       connection,
       qh,
       handle,
@@ -1105,6 +1112,14 @@ impl Platform {
       ..
     } = self;
     for entry in windows.entries.iter_mut() {
+      if let Some((_, info)) = known
+        .iter()
+        .find(|(output, _)| entry.output.as_ref() == Some(output))
+      {
+        entry
+          .window
+          .set_output_size(Size::new(info.width as f32, info.height as f32));
+      }
       if entry.surface.is_some() && entry.window.take_surface_changed() {
         let config = surface::beside(entry.window.surface(), *alone);
         if entry.window.is_popup() {
@@ -1275,6 +1290,9 @@ impl Platform {
       // Laid out first at the size it asks for, so a size its bindings
       // read from its content's geometry is right in the first configure.
       let output_size = (info.width, info.height);
+      entry
+        .window
+        .set_output_size(Size::new(info.width as f32, info.height as f32));
       ask_size(&entry.window, output_size);
       let settled = lay_out_sized(&entry.window, &mut self.text, |window| {
         ask_size(window, output_size)

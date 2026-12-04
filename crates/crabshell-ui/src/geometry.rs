@@ -2,7 +2,7 @@
 //! multiplies by the output's scale.
 
 /// A point in logical pixels, measured from the window's top-left corner.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Point {
   /// Distance from the left edge.
   pub x: f32,

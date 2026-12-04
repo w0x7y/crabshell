@@ -856,6 +856,108 @@ fn a_hot_edge_wakes_nothing_while_the_pointer_is_elsewhere_or_rests_on_it() {
   assert_eq!(entered.get(), 1);
 }
 
+#[test]
+#[ignore = "needs headless Sway"]
+fn dragging_a_panels_handle_moves_it_inside_the_output_at_each_scale() {
+  const RED: Color = Color::rgb(0xff, 0, 0);
+  let sway = Sway::start();
+  let runtime = Runtime::current();
+  let position: Rc<Cell<Option<Signal<Point>>>> = Rc::default();
+  let held = Rc::clone(&position);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    let at = cx.signal(Point::new(100.0, 100.0));
+    held.set(Some(at));
+    cx.per_output(move |_, output| {
+      PanelWindow::new(output)
+        .width(300)
+        .height(200)
+        .position(at)
+        .style(Style::new().background(RED))
+        .child(Button::new(Spacer::new()).on_press(|cx| cx.start_move()))
+    });
+  })
+  .expect("the root closure runs");
+  let position = position.get().expect("the root ran");
+  run_until(&mut shell, "the panel", |platform| {
+    shown_on(platform, "HEADLESS-1").is_some()
+  });
+  let mut pointer = VirtualPointer::new(&sway);
+  for (scale, factor) in [
+    ("1", 1.0),
+    ("1.25", 1.25),
+    ("1.5", 1.5),
+    ("1.75", 1.75),
+    ("2", 2.0),
+  ] {
+    sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
+    position.set(Point::new(100.0, 100.0));
+    settle(&mut shell);
+    let info = shell
+      .platform()
+      .outputs()
+      .next()
+      .expect("one output")
+      .clone();
+    let layout = (info.width, info.height);
+
+    // Held 50 pixels in, dragged 200 right and 100 down in steps.
+    pointer.move_to(150, 150, layout);
+    pointer.press(VirtualPointer::LEFT);
+    settle(&mut shell);
+    for step in 1..=10 {
+      pointer.move_to(150 + 20 * step, 150 + 10 * step, layout);
+      shell
+        .dispatch(Some(Duration::from_millis(20)))
+        .expect("the connection works");
+    }
+    pointer.release(VirtualPointer::LEFT);
+    settle(&mut shell);
+    let at = position.get_untracked();
+    assert!(
+      (at.x - 300.0).abs() <= 1.0 && (at.y - 200.0).abs() <= 1.0,
+      "moved to {at:?} at {scale}"
+    );
+    // The compositor shows it there: red inside the new place, and not
+    // where it was.
+    let shot = sway.screenshot("HEADLESS-1");
+    let physical = |x: f32, y: f32| ((x * factor) as u32, (y * factor) as u32);
+    let (x, y) = physical(at.x + 150.0, at.y + 100.0);
+    assert_eq!(rgb(&shot, x, y), [0xff, 0, 0], "the panel at {scale}");
+    let (x, y) = physical(110.0, 110.0);
+    assert_ne!(rgb(&shot, x, y), [0xff, 0, 0], "left behind at {scale}");
+
+    // Dragged past the bottom right corner, it stops at the output's edge.
+    pointer.move_to(400, 250, layout);
+    pointer.press(VirtualPointer::LEFT);
+    settle(&mut shell);
+    pointer.move_to(layout.0 - 1, layout.1 - 1, layout);
+    settle(&mut shell);
+    pointer.release(VirtualPointer::LEFT);
+    settle(&mut shell);
+    let edge = Point::new(info.width as f32 - 300.0, info.height as f32 - 200.0);
+    assert_eq!(position.get_untracked(), edge, "kept inside at {scale}");
+    let id = shown_on(shell.platform(), "HEADLESS-1").expect("the panel is shown");
+    let (_, window) = shell
+      .platform()
+      .windows()
+      .find(|(held, _)| *held == id)
+      .expect("held");
+    assert_eq!(
+      window.surface().margins,
+      Margins::new(edge.y as i32, 0, 0, edge.x as i32)
+    );
+    pointer.move_to(10, 10, layout);
+    settle(&mut shell);
+  }
+  // Over the panel after the drags, nothing wakes.
+  let at = position.get_untracked();
+  pointer.move_to(at.x as u32 + 20, at.y as u32 + 20, (960, 540));
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "resting on a dragged panel");
+  drop(shell);
+  runtime.flush();
+}
+
 /// The font file the bundled-font tests read, as a config would bundle it.
 const BUNDLED_FONT: &str = "/usr/share/fonts/dejavu/DejaVuSans.ttf";
 
