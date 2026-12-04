@@ -262,8 +262,10 @@ $ crabshell use --restore</code></pre>
           <code>include_bytes!</code> or <code>include_str!</code> under
           <code>src/</code>, points into. It names what it left out, such as a
           showcase's videos and screenshots. Keep files the shell reads at run
-          time in <code>assets/</code>. <code>use</code> refuses a directory
-          that isn't a config, meaning a <code>Cargo.toml</code> that depends on
+          time in <code>assets/</code>. A backup, put back by
+          <code>--restore</code> or by its path, comes back whole, files the
+          build doesn't use included. <code>use</code> refuses a directory that
+          isn't a config, meaning a <code>Cargo.toml</code> that depends on
           <code>crabshell</code> and a <code>src/main.rs</code>, and it refuses
           while <code>crabshell run</code> is building. A path dependency in the
           new config must be absolute or inside it, since the files move. If the

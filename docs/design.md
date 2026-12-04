@@ -1833,7 +1833,7 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 - `crabshell use` prints every line it says, the last one too, on stderr with the `crabshell:` prefix.
 - `crabshell preview` checks the config directory before looking for `sway`, so a wrong directory is named even where Sway isn't installed.
 - `crabshell preview --ipc` passes the words after the function, up to the next `--` option, as the call's arguments, as `crabshell ipc` does.
-- `crabshell use` copies only what a config builds from, not a showcase's videos and screenshots, and names what it left out.
+- `crabshell use` copies only what a config builds from, not a showcase's videos and screenshots, and names what it left out. A backup, by `--restore` or by its path under the backups directory, is put back whole.
 
 ### Breaking changes in 0.15
 
@@ -1844,6 +1844,7 @@ None so far. The prelude adds `ScreenCorners`, so a config that also glob-import
 - `cx.icon_path` gives `None` for an icon file that `Icon` refuses, such as the SVGs with filters that Btrfs Assistant, Protontricks and Winetricks ship, so a config choosing between an icon and something else no longer gets a blank icon. `Icon::fallback` already drew for those; its docs now list the refusals.
 - A widget laid out past the window's right or bottom edge and moved into view by `translate`, `scale`, `rotate` or a 3D transform draws its background, border and clipped children, on both renderers. They used to vanish, while its text and unclipped images drew.
 - `crabshell use` no longer reports a config that didn't build as one whose shell didn't start. It counted a child the supervisor had forked for cargo, still named `crabshell`, as the new shell.
+- `crabshell use <backup>`, which `use`'s own error message suggests, now puts a backup back whole, as `--restore` does. It used to keep only what the config builds from and drop files such as a `pam/` folder.
 
 ## Rules for AI agents
 

@@ -58,8 +58,10 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
       .ok_or_else(|| format!("there are no backups in {}", backups.display()))?,
     Use::Dir(dir) => dir.clone(),
   };
-  // A backup is put back as it was, config crate or not.
-  let source = check_source(&source, config, !matches!(what, Use::Restore))?;
+  // A backup, by --restore or by its path, is put back as it was, config
+  // crate or not; a config crate brings only what it builds from.
+  let whole = matches!(what, Use::Restore) || is_backup(&source, backups);
+  let source = check_source(&source, config, !whole)?;
   let supervisor = supervisor();
   let before = match supervisor {
     Some(pid) => {
@@ -73,9 +75,8 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
     }
     None => Vec::new(),
   };
-  // A backup is put back whole; a config crate brings only what it builds from.
-  let only = match what {
-    Use::Dir(_) => {
+  let only = match whole {
+    false => {
       let only = built_from(&source);
       let left: Vec<String> = top_names(&source)
         .into_iter()
@@ -90,7 +91,7 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
       }
       Some(only)
     }
-    _ => None,
+    true => None,
   };
   let backup = back_up(config, backups)?;
   let saved = match &backup {
@@ -126,6 +127,14 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
     source.display()
   ));
   Ok(ExitCode::SUCCESS)
+}
+
+/// Whether `dir` is one of the backups in `backups`.
+fn is_backup(dir: &Path, backups: &Path) -> bool {
+  let (Ok(dir), Ok(backups)) = (dir.canonicalize(), backups.canonicalize()) else {
+    return false;
+  };
+  dir.parent() == Some(backups.as_path())
 }
 
 /// The backups, oldest first. A name is the UTC time it was made, so

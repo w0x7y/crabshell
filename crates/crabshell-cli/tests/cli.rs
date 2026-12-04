@@ -1748,6 +1748,33 @@ fn use_backs_up_the_config_and_puts_the_new_one_in_its_place() {
 }
 
 #[test]
+fn use_puts_a_backup_named_by_its_path_back_whole() {
+  let home = Home::new("use-backup-path");
+  let config = home.config();
+  fake_source(&config, "// mine");
+  std::fs::create_dir_all(config.join("pam")).expect("a folder");
+  std::fs::write(config.join("pam/lock"), "auth").expect("written");
+  std::fs::write(config.join("rustfmt.toml"), "tab_spaces = 2").expect("written");
+  let showcase = home.0.join("showcase");
+  fake_source(&showcase, "fn main() {}");
+  let done = home.run(&["use", showcase.to_str().expect("UTF-8")]);
+  assert!(done.status.success(), "{}", text(&done.stderr));
+  assert!(!config.join("pam").exists());
+
+  // As `use`'s own advice names it, not as --restore.
+  let backup = home.backups().pop().expect("a backup");
+  let back = home.run(&["use", backup.to_str().expect("UTF-8")]);
+  assert!(back.status.success(), "{}", text(&back.stderr));
+  assert!(
+    !text(&back.stderr).contains("left out"),
+    "{}",
+    text(&back.stderr)
+  );
+  assert_eq!(read(config.join("pam/lock")), "auth");
+  assert_eq!(read(config.join("rustfmt.toml")), "tab_spaces = 2");
+}
+
+#[test]
 fn use_reloads_the_running_shell_and_says_how_it_went() {
   let home = Home::new("use-reload");
   home.fake_config("stay");
