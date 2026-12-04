@@ -45,6 +45,7 @@ mod socket_server;
 mod spawn;
 mod stats;
 mod sway;
+mod system_info;
 #[cfg(test)]
 mod testing;
 mod tray;
@@ -108,6 +109,7 @@ pub use socket_server::SocketServer;
 pub use spawn::{FIRST_START, shell_tunables};
 pub use stats::{DiskUsage, GpuStats, NetworkThroughput, SystemStats, Temperature};
 pub use sway::{Sway, SwayEvent, SwayEventKind, SwayOutput, Workspace};
+pub use system_info::SystemInfo;
 pub use tray::{
   MenuEntry, MenuToggle, Tray, TrayCategory, TrayHost, TrayItem, TrayMenu, TrayStatus,
 };
@@ -147,6 +149,7 @@ fn provide_with<D: 'static>(cx: &Cx, handle: &LoopHandle<'static, D>, config: Co
   cx.provide(file::Files(Rc::clone(&shared)));
   cx.provide(http::Service::new(Rc::clone(&shared)));
   cx.provide(stats::Service::new(Rc::clone(&shared)));
+  cx.provide(system_info::Service::new(Rc::clone(&shared)));
   cx.provide(greetd::Service::new(Rc::clone(&shared)));
   cx.provide(pam::Service(Rc::clone(&shared)));
   cx.provide(polkit::Service::new(Rc::clone(&shared)));
@@ -461,6 +464,13 @@ pub trait ServicesExt {
   /// sample wakes the shell twice: at the tick and when the answer comes.
   fn system_stats(&self, period: Duration) -> ReadSignal<SystemStats>;
 
+  /// What a fetch-style card shows about the machine: the OS, kernel,
+  /// host, user, CPU, memory, boot time and package count. It is read
+  /// once per shell, on a thread of its own, so it starts empty and fills
+  /// a moment after the first call, waking the shell once. Every caller
+  /// shares it, and nothing reads it again.
+  fn system_info(&self) -> ReadSignal<SystemInfo>;
+
   /// greetd, for a greeter: makes a session for a user, answers its
   /// questions and starts it, over the socket `GREETD_SOCK` names. One
   /// connection per shell, made at the first request; it wakes the shell
@@ -627,6 +637,10 @@ impl ServicesExt for Cx {
 
   fn system_stats(&self, period: Duration) -> ReadSignal<SystemStats> {
     stats::system_stats(self, period)
+  }
+
+  fn system_info(&self) -> ReadSignal<SystemInfo> {
+    system_info::system_info(self)
   }
 
   fn greetd(&self) -> Greetd {
@@ -1026,6 +1040,9 @@ struct Config {
   /// Where procfs and sysfs are, `/proc` and `/sys`, for the stats.
   proc: PathBuf,
   sys: PathBuf,
+  /// Where the system's files are, `/`, for os-release and the package
+  /// databases.
+  root: PathBuf,
   /// A pause before each stats read, so tests can make sensors slow.
   #[cfg(test)]
   stats_delay: Duration,
@@ -1088,6 +1105,7 @@ impl Config {
       backlight: PathBuf::from("/sys/class/backlight"),
       proc: PathBuf::from("/proc"),
       sys: PathBuf::from("/sys"),
+      root: PathBuf::from("/"),
       #[cfg(test)]
       stats_delay: Duration::ZERO,
       #[cfg(test)]

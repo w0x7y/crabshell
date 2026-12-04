@@ -488,6 +488,11 @@ API rules settled in 0.13:
 - The prelude adds `DiskUsage`.
 - `IconSource::Bytes(&'static [u8])` shows an encoded file compiled into the config, such as `include_bytes!("../assets/wall.png")`, through `Image::from_source`, `Icon::new` and `ShaderEffect::image`. The format comes from the first bytes, and the bytes go through the same decoders, caps and decode worker as that file would. Two sources are equal when they are the same bytes in memory. Bytes can't outlive a reload, so a kept notification drops them, as it drops pixels. The new variant breaks an exhaustive `match` over `IconSource`.
 
+API rules settled in 0.14:
+
+- `cx.system_info()` gives a `ReadSignal<SystemInfo>` for a fetch-style card, read once per shell and shared: `os_name`, `os_pretty_name`, `os_id` and `os_version_id` from os-release, `kernel`, `hostname`, `user`, `cpu`, `memory_total` in bytes, `boot_time` and `packages`. It starts empty and fills a moment after the first call. Uptime is a clock's time minus `boot_time`, so nothing polls for it.
+- The prelude adds `SystemInfo`.
+
 ### Keybinds
 
 A shell window gets keys only while it has the keyboard, so a key that works anywhere is bound in the compositor's config, which tells the shell one of two ways. On any compositor the binding runs `crabshell ipc <target> <function>`, which calls the handler a config registered with `cx.ipc`:
@@ -1392,6 +1397,7 @@ v0.1 had four services in `crabshell-services`, and Phase 9 added six; the phase
 | Brightness        | `devices()` gives `Backlight`s with name, brightness and max_brightness. `set(name, value)`.                                                                                                                                                                                                                                                                                                                                                                                | `/sys/class/backlight`, set through logind                                  | `inotify`, `zbus`             |
 | System stats      | `cx.system_stats(period)` gives CPU use, memory, temperatures and disks.                                                                                                                                                                                                                                                                                                                                                                                                    | `/proc/stat`, `/proc/meminfo`, `/sys/class/hwmon`                           | none                          |
 | Locale            | `cx.locale()` gives month and day names and `strftime`.                                                                                                                                                                                                                                                                                                                                                                                                                     | glibc, through `locale -k LC_TIME`                                          | none                          |
+| System info       | `cx.system_info()` gives the OS, kernel, host, user, CPU, memory, boot time and package count, read once.                                                                                                                                                                                                                                                                                                                                                                   | os-release, `uname`, `/proc` and the package databases                      | `rustix`                      |
 
 ### Workspaces
 
@@ -1567,6 +1573,11 @@ Rules settled while building `crabshell-services` (0.12 fixes):
 
 - Clock: each context that asks for a precision counts as one user until it goes. The clock's signal lives under its own child of the root, and when the last user goes its timer leaves the loop and the signal is disposed, so a seconds clock a closed panel asked for wakes nothing. A clock asked for again starts afresh. The system bus watcher starts once per shell.
 - Audio: a sink's or stream's meter has a record stream only while its sink runs and its stream plays, and shows zeros with none otherwise; this replaces Phase 13's corking. pipewire-pulse never finishes making a stream on a suspended sink, and `pa_stream_disconnect` needs the channel the server's reply gives, so such a stream could only wait for the server to fail it about 30 s later. A stream the server ended is opened again the next time its target plays after a pause, not on every event.
+
+Rules settled while building `crabshell-services` (0.14):
+
+- System info: one thread reads everything once, at the first `cx.system_info()`, since NSS may ask the network for the user and a package database can be megabytes; the answer wakes the loop once. os-release is `/etc/os-release`, else `/usr/lib/os-release`, unquoted as os-release(5) says, with `Linux`, `Linux` and `linux` for a missing `NAME`, `PRETTY_NAME` and `ID`. os-release, cpuinfo and meminfo are read to 64 KiB, `/proc/stat` to 1 MiB, each text is cut to 256 bytes, and only regular files are opened.
+- Packages are counted from the first database found: pacman's `var/lib/pacman/local` directories, dpkg's `Status: install ok installed` lines, portage's `var/db/pkg/*/*` directories (a `-MERGING-` one skipped), apk's `P:` lines and xbps's `<string>installed</string>` lines. A database file is read to 64 MiB and a directory to 100000 entries, logged when cut.
 
 Rules settled while building the `Tray` widget (Phase 4, step 5):
 

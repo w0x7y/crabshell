@@ -142,6 +142,7 @@ pub(crate) fn offline() -> Config {
     backlight: PathBuf::from("/nonexistent/crabshell-backlight"),
     proc: PathBuf::from("/nonexistent/crabshell-proc"),
     sys: PathBuf::from("/nonexistent/crabshell-sys"),
+    root: PathBuf::from("/nonexistent/crabshell-root"),
     stats_delay: Duration::ZERO,
     stats_panic: false,
   }

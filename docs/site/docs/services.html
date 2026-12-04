@@ -882,6 +882,25 @@ Text::new(move || format!("{:.0}%", stats.get().cpu * 100.0))</code></pre>
           telemetry panel's context if you need load or VRAM. That command can
           wake the GPU.
         </p>
+        <h2 id="system-info">About this machine</h2>
+        <pre><code class="rs">let info = cx.system_info();
+let clock = cx.clock(Precision::Minute);
+Text::new(move || {
+  let info = info.get();
+  let up = info.boot_time.map_or(0, |boot| clock.get().timestamp().duration_since(boot).as_hours());
+  format!("{} · {} · up {up} h", info.os_pretty_name, info.kernel)
+})</code></pre>
+        <p>
+          <code>SystemInfo</code> is what a fetch card shows:
+          <code>os_name</code>, <code>os_pretty_name</code>,
+          <code>os_id</code> and <code>os_version_id</code> from os-release,
+          <code>kernel</code>, <code>hostname</code>, <code>user</code>,
+          <code>cpu</code>, <code>memory_total</code> in bytes,
+          <code>boot_time</code> and <code>packages</code>, counted for pacman,
+          dpkg, portage, apk or xbps. It is read once, on a thread, so it fills
+          a moment after the bar. Uptime comes from the clock you already show,
+          so nothing polls.
+        </p>
         <h2 id="locale">Date names</h2>
         <pre><code class="rs">let locale = cx.locale();
 let clock = cx.clock(Precision::Minute);
