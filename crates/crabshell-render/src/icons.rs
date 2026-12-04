@@ -299,11 +299,13 @@ enum Key {
 }
 
 /// An image's filters as a cache key: the tint and the bits of each
-/// number, the blur's in buffer pixels, since that is what it changes.
+/// number, the blur's in buffer pixels, since that is what it changes,
+/// and the stylizing sizes in the whole buffer pixels they draw at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct FilterKey {
   tint: Option<Color>,
   numbers: [u32; 4],
+  stylized: [usize; 3],
   decode_size: Option<(u32, u32)>,
 }
 
@@ -318,6 +320,11 @@ impl FilterKey {
         filters.blur * scale,
       ]
       .map(f32::to_bits),
+      stylized: [
+        crate::filters::pixels(filters.pixelate, scale),
+        crate::filters::pixels(filters.halftone, scale),
+        filters.dither as usize,
+      ],
       decode_size: filters.decode_size,
     }
   }

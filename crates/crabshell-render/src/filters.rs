@@ -1,5 +1,6 @@
 //! Image filters: a tint, brightness, contrast and saturation as CSS's
-//! filter functions define them, and a Gaussian blur. They run once on a
+//! filter functions define them, a Gaussian blur, then the stylizing
+//! ones: pixelation, a halftone and ordered dithering. They run once on a
 //! picture at the size it is drawn, in buffer pixels, and the cache keeps
 //! the result.
 
@@ -8,7 +9,8 @@ use tiny_skia::Pixmap;
 
 /// Runs `filters` on `pixmap` in place, in their order: the tint, then
 /// brightness, contrast and saturation, then the blur, whose standard
-/// deviation is `filters.blur` logical pixels at `scale`.
+/// deviation is `filters.blur` logical pixels at `scale`, then
+/// [`stylize`].
 pub(crate) fn apply(pixmap: &mut Pixmap, filters: &ImageFilters, scale: f32) {
   if let Some(tint) = filters.tint {
     self::tint(pixmap.data_mut(), tint);
@@ -19,6 +21,139 @@ pub(crate) fn apply(pixmap: &mut Pixmap, filters: &ImageFilters, scale: f32) {
     let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
     blur(pixmap.data_mut(), width, height, sigma);
   }
+  stylize(pixmap, filters, scale);
+}
+
+/// Whether `filters` pixelate, halftone or dither.
+pub(crate) fn stylizes(filters: &ImageFilters) -> bool {
+  filters.pixelate > 0.0 || filters.halftone > 0.0 || filters.dither > 1
+}
+
+/// Pixelates, then halftones, then dithers `pixmap`, each laid from its
+/// corner in whole buffer pixels at `scale`.
+pub(crate) fn stylize(pixmap: &mut Pixmap, filters: &ImageFilters, scale: f32) {
+  let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
+  let longest = width.max(height);
+  let data = pixmap.data_mut();
+  // Past the longer side, a block or cell is the whole picture.
+  let block = pixels(filters.pixelate, scale).min(longest);
+  if block > 1 {
+    pixelate(data, width, block);
+  }
+  let cell = pixels(filters.halftone, scale).min(longest);
+  if cell > 0 {
+    halftone(data, width, height, cell);
+  }
+  if filters.dither > 1 {
+    // The pattern's step is a block, or a logical pixel.
+    let step = if block > 1 { block } else { pixels(1.0, scale) };
+    dither(data, width, filters.dither, step);
+  }
+}
+
+/// `logical` pixels as whole buffer pixels at `scale`, rounded half away
+/// from zero and at least 1, or 0 when `logical` is 0.
+pub(crate) fn pixels(logical: f32, scale: f32) -> usize {
+  if logical > 0.0 {
+    // `as` saturates.
+    ((logical * scale).round() as usize).max(1)
+  } else {
+    0
+  }
+}
+
+/// Fills each `block` pixel square, laid from the corner, with its middle
+/// pixel, as the pixelate transition does.
+fn pixelate(data: &mut [u8], width: usize, block: usize) {
+  let height = data.len() / 4 / width;
+  let source = data.to_vec();
+  for (index, pixel) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+    let (x, y) = (index % width, index / width);
+    let at = (block_middle(y, block, height) * width + block_middle(x, block, width)) * 4;
+    pixel.copy_from_slice(&source[at..at + 4]);
+  }
+}
+
+/// The middle pixel of the `block` wide block holding pixel `at`, within
+/// `end`.
+pub(crate) fn block_middle(at: usize, block: usize, end: usize) -> usize {
+  (at / block * block + block / 2).min(end - 1)
+}
+
+/// Redraws each `cell` pixel square, laid from the corner, as a round dot
+/// in its average color whose area is the cell's luminance times the
+/// cell's, centered in the whole cell and cut to it.
+fn halftone(data: &mut [u8], width: usize, height: usize, cell: usize) {
+  for top in (0..height).step_by(cell) {
+    for left in (0..width).step_by(cell) {
+      let (right, bottom) = ((left + cell).min(width), (top + cell).min(height));
+      let index = |x: usize, y: usize| (y * width + x) * 4;
+      let mut sum = [0_u64; 4];
+      for y in top..bottom {
+        for pixel in data[index(left, y)..index(right, y)].as_chunks::<4>().0 {
+          for (total, &channel) in sum.iter_mut().zip(pixel) {
+            *total += u64::from(channel);
+          }
+        }
+      }
+      let count = ((right - left) * (bottom - top)) as f32;
+      let average = sum.map(|total| total as f32 / count);
+      let luminance = if average[3] > 0.0 {
+        (0.2126 * average[0] + 0.7152 * average[1] + 0.0722 * average[2]) / average[3]
+      } else {
+        0.0
+      };
+      let radius = cell as f32 * (luminance / std::f32::consts::PI).sqrt();
+      let middle = (
+        left as f32 + cell as f32 / 2.0,
+        top as f32 + cell as f32 / 2.0,
+      );
+      for y in top..bottom {
+        for x in left..right {
+          let distance = (x as f32 + 0.5 - middle.0).hypot(y as f32 + 0.5 - middle.1);
+          // A dot smaller than a pixel covers at most its own area.
+          let cover = (radius - distance + 0.5)
+            .clamp(0.0, 1.0)
+            .min(std::f32::consts::PI * radius * radius);
+          let at = index(x, y);
+          for (channel, value) in data[at..at + 4].iter_mut().zip(average) {
+            *channel = (value * cover).round() as u8;
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Reduces each channel to `levels` evenly spaced values of its pixel's
+/// alpha, through the 8x8 Bayer matrix laid in squares `step` pixels a
+/// side.
+fn dither(data: &mut [u8], width: usize, levels: u32, step: usize) {
+  let steps = (levels - 1) as f32;
+  for (index, pixel) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+    if pixel[3] == 0 {
+      continue;
+    }
+    let (x, y) = (index % width / step, index / width / step);
+    let threshold = (bayer(x, y) as f32 + 0.5) / 64.0;
+    let alpha = f32::from(pixel[3]);
+    for channel in &mut pixel[..3] {
+      let level = (f32::from(*channel) / alpha * steps + threshold).floor();
+      *channel = (level.min(steps) / steps * alpha).round() as u8;
+    }
+  }
+}
+
+/// The threshold of the 8x8 Bayer matrix at `x`, `y`, 0 to 63: the bits
+/// of `y xor x` and `y` interleaved, then reversed.
+pub(crate) fn bayer(x: usize, y: usize) -> usize {
+  let (y, mixed) = (y & 7, (x ^ y) & 7);
+  (mixed & 1) << 5
+    | (y & 1) << 4
+    | (mixed & 2) << 2
+    | (y & 2) << 1
+    | (mixed & 4) >> 1
+    | (y & 4) >> 2
 }
 
 /// Paints every premultiplied pixel in `tint`, keeping its alpha, times

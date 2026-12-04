@@ -6,6 +6,7 @@ use crabshell_ui::ImageTransition;
 use tiny_skia::{Pixmap, PixmapMut};
 
 use super::{over, overlap};
+use crate::filters::block_middle;
 
 /// Draws the premultiplied `picture` at `left`, `top`: rows that are
 /// opaque are copied, others blended over. tiny-skia's `draw_pixmap`
@@ -176,12 +177,6 @@ fn lerp_row(out: &mut [u8], old: &[u8], new: &[u8], amount: u8) {
       }
     }
   }
-}
-
-/// The middle pixel of the `block` wide block holding pixel `at`, within
-/// `end`.
-fn block_middle(at: usize, block: usize, end: usize) -> usize {
-  (at / block * block + block / 2).min(end - 1)
 }
 
 fn pixel(data: &[u8], index: usize) -> [u8; 4] {

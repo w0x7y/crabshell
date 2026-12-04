@@ -1068,6 +1068,51 @@ fn blurred_images() {
   });
 }
 
+/// A 48 by 24 gradient through the stylizing filters: halftones of 4 and
+/// of 3 in gray, the swatches in halftone dots, dithering to 2 and 4
+/// levels, pixelation by 4, and pixelation by 3 dithered to 3 levels.
+#[test]
+fn stylized_images() {
+  let (width, height) = (48_u32, 24_u32);
+  let data: Vec<u8> = (0..width * height)
+    .flat_map(|index| {
+      let (x, y) = (index % width, index / width);
+      // ARGB: red across, green down, a little blue.
+      [255, (x * 255 / 47) as u8, (255 - y * 10) as u8, 96]
+    })
+    .collect();
+  let gradient = IconPixels {
+    width,
+    height,
+    data: Rc::from(data),
+  };
+  check("stylized_images", 370.0, 34.0, |scene| {
+    let image = || {
+      Image::from_source(Some(IconSource::Pixels(gradient.clone())))
+        .width(48)
+        .height(24)
+    };
+    scene.panel().style(BAR).child(
+      Row::new()
+        .padding(5, 5)
+        .gap(4)
+        .align(Align::Start)
+        .child(image().halftone(4.0))
+        .child(image().halftone(3.0).saturation(0.0))
+        .child(
+          Image::new(fixture("swatches.png"))
+            .width(48)
+            .height(24)
+            .halftone(3.0),
+        )
+        .child(image().dither(2))
+        .child(image().dither(4))
+        .child(image().pixelate(4.0))
+        .child(image().pixelate(3.0).dither(3)),
+    )
+  });
+}
+
 /// Three fields: one focused with "world" selected and the caret before
 /// it, an empty one showing its placeholder, and a password.
 #[test]

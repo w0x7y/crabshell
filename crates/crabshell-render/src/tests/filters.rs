@@ -5,7 +5,7 @@ use crabshell_ui::{Color, Fit, ImageFilters, ImageView, Rect};
 use tiny_skia::Pixmap;
 
 use super::fixture;
-use crate::filters::{apply, blur};
+use crate::filters::{apply, bayer, blur, pixels};
 
 const NONE: ImageFilters = ImageFilters {
   tint: None,
@@ -343,4 +343,303 @@ fn a_huge_blur_is_the_blur_of_the_picture_s_longer_side_and_ends_quickly() {
   };
   apply(&mut pixmap, &huge, 2.0);
   assert_eq!(pixmap.data(), longest);
+}
+
+/// A `width` by `height` pixmap from `pixel(x, y)`.
+fn pixmap(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Pixmap {
+  let mut pixmap = Pixmap::new(width, height).expect("a pixmap");
+  for (index, chunk) in pixmap
+    .data_mut()
+    .as_chunks_mut::<4>()
+    .0
+    .iter_mut()
+    .enumerate()
+  {
+    *chunk = pixel(index as u32 % width, index as u32 / width);
+  }
+  pixmap
+}
+
+fn at(pixmap: &Pixmap, x: u32, y: u32) -> [u8; 4] {
+  let index = ((y * pixmap.width() + x) * 4) as usize;
+  pixmap.data()[index..index + 4].try_into().expect("a pixel")
+}
+
+#[test]
+fn stylizing_sizes_are_whole_buffer_pixels_rounded_half_away_from_zero() {
+  assert_eq!(pixels(0.0, 2.0), 0, "off");
+  assert_eq!(pixels(1.5, 1.25), 2);
+  assert_eq!(pixels(3.0, 1.5), 5, "4.5 rounds up");
+  assert_eq!(pixels(0.1, 1.0), 1, "at least a pixel");
+  assert_eq!(pixels(f32::MAX, 2.0), usize::MAX, "saturates");
+}
+
+#[test]
+fn the_bayer_matrix_is_the_8x8_one() {
+  let row: Vec<usize> = (0..8).map(|x| bayer(x, 0)).collect();
+  assert_eq!(row, [0, 32, 8, 40, 2, 34, 10, 42]);
+  assert_eq!((bayer(0, 1), bayer(1, 1), bayer(9, 9)), (48, 16, 16));
+  let mut all: Vec<usize> = (0..64).map(|i| bayer(i % 8, i / 8)).collect();
+  all.sort_unstable();
+  assert_eq!(all, (0..64).collect::<Vec<_>>(), "each threshold once");
+}
+
+#[test]
+fn pixelate_fills_each_block_with_its_middle_pixel() {
+  // Each pixel its own color, so a block shows which one it took.
+  let mut picture = pixmap(5, 3, |x, y| [(x * 40) as u8, (y * 80) as u8, 0, 255]);
+  let blocks = ImageFilters {
+    pixelate: 2.0,
+    ..NONE
+  };
+  apply(&mut picture, &blocks, 1.0);
+  for (x, y, from) in [
+    (0, 0, (1, 1)),
+    (1, 1, (1, 1)),
+    (3, 0, (3, 1)),
+    (4, 2, (4, 2)),
+  ] {
+    assert_eq!(
+      at(&picture, x, y),
+      [from.0 * 40, from.1 * 80, 0, 255],
+      "{x}, {y}"
+    );
+  }
+  // At scale 2, a block of 1.5 is 3 pixels.
+  let mut picture = pixmap(6, 1, |x, _| [x as u8 * 40, 0, 0, 255]);
+  apply(
+    &mut picture,
+    &ImageFilters {
+      pixelate: 1.5,
+      ..NONE
+    },
+    2.0,
+  );
+  let reds: Vec<u8> = (0..6).map(|x| at(&picture, x, 0)[0]).collect();
+  assert_eq!(reds, [40, 40, 40, 160, 160, 160]);
+}
+
+#[test]
+fn a_halftone_dot_s_area_follows_the_cell_s_luminance_in_its_color() {
+  let cell = |pixel: [u8; 4]| {
+    let mut picture = pixmap(8, 8, |_, _| pixel);
+    let dots = ImageFilters {
+      halftone: 8.0,
+      ..NONE
+    };
+    apply(&mut picture, &dots, 1.0);
+    picture
+  };
+  let white = cell([255, 255, 255, 255]);
+  assert_eq!(at(&white, 4, 4), [255; 4], "the middle is covered");
+  assert!(at(&white, 0, 0)[3] < 20, "the corner is nearly clear");
+  let black = cell([0, 0, 0, 255]);
+  assert!(black.data().iter().all(|&byte| byte == 0), "black is clear");
+  // An odd cell has a pixel at its middle, which a dot of no size leaves
+  // clear too.
+  let mut black = pixmap(3, 3, |_, _| [0, 0, 0, 255]);
+  apply(
+    &mut black,
+    &ImageFilters {
+      halftone: 3.0,
+      ..NONE
+    },
+    1.0,
+  );
+  assert_eq!(at(&black, 1, 1), [0; 4]);
+  // A gray a quarter of white, in sRGB values as CSS filters work, covers
+  // about a quarter of the cell.
+  let gray = cell([64, 64, 64, 255]);
+  let ink: f32 = gray
+    .data()
+    .as_chunks::<4>()
+    .0
+    .iter()
+    .map(|p| f32::from(p[3]))
+    .sum();
+  let covered = ink / 255.0 / 64.0;
+  assert!((0.2..0.3).contains(&covered), "covered {covered}");
+  // A dot keeps its cell's color, premultiplied by its coverage.
+  let red = cell([255, 0, 0, 255]);
+  let middle = at(&red, 4, 4);
+  assert!(
+    middle[3] > 0 && middle[0] == middle[3] && middle[1] == 0,
+    "{middle:?}"
+  );
+}
+
+#[test]
+fn dither_leaves_n_levels_averaging_the_color() {
+  let dithered = |pixel: [u8; 4], levels, scale| {
+    let mut picture = pixmap(16, 16, |_, _| pixel);
+    let filters = ImageFilters {
+      dither: levels,
+      ..NONE
+    };
+    apply(&mut picture, &filters, scale);
+    picture
+  };
+  let two = dithered([128, 64, 255, 255], 2, 1.0);
+  let reds: Vec<u8> = two.data().as_chunks::<4>().0.iter().map(|p| p[0]).collect();
+  assert!(reds.iter().all(|&red| red == 0 || red == 255));
+  let mean = reds.iter().map(|&red| f32::from(red)).sum::<f32>() / 256.0;
+  assert!((120.0..136.0).contains(&mean), "mean {mean}");
+  assert!(
+    two
+      .data()
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .all(|p| p[2] == 255 && p[3] == 255)
+  );
+  let four = dithered([100, 100, 100, 255], 4, 1.0);
+  assert!(
+    four
+      .data()
+      .iter()
+      .all(|byte| [0, 85, 170, 255].contains(byte))
+  );
+  // Premultiplied: a half-transparent pixel's levels are of its alpha.
+  let faint = dithered([64, 64, 64, 128], 2, 1.0);
+  assert!(
+    faint
+      .data()
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .all(|p| (p[0] == 0 || p[0] == 128) && p[3] == 128)
+  );
+  // At scale 2, the pattern is laid in logical pixels: 2 by 2 alike.
+  let doubled = dithered([128, 128, 128, 255], 2, 2.0);
+  for (x, y) in [(0, 0), (2, 0), (4, 6), (14, 14)] {
+    let first = at(&doubled, x, y);
+    for (dx, dy) in [(1, 0), (0, 1), (1, 1)] {
+      assert_eq!(at(&doubled, x + dx, y + dy), first, "{x}, {y}");
+    }
+  }
+  assert_ne!(
+    at(&doubled, 0, 0),
+    at(&doubled, 2, 0),
+    "the pattern changes"
+  );
+}
+
+#[test]
+fn pixelated_and_dithered_blocks_stay_whole() {
+  let mut picture = pixmap(16, 16, |x, y| [(x * 16) as u8, (y * 16) as u8, 128, 255]);
+  let filters = ImageFilters {
+    pixelate: 4.0,
+    dither: 2,
+    ..NONE
+  };
+  apply(&mut picture, &filters, 1.0);
+  for y in 0..16 {
+    for x in 0..16 {
+      assert_eq!(
+        at(&picture, x, y),
+        at(&picture, x / 4 * 4, y / 4 * 4),
+        "{x}, {y}"
+      );
+    }
+  }
+}
+
+#[test]
+fn huge_stylizing_sizes_make_one_block_or_cell_and_end_quickly() {
+  let started = std::time::Instant::now();
+  let mut picture = pixmap(9, 5, |x, y| [x as u8 * 20, y as u8 * 40, 0, 255]);
+  let huge = ImageFilters {
+    pixelate: f32::MAX,
+    halftone: f32::MAX,
+    ..NONE
+  };
+  apply(&mut picture, &huge, 2.0);
+  let first = at(&picture, 4, 2);
+  assert!(first[3] > 0, "the one dot is drawn");
+  assert!(started.elapsed() < std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn a_stylized_picture_is_cached_once_per_setting_and_contained_blocks_start_at_its_corner() {
+  let mut icons = crate::icons::Icons::with_themes(crate::theme::Themes::new(Vec::new()));
+  let blocks = ImageFilters {
+    pixelate: 4.0,
+    ..NONE
+  };
+  let pixmap = icons
+    .picture(&view(Fit::Contain, blocks), (40, 40), 1.0)
+    .expect("drawn")
+    .clone();
+  // The 40 by 20 stripes in a 40 by 40 box: rows 10 to 30.
+  let alpha = |y| pixmap.pixel(20, y).expect("inside").alpha();
+  assert_eq!(
+    (alpha(9), alpha(10), alpha(29), alpha(30)),
+    (0, 255, 255, 0)
+  );
+  let dots = ImageFilters {
+    halftone: 3.0,
+    ..NONE
+  };
+  let dither = ImageFilters { dither: 3, ..NONE };
+  for filters in [NONE, dots, dither, dots, dither, NONE] {
+    icons.picture(&view(Fit::Fill, filters), (40, 20), 1.0);
+    icons.end_frame();
+  }
+  assert_eq!(icons.rasterized(), 4, "each setting is made once");
+}
+
+#[test]
+fn stylizing_after_a_small_decode_size_stays_crisp_at_the_box_s_size() {
+  let mut icons = crate::icons::Icons::with_themes(crate::theme::Themes::new(Vec::new()));
+  let filters = ImageFilters {
+    pixelate: 4.0,
+    decode_size: Some((10, 5)),
+    ..NONE
+  };
+  let pixmap = icons
+    .picture(&view(Fit::Fill, filters), (40, 20), 1.0)
+    .expect("drawn")
+    .clone();
+  for y in 0..20 {
+    for x in 0..40 {
+      assert_eq!(
+        pixmap.pixel(x, y),
+        pixmap.pixel(x / 4 * 4, y / 4 * 4),
+        "{x}, {y}"
+      );
+    }
+  }
+}
+
+#[test]
+fn repainting_part_of_a_stylized_image_matches_drawing_everything() {
+  let mut scene = super::Scene::new();
+  let image = |fit| {
+    crabshell_ui::Image::new(fixture("swatches.png"))
+      .width(45)
+      .height(30)
+      .fit(fit)
+  };
+  let panel = scene.panel().child(
+    crabshell_ui::Row::new()
+      .padding(3, 3)
+      .align(crabshell_ui::Align::Start)
+      .child(image(Fit::Contain).halftone(2.5).dither(3))
+      .child(image(Fit::Cover).pixelate(1.5).dither(2)),
+  );
+  let window = scene.window(panel, 100.0, 40.0);
+  for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+    let full = scene.full(&window, scale);
+    for (x, y) in [(7.0, 4.0), (40.5, 11.0), (61.5, 20.0)] {
+      let mut history = crate::DamageHistory::new();
+      let mut buffer = super::Buffer::new(&window, scale);
+      scene.draw(&window, &mut history, &mut buffer);
+      let damage = Rect::new(x, y, 11.0, 7.0);
+      super::repaint::repaint(&mut scene, &window, &[damage], &mut history, &mut buffer);
+      assert!(
+        buffer.pixels == full.pixels,
+        "a repaint at {x}, {y} at scale {scale} differs from a full draw"
+      );
+    }
+  }
 }

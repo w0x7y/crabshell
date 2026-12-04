@@ -69,11 +69,18 @@ pub(crate) fn finish(
         ((width as f32 * factor).round() as u32).max(1),
         ((height as f32 * factor).round() as u32).max(1),
       );
-      let filters = ImageFilters {
+      // The stylizing filters run at the box's size, so they stay crisp.
+      // shortcut: they are laid from the box's corner, so a contained
+      // picture's edge may move by half a block; stylize the picture alone
+      // if a config needs both.
+      let plain = ImageFilters {
         decode_size: None,
+        pixelate: 0.0,
+        halftone: 0.0,
+        dither: 0,
         ..*filters
       };
-      let made = finish(picture, small, fit, &filters, scale * factor)?;
+      let made = finish(picture, small, fit, &plain, scale * factor)?;
       let mut pixmap = Pixmap::new(width, height).ok_or("an image with no pixels")?;
       let paint = PixmapPaint {
         quality: FilterQuality::Bilinear,
@@ -84,16 +91,18 @@ pub(crate) fn finish(
         height as f32 / small.1 as f32,
       );
       pixmap.draw_pixmap(0, 0, made.as_ref(), &paint, stretch, None);
+      crate::filters::stylize(&mut pixmap, filters, scale);
       return Ok(pixmap);
     }
   }
-  if fit != Fit::Contain || filters.blur == 0.0 {
+  if fit != Fit::Contain || (filters.blur == 0.0 && !crate::filters::stylizes(filters)) {
     let mut pixmap = draw(picture, width, height, fit)?;
     crate::filters::apply(&mut pixmap, filters, scale);
     return Ok(pixmap);
   }
-  // A contained picture is blurred on its own, in whole pixels, before it
-  // is centered, so its edges blur against themselves, not the clear box.
+  // A contained picture is blurred or stylized on its own, in whole
+  // pixels, before it is centered, so its edges blur against themselves,
+  // not the clear box, and its blocks and dots start at its corner.
   let (x, y) = factors(picture.size(), (width, height), fit);
   let (source_width, source_height) = picture.size();
   let inner = (
