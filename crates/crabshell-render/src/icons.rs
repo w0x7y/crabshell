@@ -655,7 +655,7 @@ impl Icons {
         (Key::File { path, .. }, _) => rasterize(path, side),
         (_, IconSource::Name(name)) => {
           let mut lookup = self.lookup.borrow();
-          let Lookup { theme, themes } = &mut *lookup;
+          let Lookup { theme, themes, .. } = &mut *lookup;
           match themes.find(theme, name, size, scale) {
             Some(path) => rasterize(&Encoded::File(path), side),
             None => Err(format!("no icon named {name:?} in theme {theme:?}")),
@@ -1141,7 +1141,7 @@ impl Icons {
       }
       IconSource::Name(name) => {
         let mut lookup = self.lookup.borrow();
-        let Lookup { theme, themes } = &mut *lookup;
+        let Lookup { theme, themes, .. } = &mut *lookup;
         // `as` saturates, and NaN is 0.
         let side = (width.max(height) as f32 / scale).round() as u32;
         match themes.find(theme, name, side, scale.ceil().max(1.0) as u32) {
@@ -1686,7 +1686,7 @@ fn describe(source: &IconSource) -> String {
 /// Rasterizes an SVG or PNG file or bytes, told apart as an image's are.
 /// Icon files can come from other programs, so only regular files under a
 /// size cap are read.
-fn rasterize(source: &Encoded, side: u32) -> Result<Pixmap, String> {
+pub(crate) fn rasterize(source: &Encoded, side: u32) -> Result<Pixmap, String> {
   match source.format() {
     Ok(Format::Svg) => rasterize_svg(&source.read(MAX_SVG_BYTES)?, side),
     Ok(Format::Png) => {

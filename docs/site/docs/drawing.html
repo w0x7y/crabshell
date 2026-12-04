@@ -237,10 +237,20 @@ Icon::new(icon).size(20)</code></pre>
         </p>
         <pre><code class="rs">Icon::new("battery-good-symbolic").size(16).tint(TEXT)</code></pre>
         <p>
-          Icon files have limits. An SVG may be up to 1 MiB and can't pull in
-          outside files. A PNG may be up to 4 MiB and 1024 pixels a side. XPM
-          icons are skipped. A file past a limit is logged and not drawn.
+          Icon files have limits. An SVG may be up to 1 MiB, can't pull in
+          outside files and can't use filters such as a blur or drop shadow. A
+          PNG may be up to 4 MiB and 1024 pixels a side. XPM icons are skipped.
+          A file past a limit, or one that doesn't decode, is logged once and
+          not drawn. Some apps ship such icons: Btrfs Assistant, Protontricks
+          and Winetricks use SVG filters.
         </p>
+        <p>
+          <code>fallback</code> draws in place of an icon the theme lacks or
+          whose file is refused, and
+          <a href="system.html#icon-theme"><code>cx.icon_path</code></a> gives
+          <code>None</code> for both.
+        </p>
+        <pre><code class="rs">Icon::new(move || IconSource::Name(entry.get().icon)).fallback("application-x-executable")</code></pre>
         <h2 id="images">Images</h2>
         <p>
           <code>Image::new(path)</code> shows a PNG, JPEG, GIF, WebP or SVG

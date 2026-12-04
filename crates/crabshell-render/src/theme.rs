@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::icons::read_capped;
+use crate::images::Encoded;
 
 /// The file types we draw, in the spec's order.
 const EXTENSIONS: [&str; 2] = ["png", "svg"];
@@ -43,6 +44,8 @@ pub struct IconLookup(Rc<RefCell<Lookup>>);
 pub(crate) struct Lookup {
   pub(crate) theme: String,
   pub(crate) themes: Themes,
+  /// Whether each file `find` gave could be drawn, decoded once a path.
+  drawable: HashMap<PathBuf, bool>,
 }
 
 impl IconLookup {
@@ -50,16 +53,34 @@ impl IconLookup {
     IconLookup(Rc::new(RefCell::new(Lookup {
       theme: crate::icons::DEFAULT_THEME.to_owned(),
       themes,
+      drawable: HashMap::new(),
     })))
   }
 
   /// The file the current theme resolves icon `name` to at `size`
   /// logical pixels and scale 1, through the themes it inherits and
-  /// `hicolor`, as an `Icon` finds it.
+  /// `hicolor`, as an `Icon` finds it. `None` too when that file can't be
+  /// drawn: an SVG with a filter, a file over the size caps or one that
+  /// doesn't decode. Each file is decoded once, and a refusal logged once.
   pub fn find(&self, name: &str, size: u32) -> Option<PathBuf> {
     let mut lookup = self.borrow();
-    let Lookup { theme, themes } = &mut *lookup;
-    themes.find(theme, name, size, 1)
+    let Lookup {
+      theme,
+      themes,
+      drawable,
+    } = &mut *lookup;
+    let path = themes.find(theme, name, size, 1)?;
+    if drawable.len() >= REMEMBERED {
+      drawable.clear();
+    }
+    let ok = *drawable.entry(path.clone()).or_insert_with(|| {
+      let drawn = crate::icons::rasterize(&Encoded::File(path.clone()), 1);
+      if let Err(error) = &drawn {
+        tracing::warn!(path = %path.display(), %error, "the icon theme's file can't be drawn");
+      }
+      drawn.is_ok()
+    });
+    ok.then_some(path)
   }
 
   /// Looks icon names up in `theme` from now on.

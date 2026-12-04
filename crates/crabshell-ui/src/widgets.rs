@@ -966,6 +966,12 @@ impl Widget for Text {
 }
 
 /// An icon, drawn as a square.
+///
+/// A file is refused, logged once and drawn as nothing, or as the
+/// [`fallback`](Icon::fallback), when it is an SVG over 1 MiB, one that
+/// uses a filter, a PNG over 4 MiB or 1024 pixels
+/// a side, or anything else that doesn't decode. Some apps' theme icons
+/// use filters, such as Btrfs Assistant's.
 pub struct Icon {
   icon: IconProps,
   common: Common,
@@ -1004,8 +1010,9 @@ impl Icon {
   }
 
   /// What to draw when the icon's own source isn't in the theme or its
-  /// file can't be loaded, taking what [`Icon::new`] takes. A chain of
-  /// fallbacks picks one with `cx.icon_path`.
+  /// file can't be loaded or is refused, as [`Icon`] lists, taking what
+  /// [`Icon::new`] takes. A chain of fallbacks picks one with
+  /// `cx.icon_path`, which skips refused files too.
   pub fn fallback(mut self, fallback: impl IntoProp<IconSource>) -> Icon {
     self.icon.fallback = Some(fallback.into_prop());
     self
@@ -1091,7 +1098,8 @@ impl Image {
   /// thread, once for each size, fit and filters, and cached by their
   /// shared allocation, so images showing the same [`IconPixels`] share
   /// one picture. A new source with the same bytes keeps the one shown. A
-  /// name that no theme has fails as a missing file does.
+  /// name that no theme has, or whose file is refused, fails as a missing
+  /// file does; read [`status`](Image::status) to show something else.
   ///
   /// [`ImageStatus::Empty`]: crate::ImageStatus::Empty
   /// [`ImageStatus::Failed`]: crate::ImageStatus::Failed

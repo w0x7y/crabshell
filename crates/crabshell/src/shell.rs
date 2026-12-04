@@ -1312,7 +1312,8 @@ pub trait ShellExt {
 
   /// The file the icon theme resolves `name` to at `size` logical pixels,
   /// through the themes it inherits and `hicolor`, as an [`Icon`](crabshell_ui::Icon) finds
-  /// it; `.is_some()` says the theme has the icon. It sees a
+  /// it; `.is_some()` says the theme has the icon. A file `Icon` would
+  /// refuse, such as an SVG with a filter, gives `None`. It sees a
   /// [`set_icon_theme`](ShellExt::set_icon_theme) at once, but isn't
   /// reactive itself: keep the theme's name in a signal, call
   /// `set_icon_theme` before setting it, and read it in the binding that

@@ -391,7 +391,7 @@ API rules settled in Phase 18, system and outside data:
 - A selection in a `TextInput`, `TextArea` or selectable `Text` becomes the primary selection, except a password's, and a middle click in a field pastes it at the click.
 - `cx.folder_view(path)` lists one level, hidden entries included, sorted by name ignoring case, at most 10,000, and reads again 50 ms after a change.
 - `cx.system_stats(period)` samples every `period`, at least 250 ms, on a timer that lives with the asking context. Each call samples on its own, so call it once above `per_output`. Reads run on a thread of their own, so a value starts empty and fills a moment later, and each sample wakes the loop twice. CPU use comes from the second sample, and `cpus` lists the online CPUs by number. Each reading in `temperatures` has a `name` with the chip and sensor label and `celsius` in degrees Celsius.
-- `Icon::fallback(source)` draws when the icon's own source can't be found or loaded. `cx.icon_path(name, size)` finds a file as `Icon` does, so `.is_some()` is Quickshell's `hasThemeIcon`. It isn't reactive, but sees `cx.set_icon_theme` at once.
+- `Icon::fallback(source)` draws when the icon's own source can't be found or loaded, refused files included. `cx.icon_path(name, size)` finds a file as `Icon` does and gives `None` for one `Icon` would refuse, so `.is_some()` is Quickshell's `hasThemeIcon`. It isn't reactive, but sees `cx.set_icon_theme` at once.
 - `cx.locale()` gives the date names of `LC_ALL`, else `LC_TIME`, else `LANG`, read once from glibc through `locale -k LC_TIME`, and English until then or for a locale that isn't installed. `strftime` fills `%a %A %b %h %B %p` from it, and `^` uppercases a name. `months` is the form used inside a date; a calendar header takes `months_standalone`.
 - `cx.audio().play_sound(path)` plays a PCM or float WAV file once as an event sound, and up to 4 wait for the audio connection. The shell's own sounds aren't in `streams()`.
 - `drag_content(content)` drags as `drag_data` does and, outside its window, offers text as `text/plain;charset=utf-8` or URIs as `text/uri-list` to any program. `on_drop_content` takes text and URI drops from other programs and from the shell, URIs first, and `drop_hovered` covers them. They share a slot with `drag_data` and `on_drop`. Drags copy only and show no icon. A drag's `on_drag` keeps getting `Move` over its own window and none over another.
@@ -1186,6 +1186,11 @@ Rules settled while building `crabshell-render` (0.14):
 - It is a true Gaussian where the CPU uses three boxes from a deviation of 2 pixels and works on 2- or 4-pixel blocks from a blur of 8, so the two differ by a few levels inside a soft shadow. `content_shadows@*.png` holds both renderers: on the GPU, under 1% of pixels may differ by more than 48/255, from Vello's glyph antialiasing.
 - Each casting node keeps four `Rgba8Unorm` textures of its area, grown in 64-pixel steps and dropped after 64 draws that don't use them, like a 3D layer's. An area past 4096 pixels a side or 4 Mi pixels casts no shadow on the GPU.
 
+Rules settled while building `crabshell-render` (0.15, refused icons):
+
+- An icon file found but refused is drawn as a missing one is: an SVG with a filter, an SVG over 1 MiB, a PNG over 4 MiB or 1024 pixels a side, or a file that doesn't decode. `Icon::fallback` draws in its place, and the failure is cached by source and size, so it is decoded and logged once.
+- `IconLookup::find`, behind `cx.icon_path`, decodes the file it finds once, at one pixel, and gives `None` when that fails. The verdict is kept by path, at most 1024, as long as the theme's lookups are, and a refusal is logged once.
+
 ## Wayland platform
 
 `crabshell-wayland` uses `smithay-client-toolkit` (sctk) on a single-threaded `calloop` event loop. Everything that touches widgets or signals runs on that one thread.
@@ -1832,6 +1837,10 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 ### Breaking changes in 0.15
 
 None so far. The prelude adds `ScreenCorners`, so a config that also glob-imports a module with a `ScreenCorners` of its own must import the one it means by name.
+
+### Fixes in 0.15
+
+- `cx.icon_path` gives `None` for an icon file that `Icon` refuses, such as the SVGs with filters that Btrfs Assistant, Protontricks and Winetricks ship, so a config choosing between an icon and something else no longer gets a blank icon. `Icon::fallback` already drew for those; its docs now list the refusals.
 
 ## Rules for AI agents
 

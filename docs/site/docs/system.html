@@ -554,9 +554,11 @@ Row::new().style(move || Style::new().background(accent.get()))</code></pre>
         </p>
         <p>
           <code>Icon::new("spotify-client").fallback("audio-x-generic")</code>
-          draws the fallback when the first icon isn't in the theme.
+          draws the fallback when the first icon isn't in the theme or its file
+          is refused, such as an SVG with a filter.
           <code>cx.icon_path(name, size)</code> gives the file a name resolves
-          to, or <code>None</code> when the theme lacks it.
+          to, or <code>None</code> when the theme lacks it or the file is
+          refused.
         </p>
         <h2 id="renderer">The renderer</h2>
         <p>

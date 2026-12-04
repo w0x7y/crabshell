@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crabshell_ui::{Icon, Style};
 
-use super::{Scene, capture_logs, fixture};
+use super::{Scene, capture_logs, fixture, write_png};
 use crate::Renderer;
 use crate::theme::{Themes, bases};
 
@@ -572,6 +572,9 @@ fn the_icon_lookup_follows_the_renderers_theme() {
   assert_eq!(lookup.find("not-in-any-theme", 16), None);
 }
 
+const SQUARE: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'>\
+  <rect width='16' height='16'/></svg>";
+
 #[test]
 fn the_icon_lookup_reaches_inherited_themes_and_hicolor() {
   let tree = Tree::new("lookup");
@@ -584,12 +587,12 @@ fn the_icon_lookup_reaches_inherited_themes_and_hicolor() {
       "data/icons/parent/index.theme",
       "[Icon Theme]\nDirectories=16\n[16]\nSize=16\nType=Fixed\n",
     )
-    .file("data/icons/parent/16/inherited.png", "")
+    .file("data/icons/parent/16/inherited.svg", SQUARE)
     .file(
       "data/icons/hicolor/index.theme",
       "[Icon Theme]\nDirectories=16\n[16]\nSize=16\nType=Fixed\n",
     )
-    .file("data/icons/hicolor/16/colorful.png", "");
+    .file("data/icons/hicolor/16/colorful.svg", SQUARE);
   let mut renderer = Renderer::with_icon_dirs(tree.bases());
   renderer.set_icon_theme("child");
   let lookup = renderer.icon_lookup();
@@ -603,11 +606,11 @@ fn the_icon_lookup_reaches_inherited_themes_and_hicolor() {
   };
   assert_eq!(
     found("inherited"),
-    Some("data/icons/parent/16/inherited.png".into())
+    Some("data/icons/parent/16/inherited.svg".into())
   );
   assert_eq!(
     found("colorful"),
-    Some("data/icons/hicolor/16/colorful.png".into())
+    Some("data/icons/hicolor/16/colorful.svg".into())
   );
   assert_eq!(found("absent"), None);
 }
@@ -652,4 +655,92 @@ fn a_new_icon_theme_shows_in_a_kept_layer() {
   scene.draw(&window, &mut history, &mut buffer);
   let pixel = buffer.pixel(12, 12);
   assert!(pixel[2] > 100 && pixel[0] < 20, "blue: {pixel:?}");
+}
+
+/// A theme `fake` with a good icon and three the renderer refuses: an SVG
+/// with a filter, a PNG over 1024 pixels a side and a file that isn't a PNG.
+fn refusing_tree(test: &str) -> Tree {
+  let tree = Tree::new(test);
+  tree
+    .file(
+      "data/icons/fake/index.theme",
+      "[Icon Theme]\nDirectories=scalable/apps\n[scalable/apps]\nSize=16\nType=Scalable\nMinSize=8\nMaxSize=512\n",
+    )
+    .file(
+      "data/icons/fake/scalable/apps/filtered.svg",
+      "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'>\
+       <filter id='f'><feGaussianBlur stdDeviation='1'/></filter>\
+       <rect width='16' height='16' fill='red' filter='url(#f)'/></svg>",
+    )
+    .file("data/icons/fake/scalable/apps/broken.png", "not a PNG")
+    .file(
+      "data/icons/fake/scalable/apps/shapes.svg",
+      &std::fs::read_to_string(fixture("shapes.svg")).expect("read the fixture"),
+    );
+  write_png(
+    &tree.root.join("data/icons/fake/scalable/apps/huge.png"),
+    &[0; 1025 * 4],
+    1025,
+    1,
+  );
+  tree
+}
+
+#[test]
+fn an_icon_whose_file_is_refused_draws_its_fallback_once_decoded() {
+  let tree = refusing_tree("refused");
+  let mut scene = Scene::new();
+  scene.renderer = Renderer::with_icon_dirs(tree.bases());
+  scene.renderer.set_icon_theme("fake");
+  let mut draw = |icon: Icon| {
+    let window = scene.window(scene.panel().child(icon.size(24)), 40.0, 30.0);
+    let pixels = scene.full(&window, 1.5).pixels;
+    // A second frame decodes nothing again.
+    let decoded = scene.renderer.rasterized_icons();
+    assert!(scene.full(&window, 1.5).pixels == pixels);
+    assert_eq!(scene.renderer.rasterized_icons(), decoded);
+    pixels
+  };
+  let shapes = draw(Icon::new("shapes"));
+  assert!(shapes.iter().any(|&byte| byte != 0), "the good icon draws");
+  let logs = capture_logs(|| {
+    for name in ["filtered", "huge", "broken"] {
+      assert!(
+        draw(Icon::new(name).fallback("shapes")) == shapes,
+        "{name} draws its fallback"
+      );
+    }
+    // A fallback refused too draws nothing.
+    let neither = draw(Icon::new("filtered").fallback("huge"));
+    assert!(neither.iter().all(|&byte| byte == 0));
+  });
+  assert!(logs.contains("uses a filter"), "{logs}");
+  assert!(logs.contains("1025x1 PNG"), "{logs}");
+  // Each refusal is logged once, however often it is drawn.
+  for refused in ["filtered", "huge", "broken"] {
+    let source = format!("name {refused:?}");
+    assert_eq!(logs.matches(&source).count(), 1, "{refused}: {logs}");
+  }
+}
+
+#[test]
+fn the_icon_lookup_skips_a_file_the_renderer_refuses() {
+  let tree = refusing_tree("lookup-refused");
+  let mut renderer = Renderer::with_icon_dirs(tree.bases());
+  renderer.set_icon_theme("fake");
+  let lookup = renderer.icon_lookup();
+  let logs = capture_logs(|| {
+    assert!(lookup.find("shapes", 16).is_some());
+    for name in ["filtered", "huge", "broken"] {
+      assert_eq!(lookup.find(name, 16), None, "{name}");
+      assert_eq!(lookup.find(name, 32), None, "{name}");
+    }
+  });
+  for refused in ["filtered.svg", "huge.png", "broken.png"] {
+    assert_eq!(logs.matches(refused).count(), 1, "{refused}: {logs}");
+  }
+  // The verdict is kept for the path: a fixed file isn't decoded again.
+  let fixed = tree.root.join("data/icons/fake/scalable/apps/filtered.svg");
+  std::fs::copy(fixture("shapes.svg"), fixed).expect("replace the SVG");
+  assert_eq!(lookup.find("filtered", 16), None);
 }
