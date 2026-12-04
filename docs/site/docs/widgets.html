@@ -436,6 +436,16 @@ Icon::new(move || if muted.get() { "audio-volume-muted" } else { "audio-volume-h
           in a box.
         </p>
         <pre><code class="rs">Image::new("/home/me/Pictures/hills.jpg").width(320).height(180).fit(Fit::Cover)</code></pre>
+        <p>
+          <code>width</code> and <code>height</code> set the picture's size, 64
+          by 64 by default, and style sizing doesn't: a stretched or sized style
+          grows only the layout box, and the picture stays its own size,
+          centered in it. A full-screen wallpaper with a stretched style alone
+          shows a 64 by 64 picture, so give it the output's size from its
+          <a href="windows.html#outputs"><code>OutputInfo</code></a
+          >:
+        </p>
+        <pre><code class="rs">Image::new(path).width(move || size.get().0).height(move || size.get().1).fit(Fit::Cover)</code></pre>
         <table>
           <thead>
             <tr>

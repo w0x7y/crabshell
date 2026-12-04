@@ -995,6 +995,13 @@ impl Icon {
 /// A picture from a PNG, JPEG, GIF, WebP or SVG file, drawn at a fixed
 /// size.
 ///
+/// [`width`](Image::width) and [`height`](Image::height) set the
+/// picture's size, [`DEFAULT_SIZE`](Image::DEFAULT_SIZE) by default; style
+/// sizing doesn't. A style that stretches or sizes the image grows only its
+/// layout box, and the picture stays `width` by `height`, centered in it.
+/// So a full-screen wallpaper takes its output's size from `OutputInfo`,
+/// as in `.width(move || size.get().0).height(move || size.get().1)`.
+///
 /// A GIF of more than one frame plays while it is drawn, at its own
 /// delays, looping as the file says. The filters run once on the picture
 /// at the size drawn, and the result is cached, so a filtered image costs

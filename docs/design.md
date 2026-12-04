@@ -476,6 +476,7 @@ API rules settled in 0.12:
 - `cx.hyprland().submap()` gives a signal for the named keybind submap, or `None` for the default or when unknown. A Hyprland window's optional `stable_id` can go straight into `CaptureSource::ToplevelIdentifier(id)`. When the compositor gives `at` and `size`, subtract its monitor's logical origin from `at` to place the window on that monitor.
 - `SystemStats::network` gives `NetworkThroughput` in bytes per second, after two samples. `gpus` gives `GpuStats` with optional busy share and VRAM bytes. The default sampler leaves sleeping GPUs asleep.
 - `ShaderEffect::capture(move || capture.frame())` uses an explicit screenshot for `tex0` and follows new `refresh()` results. `capture_crop` takes the source's logical rectangle. Both take a value or a closure. `image` is a fallback and `image2` stays in `tex1`. An output capture includes the shell's visible windows.
+- `Image::width` and `height` set the picture's size, 64 by 64 by default, and style sizing doesn't: a stretched or sized style grows only the layout box, and the picture is drawn at `width` by `height`, centered in it. A full-screen wallpaper with a stretched style alone shows a 64 by 64 picture; give it the output's size from its `OutputInfo` instead.
 - `Style::depth_sort(true)` orders overlapping child planes of equal `z` by their transformed center depth. The nearest draws and hits last. Each child draws as one plane, so intersecting cards need a different layout.
 
 API rules settled in 0.13:
