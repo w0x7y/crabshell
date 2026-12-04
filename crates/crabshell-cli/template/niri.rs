@@ -9,6 +9,8 @@ const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));
 const WS_URGENT: Style = WS.background(Color::rgb(0xf3, 0x8b, 0xa8));
 
 fn main() {
+  // A key that works anywhere is bound in the compositor's config to
+  // `crabshell ipc <target> <function>`, which calls a `cx.ipc` handler.
   crabshell::run(|cx| cx.per_output(bar));
 }
 

@@ -517,32 +517,11 @@ let corner = ScreencopyView::of(screen)
         </p>
         <h2 id="global-shortcuts">Global shortcuts</h2>
         <p>
-          A shell window gets keys only while it has the keyboard. For a key
-          that works anywhere, bind it in the compositor's config to a
-          <a href="system.html#ipc"><code>crabshell ipc</code></a> call.
-        </p>
-        <pre><code># Sway
-bindsym $mod+d exec crabshell ipc launcher toggle</code></pre>
-        <p>
-          On Hyprland,
-          <code>cx.global_shortcut(app_id, name, description)</code> registers a
-          shortcut the compositor binds directly. It returns a
-          <code>ReadSignal&lt;bool&gt;</code> that is true while the key is
-          held, which also makes push-to-talk possible.
-        </p>
-        <pre><code class="rs">let held = cx.global_shortcut("crabshell", "launcher", "Show the launcher");
-cx.effect(move || {
-  if held.get() {
-    open.update(|open| *open = !*open);
-  }
-});</code></pre>
-        <pre><code class="lua">-- hyprland.lua
-hl.bind("SUPER + D", hl.dsp.global("crabshell:launcher"))</code></pre>
-        <pre><code># hyprland.conf
-bind = SUPER, D, global, crabshell:launcher</code></pre>
-        <p>
-          Pick an app id of your own, since Hyprland drops a program that
-          registers a pair another one holds.
+          A key that works anywhere is bound in the compositor's config. On any
+          compositor it runs <code>crabshell ipc</code>, and on Hyprland it can
+          also trigger <code>cx.global_shortcut</code>.
+          <a href="input.html#keybinds">Keybinds</a> shows both, with the lines
+          for Sway, Hyprland and niri.
         </p>
         <h2 id="protocols">What each feature needs</h2>
         <p>

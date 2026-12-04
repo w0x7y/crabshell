@@ -8,6 +8,8 @@ const WS: Style = Style::new().padding(2, 8).radius(4.0);
 const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));
 
 fn main() {
+    // A key that works anywhere is bound in the compositor's config to
+    // `crabshell ipc <target> <function>`, which calls a `cx.ipc` handler.
     crabshell::run(|cx| cx.per_output(bar));
 }
 

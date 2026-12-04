@@ -207,6 +207,8 @@ const WS: Style = Style::new().padding(2, 8).radius(4.0);
 const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));
 
 fn main() {
+  // A key that works anywhere is bound in the compositor's config to
+  // `crabshell ipc &lt;target&gt; &lt;function&gt;`, which calls a `cx.ipc` handler.
   crabshell::run(|cx| cx.per_output(bar));
 }
 
@@ -283,6 +285,10 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
           <li>
             <a href="windows.html">Windows</a>, for popups, floating windows and
             a second window per monitor.
+          </li>
+          <li>
+            <a href="input.html#keybinds">Keybinds</a>, for a key that opens
+            something from anywhere.
           </li>
           <li>
             <a href="examples.html">The examples</a>, for a launcher,

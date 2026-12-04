@@ -6,7 +6,7 @@
     <title>Pointer and keyboard | Crabshell docs</title>
     <meta
       name="description"
-      content="Clicks, hover, scrolling, drags, drag and drop, cursors, keyboard focus, key handlers and text fields in Crabshell."
+      content="Clicks, hover, scrolling, drags, drag and drop, cursors, keyboard focus, key handlers, keybinds for Sway, Hyprland and niri, and text fields in Crabshell."
     />
     <script>
       try {
@@ -335,11 +335,75 @@ Button::new(Text::new("Drop here"))
           </tbody>
         </table>
         <p>
-          For a key that works while no shell window has the focus, bind it in
-          the compositor to
-          <a href="system.html#ipc"><code>crabshell ipc</code></a
-          >, or on Hyprland use a
-          <a href="compositors.html#global-shortcuts">global shortcut</a>.
+          For a key that works while no shell window has the focus, see
+          <a href="#keybinds">Keybinds</a>.
+        </p>
+        <h2 id="keybinds">Keybinds</h2>
+        <p>
+          A shell window gets keys only while it has the keyboard. A key that
+          works anywhere, such as one that opens a launcher, is bound in the
+          compositor's config, and the compositor tells the shell. There are two
+          ways to tell it.
+        </p>
+        <h3 id="keybinds-ipc">Through crabshell ipc, on any compositor</h3>
+        <p>
+          Register a function with
+          <a href="system.html#ipc"
+            ><code>cx.ipc(target, function, handler)</code></a
+          >, then bind a key to run
+          <code>crabshell ipc &lt;target&gt; &lt;function&gt;</code>.
+        </p>
+        <pre><code class="rs">let open = cx.signal(false);
+cx.ipc("launcher", "toggle", move |_args| {
+  open.update(|open| *open = !*open);
+  Ok(String::new())
+});</code></pre>
+        <pre><code># Sway: ~/.config/sway/config
+bindsym $mod+d exec crabshell ipc launcher toggle
+
+# Hyprland before 0.57: ~/.config/hypr/hyprland.conf
+bind = SUPER, D, exec, crabshell ipc launcher toggle
+
+-- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
+hl.bind("SUPER + D", hl.dsp.exec_cmd("crabshell ipc launcher toggle"))
+
+// niri: ~/.config/niri/config.kdl
+binds {
+  Mod+D { spawn "crabshell" "ipc" "launcher" "toggle"; }
+}</code></pre>
+        <p>
+          Sway's and niri's default configs already give <code>Mod+D</code> to
+          their app launcher, so replace that binding or pick another key. If
+          the compositor's <code>PATH</code> lacks <code>~/.cargo/bin</code>,
+          write the full path, as the
+          <a href="install.html#autostart">autostart line</a> does.
+        </p>
+        <h3 id="keybinds-global">Global shortcuts, on Hyprland</h3>
+        <p>
+          <code>cx.global_shortcut(app_id, name, description)</code> registers a
+          shortcut through <code>hyprland-global-shortcuts-v1</code>, and
+          Hyprland's <code>global</code> dispatcher binds it as
+          <code>app_id:name</code>. It returns a
+          <code>ReadSignal&lt;bool&gt;</code> that is true while the key is
+          held, which also makes push-to-talk possible.
+        </p>
+        <pre><code class="rs">let held = cx.global_shortcut("crabshell", "launcher", "Show the launcher");
+let open = cx.signal(false);
+cx.effect(move || {
+  if held.get() {
+    open.update(|open| *open = !*open);
+  }
+});</code></pre>
+        <pre><code># Hyprland before 0.57: ~/.config/hypr/hyprland.conf
+bind = SUPER, D, global, crabshell:launcher
+
+-- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
+hl.bind("SUPER + D", hl.dsp.global("crabshell:launcher"))</code></pre>
+        <p>
+          Pick an app id of your own, since Hyprland drops a program that
+          registers a pair another one holds. Sway and niri don't offer the
+          protocol, so there the signal stays false, the shell logs it, and
+          <code>crabshell ipc</code> is the way.
         </p>
         <h2 id="text-fields">Text fields</h2>
         <p>

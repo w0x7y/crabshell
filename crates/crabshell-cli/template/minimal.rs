@@ -10,6 +10,8 @@ const CHIP: Style = Style::new()
   .radius(4.0);
 
 fn main() {
+  // A key that works anywhere is bound in the compositor's config to
+  // `crabshell ipc <target> <function>`, which calls a `cx.ipc` handler.
   crabshell::run(|cx| cx.per_output(bar));
 }
 

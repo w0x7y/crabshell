@@ -139,6 +139,8 @@ const WS: Style = Style::new().padding(2, 8).radius(4.0);
 const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));
 
 fn main() {
+    // A key that works anywhere is bound in the compositor's config to
+    // `crabshell ipc <target> <function>`, which calls a `cx.ipc` handler.
     crabshell::run(|cx| cx.per_output(bar));
 }
 
@@ -484,6 +486,55 @@ API rules settled in 0.13:
 - `SystemStats::disks` gives a `DiskUsage` per mounted block-device filesystem, with `mount_point`, `device`, `filesystem` and `total`, `free` and `available` bytes, so a config shows disk use without running `df`. `free` counts the blocks kept for root; `available` is what a user can still write.
 - The prelude adds `DiskUsage`.
 - `IconSource::Bytes(&'static [u8])` shows an encoded file compiled into the config, such as `include_bytes!("../assets/wall.png")`, through `Image::from_source`, `Icon::new` and `ShaderEffect::image`. The format comes from the first bytes, and the bytes go through the same decoders, caps and decode worker as that file would. Two sources are equal when they are the same bytes in memory. Bytes can't outlive a reload, so a kept notification drops them, as it drops pixels. The new variant breaks an exhaustive `match` over `IconSource`.
+
+### Keybinds
+
+A shell window gets keys only while it has the keyboard, so a key that works anywhere is bound in the compositor's config, which tells the shell one of two ways. On any compositor the binding runs `crabshell ipc <target> <function>`, which calls the handler a config registered with `cx.ipc`:
+
+```rust
+let open = cx.signal(false);
+cx.ipc("launcher", "toggle", move |_| {
+    open.update(|open| *open = !*open);
+    Ok(String::new())
+});
+```
+
+```text
+# Sway: ~/.config/sway/config
+bindsym $mod+d exec crabshell ipc launcher toggle
+
+# Hyprland before 0.57: ~/.config/hypr/hyprland.conf
+bind = SUPER, D, exec, crabshell ipc launcher toggle
+
+-- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
+hl.bind("SUPER + D", hl.dsp.exec_cmd("crabshell ipc launcher toggle"))
+
+// niri: ~/.config/niri/config.kdl
+binds {
+    Mod+D { spawn "crabshell" "ipc" "launcher" "toggle"; }
+}
+```
+
+On Hyprland, `cx.global_shortcut(app_id, name, description)` registers a shortcut over `hyprland-global-shortcuts-v1` and gives a `ReadSignal<bool>`, true while the key is held. The `global` dispatcher binds it as `app_id:name`:
+
+```rust
+let held = cx.global_shortcut("crabshell", "launcher", "Show the launcher");
+cx.effect(move || {
+    if held.get() {
+        open.update(|open| *open = !*open);
+    }
+});
+```
+
+```text
+# Hyprland before 0.57: ~/.config/hypr/hyprland.conf
+bind = SUPER, D, global, crabshell:launcher
+
+-- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
+hl.bind("SUPER + D", hl.dsp.global("crabshell:launcher"))
+```
+
+Sway and niri don't offer that protocol, so there the signal stays `false` and that is logged. Their default configs already bind `Mod+D` to an app launcher, so a config's keybind replaces that line or takes another key.
 
 ## Process model and reload
 
