@@ -260,7 +260,8 @@ let toplevels = hyprland.toplevels();</code></pre>
                 <code>move_to_workspace(target)</code>,
                 <code>toggle_special_workspace(name)</code>,
                 <code>toggle_fullscreen()</code>,
-                <code>toggle_floating()</code>
+                <code>toggle_floating()</code>,
+                <code>focus_window(address)</code>
               </td>
               <td>
                 Typed commands that work on any Hyprland: each is sent in the
@@ -268,6 +269,12 @@ let toplevels = hyprland.toplevels();</code></pre>
                 on the focused window.
                 <code>toggle_special_workspace(None)</code>
                 toggles the unnamed special workspace.
+                <code>focus_window</code> takes a toplevel's
+                <code>address</code>, such as <code>0x55d1c0a3b2f0</code>, and
+                refuses anything else. It works on Hyprland only: on niri use
+                niri's own <code>focus_window(id)</code>, and on Sway
+                <a href="#toplevels"><code>cx.toplevels()</code></a> and its
+                <code>activate(id)</code>.
               </td>
             </tr>
             <tr>

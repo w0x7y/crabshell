@@ -227,6 +227,24 @@ impl Hyprland {
     self.typed(Typed::Floating);
   }
 
+  /// Focuses the window at `address`, a [`HyprlandToplevel::address`]
+  /// such as `0x55d1c0a3b2f0`, switching to its workspace, as a window
+  /// switcher does. Anything but `0x` and 1 to 16 hex digits is logged
+  /// and not sent, so no address says more than a window. It speaks to
+  /// Hyprland alone; [`Niri::focus_window`](crate::Niri::focus_window)
+  /// takes niri's ids, and elsewhere, Sway included, a config focuses a
+  /// window from `cx.toplevels()` with its `activate(id)`.
+  pub fn focus_window(&self, address: &str) {
+    let hex = address.strip_prefix("0x").unwrap_or_default();
+    if !(1..=16).contains(&hex.len()) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+      return tracing::warn!(
+        address,
+        "this isn't a Hyprland window address, so it isn't focused"
+      );
+    }
+    self.typed(Typed::FocusWindow(address.to_owned()));
+  }
+
   fn typed(&self, command: Typed) {
     match &self.service {
       Some(service) => service.typed(command),
@@ -1497,6 +1515,8 @@ enum Typed {
   ToggleSpecial(Option<String>),
   Fullscreen,
   Floating,
+  /// A window's address, checked to be `0x` and hex digits.
+  FocusWindow(String),
 }
 
 impl Typed {
@@ -1524,6 +1544,9 @@ impl Typed {
           String::from(r#"hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" })"#)
         }
         Typed::Floating => String::from(r#"hl.dsp.window.float({ action = "toggle" })"#),
+        Typed::FocusWindow(address) => {
+          format!("hl.dsp.focus({{ window = \"address:{address}\" }})")
+        }
       });
     }
     let (dispatcher, argument) = match self {
@@ -1535,6 +1558,7 @@ impl Typed {
       Typed::ToggleSpecial(name) => ("togglespecialworkspace", name.as_deref()),
       Typed::Fullscreen => ("fullscreen", Some("0")),
       Typed::Floating => ("togglefloating", None),
+      Typed::FocusWindow(address) => return Some(format!("focuswindow address:{address}")),
     };
     let Some(argument) = argument else {
       return Some(dispatcher.to_owned());

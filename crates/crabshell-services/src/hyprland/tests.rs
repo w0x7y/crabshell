@@ -1057,6 +1057,56 @@ fn typed_arguments_are_lua_strings_or_refused_in_the_old_syntax() {
 }
 
 #[test]
+fn focus_window_refuses_what_isnt_a_window_address() {
+  let fake = FakeHyprland::new();
+  let (_shell, hyprland, _events) = connect(&fake);
+  let logs = capture_logs(|| {
+    for address in [
+      "",
+      "0x",
+      "55d1c0a3b2f0",
+      "address:0x55d1c0a3b2f0",
+      "0x55d1c0a3b2fg",
+      "0x1234567890abcdef0",
+      "0x1\" }) hl.dsp.exit() --",
+      "0x1 ; exit",
+    ] {
+      hyprland.focus_window(address);
+    }
+  });
+  assert_eq!(
+    logs.matches("isn't a Hyprland window address").count(),
+    8,
+    "{logs}"
+  );
+  assert!(
+    fake.answer(&[]).is_empty(),
+    "a refused address asked the status"
+  );
+}
+
+#[test]
+fn focus_window_speaks_the_syntax_hyprland_reads() {
+  for (status, expected) in [
+    (
+      STATUS_LUA,
+      r#"dispatch hl.dsp.focus({ window = "address:0xABCdef0123456789" })"#,
+    ),
+    (
+      STATUS_HYPRLANG,
+      "dispatch focuswindow address:0xABCdef0123456789",
+    ),
+  ] {
+    let fake = FakeHyprland::new();
+    let (mut shell, hyprland, _events) = connect(&fake);
+    hyprland.focus_window("0xABCdef0123456789");
+    fake.answer(&[("j/status", status)]);
+    run(&mut shell);
+    assert_eq!(fake.answer(&[]), [expected], "after {status}");
+  }
+}
+
+#[test]
 fn a_status_that_says_nothing_is_logged_and_read_as_the_old_syntax() {
   for status in ["ok", r#"{"configProvider":"error","backend":"drm"}"#] {
     let fake = FakeHyprland::new();
