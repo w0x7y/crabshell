@@ -3635,6 +3635,50 @@ fn cx_floating_shows_a_window_while_its_context_lives() {
 
 #[test]
 #[ignore = "needs headless Sway"]
+fn cx_lazy_window_shows_a_floating_window_only_while_active() {
+  let sway = Sway::start();
+  let runtime = Runtime::current();
+  let kept: std::rc::Rc<Cell<Option<Signal<bool>>>> = Default::default();
+  let hold = std::rc::Rc::clone(&kept);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    let active = cx.signal(false);
+    cx.lazy_window(
+      move || active.get(),
+      |_cx| {
+        FloatingWindow::new()
+          .title("crabshell-lazy-floating")
+          .child(Text::new("hello"))
+      },
+    );
+    hold.set(Some(active));
+  })
+  .expect("the root closure runs");
+  let active = kept.get().expect("the root ran");
+  runtime.flush();
+  let idle = runtime.node_count();
+  active.set(true);
+  run_until(&mut shell, "the floating window", |platform| {
+    platform.windows().any(|(id, _)| {
+      platform
+        .window_info(id)
+        .is_some_and(|info| info.commits > 0)
+    })
+  });
+  assert!(
+    sway
+      .msg(&["-t", "get_tree"])
+      .contains("crabshell-lazy-floating")
+  );
+  active.set(false);
+  run_until(&mut shell, "the window to go", |platform| {
+    platform.windows().count() == 0
+  });
+  runtime.flush();
+  assert_eq!(runtime.node_count(), idle, "everything it made is freed");
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
 fn cx_idle_monitor_turns_true_when_idle_and_ends_with_its_context() {
   let sway = Sway::start();
   let runtime = Runtime::current();

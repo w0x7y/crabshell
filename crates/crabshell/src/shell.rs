@@ -30,6 +30,7 @@ use crate::colors::{self, Handle};
 use crate::control;
 use crate::icon_theme;
 use crate::ipc::Ipc;
+use crate::lazy::IntoWindows;
 use crate::per_output::{self, Host, IntoPanels, PerOutput};
 use crate::persist::{self, Persisted, Stored};
 use crate::placement::Placement;
@@ -1244,6 +1245,43 @@ pub trait ShellExt {
     build: impl Fn(&Cx, &Output) -> W + 'static,
   ) -> Popover;
 
+  /// Builds the windows `build` gives only while `active`, a value or a
+  /// closure, is true, as Quickshell's `LazyLoader`: each time it turns
+  /// true, `build` runs under a child owner of this context, and when it
+  /// turns false that owner is disposed, so the windows and everything
+  /// `build` made go, timers and services included. `build` returns a
+  /// [`PanelWindow`](crabshell_ui::PanelWindow), several, a
+  /// [`FloatingWindow`], a [`SessionLock`], or `()` after calling
+  /// [`per_output`](Self::per_output), [`popover`](Self::popover) or
+  /// [`floating`](Self::floating) itself. Called inside a `per_output`
+  /// builder, a panel on that output goes with it and comes back with it.
+  /// A panic in `build` is logged as
+  /// `cx.lazy_window at <file:line> panicked`, and nothing shows until
+  /// `active` turns true again; one in `active` is logged by its memo and
+  /// counts as false.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// crabshell::run(|cx| {
+  ///     let osd = cx.signal(false);
+  ///     cx.ipc_toggle("osd", osd);
+  ///     cx.per_output(move |cx, output| {
+  ///         let here = output.clone();
+  ///         cx.lazy_window(move || osd.get(), move |_cx| {
+  ///             PanelWindow::new(&here).anchors(Edge::Bottom).height(60).child(Text::new("volume"))
+  ///         });
+  ///         PanelWindow::new(output).anchors(Edge::Top | Edge::Left | Edge::Right).height(30)
+  ///     });
+  /// });
+  /// ```
+  #[track_caller]
+  fn lazy_window<W: IntoWindows>(
+    &self,
+    active: impl IntoProp<bool>,
+    build: impl Fn(&Cx) -> W + 'static,
+  );
+
   /// One `open` signal per name, for popovers of which at most one is
   /// open: setting one `true` sets the others `false`, so each closes as
   /// it would on Escape. Each is registered as
@@ -1830,6 +1868,15 @@ impl ShellExt for Cx {
   }
 
   #[track_caller]
+  fn lazy_window<W: IntoWindows>(
+    &self,
+    active: impl IntoProp<bool>,
+    build: impl Fn(&Cx) -> W + 'static,
+  ) {
+    crate::lazy::lazy_window(self, active.into_prop(), build, Location::caller());
+  }
+
+  #[track_caller]
   fn popover_group<const N: usize>(&self, names: [&str; N]) -> [Signal<bool>; N] {
     crate::popover::group(self, names, Location::caller())
   }
@@ -1889,40 +1936,8 @@ impl ShellExt for Cx {
   }
 
   fn floating(&self, window: FloatingWindow) {
-    let Some(service) = self.service::<Service>() else {
-      return tracing::error!(
-        "cx.floating needs the shell crabshell::run starts; nothing is shown"
-      );
-    };
-    // Building under a context that is gone panics; that is logged here.
-    let Ok(window) = panic::catch_unwind(AssertUnwindSafe(|| Window::floating(self, window)))
-    else {
-      return tracing::warn!(
-        "cx.floating was called with a context that is gone; nothing is shown"
-      );
-    };
-    let id = Rc::new(Cell::new(None));
-    // Removed soon after this context's owner goes, which also frees it.
-    let (idle, signal, held) = (
-      Rc::clone(&service.idle),
-      service.signal.clone(),
-      Rc::clone(&id),
-    );
-    let gone = OnDispose(Some(Box::new(move || {
-      schedule(&idle, &signal, "cx.floating's cleanup", move |platform| {
-        if let Some(id) = held.take() {
-          platform.remove_window(id);
-        }
-      });
-    })));
-    if panic::catch_unwind(AssertUnwindSafe(|| self.owner().signal(gone))).is_err() {
-      return tracing::warn!(
-        "cx.floating was called with a context that is gone; nothing is shown"
-      );
-    }
-    service.with_platform("cx.floating", move |platform| {
-      id.set(Some(platform.add_window(window)));
-    });
+    let names = ["cx.floating", "cx.floating's cleanup"];
+    show_window(self, names, || Window::floating(self, window));
   }
 
   fn idle_monitor(&self, timeout: Duration) -> ReadSignal<bool> {
@@ -2396,6 +2411,43 @@ fn watch_flag<W: 'static>(
 
 /// Runs its closure when dropped, as when the owner keeping it is
 /// disposed.
+/// Shows the window `make` builds under `cx` for as long as `cx`'s owner
+/// lives, removing it soon after the owner goes. `names` name the call and
+/// its cleanup in log lines.
+pub(crate) fn show_window(
+  cx: &Cx,
+  [what, cleanup]: [&'static str; 2],
+  make: impl FnOnce() -> Window,
+) {
+  let Some(service) = cx.service::<Service>() else {
+    return tracing::error!("{what} needs the shell crabshell::run starts; nothing is shown");
+  };
+  // Building under a context that is gone panics; that is logged here.
+  let Ok(window) = panic::catch_unwind(AssertUnwindSafe(make)) else {
+    return tracing::warn!("{what} was called with a context that is gone; nothing is shown");
+  };
+  let id = Rc::new(Cell::new(None));
+  // Removed soon after this context's owner goes, which also frees it.
+  let (idle, signal, held) = (
+    Rc::clone(&service.idle),
+    service.signal.clone(),
+    Rc::clone(&id),
+  );
+  let gone = OnDispose(Some(Box::new(move || {
+    schedule(&idle, &signal, cleanup, move |platform| {
+      if let Some(id) = held.take() {
+        platform.remove_window(id);
+      }
+    });
+  })));
+  if panic::catch_unwind(AssertUnwindSafe(|| cx.owner().signal(gone))).is_err() {
+    return tracing::warn!("{what} was called with a context that is gone; nothing is shown");
+  }
+  service.with_platform(what, move |platform| {
+    id.set(Some(platform.add_window(window)));
+  });
+}
+
 pub(crate) struct OnDispose(pub(crate) Option<Box<dyn FnOnce()>>);
 
 impl Drop for OnDispose {

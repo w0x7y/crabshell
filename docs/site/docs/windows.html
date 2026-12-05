@@ -881,6 +881,16 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
             </tr>
             <tr>
               <td>
+                Build it with
+                <a href="#lazy-windows"><code>cx.lazy_window</code></a>
+              </td>
+              <td>
+                As with a child context, built again each time it turns on.
+                Right for an OSD, a dialog or anything shown now and then.
+              </td>
+            </tr>
+            <tr>
+              <td>
                 Open it with <a href="#popovers"><code>cx.popover</code></a>
               </td>
               <td>
@@ -909,6 +919,31 @@ PanelWindow::new(output)
           waits until the window is off the screen, such as taking a screenshot.
           A floating window has <code>visible</code> too. A
           <a href="lock.html">session lock</a> has rules of its own.
+        </p>
+        <h3 id="lazy-windows">Lazy windows</h3>
+        <p>
+          <code>cx.lazy_window(active, build)</code> works as Quickshell's
+          <code>LazyLoader</code>: each time <code>active</code>, a value or a
+          closure, turns true it calls <code>build</code> in a context of its
+          own and shows what it returns, and when it turns false it disposes
+          that context, so the window and everything in it go, timers and
+          programs too. <code>build</code> returns a <code>PanelWindow</code>, a
+          <code>Vec</code> of them, a <code>FloatingWindow</code>, a
+          <code>SessionLock</code>, or <code>()</code> after calling
+          <code>cx.per_output</code>, <code>cx.popover</code> or
+          <code>cx.floating</code> itself. Inside a <code>per_output</code>
+          builder it shows on that monitor and goes with it.
+        </p>
+        <pre><code class="rs">cx.per_output(move |cx, output| {
+  let here = output.clone();
+  cx.lazy_window(move || osd.get(), move |_cx| {
+    PanelWindow::new(&here).anchors(Edge::Bottom).height(60).child(volume())
+  });
+  bar(cx, output)
+});</code></pre>
+        <p>
+          A panic in <code>build</code> is logged with the call's file and line,
+          and nothing shows until <code>active</code> turns true again.
         </p>
         <h2 id="hot-edges">Hot edges</h2>
         <p>

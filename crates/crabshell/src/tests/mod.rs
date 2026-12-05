@@ -13,6 +13,7 @@ mod desktop;
 mod greeter;
 mod icon_theme;
 mod ipc;
+mod lazy;
 mod logging;
 mod night_light;
 mod outputs;

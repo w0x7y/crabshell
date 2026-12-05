@@ -60,6 +60,7 @@ mod desktop;
 mod greeter;
 mod icon_theme;
 mod ipc;
+mod lazy;
 mod per_output;
 mod persist;
 mod placement;
@@ -87,6 +88,7 @@ pub use crabshell_wayland::RenderBackend;
 /// The time library behind [`cx.clock()`](crabshell_services::ServicesExt::clock),
 /// so a config can name `jiff::Zoned` without its own copy.
 pub use jiff;
+pub use lazy::IntoWindows;
 pub use per_output::IntoPanels;
 pub use popover::Popover;
 /// The JSON library behind [`Niri::action`](crabshell_services::Niri::action)
@@ -103,8 +105,8 @@ pub use wallpaper::Wallpaper;
 pub mod prelude {
   pub use crate::Wallpaper;
   pub use crate::{
-    Clipboard, ClipboardContent, ClipboardEntry, IntoPanels, Popover, ShellExt, Toplevels,
-    WindowManager, WindowSwitcher,
+    Clipboard, ClipboardContent, ClipboardEntry, IntoPanels, IntoWindows, Popover, ShellExt,
+    Toplevels, WindowManager, WindowSwitcher,
   };
   pub use crabshell_reactive::{Effect, Memo, ReadSignal, Signal, untrack};
   pub use crabshell_services::Locale;
