@@ -172,7 +172,7 @@ fn wait(
 }
 
 #[test]
-#[ignore = "builds the toolkit and starts a headless Sway"]
+#[ignore = "builds the toolkit and starts a headless Sway or labwc"]
 fn preview_shoots_the_config_before_and_after_each_ipc_call() {
   let home = Home::new("preview");
   bar_config(&home);
@@ -215,7 +215,7 @@ fn preview_shoots_the_config_before_and_after_each_ipc_call() {
 }
 
 #[test]
-#[ignore = "builds the toolkit and starts a headless Sway"]
+#[ignore = "builds the toolkit and starts a headless Sway or labwc"]
 fn preview_stops_everything_on_sigterm() {
   let home = Home::new("preview-stop");
   bar_config(&home);

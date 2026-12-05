@@ -608,6 +608,29 @@ fn measure_parses_a_directory_and_seconds() {
 }
 
 #[test]
+fn measure_reports_one_wakeup_in_the_singular() {
+  use super::measure::report;
+  let one = report(
+    Some(6.5),
+    None,
+    &[(0.1, 2)],
+    60,
+    7572,
+    Duration::from_secs(121),
+  );
+  assert!(
+    one.contains("idle: 1 wakeup (2 context switches) in 60 s"),
+    "{one}"
+  );
+  assert!(one.contains("  at 0.1 s past the minute"), "{one}");
+  let none = report(None, None, &[], 60, 7572, Duration::from_secs(121));
+  assert!(
+    none.contains("idle: 0 wakeups (0 context switches)"),
+    "{none}"
+  );
+}
+
+#[test]
 fn measure_reads_the_shells_log_and_threads() {
   use super::measure::{first_frame_ms, new_switches, switches};
   let log = "2026-12-05T14:17:51Z  INFO crabshell::shell: first frame committed 42.5 ms after the shell started\n";

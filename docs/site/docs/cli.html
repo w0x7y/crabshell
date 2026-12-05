@@ -351,14 +351,15 @@ saved aether-2.png</code></pre>
           reports the numbers Crabshell's own bar is held to: the time to the
           first frame, the wakeups while nothing changes, and the memory in use.
         </p>
-        <pre><code class="sh">$ crabshell measure --seconds 60
+        <pre><code class="sh">$ crabshell measure
 the shell is ready; counting its wakeups from a minute after its start, once it is quiet
 counting its wakeups for 60 s
 one 1920x1080 headless output at scale 1:
-first frame: 9.8 ms after the shell started
-idle: 1 wakeups (2 context switches) in 60 s; counted from 61.0 s after the start, once it was quiet
-  at 0.0 s past the minute
-memory: 16589 KiB (16.2 MiB) resident 121 s after the start</code></pre>
+first frame: 6.5 ms after the shell started
+idle: 1 wakeup (2 context switches) in 60 s; counted from 61.0 s after the start, once it was quiet
+  at 0.1 s past the minute
+memory: 7572 KiB (7.4 MiB) resident 121 s after the start
+Crabshell's own bar draws its first frame within 100 ms, stays under 30 MiB and wakes only for a clock's once-a-minute tick.</code></pre>
         <p>
           It counts nothing in the shell's first minute, since in the private
           session a service that finds no server, such as audio, tries again for

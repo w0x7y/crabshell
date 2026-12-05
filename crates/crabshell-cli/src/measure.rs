@@ -232,8 +232,9 @@ pub(crate) fn report(
     ),
   };
   let switches: u64 = wakeups.iter().map(|(_, switches)| switches).sum();
+  let plural = if wakeups.len() == 1 { "" } else { "s" };
   let mut idle = format!(
-    "{} wakeups ({switches} context switches) in {seconds} s; {quiet}",
+    "{} wakeup{plural} ({switches} context switches) in {seconds} s; {quiet}",
     wakeups.len()
   );
   if !wakeups.is_empty() && wakeups.len() <= 10 {
