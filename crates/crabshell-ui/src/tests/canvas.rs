@@ -553,3 +553,110 @@ fn path_length_sample_and_tangent_cover_lines_curves_arcs_and_empty() {
   let end = curve.sample(1.0).expect("end");
   assert!((end.x - 200.0).abs() < 0.01 && end.y.abs() < 0.01);
 }
+
+fn arc(center: (f32, f32), radius: f32, start: f32, sweep: f32) -> PathCommand {
+  PathCommand::Arc {
+    center: Point::new(center.0, center.1),
+    radius,
+    start,
+    sweep,
+  }
+}
+
+/// Each command's numbers rounded to a thousandth, so arcs worked out with
+/// trigonometry compare exactly.
+fn rounded(path: &Path) -> Vec<PathCommand> {
+  let r = |v: f32| (v * 1000.0).round() / 1000.0 + 0.0;
+  let p = |point: Point| Point::new(r(point.x), r(point.y));
+  path
+    .commands()
+    .iter()
+    .map(|command| match *command {
+      PathCommand::MoveTo(to) => PathCommand::MoveTo(p(to)),
+      PathCommand::LineTo(to) => PathCommand::LineTo(p(to)),
+      PathCommand::Arc {
+        center,
+        radius,
+        start,
+        sweep,
+      } => PathCommand::Arc {
+        center: p(center),
+        radius: r(radius),
+        start: r(start),
+        sweep: r(sweep),
+      },
+      other => other,
+    })
+    .collect()
+}
+
+#[test]
+fn a_rounded_polygon_rounds_each_corner_with_an_arc_touching_both_edges() {
+  let square = [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)].map(|(x, y)| Point::new(x, y));
+  // Clockwise on screen: each corner turns 90 degrees clockwise.
+  assert_eq!(
+    rounded(&Path::rounded_polygon(&square, 8.0)),
+    [
+      arc((8.0, 8.0), 8.0, 180.0, 90.0),
+      arc((32.0, 8.0), 8.0, -90.0, 90.0),
+      arc((32.0, 32.0), 8.0, 0.0, 90.0),
+      arc((8.0, 32.0), 8.0, 90.0, 90.0),
+      PathCommand::Close,
+    ]
+  );
+  // Counterclockwise, the arcs sweep the other way.
+  let reversed: Vec<Point> = square.iter().rev().copied().collect();
+  let first = rounded(&Path::rounded_polygon(&reversed, 8.0))[0];
+  assert_eq!(first, arc((8.0, 32.0), 8.0, 180.0, -90.0));
+  // A radius too large for the edges shrinks to take half of each.
+  let round = Path::rounded_polygon(&square, 100.0);
+  assert!((round.length() - 2.0 * std::f32::consts::PI * 20.0).abs() < 0.1);
+  // A sharp corner's arc touches its edges `radius / tan(angle / 2)` from it.
+  let thin = [(0.0, 0.0), (100.0, 0.0), (0.0, 20.0)].map(|(x, y)| Point::new(x, y));
+  let path = Path::rounded_polygon(&thin, 4.0);
+  let PathCommand::Arc { center, radius, .. } = path.commands()[1] else {
+    panic!("an arc at the sharp corner: {:?}", path.commands());
+  };
+  assert!((radius - 4.0).abs() < 1e-4);
+  assert!(
+    (center.y - 4.0).abs() < 1e-3,
+    "it touches the top edge: {center:?}"
+  );
+}
+
+#[test]
+fn a_rounded_polygon_keeps_straight_and_unrounded_corners_sharp_and_refuses_bad_points() {
+  let p = Point::new;
+  // A point on a straight edge, a corner of radius 0 and a repeated point.
+  let corners = [
+    (p(0.0, 0.0), 6.0),
+    (p(20.0, 0.0), 6.0),
+    (p(40.0, 0.0), 0.0),
+    (p(40.0, 40.0), 6.0),
+    (p(40.0, 40.0), 6.0),
+    (p(0.0, 40.0), 6.0),
+  ];
+  let commands = rounded(&Path::rounded_polygon_corners(&corners));
+  assert_eq!(commands[1], PathCommand::LineTo(p(20.0, 0.0)));
+  assert_eq!(commands[2], PathCommand::LineTo(p(40.0, 0.0)));
+  assert_eq!(commands[3], PathCommand::LineTo(p(40.0, 40.0)));
+  assert_eq!(commands[4], PathCommand::LineTo(p(40.0, 40.0)));
+  assert!(matches!(commands[0], PathCommand::Arc { .. }));
+  assert_eq!(commands.last(), Some(&PathCommand::Close));
+  // A sharp first corner starts the piece.
+  let sharp = Path::rounded_polygon(&[p(0.0, 0.0), p(10.0, 0.0), p(0.0, 10.0)], 0.0);
+  assert_eq!(sharp.commands()[0], PathCommand::MoveTo(p(0.0, 0.0)));
+  // Two points, or one that isn't finite, give nothing.
+  assert!(
+    Path::rounded_polygon(&[p(0.0, 0.0), p(1.0, 1.0)], 4.0)
+      .commands()
+      .is_empty()
+  );
+  let bad = [p(0.0, 0.0), p(f32::NAN, 0.0), p(0.0, 10.0)];
+  assert!(Path::rounded_polygon(&bad, 4.0).commands().is_empty());
+  assert!(
+    Path::rounded_polygon(&[p(0.0, 0.0), p(9.0, 0.0), p(0.0, 9.0)], f32::NAN)
+      .commands()
+      .is_empty()
+  );
+}

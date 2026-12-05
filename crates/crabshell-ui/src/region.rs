@@ -20,6 +20,7 @@
 pub struct Region {
   shape: RegionShape,
   ops: Vec<(RegionOp, Region)>,
+  alpha: f32,
 }
 
 /// The shape a [`Region`] starts from, for a renderer that draws one:
@@ -61,6 +62,7 @@ impl Region {
     Region {
       shape: RegionShape::Empty,
       ops: Vec::new(),
+      alpha: 1.0,
     }
   }
 
@@ -69,6 +71,7 @@ impl Region {
     Region {
       shape: RegionShape::Rect(bounds(x, y, width, height), [0.0; 4]),
       ops: Vec::new(),
+      alpha: 1.0,
     }
   }
 
@@ -77,6 +80,7 @@ impl Region {
     Region {
       shape: RegionShape::Ellipse(bounds(x, y, width, height)),
       ops: Vec::new(),
+      alpha: 1.0,
     }
   }
 
@@ -101,6 +105,7 @@ impl Region {
     Region {
       shape,
       ops: Vec::new(),
+      alpha: 1.0,
     }
   }
 
@@ -124,6 +129,35 @@ impl Region {
       *radii = [top_left, top_right, bottom_right, bottom_left];
     }
     self
+  }
+
+  /// Shows the region, with what is joined to it so far, only `opacity`
+  /// as much, from 0 to 1, where a widget's `mask_region`
+  /// draws it: joined to another region, it counts
+  /// that much, so `subtract` of a half-shown hole leaves half of what was
+  /// there, and a hole fading from 1 to 0 fades back in. It multiplies an
+  /// earlier `opacity`. Pointer input is all or nothing, so
+  /// [`rects`](Self::rects) and a window's mask count every part of the
+  /// region whole. A number that isn't finite counts as 1.
+  ///
+  /// ```
+  /// use crabshell_ui::Region;
+  ///
+  /// // A wallpaper with a window's hole in it, the window half faded out.
+  /// let wall = Region::rect(0, 0, 1920, 1080)
+  ///     .subtract(Region::rect(200, 100, 800, 600).radius(10.0).opacity(0.5));
+  /// ```
+  pub fn opacity(mut self, opacity: f32) -> Region {
+    if opacity.is_finite() {
+      self.alpha *= opacity.clamp(0.0, 1.0);
+    }
+    self
+  }
+
+  /// How much the region shows where it is drawn, from 0 to 1: see
+  /// [`opacity`](Self::opacity).
+  pub fn alpha(&self) -> f32 {
+    self.alpha
   }
 
   /// Adds `other`'s area.

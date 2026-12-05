@@ -292,3 +292,25 @@ fn time_mask_regions() {
     }
   }
 }
+
+#[test]
+fn a_region_shows_as_much_as_its_opacity_and_a_partial_hole_leaves_the_rest() {
+  let alpha = |region: Region| masked(region).pixel(40, 30)[3];
+  let whole = || Region::rect(0, 0, 40, 40);
+  assert_eq!(alpha(whole().opacity(0.5)), 128);
+  assert_eq!(
+    alpha(whole().opacity(0.5).opacity(0.5)),
+    64,
+    "it multiplies"
+  );
+  assert_eq!(alpha(whole().opacity(0.0)), 0);
+  assert_eq!(alpha(whole().opacity(f32::NAN)), 255, "not finite is 1");
+  // A hole a quarter shown takes a quarter away; a joined region's
+  // opacity counts only for it.
+  let hole = || Region::rect(10, 10, 20, 20);
+  assert_eq!(alpha(whole().subtract(hole().opacity(0.25))), 191);
+  assert_eq!(alpha(Region::empty().union(hole().opacity(0.25))), 64);
+  assert_eq!(alpha(whole().subtract(hole()).opacity(0.5)), 0);
+  let buffer = masked(whole().subtract(hole()).opacity(0.5));
+  assert_eq!(buffer.pixel(22, 12)[3], 128, "outside the hole, half");
+}

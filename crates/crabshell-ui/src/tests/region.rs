@@ -150,3 +150,22 @@ fn a_quad_with_corners_that_are_not_finite_covers_nothing() {
   assert_eq!(broken.rects(100, 100), Vec::<[i32; 4]>::new());
   assert_eq!(broken.shape(), crate::RegionShape::Empty);
 }
+
+#[test]
+fn opacity_multiplies_is_clamped_and_leaves_input_whole() {
+  let half = Region::rect(0, 0, 10, 10).opacity(0.5);
+  assert_eq!(half.alpha(), 0.5);
+  assert_eq!(half.clone().opacity(0.5).alpha(), 0.25);
+  assert_eq!(Region::empty().opacity(2.0).alpha(), 1.0);
+  assert_eq!(Region::empty().opacity(-1.0).alpha(), 0.0);
+  assert_eq!(Region::empty().opacity(f32::INFINITY).alpha(), 1.0);
+  assert_ne!(
+    half,
+    Region::rect(0, 0, 10, 10),
+    "a new opacity is a new region"
+  );
+  // Pointer input is all or nothing.
+  assert_eq!(half.rects(20, 20), [[0, 0, 10, 10]]);
+  let holed = Region::rect(0, 0, 10, 10).subtract(Region::rect(0, 0, 5, 10).opacity(0.1));
+  assert_eq!(holed.rects(20, 20), [[5, 0, 5, 10]]);
+}

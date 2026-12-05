@@ -305,10 +305,10 @@ impl Encoder<'_, '_> {
         }
         let path = self.region_shape_path(node.rect(), region.shape())?;
         let box_rect = box_px?;
-        Some((path, box_rect))
+        Some((path, box_rect, region.alpha()))
       });
 
-    if let Some((region_path, box_rect)) = simple_region {
+    if let Some((region_path, box_rect, alpha)) = simple_region {
       self.scene.push_layer(
         Fill::NonZero,
         BlendMode::default(),
@@ -319,7 +319,7 @@ impl Encoder<'_, '_> {
       self.scene.push_layer(
         Fill::EvenOdd,
         BlendMode::default(),
-        opacity,
+        opacity * alpha,
         self.transform,
         &region_path,
       );
@@ -1009,7 +1009,7 @@ impl Encoder<'_, '_> {
     self.scene.push_layer(
       Fill::NonZero,
       BlendMode::new(Mix::Normal, Compose::DestIn),
-      1.0,
+      region.alpha(),
       self.transform,
       &area,
     );
@@ -1037,7 +1037,7 @@ impl Encoder<'_, '_> {
       self.scene.push_layer(
         Fill::NonZero,
         BlendMode::new(Mix::Normal, compose),
-        1.0,
+        next.alpha(),
         self.transform,
         &area,
       );

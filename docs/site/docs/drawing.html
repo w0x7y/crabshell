@@ -141,9 +141,13 @@ let ring = Canvas::new(move |pen| {
           <code>Path::rounded_rect(rect, radius)</code>,
           <code>Path::circle(center, radius)</code> and
           <code>Path::ellipse(center, radius_x, radius_y)</code> build whole
-          shapes. <code>length()</code>, <code>sample(t)</code> and
-          <code>tangent(t)</code> measure and query points and angles along any
-          path, as used by
+          shapes. <code>Path::rounded_polygon(points, radius)</code> joins
+          points into a closed shape with every corner rounded by an arc
+          touching both edges, shrunk to fit short ones, and
+          <code>Path::rounded_polygon_corners(&amp;[(point, radius)])</code>
+          gives each corner its own radius. <code>length()</code>,
+          <code>sample(t)</code> and <code>tangent(t)</code> measure and query
+          points and angles along any path, as used by
           <a href="motion.html#path-animation"
             ><code>cx.path_animation</code></a
           >
@@ -742,6 +746,13 @@ Image::new(move || picture.get())
     let hole = |x: i32| Region::rect(x - r, 540 - r, 2 * r as u32, 2 * r as u32).radius(32.0);
     Some(Region::rect(0, 0, 1920, 1080).subtract(hole(480)).subtract(hole(1440)))
   })</code></pre>
+        <p>
+          <code>opacity(a)</code> shows a region only partly, so a hole can fade
+          instead of cutting all or nothing:
+          <code>wall.subtract(hole.opacity(0.4))</code> leaves 60% of the
+          picture in the hole. It multiplies the region and everything joined to
+          it so far. Pointer input stays all or nothing.
+        </p>
         <p>
           Clicks still land on the whole widget, holes included. Use the
           window's <a href="windows.html#masks"><code>mask</code></a> to let

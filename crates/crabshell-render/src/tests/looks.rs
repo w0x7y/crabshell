@@ -6,7 +6,8 @@
 use std::rc::Rc;
 
 use crabshell_ui::{
-  Align, Color, IconPixels, IconSource, Image, PanelWindow, Row, Shadow, Style, Text,
+  Align, Canvas, Color, IconPixels, IconSource, Image, PanelWindow, Path, Point, Region, Row,
+  Shadow, Stroke, Style, Text,
 };
 
 use super::{Scene, assert_golden};
@@ -130,5 +131,77 @@ fn halftone_least_dots() {
           .child(image())
           .child(image().min_dot(2.0)),
       )
+  });
+}
+
+/// A striped picture through a region with three window holes, faded to
+/// 0, 0.4 and 1 as rime's workspace overview fades them, and a rounded
+/// one shown at 0.6.
+#[test]
+fn region_opacity() {
+  check("region_opacity", (160.0, 50.0), |scene| {
+    let hole = |x: i32, shown: f32| Region::rect(x, 8, 26, 24).radius(5.0).opacity(shown);
+    let region = Region::rect(0, 0, 110, 40)
+      .subtract(hole(6, 0.0))
+      .subtract(hole(42, 0.4))
+      .subtract(hole(78, 1.0))
+      .union(Region::ellipse(114, 6, 30, 28).opacity(0.6));
+    scene
+      .panel()
+      .style(Style::new().background(Color::hex("#1e1e2e")))
+      .child(
+        Row::new().padding(5, 5).align(Align::Start).child(
+          Image::new(super::fixture("stripes.png"))
+            .width(150)
+            .height(40)
+            .fit(crabshell_ui::Fit::Fill)
+            .mask_region(Some(region.clone())),
+        ),
+      )
+  });
+}
+
+/// Rounded polygons on a canvas: a notched panel filled, a triangle with
+/// a sharp tip stroked, and a star with each corner its own radius.
+#[test]
+fn rounded_polygons() {
+  check("rounded_polygons", (180.0, 70.0), |scene| {
+    let p = Point::new;
+    let canvas = Canvas::new(move |pen| {
+      let notch = [
+        p(4.0, 4.0),
+        p(70.0, 4.0),
+        p(70.0, 44.0),
+        p(50.0, 44.0),
+        p(44.0, 60.0),
+        p(4.0, 60.0),
+      ];
+      pen.fill(&Path::rounded_polygon(&notch, 8.0), Color::hex("#89b4fa"));
+      let triangle = [p(84.0, 60.0), p(104.0, 6.0), p(124.0, 60.0)];
+      pen.stroke(
+        &Path::rounded_polygon(&triangle, 6.0),
+        &Stroke::new(3.0, Color::hex("#f9e2af")),
+      );
+      let star: Vec<(Point, f32)> = (0..10)
+        .map(|index| {
+          let angle = (index as f32 * 36.0 - 90.0).to_radians();
+          let (reach, radius) = if index % 2 == 0 {
+            (26.0, 3.0)
+          } else {
+            (11.0, 1.0)
+          };
+          (
+            p(150.0 + reach * angle.cos(), 34.0 + reach * angle.sin()),
+            radius,
+          )
+        })
+        .collect();
+      pen.fill(&Path::rounded_polygon_corners(&star), Color::hex("#f38ba8"));
+    })
+    .style(Style::new().width(176.0).height(66.0));
+    scene
+      .panel()
+      .style(Style::new().background(Color::hex("#1e1e2e")))
+      .child(Row::new().padding(2, 2).align(Align::Start).child(canvas))
   });
 }

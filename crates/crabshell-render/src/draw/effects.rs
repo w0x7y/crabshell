@@ -113,7 +113,7 @@ impl Painter<'_> {
     for (op, other) in region.joined() {
       cover = join(cover, self.shapes_cover(width, height, rect, other), op);
     }
-    cover
+    faded(cover, region.alpha(), width, height)
   }
 
   /// How much of a `width` by `height` layer the four-sided shape with
@@ -771,6 +771,24 @@ fn shape_cover(width: u32, height: u32, area: tiny_skia::Rect, corners: Option<C
     return Cover::Clear;
   };
   mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
+  Cover::Part(mask)
+}
+
+/// `cover` shown only `alpha` as much.
+fn faded(cover: Cover, alpha: f32, width: u32, height: u32) -> Cover {
+  if alpha >= 1.0 || matches!(cover, Cover::Clear) {
+    return cover;
+  }
+  let by = (alpha * 255.0).round() as u8;
+  if by == 0 {
+    return Cover::Clear;
+  }
+  let Some(mut mask) = cover.mask(width, height) else {
+    return Cover::Clear;
+  };
+  for value in mask.data_mut() {
+    *value = mul(*value, by);
+  }
   Cover::Part(mask)
 }
 

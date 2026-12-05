@@ -182,6 +182,58 @@ impl Path {
       .close()
   }
 
+  /// The closed polygon through `points` with every corner rounded by a
+  /// circular arc of `radius` that touches both edges, as a design tool's
+  /// corner radius rounds a shape. See
+  /// [`rounded_polygon_corners`](Self::rounded_polygon_corners).
+  ///
+  /// ```
+  /// use crabshell_ui::{Path, Point};
+  ///
+  /// let notch = Path::rounded_polygon(
+  ///   &[
+  ///     Point::new(0.0, 0.0),
+  ///     Point::new(120.0, 0.0),
+  ///     Point::new(100.0, 30.0),
+  ///     Point::new(20.0, 30.0),
+  ///   ],
+  ///   8.0,
+  /// );
+  /// ```
+  pub fn rounded_polygon(points: &[Point], radius: f32) -> Path {
+    let corners: Vec<(Point, f32)> = points.iter().map(|&point| (point, radius)).collect();
+    Path::rounded_polygon_corners(&corners)
+  }
+
+  /// The closed polygon through each corner's point, in order, rounded by
+  /// that corner's radius. A corner's arc takes at most half of each edge
+  /// beside it, so a radius too large for its edges shrinks to fit; a
+  /// corner where the edges run straight on, or turn straight back, a
+  /// radius that isn't above 0, and a point repeating the one before stay
+  /// sharp. Fewer than three corners, or a number that isn't finite,
+  /// give an empty path.
+  pub fn rounded_polygon_corners(corners: &[(Point, f32)]) -> Path {
+    let finite = |(point, radius): &(Point, f32)| {
+      point.x.is_finite() && point.y.is_finite() && !radius.is_nan()
+    };
+    if corners.len() < 3 || !corners.iter().all(finite) {
+      return Path::new();
+    }
+    let count = corners.len();
+    let mut path = Path::new();
+    for (index, &(at, radius)) in corners.iter().enumerate() {
+      let before = corners[(index + count - 1) % count].0;
+      let after = corners[(index + 1) % count].0;
+      let arc = corner_arc(before, at, after, radius);
+      path = match (arc, index) {
+        (Some((center, radius, start, sweep)), _) => path.arc(center, radius, start, sweep),
+        (None, 0) => path.move_to(at),
+        (None, _) => path.line_to(at),
+      };
+    }
+    path.close()
+  }
+
   /// A circle around `center`.
   pub fn circle(center: Point, radius: f32) -> Path {
     Path::new()
@@ -460,6 +512,40 @@ impl SampledPath {
     );
     Some((point, chord.angle))
   }
+}
+
+/// The arc rounding the corner at `at`, between the edge from `before`
+/// and the edge to `after`, by `radius`, shrunk to take at most half of
+/// each edge: its center, radius, start angle and sweep in degrees, as
+/// [`Path::arc`] takes them. `None` keeps the corner sharp.
+fn corner_arc(
+  before: Point,
+  at: Point,
+  after: Point,
+  radius: f32,
+) -> Option<(Point, f32, f32, f32)> {
+  let (in_x, in_y) = (at.x - before.x, at.y - before.y);
+  let (out_x, out_y) = (after.x - at.x, after.y - at.y);
+  let (into, out) = (in_x.hypot(in_y), out_x.hypot(out_y));
+  if radius <= 0.0 || into == 0.0 || out == 0.0 {
+    return None;
+  }
+  let (ax, ay, bx, by) = (in_x / into, in_y / into, out_x / out, out_y / out);
+  let cross = ax * by - ay * bx;
+  let turn = cross.abs().atan2(ax * bx + ay * by);
+  // Straight on, or straight back, leaves no arc to fit.
+  if !(1e-4..std::f32::consts::PI - 1e-4).contains(&turn) {
+    return None;
+  }
+  let half = (turn / 2.0).tan();
+  let reach = (radius * half).min(into / 2.0).min(out / 2.0);
+  let radius = reach / half;
+  // Positive turns clockwise on screen, where y grows downward.
+  let side = cross.signum();
+  let start = Point::new(at.x - ax * reach, at.y - ay * reach);
+  let center = Point::new(start.x - side * ay * radius, start.y + side * ax * radius);
+  let angle = (start.y - center.y).atan2(start.x - center.x).to_degrees();
+  Some((center, radius, angle, side * turn.to_degrees()))
 }
 
 /// How a stroke's open ends look.
