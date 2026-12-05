@@ -518,13 +518,13 @@ where
     cx.memo(move || {
       let own = style.as_ref().map(|style| style()).unwrap_or_default();
       let padding = own.padding.unwrap_or_default();
-      let border = own.border.map_or(0.0, |border| border.width.max(0.0));
+      let [top, right, bottom, left] = own.border.map_or([0.0; 4], |border| border.widths());
       let sides = if horizontal.get() {
-        padding.left + padding.right
+        (padding.left + padding.right) as f32 + left + right
       } else {
-        padding.top + padding.bottom
+        (padding.top + padding.bottom) as f32 + top + bottom
       };
-      (height.get() as f32 - sides as f32 - 2.0 * border).max(0.0)
+      (height.get() as f32 - sides).max(0.0)
     })
   };
   // Shared by the list, its keyed rows and each row, which never call it

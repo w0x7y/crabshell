@@ -2,7 +2,8 @@
 
 use super::all;
 use crate::{
-  Border, Color, Font, Gradient, GradientShape, Mask, Padding, Point, Radii, Rect, Shadow, Style,
+  Border, BorderSide, Color, Font, Gradient, GradientShape, Mask, Padding, Point, Radii, Rect,
+  Shadow, Style,
 };
 
 #[test]
@@ -48,10 +49,7 @@ fn builders_set_their_fields_and_nothing_else() {
   let bordered = Style::new().border(1.5, Color::rgb(1, 2, 3)).opacity(0.5);
   assert_eq!(
     bordered.border,
-    Some(Border {
-      width: 1.5,
-      color: Color::rgb(1, 2, 3),
-    })
+    Some(Border::all(BorderSide::new(1.5, Color::rgb(1, 2, 3))))
   );
   assert_eq!(bordered.opacity, Some(0.5));
   assert_eq!(bordered.background, None);
@@ -136,8 +134,10 @@ fn a_style_blends_its_paint_fields_and_takes_the_rest_from_the_end() {
   assert_eq!(half.background, Some(Color::rgba(0, 0, 0, 128)));
   let border = half.border.expect("a border on the way");
   assert_eq!(
-    (border.width, border.color),
-    (2.0, Color::rgba(200, 0, 0, 128))
+    border
+      .sides()
+      .map(|side| (side.width, side.color, side.inner)),
+    [(2.0, Color::rgba(200, 0, 0, 128), None); 4]
   );
   assert_eq!(half.radius, Some(Radii::all(0.0)));
   assert_eq!(half.opacity, Some(0.5), "unset opacity is 1");
@@ -572,12 +572,63 @@ fn a_sweep_gradient_blends_with_another_sweep_only() {
 }
 
 #[test]
+fn border_sides_sets_each_side_clockwise_and_widths_drop_bad_ones() {
+  const LIGHT: Color = Color::rgb(255, 255, 255);
+  const FACE: Color = Color::rgb(192, 192, 192);
+  const DARK: Color = Color::rgb(0, 0, 0);
+  const STYLE: Style = Style::new().border_sides([
+    BorderSide::new(1.0, LIGHT),
+    BorderSide::new(2.0, DARK).inner(FACE),
+    BorderSide::new(f32::NAN, LIGHT),
+    BorderSide::new(-3.0, LIGHT),
+  ]);
+  let border = STYLE.border.expect("a border");
+  assert_eq!(border.top, BorderSide::new(1.0, LIGHT));
+  assert_eq!(border.right.inner, Some(FACE));
+  assert_eq!(border.right.color, DARK);
+  assert_eq!(border.widths(), [1.0, 2.0, 0.0, 0.0]);
+  assert_eq!(
+    Style::new()
+      .border(f32::INFINITY, LIGHT)
+      .border
+      .map(|b| b.widths()),
+    Some([0.0; 4])
+  );
+  assert!(Style::new().same_layout(&STYLE), "a border is paint only");
+}
+
+#[test]
+fn a_side_fades_each_color_and_an_inner_one_from_the_side_color() {
+  let gray = Color::rgb(100, 100, 100);
+  let white = Color::rgb(200, 200, 200);
+  let from = Style::new().border_sides([
+    BorderSide::new(2.0, white),
+    BorderSide::new(2.0, white).inner(gray),
+    BorderSide::new(0.0, white),
+    BorderSide::new(4.0, gray),
+  ]);
+  let to = Style::new().border(2.0, gray);
+  let half = from.lerp(&to, all(0.5)).border.expect("a border");
+  let mid = Color::rgb(150, 150, 150);
+  assert_eq!(half.top, BorderSide::new(2.0, mid));
+  // The end has no inner color, so it fades to the side's own.
+  assert_eq!(half.right, BorderSide::new(2.0, mid).inner(gray));
+  assert_eq!(half.bottom.width, 1.0);
+  assert_eq!(half.left, BorderSide::new(3.0, gray));
+  // A border only one end has fades in from nothing, each side alike.
+  let shown = Style::new().lerp(&from, all(0.5)).border.expect("a border");
+  assert_eq!(shown.right.width, 1.0);
+  assert_eq!(shown.right.color, Color::rgba(200, 200, 200, 128));
+  assert_eq!(shown.right.inner, Some(Color::rgba(100, 100, 100, 128)));
+}
+
+#[test]
 fn border_dash_is_a_field_of_its_own() {
   const DASHED: Style = Style::new()
     .border(2.0, Color::rgb(1, 2, 3))
     .border_dash(6.0, 4.0);
   assert_eq!(DASHED.border_dash, Some((6.0, 4.0)));
-  assert_eq!(DASHED.border.map(|b| b.width), Some(2.0));
+  assert_eq!(DASHED.border.map(|b| b.widths()), Some([2.0; 4]));
   // Either order gives the same style.
   const DOTTED: Style = Style::new()
     .border_dash(0.0, 4.0)
@@ -610,10 +661,10 @@ fn a_fading_border_takes_its_dash_from_the_end() {
   let solid = Style::new().border(2.0, Color::rgb(0, 0, 0));
   let dashed = solid.border(4.0, Color::rgb(0, 0, 0)).border_dash(6.0, 4.0);
   let half = solid.lerp(&dashed, all(0.5));
-  assert_eq!(half.border.map(|b| b.width), Some(3.0));
+  assert_eq!(half.border.map(|b| b.top.width), Some(3.0));
   assert_eq!(half.border_dash, Some((6.0, 4.0)));
   let back = dashed.lerp(&solid, all(0.5));
-  assert_eq!(back.border.map(|b| b.width), Some(3.0));
+  assert_eq!(back.border.map(|b| b.top.width), Some(3.0));
   assert_eq!(back.border_dash, None);
   // Only the dash changing is no fade: it is the end's at once.
   assert_eq!(

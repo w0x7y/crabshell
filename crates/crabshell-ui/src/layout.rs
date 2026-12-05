@@ -567,7 +567,7 @@ impl Tree {
     };
     // A scroll view's style is the style in effect: only a button's
     // differs.
-    let border = style.border.map_or(0.0, |border| border.width.max(0.0));
+    let border = style.border.map_or([0.0; 4], |border| border.widths());
     let count = scroll.active().len();
     let bar = scroll.bar;
     let shows = |axis: &Axis| bar.filter(|_| axis.most > 0.0);
@@ -861,21 +861,21 @@ fn displaced(transform: Option<Affine>, by: Point) -> Option<Affine> {
 }
 
 /// A scroll bar's track and handle inside `rect`, a scroll view's box
-/// with a border `border` wide: as long as the part shown, placed by the
-/// offset shown, and never shorter than [`BAR_MIN_LENGTH`] unless the
-/// track is.
+/// with a border `border` wide each side, clockwise from the top: as long
+/// as the part shown, placed by the offset shown, and never shorter than
+/// [`BAR_MIN_LENGTH`] unless the track is.
 fn bar_rects(
   axis: &Axis,
   bar: Style,
   rect: Rect,
-  border: f32,
+  [top, right, bottom, left]: [f32; 4],
   corner: f32,
 ) -> Option<(Rect, Rect)> {
   let width = bar_width(bar);
   let (along, start) = if axis.horizontal {
-    (rect.width - 2.0 * border - corner, rect.x + border)
+    (rect.width - left - right - corner, rect.x + left)
   } else {
-    (rect.height - 2.0 * border - corner, rect.y + border)
+    (rect.height - top - bottom - corner, rect.y + top)
   };
   if along <= 0.0 {
     return None;
@@ -890,13 +890,13 @@ fn bar_rects(
     .min(along);
   let at = start + (along - length) * axis.shown / axis.most;
   Some(if axis.horizontal {
-    let y = rect.bottom() - border - width;
+    let y = rect.bottom() - bottom - width;
     (
       Rect::new(start, y, along, width),
       Rect::new(at, y, length, width),
     )
   } else {
-    let x = rect.right() - border - width;
+    let x = rect.right() - right - width;
     (
       Rect::new(x, start, width, along),
       Rect::new(x, at, width, length),

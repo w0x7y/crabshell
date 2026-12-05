@@ -657,7 +657,7 @@ impl Tree {
     }
     let style = node.effective_style();
     // A clip hides its children under its border and past its corners.
-    let border = style.border.map_or(0.0, |border| border.width.max(0.0));
+    let border = style.border.map_or([0.0; 4], |border| border.widths());
     let corners = style.radius.unwrap_or_default();
     let children = if node.clips() && !corners.contains(rect, border, point) {
       Vec::new()

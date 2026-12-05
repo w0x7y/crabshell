@@ -559,13 +559,122 @@ pub enum TextAlign {
   Justify,
 }
 
-/// A border drawn inside a widget's edge. It takes no layout space.
+/// One side of a [`Border`]: its width and color, and optionally a second
+/// color for its inner half, as a bevel's two rings or an etched line.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Border {
+pub struct BorderSide {
   /// The width in logical pixels.
   pub width: f32,
-  /// The color.
+  /// The color, of the whole side or of its outer half.
   pub color: Color,
+  /// The color of the inner half, or `None` for one color.
+  pub inner: Option<Color>,
+}
+
+impl BorderSide {
+  /// A side `width` logical pixels wide in `color`.
+  pub const fn new(width: f32, color: Color) -> BorderSide {
+    BorderSide {
+      width,
+      color,
+      inner: None,
+    }
+  }
+
+  /// Paints the inner half of the side in `color`, rounded down to whole
+  /// pixels, so a side 2 wide is a line of each.
+  pub const fn inner(self, color: Color) -> BorderSide {
+    BorderSide {
+      inner: Some(color),
+      ..self
+    }
+  }
+
+  /// The width, 0 when it isn't a finite positive number.
+  fn drawn_width(&self) -> f32 {
+    if self.width.is_finite() {
+      self.width.max(0.0)
+    } else {
+      0.0
+    }
+  }
+
+  fn lerp(&self, to: &BorderSide, t: f32) -> BorderSide {
+    let inner = match (self.inner, to.inner) {
+      (None, None) => None,
+      (from, end) => Some(from.unwrap_or(self.color).lerp(&end.unwrap_or(to.color), t)),
+    };
+    BorderSide {
+      width: self.width.lerp(&to.width, t),
+      color: self.color.lerp(&to.color, t),
+      inner,
+    }
+  }
+
+  /// The side 0 wide in its colors made transparent, to fade from or to.
+  fn clear(&self) -> BorderSide {
+    let clear = |c: Color| Color::rgba(c.r, c.g, c.b, 0);
+    BorderSide {
+      width: 0.0,
+      color: clear(self.color),
+      inner: self.inner.map(clear),
+    }
+  }
+}
+
+/// A border drawn inside a widget's edge, a [`BorderSide`] each side. It
+/// takes no layout space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Border {
+  /// The top side.
+  pub top: BorderSide,
+  /// The right side.
+  pub right: BorderSide,
+  /// The bottom side.
+  pub bottom: BorderSide,
+  /// The left side.
+  pub left: BorderSide,
+}
+
+impl Border {
+  /// The same `side` all round.
+  pub const fn all(side: BorderSide) -> Border {
+    Border {
+      top: side,
+      right: side,
+      bottom: side,
+      left: side,
+    }
+  }
+
+  /// The four sides, clockwise from the top.
+  pub const fn sides(&self) -> [BorderSide; 4] {
+    [self.top, self.right, self.bottom, self.left]
+  }
+
+  /// Each side's width in logical pixels, clockwise from the top, 0 for
+  /// one that isn't a finite positive number.
+  pub fn widths(&self) -> [f32; 4] {
+    self.sides().map(|side| side.drawn_width())
+  }
+
+  fn lerp(&self, to: &Border, t: f32) -> Border {
+    Border {
+      top: self.top.lerp(&to.top, t),
+      right: self.right.lerp(&to.right, t),
+      bottom: self.bottom.lerp(&to.bottom, t),
+      left: self.left.lerp(&to.left, t),
+    }
+  }
+
+  fn clear(&self) -> Border {
+    Border {
+      top: self.top.clear(),
+      right: self.right.clear(),
+      bottom: self.bottom.clear(),
+      left: self.left.clear(),
+    }
+  }
 }
 
 /// How round each corner of a widget's box is: the radius in logical
@@ -632,21 +741,28 @@ impl Radii {
   }
 
   /// Whether `point` is inside `rect` with these corners, [fitted](Self::fit)
-  /// to it, after `inset` is taken off every side and every corner.
-  pub(crate) fn contains(&self, rect: Rect, inset: f32, point: Point) -> bool {
+  /// to it, after `insets` are taken off each side, clockwise from the
+  /// top, and each corner loses the larger of its two sides'.
+  pub(crate) fn contains(&self, rect: Rect, insets: [f32; 4], point: Point) -> bool {
+    let [top, right, bottom, left] = insets;
     let inner = Rect::new(
-      rect.x + inset,
-      rect.y + inset,
-      rect.width - 2.0 * inset,
-      rect.height - 2.0 * inset,
+      rect.x + left,
+      rect.y + top,
+      rect.width - left - right,
+      rect.height - top - bottom,
     );
     if !inner.contains(point) {
       return false;
     }
-    let [top_left, top_right, bottom_right, bottom_left] = self
-      .fit(rect.width, rect.height)
-      .corners()
-      .map(|r| (r - inset).max(0.0));
+    let [top_left, top_right, bottom_right, bottom_left] =
+      self.fit(rect.width, rect.height).corners();
+    let [top_left, top_right, bottom_right, bottom_left] = [
+      top_left - top.max(left),
+      top_right - top.max(right),
+      bottom_right - bottom.max(right),
+      bottom_left - bottom.max(left),
+    ]
+    .map(|r| r.max(0.0));
     let (left, top, right, bottom) = (inner.x, inner.y, inner.right(), inner.bottom());
     // Each corner's circle, and the side of its middle the corner is on.
     [
@@ -1632,10 +1748,46 @@ impl Style {
     }
   }
 
-  /// Sets a border of `width` logical pixels.
+  /// Sets a border of `width` logical pixels all round.
   pub const fn border(self, width: f32, color: Color) -> Style {
     Style {
-      border: Some(Border { width, color }),
+      border: Some(Border::all(BorderSide::new(width, color))),
+      ..self
+    }
+  }
+
+  /// Sets a border with its own width and color each side, clockwise
+  /// from the top, as CSS's `border-top`, `border-right`, `border-bottom`
+  /// and `border-left`. A side 0 wide draws nothing. Each corner goes
+  /// whole to one side, never split along a diagonal: the top-left one to
+  /// the top, the other three to the right or the bottom side there, the
+  /// right one at the bottom right, so a bevel lit from the top left keeps
+  /// its pixels where Windows 95 put them; a side 0 wide gives its corners
+  /// to the side it meets. A side's [`inner`](BorderSide::inner) color
+  /// paints its inner half, which makes the two rings of a bevel one
+  /// border.
+  ///
+  /// ```
+  /// use crabshell_ui::{BorderSide, Color, Style};
+  ///
+  /// const LIGHT: Color = Color::hex("#ffffff");
+  /// const FACE: Color = Color::hex("#dfdfdf");
+  /// const SHADE: Color = Color::hex("#808080");
+  /// const DARK: Color = Color::hex("#000000");
+  /// const LIT: BorderSide = BorderSide::new(2.0, LIGHT).inner(FACE);
+  /// const SHADED: BorderSide = BorderSide::new(2.0, DARK).inner(SHADE);
+  /// // A raised Windows 95 button, and the same pressed.
+  /// const RAISED: Style = Style::new().border_sides([LIT, SHADED, SHADED, LIT]);
+  /// const PRESSED: Style = Style::new().border_sides([SHADED, LIT, LIT, SHADED]);
+  /// ```
+  pub const fn border_sides(self, [top, right, bottom, left]: [BorderSide; 4]) -> Style {
+    Style {
+      border: Some(Border {
+        top,
+        right,
+        bottom,
+        left,
+      }),
       ..self
     }
   }
@@ -2312,24 +2464,10 @@ impl Style {
     };
     let edge = at(Property::Border);
     let border = match (self.border, to.border) {
+      (Some(from), Some(end)) => Some(from.lerp(&end, edge)),
+      (None, Some(end)) => Some(end.clear().lerp(&end, edge)),
+      (Some(from), None) => Some(from.lerp(&from.clear(), edge)),
       (None, None) => None,
-      (from, to) => {
-        let from = from.or(to.map(|b| Border {
-          width: 0.0,
-          color: Color::rgba(b.color.r, b.color.g, b.color.b, 0),
-        }));
-        let to = to.or(from.map(|b| Border {
-          width: 0.0,
-          color: Color::rgba(b.color.r, b.color.g, b.color.b, 0),
-        }));
-        match (from, to) {
-          (Some(from), Some(to)) => Some(Border {
-            width: from.width.lerp(&to.width, edge),
-            color: from.color.lerp(&to.color, edge),
-          }),
-          _ => None,
-        }
-      }
     };
     let moved = at(Property::Transform);
     let number = |from: Option<f32>, to: Option<f32>, none: f32, t: f32| match (from, to) {

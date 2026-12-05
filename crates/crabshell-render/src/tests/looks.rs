@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use crabshell_ui::{
-  Align, Canvas, Color, IconPixels, IconSource, Image, PanelWindow, Path, Point, Region, Row,
-  Shadow, Stroke, Style, Text,
+  Align, BorderSide, Canvas, Color, Column, IconPixels, IconSource, Image, PanelWindow, Path,
+  Point, Region, Row, Shadow, Stroke, Style, Text,
 };
 
 use super::{Scene, assert_golden};
@@ -19,6 +19,7 @@ const FACE: Color = Color::hex("#c0c0c0");
 const HILITE: Color = Color::hex("#ffffff");
 const SHADOW: Color = Color::hex("#808080");
 const DARK: Color = Color::hex("#000000");
+const LIGHT: Color = Color::hex("#dfdfdf");
 
 /// Draws the window `build` makes at each scale and checks it against
 /// `<name>@<scale>.png`, then, with the GPU, that it draws the same.
@@ -203,5 +204,80 @@ fn rounded_polygons() {
       .panel()
       .style(Style::new().background(Color::hex("#1e1e2e")))
       .child(Row::new().padding(2, 2).align(Align::Start).child(canvas))
+  });
+}
+
+/// Windows 95's raised button and sunken field, each one border of two
+/// rings; an etched group box whose title sits on its top line; and a
+/// rounded card with a wider accent side.
+#[test]
+fn border_sides() {
+  const RAISED: Style = Style::new().border_sides([
+    BorderSide::new(2.0, HILITE).inner(LIGHT),
+    BorderSide::new(2.0, DARK).inner(SHADOW),
+    BorderSide::new(2.0, DARK).inner(SHADOW),
+    BorderSide::new(2.0, HILITE).inner(LIGHT),
+  ]);
+  const SUNKEN: Style = Style::new().border_sides([
+    BorderSide::new(2.0, SHADOW).inner(DARK),
+    BorderSide::new(2.0, HILITE).inner(LIGHT),
+    BorderSide::new(2.0, HILITE).inner(LIGHT),
+    BorderSide::new(2.0, SHADOW).inner(DARK),
+  ]);
+  const ETCHED: Style = Style::new().border_sides([
+    BorderSide::new(2.0, SHADOW).inner(HILITE),
+    BorderSide::new(2.0, HILITE).inner(SHADOW),
+    BorderSide::new(2.0, HILITE).inner(SHADOW),
+    BorderSide::new(2.0, SHADOW).inner(HILITE),
+  ]);
+  let edge = BorderSide::new(1.0, Color::hex("#585b70"));
+  let accent = Style::new()
+    .background(Color::hex("#313244"))
+    .radius(6.0)
+    .border_sides([
+      edge,
+      edge,
+      edge,
+      BorderSide::new(4.0, Color::hex("#89b4fa")),
+    ]);
+  let label = |text: &str| Text::new(text).style(Style::new().color(DARK));
+  check("border_sides", (250.0, 70.0), |scene| {
+    let group = Column::new()
+      .style(ETCHED.width(70.0).height(40.0).padding(14, 8))
+      .child(
+        Text::new("Options").style(
+          Style::new()
+            .top(-8.0)
+            .left(6.0)
+            .padding(0, 2)
+            .background(FACE)
+            .color(DARK),
+        ),
+      )
+      .child(label("Fast"));
+    scene.panel().style(Style::new().background(FACE)).child(
+      Row::new()
+        .padding(14, 8)
+        .gap(10)
+        .align(Align::Start)
+        .child(
+          Row::new()
+            .style(RAISED.background(FACE).padding(4, 10))
+            .child(label("OK")),
+        )
+        .child(
+          Row::new()
+            .style(
+              SUNKEN
+                .background(HILITE)
+                .width(50.0)
+                .height(22.0)
+                .padding(3, 4),
+            )
+            .child(label("42")),
+        )
+        .child(group)
+        .child(Row::new().style(accent.width(50.0).height(40.0))),
+    )
   });
 }

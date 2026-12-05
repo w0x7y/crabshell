@@ -25,6 +25,7 @@ use vello::{Glyph, Scene};
 use super::GpuCache;
 use super::shader::{ShaderEngine, ShadowCast};
 use crate::damage::PixelRect;
+use crate::draw::sides::{self, Sides};
 use crate::draw::{self, BlurredBox, Corners, fit_dash};
 use crate::icons::{Drawn, Icons};
 
@@ -140,17 +141,9 @@ impl Encoder<'_, '_> {
     Some((area, fitted))
   }
 
-  /// Border width in buffer pixels: rounded down, at least 1 when positive.
-  fn border_width(&self, style: &Style) -> f32 {
-    let Some(border) = style.border else {
-      return 0.0;
-    };
-    let width = (border.width * self.scale).floor();
-    if border.width > 0.0 {
-      width.max(1.0)
-    } else {
-      width.max(0.0)
-    }
+  /// Border widths in buffer pixels each side, as the CPU rounds them.
+  fn border_widths(&self, style: &Style) -> Sides {
+    draw::border_widths(style, self.scale)
   }
 
   /// Whether a logical rectangle can touch `self.dirty` when untransformed.
@@ -524,17 +517,11 @@ impl Encoder<'_, '_> {
     let Some((area, corners)) = self.box_shape(node.rect(), style) else {
       return;
     };
-    let width = f64::from(self.border_width(style));
-    let inside = KurboRect::new(
-      area.x0 + width,
-      area.y0 + width,
-      area.x1 - width,
-      area.y1 - width,
-    );
-    if inside.width() <= 0.0 || inside.height() <= 0.0 {
+    let widths = self.border_widths(style);
+    let Some(inside) = sides::inside(ltrb(area), widths).map(kurbo_rect) else {
       return;
-    }
-    let inside_corners = draw::inset(corners, width as f32);
+    };
+    let inside_corners = sides::inset_sides(corners, widths);
     let clip_path = rounded_rect_path(inside, inside_corners);
     self.scene.push_layer(
       Fill::NonZero,
@@ -592,14 +579,37 @@ impl Encoder<'_, '_> {
       );
     }
     if let Some(shadow) = inset_shadow {
-      self.inset_shadow((area, corners), self.border_width(style), &shadow);
+      self.inset_shadow((area, corners), self.border_widths(style), &shadow);
     }
-    if let Some(border) = style.border {
-      let width = self.border_width(style);
-      if width >= 1.0 && border.color.a > 0 {
+    let Some(border) = style.border else {
+      return;
+    };
+    let widths = self.border_widths(style);
+    let Some(color) = sides::uniform(&border) else {
+      for (points, color) in sides::pieces(ltrb(area), corners, widths, &border) {
+        let mut piece = BezPath::new();
+        for (index, (x, y)) in points.into_iter().enumerate() {
+          let point = (f64::from(x), f64::from(y));
+          if index == 0 {
+            piece.move_to(point);
+          } else {
+            piece.line_to(point);
+          }
+        }
+        piece.close_path();
+        let paint = to_peniko_color(color);
+        self
+          .scene
+          .fill(Fill::NonZero, self.transform, paint, None, &piece);
+      }
+      return;
+    };
+    {
+      let width = widths[0];
+      if width >= 1.0 && color.a > 0 {
         let dashed = style
           .border_dash
-          .is_some_and(|dash| self.dashed_border((area, corners), width, border.color, dash));
+          .is_some_and(|dash| self.dashed_border((area, corners), width, color, dash));
         if !dashed {
           let w = f64::from(width);
           let mut ring = path;
@@ -610,7 +620,7 @@ impl Encoder<'_, '_> {
           self.scene.fill(
             Fill::EvenOdd,
             self.transform,
-            to_peniko_color(border.color),
+            to_peniko_color(color),
             None,
             &ring,
           );
@@ -845,17 +855,20 @@ impl Encoder<'_, '_> {
     self.scene.pop_layer();
   }
 
-  fn inset_shadow(&mut self, (area, corners): (KurboRect, Corners), border: f32, shadow: &Shadow) {
+  fn inset_shadow(
+    &mut self,
+    (area, corners): (KurboRect, Corners),
+    border: Sides,
+    shadow: &Shadow,
+  ) {
     let numbers = [shadow.x, shadow.y, shadow.blur, shadow.spread];
     if shadow.color.a == 0 || !numbers.iter().all(|n| n.is_finite()) {
       return;
     }
-    let b = f64::from(border);
-    let inside = KurboRect::new(area.x0 + b, area.y0 + b, area.x1 - b, area.y1 - b);
-    if inside.width() <= 0.0 || inside.height() <= 0.0 {
+    let Some(inside) = sides::inside(ltrb(area), border).map(kurbo_rect) else {
       return;
-    }
-    let inside_corners = draw::inset(corners, border);
+    };
+    let inside_corners = sides::inset_sides(corners, border);
     let inside_path = rounded_rect_path(inside, inside_corners);
     let (ox, oy, spread) = (
       f64::from(shadow.x * self.scale),
@@ -1724,6 +1737,21 @@ fn corner_pts(rect: KurboRect, corners: Corners, index: usize) -> [Point; 4] {
     _ => [(l + radius, b), (l + k, b), (l, b - k), (l, b - radius)],
   };
   pts.map(|(x, y)| Point::new(x, y))
+}
+
+/// `rect`'s edges as `[left, top, right, bottom]`, as the border pieces
+/// take them.
+fn ltrb(rect: KurboRect) -> sides::Area {
+  [rect.x0, rect.y0, rect.x1, rect.y1].map(|edge| edge as f32)
+}
+
+fn kurbo_rect([left, top, right, bottom]: sides::Area) -> KurboRect {
+  KurboRect::new(
+    f64::from(left),
+    f64::from(top),
+    f64::from(right),
+    f64::from(bottom),
+  )
 }
 
 fn rounded_rect_path(rect: KurboRect, corners: Corners) -> BezPath {

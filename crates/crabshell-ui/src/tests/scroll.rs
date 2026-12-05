@@ -503,6 +503,22 @@ fn a_bar_sits_inside_the_border_and_along_the_bottom_of_a_horizontal_view() {
 }
 
 #[test]
+fn a_bar_keeps_inside_each_side_of_its_border() {
+  let mut h = Harness::new();
+  let row = (0..10).fold(Row::new(), |row, _| row.child(Icon::new("x").size(20)));
+  let sides =
+    [1.0, 3.0, 5.0, 7.0].map(|width| crate::BorderSide::new(width, crate::Color::rgb(0, 0, 0)));
+  let view = ScrollView::new(row)
+    .horizontal(true)
+    .scroll_bar(Style::new())
+    .style(Style::new().width(54.0).height(30.0).border_sides(sides));
+  let outer = Row::new().align(Align::Start).child(view);
+  let window = h.window(h.panel().child(outer), 100.0, 100.0);
+  // From inside the left side, along the bottom one, the shortest handle.
+  assert_eq!(bar(&window), Some(Rect::new(7.0, 19.0, 16.0, 6.0)));
+}
+
+#[test]
 fn dragging_the_bar_scrolls_and_a_press_beside_it_pages() {
   let mut h = Harness::new();
   let offset = h.cx.signal(0.0);

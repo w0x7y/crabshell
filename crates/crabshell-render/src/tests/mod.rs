@@ -35,6 +35,7 @@ mod patched;
 mod pixel_images;
 mod repaint;
 mod shapes;
+mod sides;
 mod skipped;
 mod status;
 mod straight;

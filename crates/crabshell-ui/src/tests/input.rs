@@ -8,7 +8,8 @@ use crabshell_reactive::Signal;
 
 use super::{Counter, Harness, capture_logs, lift, pixels, rect_at, wheel};
 use crate::{
-  Align, Button, Color, CursorShape, Icon, Point, PointerButton, Rect, Row, Style, Text, Window,
+  Align, BorderSide, Button, Color, CursorShape, Icon, Point, PointerButton, Rect, Row, Style,
+  Text, Window,
 };
 
 const NORMAL: Style = Style::new().background(Color::rgb(1, 1, 1));
@@ -568,6 +569,36 @@ fn a_clip_hides_its_children_from_the_pointer_under_its_border() {
   window.pointer_motion(Point::new(10.0, 10.0));
   click(&window, PointerButton::Left);
   assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn a_clip_hides_its_children_under_each_side_of_its_border() {
+  let mut h = Harness::new();
+  let clicks = Counter::default();
+  let c = clicks.clone();
+  // A 200 by 40 clipping row with a border of its own width each side.
+  let sides = [3.0, 20.0, 6.0, 12.0].map(|width| BorderSide::new(width, Color::rgb(9, 9, 9)));
+  let row = Row::new()
+    .align(Align::Start)
+    .style(Style::new().border_sides(sides).radius(14.0).clip(true))
+    .child(Button::new(Icon::new("x").size(200)).on_click(move |_| c.hit()));
+  let window = h.window(h.panel().child(row), 200.0, 40.0);
+  let clicks_at = |x, y| {
+    window.pointer_motion(Point::new(x, y));
+    click(&window, PointerButton::Left);
+    clicks.get()
+  };
+  // Just under each side, from the top clockwise, then just inside them.
+  for (x, y) in [(100.0, 2.0), (182.0, 20.0), (100.0, 35.0), (11.0, 20.0)] {
+    assert_eq!(clicks_at(x, y), 0, "under the border at ({x}, {y})");
+  }
+  let inside = [(100.0, 4.0), (178.0, 20.0), (100.0, 33.0), (13.0, 20.0)];
+  for (count, (x, y)) in inside.into_iter().enumerate() {
+    assert_eq!(clicks_at(x, y), count as u32 + 1, "inside at ({x}, {y})");
+  }
+  // The top-left corner's radius, 14, less the wider side there, 12,
+  // leaves a 2-pixel curve: a point 1 in from both inner edges is clear.
+  assert_eq!(clicks_at(14.0, 5.0), 5, "inside the shrunk corner");
 }
 
 #[test]

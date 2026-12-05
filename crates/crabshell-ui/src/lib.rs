@@ -149,8 +149,8 @@ pub use scroll::{ListView, ScrollView};
 pub use shader::ShaderEffect;
 pub use slider::Slider;
 pub use style::{
-  Border, Color, ColorParseError, Font, FontAxis, FontFeature, Gradient, GradientShape, Mask,
-  Padding, Property, Radii, Shadow, Style, SubpixelOrder, TextAlign, TextHinting,
+  Border, BorderSide, Color, ColorParseError, Font, FontAxis, FontFeature, Gradient, GradientShape,
+  Mask, Padding, Property, Radii, Shadow, Style, SubpixelOrder, TextAlign, TextHinting,
 };
 #[doc(hidden)]
 pub use text::synthetic_bold;

@@ -35,6 +35,7 @@ mod effects;
 mod gradient;
 mod kept;
 mod patched;
+pub(crate) mod sides;
 mod transition;
 
 pub(crate) use kept::Kept;
@@ -1463,16 +1464,11 @@ impl Painter<'_> {
     let Some((area, corners)) = self.box_shape(node.rect(), style) else {
       return;
     };
-    let width = self.border_width(style);
-    let Some(inside) = tiny_skia::Rect::from_ltrb(
-      area.left() + width,
-      area.top() + width,
-      area.right() - width,
-      area.bottom() - width,
-    ) else {
+    let widths = self.border_widths(style);
+    let Some(inside) = sides::inside(ltrb(area), widths).and_then(rect_of) else {
       return;
     };
-    let corners = inset(corners, width);
+    let corners = sides::inset_sides(corners, widths);
     let rect = node.rect();
     self.through_mask(pixmap, rect, (inside, corners), |painter, layer| {
       painter.clip = painter.clip.map(|clip| clip.intersect(rect));
@@ -1556,18 +1552,11 @@ impl Painter<'_> {
     Some((area, corners))
   }
 
-  /// The border's width in pixels: as in CSS, rounded down to whole
-  /// pixels, but at least one. 0 without a border.
-  fn border_width(&self, style: &Style) -> f32 {
-    let Some(border) = style.border else {
-      return 0.0;
-    };
-    let width = (border.width * self.grid.scale).floor();
-    if border.width > 0.0 {
-      width.max(1.0)
-    } else {
-      width.max(0.0)
-    }
+  /// The border's width in pixels each side, clockwise from the top:
+  /// as in CSS, rounded down to whole pixels, but at least one. 0 without
+  /// a border.
+  fn border_widths(&self, style: &Style) -> sides::Sides {
+    border_widths(style, self.grid.scale)
   }
 
   /// The background, an inset shadow and the border of a widget's
@@ -1605,10 +1594,14 @@ impl Painter<'_> {
       }
     }
     if let Some(shadow) = inset_shadow {
-      self.inset_shadow(pixmap, (area, corners), self.border_width(style), &shadow);
+      self.inset_shadow(pixmap, (area, corners), self.border_widths(style), &shadow);
     }
-    if let Some(border) = style.border {
-      let width = self.border_width(style);
+    let Some(border) = style.border else {
+      return;
+    };
+    let widths = self.border_widths(style);
+    if let Some(color) = sides::uniform(&border) {
+      let width = widths[0];
       let inner = tiny_skia::Rect::from_ltrb(
         area.left() + width,
         area.top() + width,
@@ -1620,9 +1613,9 @@ impl Painter<'_> {
         return;
       }
       let dashed = width >= 1.0
-        && style.border_dash.is_some_and(|dash| {
-          self.dashed_border(pixmap, (area, corners), width, border.color, dash)
-        });
+        && style
+          .border_dash
+          .is_some_and(|dash| self.dashed_border(pixmap, (area, corners), width, color, dash));
 
       if width >= 1.0 && !dashed {
         // A ring: the outer shape with the inner one cut out.
@@ -1631,8 +1624,25 @@ impl Painter<'_> {
         if let Some(inner) = inner {
           rounded_rect(&mut path, inner, inset(corners, width));
         }
-        fill(pixmap, path, border.color, FillRule::EvenOdd);
+        fill(pixmap, path, color, FillRule::EvenOdd);
       }
+      return;
+    }
+    let inner = sides::inside(ltrb(area), widths).and_then(rect_of);
+    if inner.is_some_and(|inner| covers(pixmap, inner, sides::inset_sides(corners, widths))) {
+      return;
+    }
+    for (points, color) in sides::pieces(ltrb(area), corners, widths, &border) {
+      let mut path = PathBuilder::new();
+      for (index, (x, y)) in points.into_iter().enumerate() {
+        if index == 0 {
+          path.move_to(x, y);
+        } else {
+          path.line_to(x, y);
+        }
+      }
+      path.close();
+      fill(pixmap, path, color, FillRule::Winding);
     }
   }
 
@@ -1936,7 +1946,7 @@ impl Painter<'_> {
     &self,
     pixmap: &mut PixmapMut<'_>,
     (area, corners): (tiny_skia::Rect, Corners),
-    border: f32,
+    border: sides::Sides,
     shadow: &Shadow,
   ) {
     let Grid {
@@ -1946,15 +1956,10 @@ impl Painter<'_> {
     if shadow.color.a == 0 || !numbers.iter().all(|n| n.is_finite()) {
       return;
     }
-    let Some(inside) = tiny_skia::Rect::from_ltrb(
-      area.left() + border,
-      area.top() + border,
-      area.right() - border,
-      area.bottom() - border,
-    ) else {
+    let Some(inside) = sides::inside(ltrb(area), border).and_then(rect_of) else {
       return;
     };
-    let inside_corners = inset(corners, border);
+    let inside_corners = sides::inset_sides(corners, border);
     if !visible(pixmap, inside) {
       return;
     }
@@ -2558,6 +2563,33 @@ fn fit(
   radii.fit(area.width(), area.height()).corners()
 }
 
+/// A border's width in buffer pixels each side, clockwise from the top,
+/// at `scale`: as in CSS, rounded down to whole pixels, but at least one
+/// for a side above 0. 0 without a border.
+pub(crate) fn border_widths(style: &Style, scale: f32) -> sides::Sides {
+  let Some(border) = style.border else {
+    return [0.0; 4];
+  };
+  border.widths().map(|width| {
+    if width > 0.0 {
+      (width * scale).floor().max(1.0)
+    } else {
+      0.0
+    }
+  })
+}
+
+/// `rect`'s edges as `[left, top, right, bottom]`.
+pub(crate) fn ltrb(rect: tiny_skia::Rect) -> sides::Area {
+  [rect.left(), rect.top(), rect.right(), rect.bottom()]
+}
+
+/// The rectangle with edges `[left, top, right, bottom]`, if it has any
+/// area.
+fn rect_of([left, top, right, bottom]: sides::Area) -> Option<tiny_skia::Rect> {
+  tiny_skia::Rect::from_ltrb(left, top, right, bottom)
+}
+
 /// `corners` for a shape `by` pixels inside the edge.
 pub(crate) fn inset(corners: Corners, by: f32) -> Corners {
   corners.map(|radius| (radius - by).max(0.0))
@@ -2573,39 +2605,51 @@ pub(crate) fn rounded_rect(path: &mut PathBuilder, rect: tiny_skia::Rect, corner
   let [.., start] = corner(rect, corners, 0);
   path.move_to(start.x, start.y);
   for index in [1, 2, 3, 0] {
-    let [start, .., end] = corner(rect, corners, index);
-    path.line_to(start.x, start.y);
-    // tiny-skia flattens the part of a curve inside the pixmap on its own,
-    // coarser, so a tile edge across a corner would change its shape. Lines
-    // are cut where they lie, so the corner goes in as lines, each point
-    // `start` plus an offset worked out from the radius alone, so every
-    // tile places them alike.
-    let radius = corners[index];
-    let steps = corner_steps(radius);
-    for step in 1..steps {
-      let t = step as f32 / steps as f32;
-      let (one, two, three) = (
-        3.0 * (1.0 - t).powi(2) * t,
-        3.0 * (1.0 - t) * t * t,
-        t * t * t,
-      );
-      // The top-left corner's control points from its start, turned a
-      // quarter clockwise for each corner after it.
-      let k = radius * (1.0 - KAPPA);
-      let (mut x, mut y) = (
-        two * k + three * radius,
-        -(one * radius * KAPPA + (two + three) * radius),
-      );
-      for _ in 0..index {
-        (x, y) = (-y, x);
-      }
-      path.line_to(start.x + x, start.y + y);
-    }
-    if steps > 0 {
-      path.line_to(end.x, end.y);
-    }
+    corner_points(rect, corners, index, |x, y| path.line_to(x, y));
   }
   path.close();
+}
+
+/// Calls `each` with the points corner `index` of `rect` is drawn
+/// through, from the top left clockwise, in order from its start to its
+/// end: one point for a square corner.
+pub(crate) fn corner_points(
+  rect: tiny_skia::Rect,
+  corners: Corners,
+  index: usize,
+  mut each: impl FnMut(f32, f32),
+) {
+  let [start, .., end] = corner(rect, corners, index);
+  each(start.x, start.y);
+  // tiny-skia flattens the part of a curve inside the pixmap on its own,
+  // coarser, so a tile edge across a corner would change its shape. Lines
+  // are cut where they lie, so the corner goes in as lines, each point
+  // `start` plus an offset worked out from the radius alone, so every
+  // tile places them alike.
+  let radius = corners[index];
+  let steps = corner_steps(radius);
+  for step in 1..steps {
+    let t = step as f32 / steps as f32;
+    let (one, two, three) = (
+      3.0 * (1.0 - t).powi(2) * t,
+      3.0 * (1.0 - t) * t * t,
+      t * t * t,
+    );
+    // The top-left corner's control points from its start, turned a
+    // quarter clockwise for each corner after it.
+    let k = radius * (1.0 - KAPPA);
+    let (mut x, mut y) = (
+      two * k + three * radius,
+      -(one * radius * KAPPA + (two + three) * radius),
+    );
+    for _ in 0..index {
+      (x, y) = (-y, x);
+    }
+    each(start.x + x, start.y + y);
+  }
+  if steps > 0 {
+    each(end.x, end.y);
+  }
 }
 
 /// How many lines a corner of `radius` pixels is drawn with: enough that

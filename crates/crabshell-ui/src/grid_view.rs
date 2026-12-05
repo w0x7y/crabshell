@@ -254,10 +254,10 @@ where
     cx.memo(move || {
       let own = style.as_ref().map(|style| style()).unwrap_or_default();
       let padding = own.padding.unwrap_or_default();
-      let border = 2.0 * own.border.map_or(0.0, |border| border.width.max(0.0));
+      let [top, right, bottom, left] = own.border.map_or([0.0; 4], |border| border.widths());
       Size::new(
-        (padding.left + padding.right) as f32 + border,
-        (padding.top + padding.bottom) as f32 + border,
+        (padding.left + padding.right) as f32 + left + right,
+        (padding.top + padding.bottom) as f32 + top + bottom,
       )
     })
   };

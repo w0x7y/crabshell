@@ -126,6 +126,10 @@ Button::new(label).style(CHIP).hover_style(HOVER)</code></pre>
               <td>A border drawn inside the edge.</td>
             </tr>
             <tr>
+              <td><code>border_sides([top, right, bottom, left])</code></td>
+              <td>A border with its own width and colors each side.</td>
+            </tr>
+            <tr>
               <td><code>border_dash(on, off)</code></td>
               <td>Dashes the border.</td>
             </tr>
@@ -298,7 +302,13 @@ const TITLE: Font = Font::new("Roboto Flex", 24.0).axes(AXES);</code></pre>
   .border(1.0, Color::rgba(0xcd, 0xd6, 0xf4, 0x30));
 const TAB: Style = Style::new().radii(8.0, 8.0, 0.0, 0.0);   // top-left, top-right, bottom-right, bottom-left
 const DROP_ZONE: Style = Style::new().border(2.0, ACCENT).border_dash(6.0, 4.0).radius(8.0);
-const DOTTED: Style = DROP_ZONE.border_dash(0.0, 5.0);</code></pre>
+const DOTTED: Style = DROP_ZONE.border_dash(0.0, 5.0);
+
+// A Windows 95 button: each side two rings, light at the top left.
+const LIT: BorderSide = BorderSide::new(2.0, Color::hex("#ffffff")).inner(Color::hex("#dfdfdf"));
+const SHADED: BorderSide = BorderSide::new(2.0, Color::hex("#000000")).inner(Color::hex("#808080"));
+const RAISED: Style = Style::new().border_sides([LIT, SHADED, SHADED, LIT]);
+const PRESSED: Style = Style::new().border_sides([SHADED, LIT, LIT, SHADED]);</code></pre>
         <p>
           Corners are fitted as CSS fits them: when two on a side add up to more
           than its length, all four shrink by the same factor, so
@@ -308,6 +318,18 @@ const DOTTED: Style = DROP_ZONE.border_dash(0.0, 5.0);</code></pre>
           one square corner to the next gets a whole number of dashes. The
           background, a clip, a shadow and the pointer's hit area all follow the
           corners.
+        </p>
+        <p>
+          <code>border_sides</code> takes a <code>BorderSide</code> each side,
+          clockwise from the top. <code>.inner(color)</code> paints a side's
+          inner half in a second color, so a bevel's two rings are one border.
+          Each corner goes whole to one side: the top left to the top, the top
+          right and bottom right to the right, the bottom left to the bottom. A
+          side 0 wide draws nothing and gives its corners to the side it meets.
+          Dashes apply only to a border that is the same all round. For a titled
+          group box, place the title with <code>top</code> and
+          <code>left</code>, a negative <code>top</code> to sit on the line, and
+          give it the face color as its background.
         </p>
         <h2 id="gradients">Gradients</h2>
         <pre><code class="rs">Gradient::linear(90.0, from, to)   // along a line: 0 runs bottom to top, 90 left to right
