@@ -475,11 +475,13 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
           no reload and no restart on a crash. A greeter runs this way.
         </p>
         <p>
-          <code>crabshell run</code> also starts the shell with
+          <code>crabshell run</code> starts the shell with
           <code>GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072</code>.
           Without it, glibc keeps a replaced wallpaper's buffers in the heap, 41
-          MiB for a 4K picture, so set it yourself for a shell that changes
-          wallpapers.
+          MiB for a 4K picture. Started any other way,
+          <code>crabshell::run</code> starts the program again with that set, so
+          code in <code>main</code> before <code>run</code> runs twice. Keep
+          <code>main</code> to the <code>run</code> call.
         </p>
         <p>
           <code>crabshell::run</code> exits with status 1 if the root closure

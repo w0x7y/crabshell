@@ -469,9 +469,12 @@ Image::new("/home/me/walls/forest.png")
         </p>
         <p>
           Each frame repaints the GIF's box. The frames are kept at the size
-          drawn, at most 8 Mi pixels for all of them, so a full-screen 1080p GIF
-          of more than four frames shows its first frame only, logged once. A
-          GIF with a <code>blur</code> shows its first frame too.
+          drawn, in buffer pixels, at most 8 Mi pixels for all of them, so a
+          full-screen GIF on a 1080p monitor of more than four frames shows its
+          first frame only, logged once, and at scale 2 every one does. A GIF
+          with a <code>blur</code> shows its first frame too.
+          <a href="performance.html#video">What costs memory and CPU</a> has the
+          rest.
         </p>
         <h3 id="image-transitions">Transitions</h3>
         <p>

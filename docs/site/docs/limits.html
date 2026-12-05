@@ -144,8 +144,11 @@
             them.
           </li>
           <li>
-            A full-screen animated GIF of more than four frames shows its first
-            frame only, since a GIF keeps at most 8 Mi pixels of frames.
+            A GIF keeps at most 8 Mi pixels of frames at the size drawn, so a
+            full-screen <a href="drawing.html#gifs">animated GIF</a> on a 1080p
+            monitor of more than four frames shows its first frame only, and at
+            scale 2 every one does. A GIF with a <code>blur</code> shows its
+            first frame too.
           </li>
           <li>
             <a href="drawing.html#shaders"><code>ShaderEffect</code></a> runs
@@ -204,6 +207,120 @@
             form used inside a date.
           </li>
         </ul>
+        <h2 id="caps">Size caps</h2>
+        <p>Past these, the shell cuts, clamps or skips what it was given.</p>
+        <table>
+          <thead>
+            <tr>
+              <th>What</th>
+              <th>Cap</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <a href="widgets.html#text"><code>parse_markup</code></a>
+              </td>
+              <td>64 KiB of markup; the rest is cut</td>
+            </tr>
+            <tr>
+              <td>
+                <a href="system.html#files">Files</a> and
+                <a href="system.html#json-file">JSON files</a>
+              </td>
+              <td>16 MiB, read as UTF-8</td>
+            </tr>
+            <tr>
+              <td>
+                <a href="system.html#saved-state"
+                  ><code>cx.saved_state</code></a
+                >
+              </td>
+              <td>
+                A 1 MiB state file; past it the defaults are used, and a value
+                over 1 MiB isn't written
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <a href="system.html#folders"><code>cx.folder_view</code></a>
+              </td>
+              <td>10,000 entries</td>
+            </tr>
+            <tr>
+              <td><a href="system.html#clipboard">Clipboard</a> history</td>
+              <td>
+                100 copies and 32 MiB. A copy's text over 4 MiB or image over 8
+                MiB is dropped
+              </td>
+            </tr>
+            <tr>
+              <td>A paste into a text field</td>
+              <td>1 MiB</td>
+            </tr>
+            <tr>
+              <td><a href="input.html#drag-drop">A drop</a></td>
+              <td>A URI list up to 1 MiB, text up to 4 MiB</td>
+            </tr>
+            <tr>
+              <td><a href="system.html#ipc">IPC</a></td>
+              <td>
+                64 KiB a request, 1 MiB a reply, 16 connections open at once
+              </td>
+            </tr>
+            <tr>
+              <td><a href="services.html#sounds">Sounds</a></td>
+              <td>WAV files up to 16 MiB</td>
+            </tr>
+            <tr>
+              <td><a href="services.html#spectrum">Spectrum</a></td>
+              <td>256 bands</td>
+            </tr>
+            <tr>
+              <td>
+                <a href="drawing.html#video"><code>Video</code></a>
+              </td>
+              <td>
+                <code>decode_size</code> up to 4096 pixels a side and 16 MiB a
+                frame; <code>fps</code> from 1 to 60
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <a href="drawing.html#shaders"><code>ShaderEffect</code></a>
+              </td>
+              <td>
+                64 KiB of WGSL; offscreen targets up to 4096 pixels a side and
+                16 MiB
+              </td>
+            </tr>
+            <tr>
+              <td><a href="styles.html#gradients">Gradients</a></td>
+              <td>Six stops between the ends</td>
+            </tr>
+            <tr>
+              <td>
+                <a href="styles.html#fonts"><code>Font::named</code></a>
+              </td>
+              <td>
+                128 family names of up to 256 bytes; past that,
+                <code>sans-serif</code>
+              </td>
+            </tr>
+            <tr>
+              <td><a href="services.html#tray">Tray</a> icon pixmaps</td>
+              <td>512 pixels a side</td>
+            </tr>
+            <tr>
+              <td>A window's buffer</td>
+              <td>16384 pixels a side</td>
+            </tr>
+            <tr>
+              <td><a href="compositors.html#toplevels">Toplevels</a></td>
+              <td>1024 windows; titles and app ids cut to 4 KiB</td>
+            </tr>
+          </tbody>
+        </table>
       </article>
     </main>
   </body>

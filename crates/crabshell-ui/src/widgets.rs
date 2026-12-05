@@ -1037,7 +1037,11 @@ impl Icon {
 /// to 4K before using it.
 ///
 /// A GIF of more than one frame plays while it is drawn, at its own
-/// delays, looping as the file says. The filters run once on the picture
+/// delays, looping as the file says, and repaints its box on each frame.
+/// Its frames are kept at the size drawn, in buffer pixels, at most 8 Mi
+/// pixels together, so a full-screen GIF on a 1080p output of more than
+/// four frames shows its first frame only, and at scale 2 every one does.
+/// The filters run once on the picture
 /// at the size drawn, and the result is cached, so a filtered image costs
 /// what a plain one does to draw.
 ///

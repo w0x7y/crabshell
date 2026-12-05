@@ -80,7 +80,7 @@ every widget property takes a value or a closure. a closure runs again when a si
 
 ### costs and limits
 
-a still bar uses about 22 MiB and wakes once a minute for its clock. these cost far more, and [what costs memory and cpu](docs/site/docs/performance.html) has the rest
+a still bar uses about 23 MiB and wakes once a minute for its clock. these cost far more, and [what costs memory and cpu](docs/site/docs/performance.html) has the rest
 
 ~ the gpu renderer holds about 53 MiB on an amd integrated gpu and 350–490 MiB with nvidia's driver, even idle, against about 20 MiB on the cpu. keep the cpu renderer unless you've measured dropped frames\
 ~ a full-screen animated shader at 20–30 fps took 7–18% of a core, on top of the gpu renderer's memory\

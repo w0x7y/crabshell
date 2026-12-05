@@ -30,7 +30,7 @@
       <article>
         <h1>What costs memory and CPU</h1>
         <p class="lede">
-          A still bar uses about 22 MiB and wakes once a minute for its clock.
+          A still bar uses about 23 MiB and wakes once a minute for its clock.
           Most features keep it there. The ones on this page don't, and each
           says what it cost when measured and how to keep the cost down.
         </p>
@@ -84,9 +84,9 @@
           A <a href="drawing.html#shaders"><code>ShaderEffect</code></a> needs
           the GPU renderer, so it brings that memory with it. Animated, it
           redraws its box every frame: a full-screen 1080p shader at 20 to 30
-          fps took 7 to 18% of a CPU core on an RTX 3080 Ti and kept the GPU
-          busy. Animate small areas, bind <code>time</code> only while something
-          moves, and pause while the desktop is covered with
+          fps took 7 to 18% of a CPU core on an RTX 3080 Ti. Animate small
+          areas, bind <code>time</code> only while something moves, and pause
+          while the desktop is covered with
           <a href="motion.html#desktop-visible"
             ><code>cx.desktop_visible</code></a
           >.
@@ -97,22 +97,26 @@
           <code>ffmpeg</code> and copies every frame into the shell. A 24 fps
           1080p wallpaper loop took about 90% of a CPU core across the shell and
           ffmpeg, and ffmpeg held 540 MiB. A paused or hidden video stops ffmpeg
-          and costs nothing. Use video for short clips in small boxes, and a
+          and wakes nothing. Use video for short clips in small boxes, and a
           still picture for the wallpaper; for a video wallpaper,
           <code>mpvpaper</code> does the job outside the shell.
         </p>
         <p>
           An animated GIF repaints its box on every one of its frames, so a
           full-screen one redraws the screen at its frame rate. Its frames are
-          kept at the size drawn, up to 8 Mi pixels for all of them together,
-          within what the picture cache's 32 MiB has left; past that it shows
-          its first frame, logged once. A 1080p frame is about 2 million pixels,
-          so a full-screen GIF of more than four frames shows still.
+          kept at the size drawn, in buffer pixels, up to 8 Mi pixels for all of
+          them together and within what the picture cache's 32 MiB has left.
+          Decoding them may come to 64 Mi pixels at the GIF's own size. Past
+          either, it shows its first frame, logged once. A full-screen frame on
+          a 1080p monitor is about 2 million pixels at scale 1 and 8 million at
+          scale 2, so a full-screen GIF of more than four frames shows still at
+          scale 1, and every animated one does at scale 2. Other pictures in the
+          cache lower that count.
         </p>
         <h2 id="canvas">Large canvases</h2>
         <p>
           On the CPU, a <a href="drawing.html#canvas"><code>Canvas</code></a>
-          strokes its paths once a frame, then every repainted 64-pixel tile it
+          strokes its paths once a draw, then every repainted 64-pixel tile it
           covers fills all of them. A frame costs about the drawing's length
           times the tiles repainted. A small canvas is cheap. A screen-sized one
           whose drawing changes every frame repaints the whole screen: nine wide
@@ -172,12 +176,12 @@
         </p>
         <p>
           The supervisor starts the shell with glibc's
-          <code>mmap</code> threshold fixed at 128 KiB. Without it, glibc keeps
-          a replaced wallpaper's buffers in the heap: 41 MiB for a 4K picture. A
-          shell run without <code>crabshell run</code> that changes wallpapers
-          should set
-          <code>GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072</code>
-          itself.
+          <code>mmap</code> threshold fixed at 128 KiB, and a shell started any
+          other way starts itself again with it, so code in
+          <code>main</code> before <code>crabshell::run</code> runs twice.
+          Without it, glibc keeps a replaced wallpaper's buffers in the heap: 41
+          MiB for a 4K picture. A setuid shell can't start itself again, so it
+          logs why and runs without.
         </p>
         <h2 id="motion">Animation</h2>
         <p>
@@ -256,6 +260,23 @@
                 <a href="motion.html#timers"><code>cx.interval</code></a>
               </td>
               <td>Every period, until stopped</td>
+            </tr>
+            <tr>
+              <td>
+                <a href="services.html#network"
+                  ><code>network.scanner()</code></a
+                >
+              </td>
+              <td>
+                A Wi-Fi scan every 10 s while the context that called
+                <code>cx.network()</code> lives
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <a href="services.html#weather"><code>cx.weather</code></a>
+              </td>
+              <td>A fetch every 30 minutes while a caller's context lives</td>
             </tr>
             <tr>
               <td>
