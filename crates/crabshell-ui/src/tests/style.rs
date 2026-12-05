@@ -2,8 +2,8 @@
 
 use super::all;
 use crate::{
-  Border, BorderSide, Color, Font, Gradient, GradientShape, Mask, Padding, Point, Radii, Rect,
-  Shadow, Style,
+  Animate, Border, BorderSide, Color, Font, Gradient, GradientShape, Mask, Padding, Point, Radii,
+  Rect, Shadow, Style,
 };
 
 #[test]

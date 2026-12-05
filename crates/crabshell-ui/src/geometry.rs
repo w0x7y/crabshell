@@ -388,6 +388,24 @@ impl Matrix4 {
   }
 }
 
+/// Each of the sixteen numbers moves on its own.
+impl crate::Animate for Matrix4 {
+  fn lerp(&self, to: &Matrix4, t: f32) -> Matrix4 {
+    Matrix4::lerp(self, to, t)
+  }
+
+  fn numbers(&self, out: &mut Vec<f32>) {
+    out.extend(self.cols.as_flattened());
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Matrix4 {
+    let cols = self
+      .cols
+      .map(|col| col.map(|n| crate::Animate::with_numbers(&n, numbers)));
+    Matrix4 { cols }
+  }
+}
+
 /// Exact quarter turns so 90/180/270-degree rotations stay crisp.
 fn degrees_sin_cos(degrees: f32) -> (f32, f32) {
   let degrees = if degrees.is_finite() {

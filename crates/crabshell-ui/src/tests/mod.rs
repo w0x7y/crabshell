@@ -68,6 +68,7 @@ mod sequence;
 mod services;
 mod slider;
 mod spring;
+mod spring_fades;
 mod style;
 mod style_calls;
 mod text;

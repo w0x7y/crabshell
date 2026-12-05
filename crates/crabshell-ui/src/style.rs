@@ -641,6 +641,21 @@ impl BorderSide {
     }
   }
 
+  /// The side 0 wide in its colors made transparent, to fade from or to.
+  fn clear(&self) -> BorderSide {
+    let clear = |c: Color| Color::rgba(c.r, c.g, c.b, 0);
+    BorderSide {
+      width: 0.0,
+      color: clear(self.color),
+      inner: self.inner.map(clear),
+      dash: self.dash,
+    }
+  }
+}
+
+/// A side's width and colors move, an inner color only one side sets from
+/// or to the side's own; its dashes are the target's.
+impl Animate for BorderSide {
   fn lerp(&self, to: &BorderSide, t: f32) -> BorderSide {
     let inner = match (self.inner, to.inner) {
       (None, None) => None,
@@ -654,13 +669,19 @@ impl BorderSide {
     }
   }
 
-  /// The side 0 wide in its colors made transparent, to fade from or to.
-  fn clear(&self) -> BorderSide {
-    let clear = |c: Color| Color::rgba(c.r, c.g, c.b, 0);
+  fn numbers(&self, out: &mut Vec<f32>) {
+    out.push(self.width);
+    self.color.numbers(out);
+    if let Some(inner) = self.inner {
+      inner.numbers(out);
+    }
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> BorderSide {
     BorderSide {
-      width: 0.0,
-      color: clear(self.color),
-      inner: self.inner.map(clear),
+      width: self.width.with_numbers(numbers),
+      color: self.color.with_numbers(numbers),
+      inner: self.inner.map(|inner| inner.with_numbers(numbers)),
       dash: self.dash,
     }
   }
@@ -702,6 +723,18 @@ impl Border {
     self.sides().map(|side| side.drawn_width())
   }
 
+  fn clear(&self) -> Border {
+    Border {
+      top: self.top.clear(),
+      right: self.right.clear(),
+      bottom: self.bottom.clear(),
+      left: self.left.clear(),
+    }
+  }
+}
+
+/// Each side moves on its own.
+impl Animate for Border {
   fn lerp(&self, to: &Border, t: f32) -> Border {
     Border {
       top: self.top.lerp(&to.top, t),
@@ -711,12 +744,18 @@ impl Border {
     }
   }
 
-  fn clear(&self) -> Border {
+  fn numbers(&self, out: &mut Vec<f32>) {
+    for side in self.sides() {
+      side.numbers(out);
+    }
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Border {
     Border {
-      top: self.top.clear(),
-      right: self.right.clear(),
-      bottom: self.bottom.clear(),
-      left: self.left.clear(),
+      top: self.top.with_numbers(numbers),
+      right: self.right.with_numbers(numbers),
+      bottom: self.bottom.with_numbers(numbers),
+      left: self.left.with_numbers(numbers),
     }
   }
 }
@@ -771,16 +810,6 @@ impl Radii {
       top_right,
       bottom_right,
       bottom_left,
-    }
-  }
-
-  /// `t` of the way to `to`, each corner on its own.
-  pub(crate) fn lerp(&self, to: &Radii, t: f32) -> Radii {
-    Radii {
-      top_left: self.top_left.lerp(&to.top_left, t),
-      top_right: self.top_right.lerp(&to.top_right, t),
-      bottom_right: self.bottom_right.lerp(&to.bottom_right, t),
-      bottom_left: self.bottom_left.lerp(&to.bottom_left, t),
     }
   }
 
@@ -857,6 +886,33 @@ pub(crate) fn fit_corners(corners: [f32; 4], width: f32, height: f32) -> [f32; 4
       factor.min(side.max(0.0) / radii)
     });
   corners.map(|r| r * factor)
+}
+
+/// Each corner moves on its own.
+impl Animate for Radii {
+  fn lerp(&self, to: &Radii, t: f32) -> Radii {
+    Radii {
+      top_left: self.top_left.lerp(&to.top_left, t),
+      top_right: self.top_right.lerp(&to.top_right, t),
+      bottom_right: self.bottom_right.lerp(&to.bottom_right, t),
+      bottom_left: self.bottom_left.lerp(&to.bottom_left, t),
+    }
+  }
+
+  fn numbers(&self, out: &mut Vec<f32>) {
+    out.extend(self.corners());
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Radii {
+    let [top_left, top_right, bottom_right, bottom_left] =
+      self.corners().map(|corner| corner.with_numbers(numbers));
+    Radii {
+      top_left,
+      top_right,
+      bottom_right,
+      bottom_left,
+    }
+  }
 }
 
 /// Colors that blend into each other across a widget's box, drawn over
@@ -1010,7 +1066,7 @@ impl Gradient {
 
   /// `t` of the way from this gradient to `to`, or `None` when their
   /// shapes or numbers of colors differ.
-  fn lerp(&self, to: &Gradient, t: f32) -> Option<Gradient> {
+  fn blend(&self, to: &Gradient, t: f32) -> Option<Gradient> {
     let shape = match (self.shape, to.shape) {
       (GradientShape::Linear(from), GradientShape::Linear(to)) => {
         GradientShape::Linear(from.lerp(&to, t))
@@ -1050,6 +1106,40 @@ impl Gradient {
       color.a = 0;
     }
     self
+  }
+}
+
+/// Its angle, center, radius and stops move. One of another shape, number
+/// of colors, or with a radius only one sets is the target at once.
+impl Animate for Gradient {
+  fn lerp(&self, to: &Gradient, t: f32) -> Gradient {
+    self.blend(to, t).unwrap_or(*to)
+  }
+
+  fn numbers(&self, out: &mut Vec<f32>) {
+    if let GradientShape::Linear(angle) | GradientShape::Sweep(angle) = self.shape {
+      out.push(angle);
+    }
+    self.center.numbers(out);
+    out.extend(self.radius);
+    for (at, color) in self.stops() {
+      out.push(*at);
+      color.numbers(out);
+    }
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Gradient {
+    let mut gradient = *self;
+    if let GradientShape::Linear(angle) | GradientShape::Sweep(angle) = &mut gradient.shape {
+      *angle = angle.with_numbers(numbers);
+    }
+    gradient.center = self.center.with_numbers(numbers);
+    gradient.radius = self.radius.map(|radius| radius.with_numbers(numbers));
+    for (at, color) in &mut gradient.stops[..usize::from(self.count)] {
+      *at = at.with_numbers(numbers);
+      *color = color.with_numbers(numbers);
+    }
+    gradient
   }
 }
 
@@ -1207,7 +1297,18 @@ impl Shadow {
     )
   }
 
-  /// `t` of the way to `to`.
+  /// This shadow, transparent.
+  fn clear(self) -> Shadow {
+    Shadow {
+      color: Color::rgba(self.color.r, self.color.g, self.color.b, 0),
+      ..self
+    }
+  }
+}
+
+/// Its place, blur, spread and color move; whether it is inset, cut out or
+/// cast by the content is the target's at once.
+impl Animate for Shadow {
   fn lerp(&self, to: &Shadow, t: f32) -> Shadow {
     Shadow {
       x: self.x.lerp(&to.x, t),
@@ -1215,18 +1316,25 @@ impl Shadow {
       blur: self.blur.lerp(&to.blur, t),
       spread: self.spread.lerp(&to.spread, t),
       color: self.color.lerp(&to.color, t),
-      // Not numbers: they change at once.
       cut_out: to.cut_out,
       follow_content: to.follow_content,
       inset: to.inset,
     }
   }
 
-  /// This shadow, transparent.
-  fn clear(self) -> Shadow {
+  fn numbers(&self, out: &mut Vec<f32>) {
+    out.extend([self.x, self.y, self.blur, self.spread]);
+    self.color.numbers(out);
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Shadow {
     Shadow {
-      color: Color::rgba(self.color.r, self.color.g, self.color.b, 0),
-      ..self
+      x: self.x.with_numbers(numbers),
+      y: self.y.with_numbers(numbers),
+      blur: self.blur.with_numbers(numbers),
+      spread: self.spread.with_numbers(numbers),
+      color: self.color.with_numbers(numbers),
+      ..*self
     }
   }
 }
@@ -1380,6 +1488,68 @@ impl Property {
         into.transform_3d = from.transform_3d;
       }
     }
+  }
+
+  /// Writes the numbers of this group of `style` to `out`, those a spring
+  /// moves, as [`Animate::numbers`] does; an unset field has none.
+  pub(crate) fn numbers(self, style: &Style, out: &mut Vec<f32>) {
+    fn put<T: Animate>(field: Option<T>, out: &mut Vec<f32>) {
+      if let Some(value) = field {
+        value.numbers(out);
+      }
+    }
+    match self {
+      Property::Background => put(style.background, out),
+      Property::Gradient => put(style.gradient, out),
+      Property::Shadow => put(style.shadow, out),
+      Property::Color => put(style.color, out),
+      Property::Border => put(style.border, out),
+      Property::Radius => put(style.radius, out),
+      Property::Opacity => put(style.opacity, out),
+      Property::Transform => {
+        put(style.translate, out);
+        put(style.scale, out);
+        put(style.rotate, out);
+        put(style.origin, out);
+        put(style.perspective, out);
+        put(style.rotate_x, out);
+        put(style.rotate_y, out);
+        put(style.translate_z, out);
+        put(style.transform_3d, out);
+      }
+    }
+  }
+
+  /// `style` with this group's set fields taken from `numbers`, in the
+  /// order [`numbers`](Self::numbers) writes them.
+  pub(crate) fn with_numbers(self, style: &Style, numbers: &[f32]) -> Style {
+    fn take<T: Animate>(field: &mut Option<T>, numbers: &mut std::slice::Iter<'_, f32>) {
+      if let Some(value) = field {
+        *value = value.with_numbers(numbers);
+      }
+    }
+    let (mut style, numbers) = (*style, &mut numbers.iter());
+    match self {
+      Property::Background => take(&mut style.background, numbers),
+      Property::Gradient => take(&mut style.gradient, numbers),
+      Property::Shadow => take(&mut style.shadow, numbers),
+      Property::Color => take(&mut style.color, numbers),
+      Property::Border => take(&mut style.border, numbers),
+      Property::Radius => take(&mut style.radius, numbers),
+      Property::Opacity => take(&mut style.opacity, numbers),
+      Property::Transform => {
+        take(&mut style.translate, numbers);
+        take(&mut style.scale, numbers);
+        take(&mut style.rotate, numbers);
+        take(&mut style.origin, numbers);
+        take(&mut style.perspective, numbers);
+        take(&mut style.rotate_x, numbers);
+        take(&mut style.rotate_y, numbers);
+        take(&mut style.translate_z, numbers);
+        take(&mut style.transform_3d, numbers);
+      }
+    }
+    style
   }
 }
 
@@ -2564,9 +2734,9 @@ impl Style {
     };
     let blend = at(Property::Gradient);
     let gradient = match (self.gradient, to.gradient) {
-      (Some(from), Some(end)) => from.lerp(&end, blend).or(to.gradient),
-      (None, Some(end)) => end.clear().lerp(&end, blend),
-      (Some(from), None) => from.lerp(&from.clear(), blend),
+      (Some(from), Some(end)) => from.blend(&end, blend).or(to.gradient),
+      (None, Some(end)) => end.clear().blend(&end, blend),
+      (Some(from), None) => from.blend(&from.clear(), blend),
       (None, None) => None,
     };
     let cast = at(Property::Shadow);

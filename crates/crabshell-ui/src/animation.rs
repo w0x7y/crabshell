@@ -313,12 +313,12 @@ impl Transition {
 
   /// A transition on `spring`, as Qt's `SpringAnimation`: it moves by the
   /// spring's physics, not over a set time, and ends when the spring comes
-  /// to rest. [`Cx::animate`], [`Cx::animation`] and [`Cx::spring`] keep
-  /// their speed through a new target, so a value chasing a moving target
-  /// never stops dead. Everything else that takes a transition moves from
-  /// rest each time, over the time a still value takes to settle on a
-  /// target 1 away, as a sequence's steps, a cycle's rounds, style fades
-  /// and image fades do.
+  /// to rest. [`Cx::animate`], [`Cx::animation`], [`Cx::spring`], style
+  /// fades and [`displaced`](crate::Row::displaced) slides keep their
+  /// speed through a new target, so a value chasing a moving target never
+  /// stops dead. Everything else that takes a transition moves from rest
+  /// each time, over the time a still value takes to settle on a target 1
+  /// away, as a sequence's steps, a cycle's rounds and image fades do.
   /// [`delay`](Self::delay) and [`max_fps`](Self::max_fps) apply; `ms` and
   /// `easing` don't. A spring that isn't valid (see [`Spring`]) jumps.
   ///

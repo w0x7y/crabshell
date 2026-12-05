@@ -18,7 +18,7 @@ use crabshell_reactive::Signal;
 use taffy::TaffyTree;
 
 use crate::access::Accessibility;
-use crate::animation::{self, Transition};
+use crate::animation::{self, SpringMotion, Transition};
 use crate::canvas::CanvasNode;
 use crate::cx::{Anchor, Cx};
 use crate::floating::FloatingState;
@@ -208,6 +208,9 @@ pub(crate) struct Node {
   /// clock step whether it was replaced.
   pub(crate) displace: Point,
   pub(crate) slides: u64,
+  /// The slide under way on a spring, in its parent's coordinates, so the
+  /// next one carries its speed on.
+  pub(crate) glide: Option<SpringMotion>,
   /// Written with `rect` when a layout changes it.
   pub(crate) geometry: Option<Signal<Rect>>,
   /// What `geometry` was last written, so a layout that moves nothing
@@ -516,18 +519,48 @@ pub(crate) struct Fade {
 }
 
 /// One property's fade: when it began, unset until the clock's first
-/// tick, over what, and how far it has gone, eased.
-#[derive(Clone, Copy)]
+/// tick, over what, and how far it has gone, eased. One on a spring moves
+/// its group's numbers instead, and stays at 1.
 pub(crate) struct Run {
   start: Option<Instant>,
   transition: Transition,
   t: f32,
+  spring: Option<(SpringMotion, Vec<f32>)>,
+}
+
+impl Run {
+  /// A fade of `property` over `transition` from `from` to `to`, carrying
+  /// on the speed of `before`, the spring it interrupts, on a spring.
+  fn new(
+    property: Property,
+    transition: Transition,
+    from: &Style,
+    to: &Style,
+    before: Option<SpringMotion>,
+  ) -> Run {
+    let spring = transition.spring.and_then(|spring| {
+      // Each end as a fade sees it: a field only one sets is cleared.
+      let (mut at, mut goal) = (Vec::new(), Vec::new());
+      property.numbers(&from.lerp(to, [0.0; Property::COUNT]), &mut at);
+      property.numbers(&from.lerp(to, [1.0; Property::COUNT]), &mut goal);
+      let moves = at != goal || before.is_some();
+      let fits = at.len() == goal.len() && at.iter().chain(&goal).all(|n| n.is_finite());
+      let delay = std::time::Duration::from_millis(transition.delay.into());
+      (moves && fits).then(|| (SpringMotion::new(spring, &at, &goal, delay, before), at))
+    });
+    Run {
+      start: animation::start_time(),
+      transition,
+      t: if spring.is_some() { 1.0 } else { 0.0 },
+      spring,
+    }
+  }
 }
 
 impl Fade {
   /// How far each property has gone; 1 for one at rest.
   fn progress(&self) -> [f32; Property::COUNT] {
-    self.runs.map(|run| run.map_or(1.0, |run| run.t))
+    std::array::from_fn(|i| self.runs[i].as_ref().map_or(1.0, |run| run.t))
   }
 }
 
@@ -581,6 +614,7 @@ impl Node {
       slide: None,
       displace: Point::default(),
       slides: 0,
+      glide: None,
       geometry: None,
       written: None,
       mapped: None,
@@ -619,10 +653,15 @@ impl Node {
       Some(fade) => {
         let effective = self.effective_style();
         let mut shown = fade.from.lerp(&effective, fade.progress());
-        // A group at rest shows its style exactly, not a rounding away.
         for property in Property::ALL {
-          if fade.runs[property as usize].is_none() {
-            property.copy(&mut shown, &effective);
+          match &fade.runs[property as usize] {
+            // A group at rest shows its style exactly, not a rounding away.
+            None => property.copy(&mut shown, &effective),
+            Some(Run {
+              spring: Some((_, numbers)),
+              ..
+            }) => shown = property.with_numbers(&shown, numbers),
+            Some(_) => {}
           }
         }
         shown
@@ -1793,7 +1832,7 @@ impl Tree {
       let drawn = node.rect.is_some();
       let mut fade = node.fade.take().unwrap_or(Fade {
         from: shown,
-        runs: [None; Property::COUNT],
+        runs: [const { None }; Property::COUNT],
         generation: 0,
       });
       let mut started = false;
@@ -1808,12 +1847,14 @@ impl Tree {
           }
           continue;
         }
+        let slot = &mut fade.runs[property as usize];
+        let before = slot
+          .take()
+          .and_then(|run| run.spring)
+          .map(|(motion, _)| motion);
         property.copy(&mut fade.from, &shown);
-        fade.runs[property as usize] = transition.map(|transition| Run {
-          start: animation::start_time(),
-          transition,
-          t: 0.0,
-        });
+        *slot =
+          transition.map(|transition| Run::new(property, transition, &fade.from, &after, before));
         started |= transition.is_some();
       }
       if started {
@@ -1882,16 +1923,35 @@ impl Tree {
             let Some(run) = slot else {
               continue;
             };
-            let begun = *run.start.get_or_insert(now);
-            let (t, done) = run.transition.progress(begun, now);
-            changed |= done || t != run.t;
+            let (done, until) = match &mut run.spring {
+              Some((motion, numbers)) => {
+                let at = motion.at(now);
+                changed |= at.as_ref() != Some(numbers);
+                // Still through its delay, it sleeps until the pull begins.
+                let until = match motion.pull() {
+                  Some(pull) if now < pull && motion.still_until_pull() => Some(pull),
+                  _ => run.transition.rest_for(0.0, true).map(|rest| now + rest),
+                };
+                let done = at.is_none();
+                if let Some(at) = at {
+                  *numbers = at;
+                }
+                (done, until)
+              }
+              None => {
+                let begun = *run.start.get_or_insert(now);
+                let (t, done) = run.transition.progress(begun, now);
+                changed |= done || t != run.t;
+                run.t = t;
+                (done, run.transition.rest_until(begun, now))
+              }
+            };
             if done {
               *slot = None;
               continue;
             }
-            run.t = t;
             ended = false;
-            rest = match (rest, run.transition.rest_until(begun, now)) {
+            rest = match (rest, until) {
               (Some(Some(a)), Some(b)) => Some(Some(a.min(b))),
               (Some(None), Some(b)) => Some(Some(b)),
               _ => None,
@@ -1951,6 +2011,15 @@ impl Tree {
     if by == node.displace {
       return;
     }
+    // On a spring it moves where it is drawn toward its place, so a slide
+    // it is still in carries its speed on.
+    let before = node.glide.take();
+    if let Some(spring) = transition.spring.filter(|_| !transition.length().is_zero()) {
+      let from = [location.x + by.x, location.y + by.y];
+      let delay = std::time::Duration::from_millis(transition.delay.into());
+      let goal = [location.x, location.y];
+      node.glide = Some(SpringMotion::new(spring, &from, &goal, delay, before));
+    }
     node.displace = by;
     node.slides += 1;
     let generation = node.slides;
@@ -1969,15 +2038,34 @@ impl Tree {
           return true;
         };
         let begun = *started.get_or_insert(now);
-        let (t, ended) = transition.progress(begun, now);
-        let left = if ended { 0.0 } else { 1.0 - t };
+        let (t, mut ended) = transition.progress(begun, now);
+        let mut until = transition.rest_until(begun, now);
         let mut mine = false;
         tree.update(id, |node| {
           if node.slides != generation {
             return Change::None;
           }
           mine = true;
-          let at = Point::new(by.x * left, by.y * left);
+          let at = match node.glide.as_mut() {
+            Some(glide) => {
+              let at = glide.at(now);
+              ended = at.is_none();
+              until = match glide.pull() {
+                Some(pull) if now < pull && glide.still_until_pull() => Some(pull),
+                _ => transition.rest_for(0.0, true).map(|rest| now + rest),
+              };
+              at.map_or(Point::default(), |at| {
+                Point::new(at[0] - location.x, at[1] - location.y)
+              })
+            }
+            None => {
+              let left = if ended { 0.0 } else { 1.0 - t };
+              Point::new(by.x * left, by.y * left)
+            }
+          };
+          if ended {
+            node.glide = None;
+          }
           if std::mem::replace(&mut node.displace, at) == at {
             Change::None
           } else {
@@ -1985,7 +2073,7 @@ impl Tree {
           }
         });
         if mine && !ended {
-          animation::rest(transition.rest_until(begun, now), now, None, None);
+          animation::rest(until, now, None, None);
         }
         mine && !ended
       }),

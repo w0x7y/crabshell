@@ -167,7 +167,8 @@ const BREATHE: Transition = Transition::new(1000).easing(Easing::InOutSine).max_
           <code>cx.animate(target, transition)</code> returns a signal that
           follows a closure, moving to each new value instead of jumping. The
           value is an <code>f32</code>, a <code>Point</code>, a
-          <code>Color</code>, or your own type that implements
+          <code>Color</code>, a style group such as <code>Radii</code> or
+          <code>Shadow</code>, or your own type that implements
           <code>Animate</code>.
         </p>
         <pre><code class="rs">let picked = cx.signal(0_usize);
@@ -241,16 +242,18 @@ PanelWindow::new().on_key(move |_cx, event| {
         <pre><code class="rs">const BOUNCE: Transition = Transition::spring(Spring::new(380.0, 0.8));
 
 let x = cx.animate(move || target.get(), BOUNCE);
-let p = cx.spring(move || spot.get(), Spring::default()); // the same, as an Animation</code></pre>
+let p = cx.spring(move || spot.get(), Spring::default()); // the same, as an Animation
+const CARD: Style = Style::new().transition(BOUNCE); // hover fades on a spring</code></pre>
         <p>
           It ends the frame every number is within <code>epsilon</code> of the
           target and moving slower than ten <code>epsilon</code>s a second,
           lands exactly on it, and the clock stops. <code>ms</code> and
           <code>easing</code> are ignored; <code>delay</code> and
           <code>max_fps</code> apply. <code>cx.animate</code>,
-          <code>cx.animation</code> and <code>cx.spring</code> keep their speed
-          through a new target. Sequence steps, cycles, style fades and the rest
-          start from rest each time, over the time the spring takes to settle.
+          <code>cx.animation</code>, <code>cx.spring</code>, style fades and
+          <code>.displaced</code> keep their speed through a new target.
+          Sequence steps, cycles and the rest start from rest each time, over
+          the time the spring takes to settle.
         </p>
         <p>
           Your own <code>Animate</code> type lists its numbers for a spring with
