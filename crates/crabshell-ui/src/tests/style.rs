@@ -623,6 +623,26 @@ fn a_side_fades_each_color_and_an_inner_one_from_the_side_color() {
 }
 
 #[test]
+fn a_side_dashes_on_its_own_and_a_fade_takes_the_end_dash() {
+  const WHITE: Color = Color::rgb(255, 255, 255);
+  const DASHED: BorderSide = BorderSide::new(2.0, WHITE).dash(6.0, 4.0);
+  assert_eq!(DASHED.dash, Some((6.0, 4.0)));
+  assert_eq!(BorderSide::new(2.0, WHITE).dash, None);
+  let solid = BorderSide::new(2.0, WHITE);
+  const TOP_ONLY: Style = Style::new().border_sides([
+    DASHED,
+    BorderSide::new(2.0, WHITE),
+    BorderSide::new(2.0, WHITE),
+    BorderSide::new(2.0, WHITE),
+  ]);
+  let border = TOP_ONLY.border.expect("a border");
+  assert_eq!(border.right.dash, None);
+  let to = Style::new().border_sides([solid, DASHED, solid, solid]);
+  let half = TOP_ONLY.lerp(&to, all(0.5)).border.expect("a border");
+  assert_eq!((half.top.dash, half.right.dash), (None, Some((6.0, 4.0))));
+}
+
+#[test]
 fn border_dash_is_a_field_of_its_own() {
   const DASHED: Style = Style::new()
     .border(2.0, Color::rgb(1, 2, 3))

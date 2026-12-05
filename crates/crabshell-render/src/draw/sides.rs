@@ -14,11 +14,12 @@ pub(crate) type Sides = [f32; 4];
 /// pixels.
 pub(crate) type Area = [f32; 4];
 
-/// Whether `border` is one width and one color all round, which the plain
-/// ring draws, dashed or not.
+/// Whether `border` is one width and one color all round with no dash of
+/// a side's own, which the plain ring draws, dashed by the style or not.
 pub(crate) fn uniform(border: &Border) -> Option<Color> {
   let [top, right, bottom, left] = border.sides();
-  (top == right && top == bottom && top == left && top.inner.is_none()).then_some(top.color)
+  let plain = top.inner.is_none() && top.dash.is_none();
+  (top == right && top == bottom && top == left && plain).then_some(top.color)
 }
 
 /// `corners` inside a border `widths` wide: each corner's radius less the
@@ -48,12 +49,15 @@ pub(crate) fn inside([left, top, right, bottom]: Area, widths: Sides) -> Option<
 /// The outlines to fill, each in one color, for `border` drawn inside
 /// `area` with `corners`, its sides `widths` pixels wide: the outer band in
 /// the sides' colors, then the inner one in their inner colors. A side with
-/// an inner color gives its inner half, rounded down, to it.
+/// an inner color gives its inner half, rounded down, to it. A side with a
+/// dash of its own, or else `dash`, the style's, in logical pixels at
+/// `scale`, is cut to its dashes, or drawn as round dots in its color.
 pub(crate) fn pieces(
   area: Area,
   corners: Corners,
   widths: Sides,
   border: &Border,
+  (dash, scale): (Option<(f32, f32)>, f32),
 ) -> Vec<(Vec<(f32, f32)>, Color)> {
   let sides = border.sides();
   let inner: Sides = std::array::from_fn(|index| match sides[index].inner {
@@ -61,19 +65,65 @@ pub(crate) fn pieces(
     None => 0.0,
   });
   let outer: Sides = std::array::from_fn(|index| widths[index] - inner[index]);
-  let colors = sides.map(|side| side.color);
-  let mut out: Vec<_> = band(area, corners, outer)
-    .into_iter()
-    .map(|(side, points)| (points, colors[side]))
-    .collect();
+  let mut bands = vec![(band(area, corners, outer), sides.map(|side| side.color))];
   if let Some(within) = inside(area, outer) {
     let colors = sides.map(|side| side.inner.unwrap_or(side.color));
-    let inner_band = band(within, inset_sides(corners, outer), inner);
-    out.extend(
-      inner_band
-        .into_iter()
-        .map(|(side, points)| (points, colors[side])),
-    );
+    bands.push((band(within, inset_sides(corners, outer), inner), colors));
+  }
+  // Each side's middle line runs from its neighbors' middle lines, along
+  // x for the top and bottom and y for the left and right.
+  let [left, top, right, bottom] = area;
+  let [wt, wr, wb, wl] = widths;
+  let across = [left + wl / 2.0, right - wr / 2.0];
+  let down = [top + wt / 2.0, bottom - wb / 2.0];
+  let runs = [across, down, across, down];
+  let middles = [down[0], across[1], down[1], across[0]];
+  let along = |side: usize, (x, y): (f32, f32)| if matches!(side, 0 | 2) { x } else { y };
+  // Where each dashed side's dashes are centered, and how long they are.
+  let dashes: [Option<(Vec<f32>, f32)>; 4] = std::array::from_fn(|side| {
+    let (on, off) = sides[side].dash.or(dash)?;
+    let [start, end] = runs[side];
+    let (on, off) = super::fit_dash(end - start, on * scale, off * scale)?;
+    let count = ((end - start) / (on + off)).round() as usize;
+    let centers = (0..=count)
+      .map(|step| start + step as f32 * (on + off))
+      .collect();
+    Some((centers, on))
+  });
+  let mut out = Vec::new();
+  for (pieces, colors) in bands {
+    for (side, points) in pieces {
+      match &dashes[side] {
+        None => out.push((points, colors[side])),
+        // Dots are drawn whole below.
+        Some((_, on)) if *on <= 0.0 => {}
+        Some((centers, on)) => out.extend(centers.iter().filter_map(|center| {
+          let (from, to) = (center - on / 2.0, center + on / 2.0);
+          let cut = clip(&points, |point| along(side, point) - from);
+          let cut = clip(&cut, |point| to - along(side, point));
+          (cut.len() >= 3).then_some((cut, colors[side]))
+        })),
+      }
+    }
+  }
+  for (side, dashed) in dashes.iter().enumerate() {
+    let Some((centers, on)) = dashed else {
+      continue;
+    };
+    let radius = widths[side] / 2.0;
+    if *on > 0.0 || radius <= 0.0 {
+      continue;
+    }
+    for &center in centers {
+      let (x, y) = if matches!(side, 0 | 2) {
+        (center, middles[side])
+      } else {
+        (middles[side], center)
+      };
+      let square = [x - radius, y - radius, x + radius, y + radius];
+      let dot = (0..4).flat_map(|index| arc(square, [radius; 4], index));
+      out.push((dot.collect(), sides[side].color));
+    }
   }
   out.retain(|(_, color)| color.a > 0);
   out

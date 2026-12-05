@@ -586,7 +586,13 @@ impl Encoder<'_, '_> {
     };
     let widths = self.border_widths(style);
     let Some(color) = sides::uniform(&border) else {
-      for (points, color) in sides::pieces(ltrb(area), corners, widths, &border) {
+      for (points, color) in sides::pieces(
+        ltrb(area),
+        corners,
+        widths,
+        &border,
+        (style.border_dash, self.scale),
+      ) {
         let mut piece = BezPath::new();
         for (index, (x, y)) in points.into_iter().enumerate() {
           let point = (f64::from(x), f64::from(y));

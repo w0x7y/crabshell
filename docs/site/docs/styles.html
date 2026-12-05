@@ -335,11 +335,12 @@ const PRESSED: Style = Style::new().border_sides([SHADED, LIT, LIT, SHADED]);</c
           crisp: a pixel on the line goes to the top at the top left and to the
           right or the bottom elsewhere, where Windows puts a bevel's dark
           edges. A rounded corner blends along the line. A side 0 wide draws
-          nothing and gives its corners to the side it meets. Dashes apply only
-          to a border that is the same all round. For a titled group box, place
-          the title with <code>top</code> and <code>left</code>, a negative
-          <code>top</code> to sit on the line, and give it the face color as its
-          background.
+          nothing and gives its corners to the side it meets.
+          <code>border_dash</code> dashes each side along its own length at its
+          own width, and <code>BorderSide::dash(on, off)</code> dashes one side
+          alone. For a titled group box, place the title with
+          <code>top</code> and <code>left</code>, a negative <code>top</code> to
+          sit on the line, and give it the face color as its background.
         </p>
         <h2 id="gradients">Gradients</h2>
         <pre><code class="rs">Gradient::linear(90.0, from, to)   // along a line: 0 runs bottom to top, 90 left to right

@@ -339,3 +339,43 @@ fn turned_labels() {
       )
   });
 }
+
+/// A card with a side each dashed, dotted, solid and dashed wider, and a
+/// rounded one whose uneven sides the style dashes, each along its own
+/// length.
+#[test]
+fn dashed_sides() {
+  let sides = [
+    BorderSide::new(2.0, Color::hex("#89b4fa")).dash(6.0, 4.0),
+    BorderSide::new(3.0, Color::hex("#f9e2af")).dash(0.0, 6.0),
+    BorderSide::new(2.0, Color::hex("#a6e3a1")),
+    BorderSide::new(4.0, Color::hex("#f38ba8")).dash(4.0, 3.0),
+  ];
+  let uneven = [1.0, 3.0, 2.0, 4.0].map(|width| BorderSide::new(width, Color::hex("#cba6f7")));
+  check("dashed_sides", (180.0, 60.0), |scene| {
+    let card = |style: Style| {
+      Row::new().style(
+        style
+          .background(Color::hex("#313244"))
+          .width(70.0)
+          .height(44.0),
+      )
+    };
+    scene
+      .panel()
+      .style(Style::new().background(Color::hex("#1e1e2e")))
+      .child(
+        Row::new()
+          .padding(8, 8)
+          .gap(16)
+          .align(Align::Start)
+          .child(card(Style::new().border_sides(sides)))
+          .child(card(
+            Style::new()
+              .border_sides(uneven)
+              .border_dash(5.0, 3.0)
+              .radius(10.0),
+          )),
+      )
+  });
+}

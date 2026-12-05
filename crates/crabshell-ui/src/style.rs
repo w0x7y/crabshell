@@ -596,6 +596,9 @@ pub struct BorderSide {
   pub color: Color,
   /// The color of the inner half, or `None` for one color.
   pub inner: Option<Color>,
+  /// The side's own dash, `on` and `off` in logical pixels, which wins
+  /// over the style's [`border_dash`](Style::border_dash).
+  pub dash: Option<(f32, f32)>,
 }
 
 impl BorderSide {
@@ -605,6 +608,7 @@ impl BorderSide {
       width,
       color,
       inner: None,
+      dash: None,
     }
   }
 
@@ -613,6 +617,17 @@ impl BorderSide {
   pub const fn inner(self, color: Color) -> BorderSide {
     BorderSide {
       inner: Some(color),
+      ..self
+    }
+  }
+
+  /// Dashes this side alone along its middle line, `on` and `off` logical
+  /// pixels, as Qt's `border-top-style: dashed` and its kin; an `on` of 0
+  /// draws round dots `off` apart. It works as
+  /// [`Style::border_dash`] does on each side.
+  pub const fn dash(self, on: f32, off: f32) -> BorderSide {
+    BorderSide {
+      dash: Some((on, off)),
       ..self
     }
   }
@@ -635,6 +650,7 @@ impl BorderSide {
       width: self.width.lerp(&to.width, t),
       color: self.color.lerp(&to.color, t),
       inner,
+      dash: to.dash,
     }
   }
 
@@ -645,6 +661,7 @@ impl BorderSide {
       width: 0.0,
       color: clear(self.color),
       inner: self.inner.map(clear),
+      dash: self.dash,
     }
   }
 }
@@ -1832,9 +1849,13 @@ impl Style {
   /// middle to middle. The dashes are stretched or squeezed a little so a
   /// whole number of them goes around. A number that isn't finite, a
   /// negative one, an `off` of 0 or a pattern shorter than a pixel draws
-  /// the border solid. It is a field of its own, so a hover style can
-  /// dash a border the style under it sets, and with no border it draws
-  /// nothing. A fade takes the end style's dash at once.
+  /// the border solid. A border whose sides differ is dashed a side at a
+  /// time, each along its own middle line at its own width, from where it
+  /// meets one neighbor's middle line to the other, and a side's own
+  /// [`dash`](BorderSide::dash) wins over this one. It is a field of its
+  /// own, so a hover style can dash a border the style under it sets, and
+  /// with no border it draws nothing. A fade takes the end style's dash at
+  /// once.
   ///
   /// ```
   /// use crabshell_ui::{Color, Style};

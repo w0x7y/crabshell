@@ -1653,7 +1653,13 @@ impl Painter<'_> {
     if inner.is_some_and(|inner| covers(pixmap, inner, sides::inset_sides(corners, widths))) {
       return;
     }
-    for (points, color) in sides::pieces(ltrb(area), corners, widths, &border) {
+    for (points, color) in sides::pieces(
+      ltrb(area),
+      corners,
+      widths,
+      &border,
+      (style.border_dash, self.grid.scale),
+    ) {
       let mut path = PathBuilder::new();
       for (index, (x, y)) in points.into_iter().enumerate() {
         if index == 0 {

@@ -264,7 +264,7 @@ fn an_inner_color_paints_the_inner_half_rounded_down_and_a_bare_side_gives_up_it
 }
 
 #[test]
-fn a_dash_on_uneven_sides_draws_them_solid() {
+fn a_dash_dashes_each_uneven_side_along_its_own_length() {
   let style = Style::new()
     .border_sides([
       BorderSide::new(2.0, RED),
@@ -275,8 +275,71 @@ fn a_dash_on_uneven_sides_draws_them_solid() {
     .border_dash(2.0, 2.0);
   for backend in backends() {
     let buffer = boxed(backend, style, None, 1.0);
-    let top: Vec<((u32, u32), Color)> = (2..28).map(|x| ((x, 0), RED)).collect();
-    check(&buffer, 1.0, &top, &format!("{backend:?}"));
+    // The top's middle line runs 28 from the left's to the right's: seven
+    // dashes of 2 and gaps of 2, centered on both ends.
+    check(
+      &buffer,
+      1.0,
+      &[
+        ((0, 0), RED),
+        ((4, 0), RED),
+        ((12, 1), RED),
+        ((14, 0), FILL),
+        ((15, 1), FILL),
+        // The left's runs 18, so its dashes stretch to 1.8 apart.
+        ((0, 8), GREEN),
+        ((1, 8), GREEN),
+        ((0, 6), FILL),
+      ],
+      &format!("{backend:?}"),
+    );
+  }
+}
+
+#[test]
+fn a_side_dashes_alone_at_its_own_width_and_dots_round() {
+  let sides = [
+    BorderSide::new(2.0, RED).dash(4.0, 4.0),
+    BorderSide::new(4.0, GREEN),
+    BorderSide::new(2.0, RED),
+    BorderSide::new(2.0, GREEN),
+  ];
+  let dotted = [
+    BorderSide::new(4.0, WHITE).dash(0.0, 8.0),
+    BorderSide::new(4.0, WHITE),
+    BorderSide::new(4.0, WHITE),
+    BorderSide::new(4.0, WHITE),
+  ];
+  for backend in backends() {
+    let what = format!("{backend:?}");
+    let buffer = boxed(backend, Style::new().border_sides(sides), None, 1.0);
+    // From the left's middle to the wide right's, 27: three gaps of 4.5.
+    let mut expected = vec![
+      ((10, 0), RED),
+      ((10, 1), RED),
+      ((19, 0), RED),
+      ((5, 0), FILL),
+      ((14, 1), FILL),
+    ];
+    // The others stay solid, the right 4 wide.
+    for y in 4..16 {
+      expected.extend([((26, y), GREEN), ((29, y), GREEN), ((0, y), GREEN)]);
+    }
+    check(&buffer, 1.0, &expected, &what);
+    let buffer = boxed(backend, Style::new().border_sides(dotted), None, 1.0);
+    let dots = [
+      ((10, 1), WHITE),
+      ((19, 2), WHITE),
+      ((14, 1), FILL),
+      ((15, 2), FILL),
+      ((0, 10), WHITE),
+    ];
+    check(&buffer, 1.0, &dots, &what);
+    // Four sides with the same dash of their own dash too.
+    let side = BorderSide::new(2.0, RED).dash(4.0, 4.0);
+    let all = Style::new().border_sides([side; 4]);
+    let buffer = boxed(backend, all, None, 1.0);
+    check(&buffer, 1.0, &[((5, 0), FILL), ((8, 0), RED)], &what);
   }
 }
 
