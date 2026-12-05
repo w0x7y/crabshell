@@ -497,6 +497,66 @@ mod accelerated {
     }
   }
 
+  /// A repaint whose edge crosses a moved card's rounded corner draws the
+  /// corner as a full draw does, through 2D and 3D layers.
+  #[test]
+  fn gpu_repaints_a_corner_of_a_moved_card_as_a_full_draw() {
+    for (depth, scale) in [0.0, 1.0]
+      .into_iter()
+      .flat_map(|depth| [1.0, 1.25, 1.5, 1.75, 2.0].map(|scale| (depth, scale)))
+    {
+      let mut gpu = gpu_scene();
+      let lit = gpu.cx.signal(false);
+      // A card laid out past the window's edge and moved to 62.5, 0.
+      let card = Style::new()
+        .width(80.0)
+        .height(40.0)
+        .shrink(0.0)
+        .radius(6.0)
+        .background(Color::hex("#45475a"))
+        .border(2.0, Color::hex("#fab387"));
+      let cards = Row::new()
+        .padding(0, 200)
+        .align(Align::Start)
+        .style(move || Style::new().translate(-137.5, 0.0).translate_z(depth))
+        .child(Row::new().style(card));
+      // A faint box over the card's top-left corner.
+      let faint = Row::new()
+        .padding(3, 66)
+        .align(Align::Start)
+        .child(Row::new().style(move || {
+          let alpha = if lit.get() { 40 } else { 20 };
+          Style::new()
+            .width(8.0)
+            .height(8.0)
+            .background(Color::rgba(255, 255, 255, alpha))
+        }));
+      let panel = gpu.panel().child(Stack::new().child(cards).child(faint));
+      let window = gpu.window(panel, 200.0, 40.0);
+      let mut history = DamageHistory::new();
+      let mut buffer = Buffer::new(&window, scale);
+      gpu.draw(&window, &mut history, &mut buffer);
+      lit.set(true);
+      gpu.frame(&window);
+      let report = gpu.draw(&window, &mut history, &mut buffer);
+      assert!(
+        report.iter().all(|rect| rect.width < 40),
+        "only the faint box repaints: {report:?}"
+      );
+      let full = gpu.full(&window, scale);
+      let worst = buffer
+        .pixels
+        .iter()
+        .zip(&full.pixels)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max();
+      assert!(
+        worst <= Some(1),
+        "{worst:?} off a full draw at {scale}, depth {depth}"
+      );
+    }
+  }
+
   #[test]
   fn gpu_partial_damage_repaint_matches_full_draw_across_scales() {
     for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {

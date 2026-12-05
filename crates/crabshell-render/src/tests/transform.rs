@@ -220,6 +220,45 @@ fn a_row_translated_into_view_draws_its_far_cards_as_laid_out_there() {
   }
 }
 
+/// The worst channel difference between two draws.
+fn worst(a: &Buffer, b: &Buffer) -> u8 {
+  a.pixels
+    .iter()
+    .zip(&b.pixels)
+    .map(|(a, b)| a.abs_diff(*b))
+    .max()
+    .unwrap_or(0)
+}
+
+#[test]
+fn a_moved_row_at_rest_draws_in_tiles_as_it_does_whole() {
+  // At these moves a tile's edge crosses a card's rounded corner or clip.
+  for (scale, step) in [1.0, 1.25, 1.5, 1.75, 2.0]
+    .into_iter()
+    .flat_map(|scale| [50.0, 100.0, 137.5, 150.0].map(|step| (scale, step)))
+  {
+    for (depth, turn) in [(0.0, 0.0), (0.0, 3.0), (1.0, 0.0)] {
+      let mut scene = Scene::new();
+      let panel = far_cards(&scene, 0, move || {
+        Style::new()
+          .translate(-step, 0.0)
+          .rotate(turn)
+          .translate_z(depth)
+      });
+      let window = scene.window(panel, 200.0, 40.0);
+      let tiled = scene.full(&window, scale);
+      let side = crate::draw::TILE_SIDE.replace(4096);
+      let whole = scene.full(&window, scale);
+      crate::draw::TILE_SIDE.set(side);
+      let worst = worst(&tiled, &whole);
+      assert!(
+        worst <= 1,
+        "moved {step}, turned {turn}, depth {depth} at {scale}: tiles are {worst} off a whole draw"
+      );
+    }
+  }
+}
+
 #[test]
 fn layers_are_made_only_for_a_transform() {
   let mut scene = Scene::new();

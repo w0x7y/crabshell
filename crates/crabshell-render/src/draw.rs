@@ -1638,8 +1638,17 @@ impl Painter<'_> {
         .map(|radius| (2.0 - std::f32::consts::FRAC_PI_2) * radius)
         .sum();
       let perimeter = 2.0 * (middle.width() + middle.height()) - rounding;
+      // As curves, not `rounded_rect`'s lines: the stroke gives curves
+      // back anyway, and lines would move the dashes.
       let mut path = PathBuilder::new();
-      rounded_rect(&mut path, middle, corners);
+      let [.., start] = corner(middle, corners, 0);
+      path.move_to(start.x, start.y);
+      for index in [1, 2, 3, 0] {
+        let [start, one, two, end] = corner(middle, corners, index);
+        path.line_to(start.x, start.y);
+        path.cubic_to(one.x, one.y, two.x, two.y, end.x, end.y);
+      }
+      path.close();
       if !dash_into(&mut all, path, perimeter, on, off) {
         return false;
       }
@@ -2467,13 +2476,14 @@ fn dash_into(all: &mut PathBuilder, path: PathBuilder, length: f32, on: f32, off
   true
 }
 
+/// How far a cubic curve's control points sit along the tangents to
+/// follow a quarter circle closely.
+const KAPPA: f32 = 0.552_284_8;
+
 /// Where corner `index` of `rect`, from the top left clockwise, starts
 /// and ends going clockwise, with its quarter circle's control points
 /// between: `[start, one, two, end]`, all one point for a square corner.
 fn corner(rect: tiny_skia::Rect, corners: Corners, index: usize) -> [tiny_skia::Point; 4] {
-  // How far a cubic curve's control points sit along the tangents to
-  // follow a quarter circle closely.
-  const KAPPA: f32 = 0.552_284_8;
   let (l, t, r, b) = (rect.left(), rect.top(), rect.right(), rect.bottom());
   let radius = corners[index];
   let k = radius * (1.0 - KAPPA);
@@ -2528,13 +2538,52 @@ pub(crate) fn rounded_rect(path: &mut PathBuilder, rect: tiny_skia::Rect, corner
   let [.., start] = corner(rect, corners, 0);
   path.move_to(start.x, start.y);
   for index in [1, 2, 3, 0] {
-    let [start, one, two, end] = corner(rect, corners, index);
+    let [start, .., end] = corner(rect, corners, index);
     path.line_to(start.x, start.y);
-    if corners[index] > 0.0 {
-      path.cubic_to(one.x, one.y, two.x, two.y, end.x, end.y);
+    // tiny-skia flattens the part of a curve inside the pixmap on its own,
+    // coarser, so a tile edge across a corner would change its shape. Lines
+    // are cut where they lie, so the corner goes in as lines, each point
+    // `start` plus an offset worked out from the radius alone, so every
+    // tile places them alike.
+    let radius = corners[index];
+    let steps = corner_steps(radius);
+    for step in 1..steps {
+      let t = step as f32 / steps as f32;
+      let (one, two, three) = (
+        3.0 * (1.0 - t).powi(2) * t,
+        3.0 * (1.0 - t) * t * t,
+        t * t * t,
+      );
+      // The top-left corner's control points from its start, turned a
+      // quarter clockwise for each corner after it.
+      let k = radius * (1.0 - KAPPA);
+      let (mut x, mut y) = (
+        two * k + three * radius,
+        -(one * radius * KAPPA + (two + three) * radius),
+      );
+      for _ in 0..index {
+        (x, y) = (-y, x);
+      }
+      path.line_to(start.x + x, start.y + y);
+    }
+    if steps > 0 {
+      path.line_to(end.x, end.y);
     }
   }
   path.close();
+}
+
+/// How many lines a corner of `radius` pixels is drawn with: enough that
+/// none strays more than a 64th of a pixel from the curve up to a radius
+/// of 200, at most 64. 0 for a square corner.
+fn corner_steps(radius: f32) -> u32 {
+  if radius > 0.0 {
+    // A quarter turn in n chords strays r(1 - cos(pi / 4n)) ~ r pi^2 / 32n^2.
+    // `as` saturates, so a huge radius stays in range before the cap.
+    ((std::f32::consts::PI * (radius * 2.0).sqrt()).ceil() as u32).clamp(1, 64)
+  } else {
+    0
+  }
 }
 
 /// `a * b / 255`, rounded.
