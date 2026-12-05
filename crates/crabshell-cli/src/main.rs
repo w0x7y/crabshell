@@ -14,6 +14,7 @@ mod preview;
 mod setup;
 mod supervise;
 mod switch;
+mod tidy;
 mod watch;
 
 use std::path::{Path, PathBuf};
@@ -416,9 +417,21 @@ fn config_with_manifest() -> Result<PathBuf, String> {
   Ok(dir)
 }
 
+/// How long a preview's cache of another config stays unused before `run`
+/// removes it.
+const PREVIEW_CACHE_KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 86_400);
+
 /// Builds the config and supervises the shell it makes.
 fn run() -> Result<ExitCode, String> {
-  supervise::run(&config_with_manifest()?, &target_dir()?).map(|()| ExitCode::SUCCESS)
+  let config = config_with_manifest()?;
+  let target = target_dir()?;
+  tidy::forget_unused(&preview_target(&target), PREVIEW_CACHE_KEPT);
+  supervise::run(&config, &target).map(|()| ExitCode::SUCCESS)
+}
+
+/// Where a preview of a config other than the user's builds.
+fn preview_target(target: &Path) -> PathBuf {
+  target.with_file_name("preview-target")
 }
 
 /// Runs `crabshell use` on the config, with backups in the state directory.
@@ -430,8 +443,7 @@ fn use_config(what: &switch::Use) -> Result<ExitCode, String> {
 /// target directory of its own.
 fn show_preview(ask: &preview::Ask) -> Result<ExitCode, String> {
   let target = target_dir()?;
-  let apart = target.with_file_name("preview-target");
-  preview::run(ask, &config_dir()?, &target, &apart)
+  preview::run(ask, &config_dir()?, &target, &preview_target(&target))
 }
 
 /// Runs `crabshell setup` on this system, as whoever ran it.
@@ -445,13 +457,24 @@ fn set_up(what: &setup::Setup) -> Result<ExitCode, String> {
   setup::run(what, &host).map(|()| ExitCode::SUCCESS)
 }
 
-/// Runs `cargo check` on the config, its output passed straight through.
-/// The exit status is cargo's.
+/// Runs `cargo check` on the config, with cargo's messages on stderr as
+/// it prints them, then removes what no current build uses from the
+/// cache. The exit status is cargo's.
 fn check() -> Result<ExitCode, String> {
   let dir = config_with_manifest()?;
-  let status = build::cargo_in(&dir, &target_dir()?, "check")
-    .status()
+  let target = target_dir()?;
+  // Cargo renders the compiler's messages itself; the rest, in JSON on
+  // stdout, names what the check used.
+  let output = build::cargo_in(&dir, &target, "check")
+    .arg("--message-format=json-render-diagnostics")
+    .stderr(std::process::Stdio::inherit())
+    .output()
     .map_err(|error| format!("can't run cargo ({error}); is Rust installed?"))?;
+  let status = output.status;
+  if status.success() {
+    let used = build::read(&String::from_utf8_lossy(&output.stdout)).used;
+    tidy::tidy(&target, tidy::Kind::Check, &used);
+  }
   Ok(match status.code() {
     Some(0) => ExitCode::SUCCESS,
     Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),

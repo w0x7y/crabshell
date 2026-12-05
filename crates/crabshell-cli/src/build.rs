@@ -4,6 +4,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::tidy;
+
 /// The cargo to run: `CARGO` when set, as under `cargo run`, else the one
 /// on `PATH`.
 pub(crate) fn cargo() -> OsString {
@@ -60,11 +62,15 @@ pub(crate) struct Report {
   pub(crate) first_error: Option<String>,
   /// The one program built.
   pub(crate) built: Result<Built, String>,
+  /// Every file and directory the build made or found fresh, which
+  /// [`tidy`](crate::tidy) keeps.
+  pub(crate) used: Vec<PathBuf>,
 }
 
-/// Builds the config in `config` into `target`. Cargo's progress goes to
-/// stderr as it runs, the compiler's messages once it ends. An error is
-/// one line, short enough for a notification.
+/// Builds the config in `config` into `target`, then removes what no
+/// current build uses from it. Cargo's progress goes to stderr as it runs,
+/// the compiler's messages once it ends. An error is one line, short
+/// enough for a notification.
 pub(crate) fn build(config: &Path, target: &Path) -> Result<Built, String> {
   let output = cargo_in(config, target, "build")
     .arg("--message-format=json")
@@ -82,6 +88,9 @@ pub(crate) fn build(config: &Path, target: &Path) -> Result<Built, String> {
         .unwrap_or_else(|| String::from("cargo failed; its message is above")),
     );
   }
+  if report.built.is_ok() {
+    tidy::tidy(target, tidy::Kind::Build, &report.used);
+  }
   report.built
 }
 
@@ -90,6 +99,7 @@ pub(crate) fn read(messages: &str) -> Report {
   let mut rendered = String::new();
   let mut first_error = None;
   let mut built = Vec::new();
+  let mut used = Vec::new();
   for line in messages.lines() {
     let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
       continue;
@@ -104,12 +114,17 @@ pub(crate) fn read(messages: &str) -> Report {
       }
       // Libraries and build scripts have no `executable`.
       Some("compiler-artifact") => {
+        let files = message["filenames"].as_array().into_iter().flatten();
+        used.extend(files.filter_map(|file| file.as_str()).map(PathBuf::from));
         if let Some(path) = message["executable"].as_str() {
           built.push(Built {
             program: PathBuf::from(path),
             fresh: message["fresh"] == true,
           });
         }
+      }
+      Some("build-script-executed") => {
+        used.extend(message["out_dir"].as_str().map(PathBuf::from));
       }
       _ => {}
     }
@@ -125,5 +140,6 @@ pub(crate) fn read(messages: &str) -> Report {
     rendered,
     first_error,
     built,
+    used,
   }
 }

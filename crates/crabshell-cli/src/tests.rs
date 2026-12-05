@@ -7,6 +7,7 @@ use super::build::{Built, Report, read};
 use super::ipc::{self, Ask};
 use super::notify::escape;
 use super::policy::{Binary, Exit, Next, Policy};
+use super::tidy::{Kind, forget_unused, hashed, tidy};
 use super::watch::relevant;
 use super::{FROM_CRATES_IO, TEMPLATE_MANIFEST, Task, Template, parse, toml_string};
 
@@ -260,6 +261,7 @@ fn the_first_error_is_kept_for_the_notification() {
       ),
       first_error: Some(String::from("expected `;`, found `}`")),
       built: Err(String::from("the config built no program")),
+      used: Vec::new(),
     }
   );
 }
@@ -751,4 +753,198 @@ fn setup_greeter_makes_the_users_folder_readable_by_the_group() {
   std::os::unix::fs::symlink(&root.0, &folder).expect("a link");
   let refused = run(&setup, &root.host(true, Some(&user))).expect_err("a link");
   assert!(refused.contains("isn't a folder"), "{refused}");
+}
+
+/// A build cache in a directory of its own, removed on drop.
+struct Cache(PathBuf);
+
+impl Cache {
+  fn new(name: &str) -> Cache {
+    let dir = std::env::temp_dir().join(format!("crabshell-tidy-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    Cache(dir)
+  }
+
+  fn profile(&self) -> PathBuf {
+    self.0.join("debug")
+  }
+
+  /// Makes each of `paths` in the profile directory: a file, or a
+  /// directory with a file in it when it ends in `/`.
+  fn make(&self, paths: &[&str]) {
+    for path in paths {
+      let path = self.profile().join(path);
+      let file = if path.to_string_lossy().ends_with('/') {
+        path.join("output")
+      } else {
+        path
+      };
+      std::fs::create_dir_all(file.parent().expect("a parent")).expect("a directory");
+      std::fs::write(&file, b"built").expect("a file");
+    }
+  }
+
+  fn has(&self, path: &str) -> bool {
+    self.profile().join(path).exists()
+  }
+
+  fn used(&self, paths: &[&str]) -> Vec<PathBuf> {
+    paths.iter().map(|path| self.profile().join(path)).collect()
+  }
+}
+
+impl Drop for Cache {
+  fn drop(&mut self) {
+    let _ = std::fs::remove_dir_all(&self.0);
+  }
+}
+
+const OLD: &str = "0123456789abcdef";
+const NEW: &str = "fedcba9876543210";
+const PROGRAM: &str = "00000000aaaaaaaa";
+
+#[test]
+fn a_unit_name_splits_into_name_and_hash() {
+  assert_eq!(
+    hashed("libserde_json-67298e6214bfbf4c.rlib"),
+    Some(("libserde_json", "67298e6214bfbf4c"))
+  );
+  assert_eq!(
+    hashed("crabshell-render-0123456789abcdef"),
+    Some(("crabshell-render", OLD))
+  );
+  assert_eq!(hashed("my-shell"), None);
+  assert_eq!(hashed("my_shell-2dpukzhzfdsu7"), None);
+  assert_eq!(hashed("serde-0123456789ABCDEF.d"), None);
+}
+
+#[test]
+fn a_build_keeps_what_it_used_and_removes_the_rest() {
+  let cache = Cache::new("build");
+  cache.make(&[
+    &format!("deps/libserde-{OLD}.rlib"),
+    &format!("deps/libserde-{NEW}.rlib"),
+    &format!("deps/libserde-{NEW}.rmeta"),
+    &format!("deps/serde-{NEW}.d"),
+    &format!("deps/my_shell-{NEW}"),
+    &format!("deps/old_shell-{OLD}"),
+    &format!(".fingerprint/serde-{OLD}/"),
+    &format!(".fingerprint/serde-{NEW}/"),
+    &format!(".fingerprint/my-shell-{NEW}/"),
+    &format!("build/serde-{OLD}/"),
+    &format!("build/serde-{NEW}/"),
+    "incremental/my_shell-aaaa/",
+    "incremental/my_shell-bbbb/",
+    "incremental/my_shell-cccc/",
+    "incremental/old_shell-dddd/",
+    "old-shell",
+    "old-shell.d",
+    "my-shell.d",
+    "build/no-hash/",
+  ]);
+  // The program, hard-linked from deps as cargo does.
+  std::fs::hard_link(
+    cache.profile().join(format!("deps/my_shell-{NEW}")),
+    cache.profile().join("my-shell"),
+  )
+  .expect("linked");
+  // The oldest incremental directory of the config.
+  let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+  std::fs::File::open(cache.profile().join("incremental/my_shell-aaaa"))
+    .and_then(|dir| dir.set_modified(old))
+    .expect("aged");
+  let used = cache.used(&[
+    &format!("deps/libserde-{NEW}.rlib"),
+    &format!("deps/libserde-{NEW}.rmeta"),
+    &format!("build/serde-{NEW}/out"),
+    "my-shell",
+  ]);
+  tidy(&cache.0, Kind::Build, &used);
+  for kept in [
+    format!("deps/libserde-{NEW}.rlib"),
+    format!("deps/serde-{NEW}.d"),
+    format!("deps/my_shell-{NEW}"),
+    format!(".fingerprint/serde-{NEW}"),
+    format!(".fingerprint/my-shell-{NEW}"),
+    format!("build/serde-{NEW}"),
+    String::from("incremental/my_shell-bbbb"),
+    String::from("incremental/my_shell-cccc"),
+    String::from("my-shell"),
+    String::from("my-shell.d"),
+    String::from("build/no-hash"),
+    String::from(".crabshell-build"),
+  ] {
+    assert!(cache.has(&kept), "{kept} kept");
+  }
+  for removed in [
+    format!("deps/libserde-{OLD}.rlib"),
+    format!("deps/old_shell-{OLD}"),
+    format!(".fingerprint/serde-{OLD}"),
+    format!("build/serde-{OLD}"),
+    String::from("incremental/my_shell-aaaa"),
+    String::from("incremental/old_shell-dddd"),
+    String::from("old-shell"),
+    String::from("old-shell.d"),
+  ] {
+    assert!(!cache.has(&removed), "{removed} removed");
+  }
+}
+
+#[test]
+fn a_check_keeps_the_builds_files_and_removes_nothing_before_a_build() {
+  let cache = Cache::new("check");
+  cache.make(&[
+    &format!("deps/libserde-{OLD}.rmeta"),
+    &format!("deps/libserde-{NEW}.rmeta"),
+    &format!("deps/my_shell-{PROGRAM}"),
+    "my-shell",
+  ]);
+  let checked = cache.used(&[&format!("deps/libserde-{NEW}.rmeta")]);
+  tidy(&cache.0, Kind::Check, &checked);
+  assert!(cache.has(&format!("deps/libserde-{OLD}.rmeta")));
+  assert!(cache.has("my-shell"), "the program run may be running");
+
+  // Once a build said what it uses, a check keeps that and its own.
+  let built = cache.used(&[&format!("deps/my_shell-{PROGRAM}"), "my-shell"]);
+  tidy(&cache.0, Kind::Build, &built);
+  assert!(
+    cache.has(&format!("deps/libserde-{NEW}.rmeta")),
+    "the check's"
+  );
+  tidy(&cache.0, Kind::Check, &checked);
+  assert!(cache.has(&format!("deps/my_shell-{PROGRAM}")));
+  assert!(cache.has("my-shell"));
+  assert!(cache.has(&format!("deps/libserde-{NEW}.rmeta")));
+  assert!(!cache.has(&format!("deps/libserde-{OLD}.rmeta")));
+}
+
+#[test]
+fn a_cache_another_cargo_holds_is_left_alone() {
+  let cache = Cache::new("locked");
+  cache.make(&[&format!("deps/libserde-{OLD}.rlib"), ".cargo-lock"]);
+  let lock = std::fs::File::open(cache.profile().join(".cargo-lock")).expect("the lock");
+  rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).expect("locked");
+  let used = cache.used(&[&format!("deps/libserde-{NEW}.rlib")]);
+  tidy(&cache.0, Kind::Build, &used);
+  assert!(cache.has(&format!("deps/libserde-{OLD}.rlib")));
+  drop(lock);
+  tidy(&cache.0, Kind::Build, &used);
+  assert!(!cache.has(&format!("deps/libserde-{OLD}.rlib")));
+}
+
+#[test]
+fn a_cache_unused_for_a_month_is_removed() {
+  let cache = Cache::new("unused");
+  cache.make(&[&format!("deps/libserde-{OLD}.rlib"), ".crabshell-build"]);
+  let month = Duration::from_secs(30 * 86_400);
+  forget_unused(&cache.0, month);
+  assert!(cache.0.exists(), "used today");
+  let old = std::time::SystemTime::now() - month - Duration::from_secs(86_400);
+  for path in [".crabshell-build", "deps"] {
+    std::fs::File::open(cache.profile().join(path))
+      .and_then(|file| file.set_modified(old))
+      .expect("aged");
+  }
+  forget_unused(&cache.0, month);
+  assert!(!cache.0.exists(), "unused for 31 days");
 }

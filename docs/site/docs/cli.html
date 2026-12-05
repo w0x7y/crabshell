@@ -186,7 +186,8 @@
           <li>
             It runs <code>cargo build</code> in the config directory, with the
             output in <code>~/.cache/crabshell/target</code> and the
-            dependencies optimized (see <a href="#cargo-toml">below</a>).
+            dependencies optimized (see <a href="#cargo-toml">below</a>), then
+            removes from there what no current build uses.
           </li>
           <li>
             It starts the built program, which reports <code>ready</code> once
@@ -388,8 +389,18 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
             <tr>
               <td><code>~/.cache/crabshell/target/</code></td>
               <td>
-                Cargo's build output. Safe to delete. Follows
-                <code>XDG_CACHE_HOME</code>.
+                Cargo's build output. After each build and check, what neither
+                the newest build nor the newest check uses is removed, such as
+                older Crabshell versions and configs you switched away from.
+                Safe to delete. Follows <code>XDG_CACHE_HOME</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>~/.cache/crabshell/preview-target/</code></td>
+              <td>
+                Where <code>preview</code> builds a config other than yours.
+                <code>crabshell run</code> removes it once nothing has built
+                there for 30 days.
               </td>
             </tr>
             <tr>
