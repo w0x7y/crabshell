@@ -106,6 +106,9 @@ pub struct Globals {
   pub toplevels: bool,
   /// Hyprland's `hyprland_toplevel_mapping_manager_v1` beside them.
   pub toplevel_mapping: bool,
+  /// `zwlr_gamma_control_manager_v1`, and whether it refuses every
+  /// control; see `gamma.rs`.
+  pub gamma: Option<bool>,
   /// Answers frame callbacks only at vblanks this far apart, as a screen
   /// does, instead of at the next commit.
   pub vblank: Option<Duration>,
@@ -228,6 +231,9 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   }
   if state.globals.toplevels {
     foreign::globals(&handle, state.globals.toplevel_mapping);
+  }
+  if let Some(refuse) = state.globals.gamma {
+    gamma::globals(&handle, refuse);
   }
   handle
     .insert_client(stream, Arc::new(Gone))
@@ -544,6 +550,7 @@ plain_global!(
 
 mod capture;
 mod foreign;
+pub mod gamma;
 
 impl GlobalDispatch<WlShm, ()> for State {
   fn bind(

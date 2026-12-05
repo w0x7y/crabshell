@@ -5,6 +5,7 @@ mod events;
 mod ext_toplevels;
 mod focus_grab;
 mod foreign_toplevels;
+mod gamma;
 mod global_shortcuts;
 mod hyprland_surface;
 mod keyboard;

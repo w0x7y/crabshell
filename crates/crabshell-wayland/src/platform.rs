@@ -42,6 +42,7 @@ use crate::dnd::Drags;
 use crate::events::{self, Event, Listener};
 use crate::focus_grab::FocusGrabs;
 use crate::foreign_toplevels::Foreign;
+use crate::gamma::Gamma;
 use crate::global_shortcuts::GlobalShortcuts;
 use crate::hyprland_surface::HyprlandSurfaces;
 use crate::idle::Idle;
@@ -388,6 +389,8 @@ pub struct Platform {
   pub(crate) windowsets: Windowsets,
   /// The session locks.
   pub(crate) locks: Locks,
+  /// Night light's gamma controls.
+  pub(crate) gamma: Gamma,
   /// What screencopy views show.
   pub(crate) captures: Captures,
   pub(crate) text_inputs: Vec<SeatTextInput>,
@@ -484,6 +487,7 @@ impl Platform {
     let data_devices_manager = DataDeviceManagerState::bind(globals, &qh).ok();
     let primary = Primary::new(PrimarySelectionManagerState::bind(globals, &qh).ok());
     let locks = Locks::new(globals.bind(&qh, 1..=1, ()).ok());
+    let gamma = Gamma::new(globals.bind(&qh, 1..=1, ()).ok());
     let activation = Activation::new(globals.bind(&qh, 1..=1, ()).ok());
     tracing::debug!(
       fractional = fractional.is_some(),
@@ -532,6 +536,7 @@ impl Platform {
       foreign: Foreign::default(),
       windowsets: Windowsets::default(),
       locks,
+      gamma,
       captures: Captures::default(),
       data_devices_manager,
       data_devices: Vec::new(),
@@ -1419,12 +1424,13 @@ impl Platform {
   /// with a positive exclusive zone ask for -1, so they lie over the old
   /// shell's instead of below them and no other window moves, and no
   /// session lock is asked for, since the old shell may hold the session.
-  /// Going alone sends the panels' real zones, and locks if a lock wants
-  /// to. A shell is alone until told otherwise.
+  /// Going alone sends the panels' real zones, locks if a lock wants
+  /// to, and turns on night light. A shell is alone until told otherwise.
   pub fn set_alone(&mut self, alone: bool) {
     if std::mem::replace(&mut self.alone, alone) == alone {
       return;
     }
+    self.apply_night_light();
     for entry in self.windows.entries.iter_mut() {
       if entry.surface.is_none() || entry.window.is_popup() {
         continue;

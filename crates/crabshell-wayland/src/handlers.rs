@@ -220,6 +220,7 @@ impl OutputHandler for Platform {
     self.windowsets.output_changed(&output);
     self.known.push((output.clone(), info.clone()));
     self.lock_output(&output);
+    self.gamma_output(&output);
     self.notify(Event::OutputAdded(info));
   }
 
@@ -242,6 +243,7 @@ impl OutputHandler for Platform {
       None => {
         self.known.push((output.clone(), info.clone()));
         self.lock_output(&output);
+        self.gamma_output(&output);
         self.notify(Event::OutputAdded(info));
       }
     }
@@ -254,6 +256,7 @@ impl OutputHandler for Platform {
       return;
     };
     let (_, info) = self.known.remove(index);
+    self.gamma_output_gone(&output);
     self.foreign.output_changed(&output);
     self.windowsets.output_changed(&output);
     let dropped = self.windows.drop_output(&output, &info.name);
