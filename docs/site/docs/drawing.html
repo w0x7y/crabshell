@@ -88,6 +88,14 @@ let ring = Canvas::new(move |pen| {
               <td><code>pen.stroke(&amp;path, &amp;stroke)</code></td>
               <td>Draws a line along the path.</td>
             </tr>
+            <tr>
+              <td><code>pen.shadow(&amp;path, blur, color)</code></td>
+              <td>
+                Fills the path blurred by <code>blur</code> logical pixels, as a
+                style's shadow is, for a soft shadow or glow under what you draw
+                next. One and a half blurs may reach at most 64 pixels.
+              </td>
+            </tr>
           </tbody>
         </table>
         <p>

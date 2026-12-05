@@ -460,3 +460,71 @@ fn a_path_cut_to_a_tiles_rows_fills_as_the_whole_path_does() {
   }
   assert_eq!(cuts, 40 * 5 * 6);
 }
+
+/// Canvas shadows: a card's soft drop shadow under it, a ring's glow, and
+/// a wide blur under a pill, which the renderer blurs at a quarter of its
+/// resolution, on paper.
+pub(super) fn shadows_panel(scene: &Scene) -> PanelWindow {
+  let card = Path::rounded_rect(Rect::new(16.0, 18.0, 56.0, 40.0), 8.0);
+  let dropped = Path::rounded_rect(Rect::new(16.0, 21.0, 56.0, 40.0), 8.0);
+  let ring = Path::circle(Point::new(124.0, 42.0), 18.0);
+  let pill = Path::rounded_rect(Rect::new(180.0, 28.0, 84.0, 28.0), 14.0);
+  scene
+    .panel()
+    .style(Style::new().background(Color::hex("#f3e9dc")))
+    .child(
+      Canvas::new(move |pen| {
+        pen.shadow(&dropped, 6.0, Color::rgba(0x2b, 0x1a, 0x16, 120));
+        pen.fill(&card, Color::hex("#ffffff"));
+        pen.shadow(&ring, 4.0, BLUE);
+        pen.stroke(&ring, &Stroke::new(3.0, Color::hex("#1e66f5")));
+        pen.shadow(&pill, 16.0, Color::rgba(0, 0, 0, 160));
+        pen.fill(&pill, PEACH);
+      })
+      .style(Style::new().width(300.0).height(84.0)),
+    )
+}
+
+/// Shadows blurred at full, half and a quarter of the resolution, at
+/// every scale.
+#[test]
+fn canvas_shadows() {
+  for (scale, suffix) in [
+    (1.0, "1x"),
+    (1.25, "1.25x"),
+    (1.5, "1.5x"),
+    (1.75, "1.75x"),
+    (2.0, "2x"),
+  ] {
+    let mut scene = Scene::new();
+    let panel = shadows_panel(&scene);
+    let window = scene.window(panel, 300.0, 84.0);
+    let buffer = scene.full(&window, scale);
+    assert_golden(&format!("canvas_shadows@{suffix}"), &buffer);
+  }
+}
+
+/// A shadow is blurred in cells that each read past their edges as far
+/// as the blur reaches, so along a long straight edge it shows no seam
+/// where the cells and the tiles meet.
+#[test]
+fn a_canvas_shadow_shows_no_seam_between_its_cells() {
+  for scale in [1.0, 1.5, 2.0] {
+    for blur in [3.0, 12.0, 40.0] {
+      let mut scene = Scene::new();
+      let bar = Path::rect(Rect::new(-100.0, 200.0, 1400.0, 100.0));
+      let panel = scene.panel().child(
+        Canvas::new(move |pen| pen.shadow(&bar, blur, Color::rgb(0, 0, 0)))
+          .style(Style::new().width(1200.0).height(400.0)),
+      );
+      let window = scene.window(panel, 1200.0, 400.0);
+      let buffer = scene.full(&window, scale);
+      for y in [195.0, 200.0 - blur / 2.0, 210.0, 300.0 + blur] {
+        let y = (y * scale) as u32;
+        let row: Vec<u8> = (0..buffer.width).map(|x| buffer.pixel(x, y)[3]).collect();
+        let (low, high) = (row.iter().min(), row.iter().max());
+        assert_eq!(low, high, "row {y} at blur {blur} and scale {scale}");
+      }
+    }
+  }
+}

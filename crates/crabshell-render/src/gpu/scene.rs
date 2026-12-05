@@ -500,7 +500,7 @@ impl Encoder<'_, '_> {
       Content::Image(image) => self.image(&image),
       Content::Capture(capture) => self.capture(&capture),
       Content::Input(input) => self.input(&input),
-      Content::Canvas(canvas) => self.canvas(&canvas, style),
+      Content::Canvas(canvas) => self.canvas(&canvas, style, node.path()),
       Content::Shader(shader) => self.shader(&shader, style),
       Content::None => {}
     }
@@ -1243,7 +1243,7 @@ impl Encoder<'_, '_> {
     )
   }
 
-  fn canvas(&mut self, canvas: &CanvasView<'_>, style: &Style) {
+  fn canvas(&mut self, canvas: &CanvasView<'_>, style: &Style, node: &str) {
     if canvas.ops.is_empty() {
       return;
     }
@@ -1263,10 +1263,17 @@ impl Encoder<'_, '_> {
     // Gradient brushes are laid out over the canvas's box in buffer pixels,
     // so undo the canvas-local transform on the brush.
     let undo_local = Affine::scale(1.0 / s) * Affine::translate((-area.x0, -area.y0));
-    for op in canvas.ops {
+    for (index, op) in canvas.ops.iter().enumerate() {
       let (path, paint) = match op {
         CanvasOp::Fill(path, paint)
         | CanvasOp::Stroke(path, crabshell_ui::Stroke { paint, .. }) => (path, paint),
+        CanvasOp::Shadow(path, blur, color) => {
+          if let Some(bez) = build_canvas_path(path) {
+            let key = format!("{node}/shadow[{index}]");
+            self.canvas_shadow(&bez, (*blur, *color), at, area, &key);
+          }
+          continue;
+        }
       };
       let Some(bez) = build_canvas_path(path) else {
         continue;
@@ -1283,7 +1290,7 @@ impl Encoder<'_, '_> {
         }
       };
       match op {
-        CanvasOp::Fill(..) => {
+        CanvasOp::Fill(..) | CanvasOp::Shadow(..) => {
           self
             .scene
             .fill(Fill::NonZero, at, &brush, brush_transform, &bez);
@@ -1320,6 +1327,57 @@ impl Encoder<'_, '_> {
       }
     }
     self.scene.pop_layer();
+  }
+
+  /// A canvas shadow: `bez`, drawn through `at` from the canvas's
+  /// logical pixels, filled offscreen over where its blur can reach within
+  /// `area`, the canvas's box in buffer pixels, and its alpha blurred and
+  /// tinted on the GPU, as a content shadow's is. `key` names its target.
+  fn canvas_shadow(
+    &mut self,
+    bez: &BezPath,
+    (blur, color): (f32, crabshell_ui::Color),
+    at: Affine,
+    area: KurboRect,
+    key: &str,
+  ) {
+    let reach = f64::from(1.5 * blur * self.scale + 2.0);
+    let bounds = at.transform_rect_bbox(vello::kurbo::Shape::bounding_box(bez));
+    let cast = bounds.inflate(reach, reach).intersect(area).expand();
+    if cast.width() < 1.0 || cast.height() < 1.0 {
+      return;
+    }
+    let mut sub_scene = Scene::new();
+    sub_scene.fill(
+      Fill::NonZero,
+      Affine::translate((-cast.x0, -cast.y0)) * at,
+      &Brush::Solid(to_peniko_color(crabshell_ui::Color::rgb(255, 255, 255))),
+      None,
+      bez,
+    );
+    let shadow = ShadowCast {
+      offset: (0.0, 0.0),
+      spread: 0.0,
+      sigma: blur * self.scale / 2.0,
+      color,
+      cut_out: false,
+    };
+    let shaders = &mut *self.shaders;
+    let Some(image) = shaders.engine.render_shadow(
+      shaders.device,
+      shaders.queue,
+      shaders.vello,
+      key,
+      &mut sub_scene,
+      (cast.width() as u32, cast.height() as u32),
+      &shadow,
+    ) else {
+      return;
+    };
+    self.scene.draw_image(
+      &ImageBrush::new(image),
+      self.transform * Affine::translate((cast.x0, cast.y0)),
+    );
   }
 
   fn selection(&mut self, spans: &[Rect], tint: Color) {

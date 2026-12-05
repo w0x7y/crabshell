@@ -265,7 +265,22 @@ impl Painter<'_> {
         spread_line(line, out, reach, spread > 0.0);
       });
     }
-    let blur = Reduced::new(shadow.blur.max(0.0) * scale);
+    Some(self.blurred(
+      alpha,
+      (left, top, width, height),
+      shadow.blur.max(0.0) * scale,
+    ))
+  }
+
+  /// `alpha`, the coverage of a `width` by `height` layer at `left`,
+  /// `top`, blurred by `blur` pixels as a content shadow is.
+  pub(super) fn blurred(
+    &mut self,
+    mut alpha: Vec<u8>,
+    (left, top, width, height): (i64, i64, usize, usize),
+    blur: f32,
+  ) -> Cast {
+    let blur = Reduced::new(blur);
     let layer = (left, top, width, height);
     if blur.factor == 1 {
       self.work.blurred += alpha.len() as u64;
@@ -275,17 +290,65 @@ impl Painter<'_> {
         });
       }
       let grid = blur.small_grid((left, top), (width, height));
-      return Some(Cast::new(layer, grid, 1, alpha));
+      return Cast::new(layer, grid, 1, alpha);
     }
     let grid = blur.small_grid((left, top), (width, height));
     self.work.blurred += (grid.width * grid.height) as u64;
     let blocks = blur.apply(&alpha, (left, top), width, &grid);
-    Some(Cast::new(layer, grid, blur.factor, blocks))
+    Cast::new(layer, grid, blur.factor, blocks)
+  }
+}
+
+/// How many pixels away a pixel of a shadow blurred by `blur` pixels
+/// reaches, as a content shadow's.
+pub(super) fn blur_reach(blur: f32) -> i64 {
+  Reduced::new(blur).reach() as i64
+}
+
+/// Paints `color` over `pixmap` as far as `cast` covers it, through
+/// `mask`, over the pixmap's pixels `columns` by `rows`; the cast's
+/// pixel 0, 0 lies on the pixmap's `origin`.
+pub(super) fn paint_cast(
+  pixmap: &mut PixmapMut<'_>,
+  cast: &Cast,
+  (x0, y0): (i64, i64),
+  (columns, rows): (Range<i64>, Range<i64>),
+  color: crabshell_ui::Color,
+  mask: &tiny_skia::Mask,
+) {
+  let width = pixmap.width() as usize;
+  let data = pixmap.data_mut();
+  let coverage = mask.data();
+  let reads: Vec<_> = columns.clone().map(|x| cast.column(x - x0)).collect();
+  for y in rows {
+    let Some(row) = cast.row(y - y0) else {
+      continue;
+    };
+    for (x, column) in columns.clone().zip(&reads) {
+      let Some(column) = *column else {
+        continue;
+      };
+      let pixel = y as usize * width + x as usize;
+      let alpha = mul(mul(cast.at(row, column), color.a), coverage[pixel]);
+      if alpha == 0 {
+        continue;
+      }
+      let source = [
+        mul(color.r, alpha),
+        mul(color.g, alpha),
+        mul(color.b, alpha),
+        alpha,
+      ];
+      let rest = 255 - alpha;
+      for (channel, value) in data[pixel * 4..pixel * 4 + 4].iter_mut().zip(source) {
+        *channel = value.saturating_add(mul(*channel, rest));
+      }
+    }
   }
 }
 
 /// The side of a content shadow's cells, in pixels, at least.
-const CELL: i64 = 256;
+pub(super) const CELL: i64 = 256;
 
 /// A content shadow's blur, worked out at a `factor`th of the painter's
 /// resolution each way past 8 buffer pixels, and a quarter past 16: a

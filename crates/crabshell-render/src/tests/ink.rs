@@ -104,6 +104,29 @@ fn paint(pen: &mut Pen, hole: &[Point], view: Rect) {
   pen.stroke(&outline, &Stroke::new(1.5, EDGE).join(Join::Round));
 }
 
+/// The frame with a blurred shadow, `Pen::shadow`, in place of the
+/// strokes: the paper's shape blurred, then the paper over it, so the
+/// shadow shows only in the hole.
+fn shadowed(open: Signal<f32>) -> Stack {
+  Stack::new().child(
+    Canvas::new(move |pen| {
+      let hole = hole(open.get());
+      let paper = hole[1..]
+        .iter()
+        .fold(Path::new().move_to(hole[0]), |path, p| path.line_to(*p))
+        .close()
+        .move_to(Point::new(-MARGIN, -MARGIN))
+        .line_to(Point::new(-MARGIN, HEIGHT + MARGIN))
+        .line_to(Point::new(WIDTH + MARGIN, HEIGHT + MARGIN))
+        .line_to(Point::new(WIDTH + MARGIN, -MARGIN))
+        .close();
+      pen.shadow(&paper, 12.0, Color::rgba(0x2b, 0x1a, 0x16, 90));
+      pen.fill(&paper, PAPER);
+    })
+    .style(Style::new().width(WIDTH).height(HEIGHT)),
+  )
+}
+
 /// The frame as one canvas over the whole screen.
 fn one_canvas(open: Signal<f32>) -> Stack {
   let view = Rect::new(0.0, 0.0, WIDTH, HEIGHT);
@@ -186,7 +209,12 @@ fn time_one_canvas_against_a_grid() {
     let open = scene.cx.signal(0.0_f32);
     let cells = grid(&scene, open);
     let cells = time_opening(&mut scene, open, cells, scale);
-    println!("scale {scale}: one canvas {one:.1} ms a frame, grid {cells:.1} ms");
+    let mut scene = Scene::new();
+    let open = scene.cx.signal(0.0_f32);
+    let blurred = time_opening(&mut scene, open, shadowed(open), scale);
+    println!(
+      "scale {scale}: one canvas {one:.1} ms a frame, grid {cells:.1} ms, blurred shadow {blurred:.1} ms"
+    );
   }
 }
 
@@ -218,19 +246,19 @@ fn one_canvas_draws_what_the_grid_draws() {
 
 /// A canvas repaints only around what its drawing changed, and that
 /// repaint matches a fresh draw: the ink frame's fills and strokes, and
-/// the stroked frame's arcs and curves, as their drawers open, at every
-/// scale.
+/// the stroked frame's arcs and curves, and the frame with a blurred
+/// shadow, as their drawers open, at every scale.
 #[test]
 fn repaints_of_a_moving_drawer_match_fresh_draws() {
   for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
-    for stroked in [false, true] {
+    for frame in 0..3 {
       let mut scene = Scene::new();
       let open = scene.cx.signal(0.1_f32);
-      let panel = if stroked {
-        scene.panel().child(super::canvas::frame(open))
-      } else {
-        scene.panel().child(one_canvas(open))
-      };
+      let panel = scene.panel().child(match frame {
+        0 => one_canvas(open),
+        1 => Stack::new().child(super::canvas::frame(open)),
+        _ => shadowed(open),
+      });
       let window = scene.window(panel, WIDTH, HEIGHT);
       let mut history = DamageHistory::new();
       let mut buffer = Buffer::new(&window, scale);
@@ -248,7 +276,7 @@ fn repaints_of_a_moving_drawer_match_fresh_draws() {
         let full = scene.full(&window, scale);
         assert!(
           buffer.pixels == full.pixels,
-          "stroked {stroked} at {step}, scale {scale}"
+          "frame {frame} at {step}, scale {scale}"
         );
       }
     }

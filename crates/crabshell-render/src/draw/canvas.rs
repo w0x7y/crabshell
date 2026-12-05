@@ -2,12 +2,17 @@
 //! scaled from the canvas's logical pixels onto the pixel grid, cut to
 //! the canvas's box, in the order the paint closure drew them.
 
-use crabshell_ui::{CanvasOp, CanvasView, Cap, Join, Paint, Path, PathCommand, Point, Style};
+use std::collections::HashMap;
+
+use crabshell_ui::{
+  CanvasOp, CanvasView, Cap, Color, Join, Paint, Path, PathCommand, Point, Style,
+};
 use tiny_skia::{
   FillRule, LineCap, LineJoin, Mask, PathBuilder, PathSegment, PathStroker, PixmapMut, StrokeDash,
   Transform,
 };
 
+use super::effects::{CELL, Cast, blur_reach, paint_cast};
 use super::gradient::Ramp;
 use super::{Painter, visible};
 
@@ -62,13 +67,17 @@ impl Painter<'_> {
       };
       let paint = match op {
         CanvasOp::Fill(_, paint) | CanvasOp::Stroke(_, crabshell_ui::Stroke { paint, .. }) => paint,
+        CanvasOp::Shadow(_, blur, color) => {
+          self.canvas_shadow(pixmap, prepared, (*blur, *color), area, &mask);
+          continue;
+        }
       };
       let ramp = match paint {
         Paint::Color(_) => None,
         Paint::Gradient(gradient) => {
           // Worked out only where the path can paint, not the whole box.
           let reach = match op {
-            CanvasOp::Fill(..) => 0.0,
+            CanvasOp::Fill(..) | CanvasOp::Shadow(..) => 0.0,
             // A miter reaches at most twice the width past the line.
             CanvasOp::Stroke(_, stroke) => 2.0 * stroke.width.abs(),
           };
@@ -92,6 +101,81 @@ impl Painter<'_> {
       self.work.canvas_verbs_filled += paint_prepared(pixmap, prepared, &paint, at, &mask);
     }
     self.canvases.insert(key, ready);
+  }
+
+  /// A shadow op's path filled and blurred by `blur` logical pixels, in
+  /// `color`, over the canvas whose box is `area`. It is cast in cells
+  /// laid from the corner of where it can show, in the canvas's pixels,
+  /// each blurred once a draw when a tile first needs it, so every tile
+  /// and every repaint blends the same pixels.
+  fn canvas_shadow(
+    &mut self,
+    pixmap: &mut PixmapMut<'_>,
+    prepared: &mut Prepared,
+    (blur, color): (f32, Color),
+    area: tiny_skia::Rect,
+    mask: &Mask,
+  ) {
+    let scale = self.grid.scale;
+    let blur = blur * scale;
+    let reach = blur_reach(blur);
+    // The canvas's corner, on a whole pixel of this pixmap.
+    let (x, y) = (area.left() as i64, area.top() as i64);
+    let bounds = prepared.path.bounds();
+    let x0 = (bounds.left() * scale).floor() as i64 - 1 - reach;
+    let y0 = (bounds.top() * scale).floor() as i64 - 1 - reach;
+    let x1 = (bounds.right() * scale).ceil() as i64 + 1 + reach;
+    let y1 = (bounds.bottom() * scale).ceil() as i64 + 1 + reach;
+    // What this pixmap shows of it, in the canvas's pixels.
+    let right = (pixmap.width() as i64).min(area.right().ceil() as i64) - x;
+    let bottom = (pixmap.height() as i64).min(area.bottom().ceil() as i64) - y;
+    let columns = x0.max(-x).max(0)..x1.min(right);
+    let rows = y0.max(-y).max(0)..y1.min(bottom);
+    if columns.is_empty() || rows.is_empty() {
+      return;
+    }
+    // At least four reaches, so a cell's layer is mostly the cell.
+    let side = (4 * reach).max(CELL);
+    for row in (rows.start - y0) / side..=(rows.end - 1 - y0) / side {
+      for column in (columns.start - x0) / side..=(columns.end - 1 - x0) / side {
+        let (cell_x, cell_y) = (x0 + column * side, y0 + row * side);
+        if !prepared.casts.contains_key(&(column, row)) {
+          let layer = (
+            cell_x - reach,
+            cell_y - reach,
+            side.min(x1 - cell_x) + 2 * reach,
+            side.min(y1 - cell_y) + 2 * reach,
+          );
+          let cast = self.cast_path(&prepared.path, layer, blur);
+          prepared.casts.insert((column, row), cast);
+        }
+        let Some(Some(cast)) = prepared.casts.get(&(column, row)) else {
+          continue;
+        };
+        let xs = columns.start.max(cell_x)..columns.end.min(cell_x + side);
+        let ys = rows.start.max(cell_y)..rows.end.min(cell_y + side);
+        let pixmap_pixels = (xs.start + x..xs.end + x, ys.start + y..ys.end + y);
+        paint_cast(pixmap, cast, (x, y), pixmap_pixels, color, mask);
+      }
+    }
+  }
+
+  /// `path`'s coverage over a `width` by `height` layer at `left`, `top`
+  /// of the canvas's pixels, blurred by `blur` pixels.
+  fn cast_path(
+    &mut self,
+    path: &tiny_skia::Path,
+    (left, top, width, height): (i64, i64, i64, i64),
+    blur: f32,
+  ) -> Option<Cast> {
+    let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    let mut layer = Mask::new(width, height)?;
+    self.work.layer_pixels += u64::from(width) * u64::from(height);
+    let scale = self.grid.scale;
+    let at = Transform::from_row(scale, 0.0, 0.0, scale, -left as f32, -top as f32);
+    layer.fill_path(path, FillRule::Winding, true, at);
+    let size = (left, top, width as usize, height as usize);
+    Some(self.blurred(layer.take(), size, blur))
   }
 }
 
@@ -151,6 +235,9 @@ pub(super) struct Prepared {
   /// The rows it was cut for, as `at`'s vertical move and the pixmap's
   /// height, and the cut, or `None` where the whole path is needed.
   cut: Option<((u32, u32), Option<tiny_skia::Path>)>,
+  /// A shadow's cells cast so far this draw, by column and row, `None`
+  /// where one can't be.
+  casts: HashMap<(i64, i64), Option<Cast>>,
 }
 
 impl Prepared {
@@ -259,6 +346,7 @@ pub(crate) fn filled_both_ways(
     path: path.clone(),
     stroke: None,
     cut: None,
+    casts: HashMap::new(),
   };
   let mut cut = tiny_skia::Pixmap::new(size, size).expect("a test's size is positive");
   if let Some(part) = prepared.cut_for(size, at) {
@@ -283,7 +371,7 @@ enum Stroked {
 /// canvas from costing a full stroke per tile.
 fn prepare(op: &CanvasOp, at: Transform) -> Option<Prepared> {
   let (path, stroke) = match op {
-    CanvasOp::Fill(path, _) => (build(path)?, None),
+    CanvasOp::Fill(path, _) | CanvasOp::Shadow(path, ..) => (build(path)?, None),
     CanvasOp::Stroke(path, stroke) => {
       let path = build(path)?;
       let stroke = tiny_stroke(stroke)?;
@@ -309,6 +397,7 @@ fn prepare(op: &CanvasOp, at: Transform) -> Option<Prepared> {
     path,
     stroke,
     cut: None,
+    casts: HashMap::new(),
   })
 }
 

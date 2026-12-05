@@ -131,6 +131,12 @@
           stroke, whose dashes all move, or a canvas a transform turns or
           scales. The GPU renderer has no per-tile cost.
         </p>
+        <p>
+          A blurred <code>pen.shadow</code> is blurred again wherever it
+          repaints, in cells of at least 256 pixels: the same frame with a
+          12-pixel shadow in place of four strokes takes 4.2 ms a frame at scale
+          1 and 11.2 ms at scale 2 while its drawer opens.
+        </p>
         <h2 id="masks">Mask regions</h2>
         <p>
           A full-screen 1080p picture with a few rounded holes cut by a

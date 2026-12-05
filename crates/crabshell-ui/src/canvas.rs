@@ -24,6 +24,11 @@ const MOST_COORDINATE: f32 = 1.0e6;
 /// a stroke crosses cuts it again.
 const MOST_DASHES: f32 = 100_000.0;
 
+/// How far past its path a [`Pen::shadow`] may reach, in logical pixels:
+/// one and a half blurs, as far as a style's content shadow may, so the
+/// work of blurring it stays bounded.
+const MOST_SHADOW_REACH: f32 = 64.0;
+
 /// How a [`Canvas`] paints a path: in one color, or in a gradient laid
 /// over the canvas's box, as a style's is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -644,6 +649,9 @@ pub enum CanvasOp {
   Fill(Path, Paint),
   /// Along a path.
   Stroke(Path, Stroke),
+  /// The inside of a path, by the nonzero winding rule, blurred by a
+  /// number of logical pixels, in a color.
+  Shadow(Path, f32, Color),
 }
 
 /// What a [`Canvas`]'s paint closure draws with. Each run starts with a
@@ -699,6 +707,25 @@ impl Pen {
         };
         self.record(CanvasOp::Stroke(path.clone(), stroke), commands, dashes);
       }
+      Err(reason) => self.skip(reason),
+    }
+  }
+
+  /// Fills the inside of `path` with `color`, blurred by `blur` logical
+  /// pixels as a style's [`Shadow`](crate::Shadow) is, a Gaussian of half
+  /// that, so a shape casts a soft shadow or glow under what is drawn
+  /// next. A blur that isn't finite, is negative or reaches more than 64
+  /// pixels past the path (one and a half blurs) is skipped and logged.
+  pub fn shadow(&mut self, path: &Path, blur: f32, color: Color) {
+    if !(blur >= 0.0 && shadow_reach(blur) <= MOST_SHADOW_REACH) {
+      self.skip(format!(
+        "a shadow blurred by {blur}, which isn't a number from 0 whose one and a half blurs stay within {MOST_SHADOW_REACH} pixels"
+      ));
+      return;
+    }
+    let commands = path.commands.len();
+    match check_path(path) {
+      Ok(()) => self.record(CanvasOp::Shadow(path.clone(), blur, color), commands, 0.0),
       Err(reason) => self.skip(reason),
     }
   }
@@ -875,6 +902,12 @@ pub(crate) fn changed_area(old: &[CanvasOp], new: &[CanvasOp]) -> Option<Rect> {
         let changed = changed_pieces(&pieces(a, false), &pieces(b, false));
         area.add(changed, stroke_reach(stroke));
       }
+      (Some(CanvasOp::Shadow(a, blur, color)), Some(CanvasOp::Shadow(b, same, too)))
+        if blur == same && color == too =>
+      {
+        let changed = changed_pieces(&pieces(a, true), &pieces(b, true));
+        area.add(changed, shadow_reach(*blur));
+      }
       (a, b) => {
         for op in [a, b].into_iter().flatten() {
           area.add(op_reach(op), 0.0);
@@ -891,11 +924,18 @@ fn stroke_reach(stroke: &Stroke) -> f32 {
   2.0 * stroke.width + 1.0
 }
 
+/// How far past its path a shadow paints: one and a half blurs, past
+/// which it fades below a 255th, as a style's shadow does.
+fn shadow_reach(blur: f32) -> f32 {
+  1.5 * blur
+}
+
 /// Everywhere `op` paints.
 fn op_reach(op: &CanvasOp) -> Reach {
   match op {
     CanvasOp::Fill(path, _) => Reach::around(&pieces(path, true), 0.0),
     CanvasOp::Stroke(path, stroke) => Reach::around(&pieces(path, false), stroke_reach(stroke)),
+    CanvasOp::Shadow(path, blur, _) => Reach::around(&pieces(path, true), shadow_reach(*blur)),
   }
 }
 

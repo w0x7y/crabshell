@@ -794,3 +794,53 @@ fn a_turned_canvas_repaints_its_whole_box() {
   let canvas = node_at(window.view().root(), &[0]).bounds();
   assert_eq!(window.take_damage(), [canvas]);
 }
+
+#[test]
+fn a_shadow_is_recorded_and_one_reaching_past_64_pixels_is_skipped() {
+  let mut h = Harness::new();
+  let canvas = Canvas::new(move |pen| {
+    pen.shadow(&square(4.0), 2.0, RED);
+    // One and a half blurs past the path, over 64 pixels.
+    pen.shadow(&square(4.0), 43.0, RED);
+    pen.shadow(&square(4.0), f32::NAN, RED);
+    pen.shadow(&square(4.0), -1.0, RED);
+    pen.shadow(
+      &Path::new().line_to(Point::new(f32::INFINITY, 0.0)),
+      2.0,
+      RED,
+    );
+  });
+  let mut window = None;
+  let logs = capture_logs(|| window = Some(h.window(h.panel().child(canvas), 20.0, 20.0)));
+  let window = window.expect("built");
+  assert_eq!(
+    ops(&window, &[0]),
+    [CanvasOp::Shadow(square(4.0), 2.0, RED)]
+  );
+  assert!(logs.contains("a shadow blurred by 43"), "{logs}");
+}
+
+#[test]
+fn a_moving_shadow_repaints_as_far_as_its_blur_reaches() {
+  let mut h = Harness::new();
+  let open = h.cx.signal(0.25_f32);
+  let canvas = Canvas::new(move |pen| pen.shadow(&hole(open.get()), 8.0, RED))
+    .style(Style::new().width(1920.0).height(1080.0));
+  let window = h.window(h.panel().child(canvas), 1920.0, 1080.0);
+  window.take_damage();
+
+  open.set(0.5);
+  h.frame(&window);
+  // The drawer's three sides, old and new, as far as one and a half
+  // blurs reach, and a pixel.
+  let reach = 1.5 * 8.0 + 1.0;
+  assert_eq!(
+    window.take_damage(),
+    [Rect::new(
+      560.0 - reach,
+      0.0,
+      800.0 + 2.0 * reach,
+      206.0 + reach
+    )]
+  );
+}
