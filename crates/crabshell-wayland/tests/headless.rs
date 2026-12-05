@@ -2319,6 +2319,96 @@ fn a_title_bar_drags_the_window_and_its_x_closes_it() {
   assert!(!sway_tree(&sway).contains(TITLE));
 }
 
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_fitted_dialog_has_its_app_id_and_closes_on_escape() {
+  const TITLE: &str = "crabshell-fitted-dialog";
+  let sway = Sway::start();
+  sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1"]);
+  let mut keyboard = VirtualKeyboard::new(&sway);
+  let mut shell = Shell::new(&sway);
+  shell.wait_for_bar("HEADLESS-1");
+  let cx = Cx::new(shell.runtime.new_owner());
+  let open = cx.signal(true);
+  let wide = cx.signal(false);
+  let released = cx.signal(Vec::new());
+  let body = move || {
+    let width = if wide.get() { 300.0 } else { 240.0 };
+    Style::new().width(width).height(90.0)
+  };
+  let floating = FloatingWindow::new()
+    .title(TITLE)
+    .app_id("crabshell-test.dialog")
+    .fit_content(true)
+    .visible(move || open.get())
+    .on_close(move |_| open.set(false))
+    .on_key(|cx, event| {
+      let escape = event.key == Key::Escape;
+      if escape {
+        cx.close_window();
+      }
+      escape
+    })
+    .on_key_release(move |_, event| released.update(|keys| keys.push(event.key.clone())))
+    .style(Style::new().background(Color::hex("#c0c0c0")))
+    .title_bar(Row::new().style(Style::new().height(20.0)))
+    .child(Row::new().style(body));
+  let id = shell
+    .event_loop
+    .platform()
+    .add_window(Window::floating(&cx, floating));
+  run_until(&mut shell.event_loop, "the floating window", |platform| {
+    platform
+      .window_info(id)
+      .is_some_and(|info| info.commits > 0)
+  });
+  // Its content's size, title bar included, pins its limits, so Sway
+  // floats it from the start.
+  let (kind, [.., width, height]) = sway_node(&sway, TITLE);
+  assert_eq!((kind.as_str(), width, height), ("floating_con", 240, 110));
+  assert!(
+    sway_tree(&sway).contains("\"app_id\":\"crabshell-test.dialog\""),
+    "{}",
+    sway_tree(&sway)
+  );
+
+  let info = |shell: &mut Shell| {
+    shell
+      .event_loop
+      .platform()
+      .window_info(id)
+      .expect("its info")
+  };
+  let commits = info(&mut shell).commits;
+  wide.set(true);
+  run_until(&mut shell.event_loop, "a frame", |platform| {
+    platform
+      .window_info(id)
+      .is_some_and(|info| info.commits > commits)
+  });
+  // Its first frame after the change is already drawn at the new size.
+  assert_eq!(info(&mut shell).buffer_size, Some((300, 110)));
+  run_until(&mut shell.event_loop, "the window to grow", |_| {
+    sway_node(&sway, TITLE).1[2] == 300
+  });
+  assert_eq!(sway_node(&sway, TITLE).1[3], 110);
+
+  // Sway gave the new window the keyboard.
+  keyboard.tap(keys::A);
+  run_until(&mut shell.event_loop, "a's release", |_| {
+    !released.with_untracked(Vec::is_empty)
+  });
+  assert!(open.get_untracked(), "only Escape closes it");
+  keyboard.tap(keys::ESC);
+  run_until(&mut shell.event_loop, "Escape to close it", |_| {
+    !open.get_untracked()
+  });
+  settle(&mut shell.event_loop);
+  assert!(!sway_tree(&sway).contains(TITLE));
+  // Escape's release may come before the window hides.
+  assert_eq!(released.get_untracked()[0], Key::Character('a'));
+}
+
 /// Adds a panel covering HEADLESS-1 in the bottom layer, below every
 /// other window, and waits for it. Returns how many clicks reached it.
 fn add_floor(shell: &mut Shell, cx: &Cx) -> Signal<u32> {
@@ -3374,8 +3464,9 @@ fn toplevels_are_listed_with_their_title_app_id_and_outputs() {
     titled(&heard, "crabshell-floating").is_some_and(|toplevel| toplevel.outputs == ["HEADLESS-1"])
   });
   let ours = titled(&heard, "crabshell-floating").expect("listed");
-  // A floating window sets no app id, and the bar is no toplevel.
-  assert_eq!(ours.app_id, "");
+  // A floating window is listed with its default app id, and the bar is
+  // no toplevel.
+  assert_eq!(ours.app_id, "crabshell");
   assert_eq!(heard.borrow().0.len(), 1);
 
   title.set(String::from("renamed"));

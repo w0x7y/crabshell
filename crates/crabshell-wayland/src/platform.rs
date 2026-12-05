@@ -1271,7 +1271,15 @@ impl Platform {
         self.create_popup(index);
         continue;
       }
-      if let Some(config) = entry.window.floating_config() {
+      if let Some(mut config) = entry.window.floating_config() {
+        // Laid out first, so a window fitted to its content asks for that
+        // size and its limits before it maps, which decides floating.
+        if config.shown && entry.window.fits_content() {
+          let (width, height) = (config.width as f32, config.height as f32);
+          entry.window.set_size(Size::new(width, height));
+          entry.window.layout(&mut self.text);
+          config = entry.window.floating_config().unwrap_or(config);
+        }
         self.create_toplevel(index, &config);
         continue;
       }

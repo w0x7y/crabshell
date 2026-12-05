@@ -97,7 +97,8 @@ impl Platform {
             .is_some_and(|old| (old.width, old.height) != (config.width, config.height));
           // The compositor left the size to the window: take the new one.
           if resized
-            && let Some((width, height)) = surface.configure(surface.given, &asked(&config))
+            && let Some((width, height)) =
+              surface.configure(unfitted(surface.given, &config), &asked(&config))
           {
             entry
               .window
@@ -154,11 +155,25 @@ fn asked(config: &FloatingConfig) -> SurfaceConfig {
   }
 }
 
+/// The compositor's size `given` but on the sides fitted to the content,
+/// which keep the window's own size, as 0 asks.
+pub(crate) fn unfitted(given: (u32, u32), config: &FloatingConfig) -> (u32, u32) {
+  let (fit_width, fit_height) = config.fits;
+  (
+    if fit_width { 0 } else { given.0 },
+    if fit_height { 0 } else { given.1 },
+  )
+}
+
 /// Sends `config`, or what changed since `old`.
 fn apply(toplevel: &Toplevel, config: &FloatingConfig, old: Option<&FloatingConfig>) {
   let changed = |pick: fn(&FloatingConfig) -> bool| old.is_none_or(|old| pick(old) != pick(config));
   if old.is_none_or(|old| old.title != config.title) {
-    toplevel.set_title(config.title.clone());
+    // The protocol's strings can't hold a NUL byte; the bindings panic.
+    toplevel.set_title(config.title.replace('\0', ""));
+  }
+  if old.is_none_or(|old| old.app_id != config.app_id) {
+    toplevel.set_app_id(app_id(&config.app_id));
   }
   if old.is_none_or(|old| (old.min_size, old.max_size) != (config.min_size, config.max_size)) {
     let (min, max) = limits(config.min_size, config.max_size);
@@ -178,6 +193,20 @@ fn apply(toplevel: &Toplevel, config: &FloatingConfig, old: Option<&FloatingConf
     } else if old.is_some() {
       toplevel.unset_fullscreen();
     }
+  }
+}
+
+/// The app id to send for `asked`. One holding a NUL byte, which the
+/// protocol can't carry, is logged and replaced with the default.
+pub(crate) fn app_id(asked: &str) -> String {
+  if asked.contains('\0') {
+    tracing::warn!(
+      app_id = asked,
+      "an app id can't hold a NUL byte; using the default"
+    );
+    SurfaceConfig::default().namespace
+  } else {
+    asked.to_owned()
   }
 }
 
@@ -259,7 +288,7 @@ impl WindowHandler for Platform {
       return;
     };
     surface.given = given;
-    match surface.configure(given, &asked(&config)) {
+    match surface.configure(unfitted(given, &config), &asked(&config)) {
       Some((width, height)) => entry
         .window
         .set_size(Size::new(width as f32, height as f32)),

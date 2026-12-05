@@ -1,14 +1,14 @@
 //! Floating windows' limits and edges, and popups' placement, as the
 //! protocol takes them.
 
-use crabshell_ui::{Adjust, Anchors, Edge};
+use crabshell_ui::{Adjust, Anchors, Edge, FloatingConfig};
 use wayland_protocols::xdg::shell::client::xdg_positioner::{
   Anchor, ConstraintAdjustment, Gravity,
 };
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 
 use crate::popups::{adjustment, corner};
-use crate::toplevels::{limits, resize_edge};
+use crate::toplevels::{app_id, limits, resize_edge, unfitted};
 
 #[test]
 fn size_limits_never_send_a_protocol_error() {
@@ -59,4 +59,30 @@ fn adjustments_map_flag_by_flag() {
   assert_eq!(adjustment(Adjust::RESIZE_X), ConstraintAdjustment::ResizeX);
   assert_eq!(adjustment(Adjust::RESIZE_Y), ConstraintAdjustment::ResizeY);
   assert_eq!(adjustment(Adjust::ALL), ConstraintAdjustment::all());
+}
+
+#[test]
+fn an_app_id_with_a_nul_byte_falls_back_to_the_default() {
+  assert_eq!(app_id("shell.dialog"), "shell.dialog");
+  assert_eq!(app_id("shell\0dialog"), "crabshell");
+}
+
+#[test]
+fn a_side_fitted_to_the_content_ignores_the_compositors_size() {
+  let config = |fits| FloatingConfig {
+    title: String::new(),
+    width: 120,
+    height: 60,
+    min_size: (0, 0),
+    max_size: (0, 0),
+    maximized: false,
+    fullscreen: false,
+    shown: true,
+    title_bar: false,
+    app_id: String::new(),
+    fits,
+  };
+  assert_eq!(unfitted((800, 600), &config((false, false))), (800, 600));
+  assert_eq!(unfitted((800, 600), &config((false, true))), (800, 0));
+  assert_eq!(unfitted((800, 600), &config((true, true))), (0, 0));
 }

@@ -350,11 +350,22 @@ impl Surface {
   }
 
   /// A popup is drawn at the size its layout just worked out, and asks
-  /// the compositor for the size its content wants.
+  /// the compositor for the size its content wants. So is a floating
+  /// window fitted to its content; its limits follow on the next pass.
   pub(crate) fn fit(&mut self, window: &Window) {
-    if let Role::Popup(_) = self.role {
-      self.size = Some(whole(window.size()));
-      self.place_again(window);
+    match self.role {
+      Role::Popup(_) => {
+        self.size = Some(whole(window.size()));
+        self.place_again(window);
+      }
+      Role::Toplevel(_)
+        if window
+          .floating_config()
+          .is_some_and(|config| config.fits != (false, false)) =>
+      {
+        self.size = Some(whole(window.size()));
+      }
+      _ => {}
     }
   }
 
