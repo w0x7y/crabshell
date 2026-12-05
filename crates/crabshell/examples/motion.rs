@@ -244,20 +244,18 @@ pub fn toasts(output: &Output, popups: ReadSignal<Vec<Notification>>) -> PanelWi
 /// One notification, which slides in when made and out while it leaves.
 /// A click dismisses it.
 fn toast(cx: &Cx, notification: Memo<Notification>) -> Button {
-  let entered = cx.signal(false);
   let leaving = cx.leaving();
-  let x = cx.animate(
+  let x = cx.animate_from(
+    TOAST_WIDTH as f32,
     move || {
-      if entered.get() && !leaving.get() {
-        0.0
-      } else {
+      if leaving.get() {
         TOAST_WIDTH as f32
+      } else {
+        0.0
       }
     },
     Transition::new(TOAST_SLIDE_MS),
   );
-  // After the animation took its first value, so the next flush slides it.
-  entered.set(true);
   Button::new(
     Column::new()
       .gap(4)

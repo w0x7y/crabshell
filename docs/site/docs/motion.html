@@ -176,8 +176,17 @@ let x = cx.animate(move || picked.get() as f32 * 44.0, Transition::new(250));
 
 Row::new().style(move || INDICATOR.translate(x.get(), 0.0))</code></pre>
         <p>
-          <code>cx.animation</code> is the same with a handle that also says
-          whether it is moving.
+          The value starts at the target's first value, so nothing moves when a
+          widget is built.
+          <code>cx.animate_from(from, target, transition)</code> starts at
+          <code>from</code> instead and moves to the target from the first
+          frame, for an entrance.
+        </p>
+        <pre><code class="rs">// A panel that rises from 0 when it is built.
+let height = cx.animate_from(0.0, move || if open.get() { 240.0 } else { 0.0 }, SLIDE);</code></pre>
+        <p>
+          <code>cx.animation</code> is the same as <code>cx.animate</code> with
+          a handle that also says whether it is moving.
         </p>
         <pre><code class="rs">let slide = cx.animation(move || if shown.get() { 1.0 } else { 0.0 }, POP);
 
@@ -188,6 +197,25 @@ slide.running();   // a ReadSignal&lt;bool&gt;, true from a new target until it 
           an animation. Here a window takes no clicks once it has slid out.
         </p>
         <pre><code class="rs">.mask(move || (!shown.get() &amp;&amp; !slide.running().get()).then(Region::empty))</code></pre>
+        <p>
+          <code>jump()</code> lands the value on its target in the next flush
+          instead of moving there, and stops the move under way. Call it next to
+          the change that should snap, before or after it: here a click glides
+          and a keyboard jump snaps. It works on springs too, and a sequence
+          lands on its last step. A value measured after the first layout, such
+          as a width read from <code>geometry</code>, can jump to its first real
+          size so the shell doesn't animate its own start.
+        </p>
+        <pre><code class="rs">let x = cx.animation(move || index.get() as f32 * 44.0, SLIDE);
+// A click glides to the tab.
+Button::new(tab).on_click(move |_| index.set(i));
+// The End key snaps to the last one.
+PanelWindow::new().on_key(move |_cx, event| {
+  if event.key != Key::End { return false; }
+  index.set(LAST);
+  x.jump();
+  true
+})</code></pre>
         <p>
           The transition of <code>cx.animate</code> and
           <code>cx.animation</code> takes a value or a closure, read as each new
@@ -330,23 +358,20 @@ Row::new().style(move || {
   .children_keyed(move || popups.get(), |n: &amp;Notification| n.id, toast)
   .exit(Duration::from_millis(250))</code></pre>
         <pre><code class="rs">fn toast(cx: &amp;Cx, notification: Memo&lt;Notification&gt;) -&gt; Button {
-  let entered = cx.signal(false);
   let leaving = cx.leaving();
-  let x = cx.animate(
-    move || if entered.get() &amp;&amp; !leaving.get() { 0.0 } else { 340.0 },
+  let x = cx.animate_from(
+    340.0,
+    move || if leaving.get() { 340.0 } else { 0.0 },
     Transition::new(250),
   );
-  // Set after the animation took its first value, so the next round slides it in.
-  entered.set(true);
 
   Button::new(Text::new(move || notification.get().summary))
     .style(move || TOAST.translate(x.get(), 0.0))
 }</code></pre>
         <p>
-          The toast starts off to the right, slides in because
-          <code>entered</code> flips right after the animation is made, and
-          slides back out while <code>leaving</code> is true. A leaving child
-          still takes clicks.
+          The toast starts off to the right, slides in from there because
+          <code>cx.animate_from</code> starts at 340, and slides back out while
+          <code>leaving</code> is true. A leaving child still takes clicks.
         </p>
         <p>
           <code>.displaced(transition)</code> slides the remaining children to

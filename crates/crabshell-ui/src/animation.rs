@@ -994,6 +994,8 @@ fn set_changed<T: PartialEq + 'static>(signal: Signal<T>, value: T) {
 pub struct Animation<T: 'static> {
   value: ReadSignal<T>,
   running: ReadSignal<bool>,
+  /// Bumped by [`jump`](Animation::jump); the animation's effect reads it.
+  jumps: Signal<u64>,
 }
 
 impl<T> Clone for Animation<T> {
@@ -1017,6 +1019,30 @@ impl<T> Animation<T> {
   /// so read its trigger too if what follows must run after it.
   pub fn running(&self) -> ReadSignal<bool> {
     self.running
+  }
+
+  /// Lands the value on its target in the next flush instead of moving
+  /// there, and stops the animation under way: a value that follows a
+  /// target with [`Cx::animation`] or [`Cx::spring`] takes the target's
+  /// value then, so call it next to the change that should snap, before
+  /// or after; a sequence lands on its last step's target, and a
+  /// [`Cx::sequence_loop`] that still runs starts its next round from
+  /// there. `running()` turns false. A jump after the owner is gone does
+  /// nothing.
+  ///
+  /// ```
+  /// use crabshell_ui::{Cx, Transition};
+  ///
+  /// fn indicator(cx: &Cx) {
+  ///     let index = cx.signal(0_usize);
+  ///     let x = cx.animation(move || index.get() as f32 * 40.0, Transition::new(200));
+  ///     // A click glides, and a jump from the keyboard snaps:
+  ///     index.set(3);
+  ///     x.jump();
+  /// }
+  /// ```
+  pub fn jump(&self) {
+    self.jumps.try_update(|jumps| *jumps += 1);
   }
 }
 
@@ -1301,7 +1327,34 @@ impl Cx {
     target: impl FnMut() -> T + 'static,
     transition: impl IntoProp<Transition>,
   ) -> ReadSignal<T> {
-    self.follow("cx.animate", target, transition).value
+    self.follow("cx.animate", None, target, transition).value
+  }
+
+  /// A value that starts at `from` and moves to `target`'s first value
+  /// over `transition` from the first tick, then follows `target` as
+  /// [`Cx::animate`]'s does: an entrance, such as a toast sliding in or a
+  /// panel rising from 0. [`Cx::animate`] starts at the first value
+  /// instead, so nothing moves when a widget is built.
+  ///
+  /// ```
+  /// use crabshell_ui::{Cx, Transition};
+  ///
+  /// fn toast(cx: &Cx) {
+  ///     let leaving = cx.leaving();
+  ///     let x = cx.animate_from(320.0, move || if leaving.get() { 320.0 } else { 0.0 }, Transition::new(250));
+  ///     // Read `x.get()` in a binding, such as a translate.
+  /// }
+  /// ```
+  #[track_caller]
+  pub fn animate_from<T: Animate>(
+    &self,
+    from: T,
+    target: impl FnMut() -> T + 'static,
+    transition: impl IntoProp<Transition>,
+  ) -> ReadSignal<T> {
+    self
+      .follow("cx.animate_from", Some(from), target, transition)
+      .value
   }
 
   /// Plays every animation at `speed` times its pace from now on, to
@@ -1350,7 +1403,7 @@ impl Cx {
     target: impl FnMut() -> T + 'static,
     transition: impl IntoProp<Transition>,
   ) -> Animation<T> {
-    self.follow("cx.animation", target, transition)
+    self.follow("cx.animation", None, target, transition)
   }
 
   /// [`Cx::animation`], logged as `what` at the caller's place.
@@ -1358,6 +1411,7 @@ impl Cx {
   fn follow<T: Animate>(
     &self,
     what: &str,
+    from: Option<T>,
     mut target: impl FnMut() -> T + 'static,
     transition: impl IntoProp<Transition>,
   ) -> Animation<T> {
@@ -1365,9 +1419,12 @@ impl Cx {
     let transition = transition.into_prop().shared();
     let owner = self.owner();
     let activity = self.activity.clone();
-    let first = untrack(&mut target);
+    // `from` starts it elsewhere, so the effect's first run moves it.
+    let first = from.unwrap_or_else(|| untrack(&mut target));
     let value = self.signal(first.clone());
     let running = self.signal(false);
+    let jumps = self.signal(0_u64);
+    let mut seen = 0;
     let mut last = first;
     // Bumped by each new target, so the animation it replaces stops.
     let generation = Rc::new(Cell::new(0_u64));
@@ -1382,15 +1439,23 @@ impl Cx {
         set_changed(running, false);
         return;
       };
-      if to == last {
+      let jumped = jumps.get();
+      let jumping = jumped != seen;
+      seen = jumped;
+      if to == last && !jumping {
         return;
       }
       // Read as each move starts, so a binding can pick its curve.
-      let Some(transition) = guarded(&label, || untrack(&*transition)) else {
-        broken = true;
-        generation.set(generation.get() + 1);
-        set_changed(running, false);
-        return;
+      let transition = if jumping {
+        Transition::new(0)
+      } else {
+        let Some(transition) = guarded(&label, || untrack(&*transition)) else {
+          broken = true;
+          generation.set(generation.get() + 1);
+          set_changed(running, false);
+          return;
+        };
+        transition
       };
       last = to.clone();
       let Some(from) = untrack(|| value.try_get()) else {
@@ -1398,9 +1463,9 @@ impl Cx {
       };
       let current = generation.get() + 1;
       generation.set(current);
-      // No time to take: the new value shows in this flush.
-      if transition.is_instant() {
-        value.try_set(to);
+      // No time to take, or nowhere to go: the new value shows in this flush.
+      if transition.is_instant() || from == to {
+        set_changed(value, to);
         set_changed(running, false);
         return;
       }
@@ -1456,6 +1521,7 @@ impl Cx {
     Animation {
       value: value.read_only(),
       running: running.read_only(),
+      jumps,
     }
   }
 
@@ -1634,6 +1700,10 @@ impl Cx {
     // that isn't finite stops it.
     let goal = Rc::new(Cell::new(first));
     let ticking = Rc::new(Cell::new(false));
+    // Bumped by a jump, so the step on the clock stops.
+    let generation = Rc::new(Cell::new(0_u64));
+    let jumps = self.signal(0_u64);
+    let mut seen = 0;
     let mut broken = false;
     self.effect(move || {
       if broken {
@@ -1645,11 +1715,21 @@ impl Cx {
         set_changed(running, false);
         return;
       };
-      if to == last {
+      let jumped = jumps.get();
+      let jumping = jumped != seen;
+      seen = jumped;
+      if to == last && !jumping {
         return;
       }
       last = to;
       goal.set(to);
+      if jumping {
+        generation.set(generation.get() + 1);
+        ticking.set(false);
+        set_changed(value, to);
+        set_changed(running, false);
+        return;
+      }
       if !to.is_finite() || !spring.is_valid() {
         value.try_set(to);
         // One on the clock stops at its next tick.
@@ -1667,12 +1747,16 @@ impl Cx {
       ticking.set(true);
       set_changed(running, true);
       let (goal, ticking) = (Rc::clone(&goal), Rc::clone(&ticking));
+      let (generation, current) = (Rc::clone(&generation), generation.get());
       let (mut x, mut v) = (f64::from(from), 0.0);
       let mut previous = start_time();
       start(
         Rc::clone(&label),
         activity.as_ref().map(Busy::new),
         Box::new(move |now| {
+          if generation.get() != current {
+            return false;
+          }
           let to = f64::from(goal.get());
           if !to.is_finite() {
             ticking.set(false);
@@ -1705,6 +1789,7 @@ impl Cx {
     Animation {
       value: value.read_only(),
       running: running.read_only(),
+      jumps,
     }
   }
 
@@ -1751,7 +1836,7 @@ impl Cx {
     mut trigger: impl FnMut() -> K + 'static,
     steps: impl IntoProp<Vec<Step<T>>>,
   ) -> Animation<T> {
-    let player = self.player("cx.sequence", initial, steps);
+    let player = self.player("cx.sequence", initial, steps, false);
     let mut last = None;
     let mut broken = false;
     let animation = player.animation();
@@ -1800,7 +1885,7 @@ impl Cx {
     initial: T,
     steps: impl IntoProp<Vec<Step<T>>>,
   ) -> Animation<T> {
-    let player = self.player("cx.sequence_now", initial, steps);
+    let player = self.player("cx.sequence_now", initial, steps, false);
     player.play(false);
     player.animation()
   }
@@ -1837,7 +1922,7 @@ impl Cx {
     mut running: impl FnMut() -> bool + 'static,
     steps: impl IntoProp<Vec<Step<T>>>,
   ) -> Animation<T> {
-    let player = self.player("cx.sequence_loop", initial, steps);
+    let player = self.player("cx.sequence_loop", initial, steps, true);
     let mut broken = false;
     let animation = player.animation();
     self.effect(move || {
@@ -1897,7 +1982,7 @@ impl Cx {
     transition: impl IntoProp<Transition>,
   ) -> PathAnimation {
     let label: Rc<str> = format!("cx.path_animation at {}", std::panic::Location::caller()).into();
-    let anim = self.follow("cx.path_animation", target, transition);
+    let anim = self.follow("cx.path_animation", None, target, transition);
     let path = path.into_prop().shared();
     let sampled = self.memo(move || {
       guarded(&label, &*path)
@@ -1928,17 +2013,28 @@ impl Cx {
     what: &str,
     initial: T,
     steps: impl IntoProp<Vec<Step<T>>>,
+    looping: bool,
   ) -> Rc<Player<T>> {
-    Rc::new(Player {
+    let player = Rc::new(Player {
       label: format!("{what} at {}", std::panic::Location::caller()).into(),
       steps: steps.into_prop().shared(),
       value: self.signal(initial),
       running: self.signal(false),
+      jumps: self.signal(0),
       generation: Rc::new(Cell::new(0)),
       wanted: Rc::new(Cell::new(false)),
       owner: self.owner(),
       activity: self.activity.clone(),
-    })
+    });
+    let jumper = Rc::clone(&player);
+    let mut seen = 0;
+    self.effect(move || {
+      let jumped = jumper.jumps.get();
+      if std::mem::replace(&mut seen, jumped) != jumped {
+        jumper.land(looping);
+      }
+    });
+    player
   }
 }
 
@@ -1948,6 +2044,8 @@ struct Player<T: 'static> {
   steps: Rc<dyn Fn() -> Vec<Step<T>>>,
   value: Signal<T>,
   running: Signal<bool>,
+  /// Bumped by [`Animation::jump`].
+  jumps: Signal<u64>,
   /// Bumped by each new play, so the one it replaces stops.
   generation: Rc<Cell<u64>>,
   /// What a loop's `running` last gave.
@@ -1961,6 +2059,7 @@ impl<T: Animate> Player<T> {
     Animation {
       value: self.value.read_only(),
       running: self.running.read_only(),
+      jumps: self.jumps,
     }
   }
 
@@ -1968,6 +2067,25 @@ impl<T: Animate> Player<T> {
   fn stop(&self) {
     self.generation.set(self.generation.get() + 1);
     set_changed(self.running, false);
+  }
+
+  /// Stops the play and lands on the last step's target; a loop still
+  /// wanted plays on from there.
+  fn land(&self, looping: bool) {
+    self.stop();
+    // The steps and the clone are a config's own.
+    guarded(&self.label, || {
+      let last = untrack(&*self.steps)
+        .into_iter()
+        .rev()
+        .find_map(|step| step.to);
+      if let Some(last) = last {
+        set_changed(self.value, last);
+      }
+    });
+    if looping && self.wanted.get() {
+      self.play(true);
+    }
   }
 
   /// Starts a play of the steps from where the value is, looping while

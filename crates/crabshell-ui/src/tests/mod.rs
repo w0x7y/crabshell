@@ -25,6 +25,7 @@ mod image_status;
 mod image_transition;
 mod input;
 mod invalidation;
+mod jump;
 mod keyboard;
 mod keyed;
 mod kinetic;
