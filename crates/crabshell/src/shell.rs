@@ -1148,6 +1148,30 @@ pub trait ShellExt {
   #[track_caller]
   fn output_info(&self, name: impl IntoProp<String>) -> Memo<Option<OutputInfo>>;
 
+  /// The logical size of an output's work area, named by a value or a
+  /// closure: what other layers' exclusive zones, such as a bar's, leave
+  /// of it. `None` until the compositor says and while there is no such
+  /// output. No protocol gives its position, but a window anchored to all
+  /// four edges is placed in it, so size content with this and let the
+  /// anchors place it. While any of these lives, each output holds an
+  /// unmapped layer surface the compositor configures only when the work
+  /// area may change, so it wakes nothing at rest; the last one going
+  /// destroys them. The memo goes with this context.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// fn overlay(cx: &Cx, output: &Output) -> PanelWindow {
+  ///     let area = cx.work_area(output.name());
+  ///     let side = move || area.get().map_or(400.0, |(w, h)| w.min(h) as f32 / 2.0);
+  ///     PanelWindow::new(output)
+  ///         .anchors(Edge::Top | Edge::Bottom | Edge::Left | Edge::Right)
+  ///         .child(Column::new().style(move || Style::new().width(side()).height(side())))
+  /// }
+  /// ```
+  #[track_caller]
+  fn work_area(&self, output: impl IntoProp<String>) -> Memo<Option<(u32, u32)>>;
+
   /// The name of the output that has the keyboard focus, where a dialog
   /// or an OSD shows: the focused monitor on Hyprland, the focused
   /// workspace's output on niri and Sway, read from the compositor's IPC,
@@ -1834,6 +1858,30 @@ impl ShellExt for Cx {
       outputs.with(|all| all.iter().find(|info| info.name == name).cloned())
     });
     info.named(format!("cx.output_info (called at {at})"))
+  }
+
+  #[track_caller]
+  fn work_area(&self, output: impl IntoProp<String>) -> Memo<Option<(u32, u32)>> {
+    let at = Location::caller();
+    if self.service::<Service>().is_some() {
+      // The flag goes unread: it ends the watch with this context.
+      watch_flag(
+        self,
+        false,
+        ["cx.work_area", "cx.work_area's cleanup"],
+        |platform, _| Some(platform.watch_work_areas()),
+        Platform::unwatch_work_areas,
+      );
+    }
+    let (outputs, name) = (self.outputs(), output.into_prop().shared());
+    let area = self.memo(move || {
+      let name = name();
+      outputs.with(|all| {
+        let output = all.iter().find(|info| info.name == name);
+        output.and_then(|info| info.work_area)
+      })
+    });
+    area.named(format!("cx.work_area (called at {at})"))
   }
 
   fn focused_output(&self) -> Memo<Option<String>> {

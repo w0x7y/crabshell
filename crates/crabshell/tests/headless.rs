@@ -929,6 +929,30 @@ fn a_counter_bar_with_night_light_on_wakes_nothing() {
   wakes_nothing(&mut shell, "with night light on");
 }
 
+/// A counter bar beside a reader of the work area, which the bar's zone
+/// shrinks: the probe is configured as the bar takes its zone, then
+/// nothing wakes the shell.
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_counter_bar_reading_the_work_area_wakes_nothing() {
+  let sway = Sway::start();
+  sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1"]);
+  let area = Rc::new(Cell::new(None));
+  let read = Rc::clone(&area);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    let work_area = cx.work_area("HEADLESS-1");
+    cx.effect(move || read.set(work_area.get()));
+    cx.per_output(counter::bar);
+  })
+  .expect("the root closure runs");
+  run_until(&mut shell, "the bar's first frame", |platform| {
+    shown_on(platform, "HEADLESS-1").is_some()
+  });
+  settle(&mut shell);
+  assert_eq!(area.get(), Some((1920, 1050)), "the bar's zone taken off");
+  wakes_nothing(&mut shell, "with the work area read");
+}
+
 #[test]
 #[ignore = "needs headless Sway"]
 fn a_hot_edge_wakes_nothing_while_the_pointer_is_elsewhere_or_rests_on_it() {

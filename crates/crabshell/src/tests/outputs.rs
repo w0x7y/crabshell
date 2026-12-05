@@ -31,6 +31,16 @@ fn wait(shell: &mut Shell, what: &str, mut done: impl FnMut() -> bool) {
   }
 }
 
+/// Dispatches for `ms` milliseconds, whatever comes.
+fn run_for(shell: &mut Shell, ms: u64) {
+  let until = Instant::now() + Duration::from_millis(ms);
+  while Instant::now() < until {
+    shell
+      .dispatch(Some(Duration::from_millis(5)))
+      .expect("the connection works");
+  }
+}
+
 #[test]
 fn output_info_follows_its_name_and_the_outputs() {
   let (_fake, mut shell) = start(Globals {
@@ -100,4 +110,74 @@ fn without_a_compositors_ipc_the_focused_window_names_the_focused_output() {
   wait(&mut shell, "nothing focused", || {
     focused.get_untracked().is_none()
   });
+}
+
+#[test]
+fn work_area_follows_its_output_and_its_probes_end_with_the_last_context() {
+  let (_fake, mut shell) = start(Globals::default());
+  let nodes = Runtime::current().node_count();
+  let (first, second) = (shell.cx().child(), shell.cx().child());
+  let name = first.signal(String::from("FAKE-1"));
+  let area = first.work_area(move || name.get());
+  let same = second.work_area("FAKE-1");
+  wait(&mut shell, "the work area", || {
+    area.get_untracked() == Some((640, 480))
+  });
+  assert_eq!(same.get_untracked(), Some((640, 480)));
+  assert_eq!(
+    shell.platform().work_area_probes(),
+    1,
+    "one probe an output"
+  );
+  name.set(String::from("DP-9"));
+  Runtime::current().flush();
+  assert_eq!(area.get_untracked(), None, "no such output");
+  first.owner().dispose();
+  run_for(&mut shell, 50);
+  assert_eq!(shell.platform().work_area_probes(), 1, "the other watches");
+  second.owner().dispose();
+  run_for(&mut shell, 50);
+  assert_eq!(shell.platform().work_area_probes(), 0);
+  assert_eq!(
+    Runtime::current().node_count(),
+    nodes,
+    "both contexts freed"
+  );
+}
+
+#[test]
+fn a_work_area_at_rest_wakes_nothing() {
+  let (_fake, mut shell) = start(Globals::default());
+  let area = shell.cx().work_area("FAKE-1");
+  wait(&mut shell, "the work area", || {
+    area.get_untracked().is_some()
+  });
+  run_for(&mut shell, 100);
+  let before = shell.platform().stats().wayland_wakeups;
+  shell
+    .dispatch(Some(Duration::from_millis(500)))
+    .expect("works");
+  assert_eq!(
+    shell.platform().stats().wayland_wakeups,
+    before,
+    "nothing came"
+  );
+}
+
+#[test]
+fn a_panic_choosing_the_work_areas_output_is_logged_where_it_was_called() {
+  let (_fake, mut shell) = start(Globals::default());
+  let logs = capture_logs(|| {
+    let area = shell.cx().work_area(|| -> String { panic!("no name") });
+    Runtime::current().flush();
+    assert_eq!(area.try_get().flatten(), None);
+  });
+  assert!(
+    logs.contains("cx.work_area (called at crates/crabshell/src/tests/outputs.rs:"),
+    "{logs}"
+  );
+  // The shell goes on.
+  shell
+    .dispatch(Some(Duration::from_millis(5)))
+    .expect("works");
 }

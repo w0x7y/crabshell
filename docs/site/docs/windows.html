@@ -283,8 +283,8 @@
           <code>refresh_mhz</code> in millihertz. An output also has the whole
           <code>scale</code>, the <code>fractional_scale</code> windows draw at,
           the logical <code>x</code>, <code>y</code>, <code>width</code> and
-          <code>height</code>, <code>width_mm</code>, <code>height_mm</code> and
-          <code>transform</code>.
+          <code>height</code>, <code>width_mm</code>, <code>height_mm</code>,
+          <code>transform</code> and <code>work_area</code>, below.
         </p>
         <p>
           <code>cx.output_info(name)</code> gives one of them by name, a value
@@ -294,6 +294,23 @@
         <pre><code class="rs">// A wallpaper sized to its monitor.
 let info = cx.output_info(output.name());
 let size = move || info.with(|info| info.as_ref().map(|info| (info.width, info.height)));</code></pre>
+        <p>
+          <code>cx.work_area(name)</code> gives the logical size other layers'
+          exclusive zones, such as a bar's, leave of a monitor, as a memo of
+          <code>Option&lt;(u32, u32)&gt;</code>. No Wayland protocol says where
+          that area starts, but the compositor places a window anchored to all
+          four edges inside it, so size the content with
+          <code>work_area</code> and let the anchors place it. While one is
+          used, <code>OutputInfo::work_area</code> holds the same size, and it
+          is <code>None</code> otherwise. It wakes nothing while the bars stay
+          put.
+        </p>
+        <pre><code class="rs">// A launcher half the free height, centered in the free space.
+let area = cx.work_area(output.name());
+let half = move || area.get().map_or(400.0, |(_, height)| height as f32 / 2.0);
+PanelWindow::new(output)
+  .anchors(Edge::Top | Edge::Bottom | Edge::Left | Edge::Right)
+  .child(Column::new().style(move || Style::new().height(half())))</code></pre>
         <p>
           <code>cx.focused_output()</code> names the monitor with the keyboard
           focus, where a dialog or an OSD belongs. It reads the focused monitor
