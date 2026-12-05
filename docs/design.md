@@ -1884,6 +1884,7 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 - `crabshell use` no longer reports a config that didn't build as one whose shell didn't start. It counted a child the supervisor had forked for cargo, still named `crabshell`, as the new shell.
 - `crabshell use <backup>`, which `use`'s own error message suggests, now puts a backup back whole, as `--restore` does. It used to keep only what the config builds from and drop files such as a `pam/` folder.
 - A `HotEdge` whose window the config gives a child, such as a handle or a drawer, still runs `on_enter`. The child used to replace the hidden button that watched the pointer, so the edge silently stopped firing.
+- A floating window whose title holds a NUL byte no longer takes the shell down; the NUL bytes are dropped. An app id holding one is logged and replaced by `"crabshell"`.
 
 ## Rules for AI agents
 
