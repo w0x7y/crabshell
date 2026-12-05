@@ -87,7 +87,10 @@
         </table>
         <p>
           Each stays empty and asleep where its compositor isn't running, so one
-          config can serve two compositors.
+          config can serve two compositors. The test suites run on Sway and
+          labwc, and Hyprland and niri are checked by hand.
+          <a href="limits.html#compositors">Known limits</a> lists what each one
+          can't do.
         </p>
         <h2 id="sway">Sway</h2>
         <pre><code class="rs">let workspaces = cx.sway().workspaces();

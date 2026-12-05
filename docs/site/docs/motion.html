@@ -351,6 +351,16 @@ Row::new().style(move || {
           its layer is kept between frames from its first moving frame instead
           of redrawing its children.
         </p>
+        <p>
+          The shell draws once a frame of the fastest monitor, so the same
+          animation costs 144 draws a second on a 144 Hz monitor and 60 on a 60
+          Hz one. A full-screen animation repaints the whole screen each frame,
+          which on the CPU can take longer than the frame: a 1080p wallpaper
+          picker slide takes about 28 ms. Animate small areas, and stop
+          animations nobody sees.
+          <a href="performance.html#motion">What costs memory and CPU</a> has
+          the numbers.
+        </p>
         <h2 id="desktop-visible">Pausing while nobody sees it</h2>
         <p>
           <code>cx.desktop_visible(output)</code> is a

@@ -475,6 +475,13 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
           no reload and no restart on a crash. A greeter runs this way.
         </p>
         <p>
+          <code>crabshell run</code> also starts the shell with
+          <code>GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072</code>.
+          Without it, glibc keeps a replaced wallpaper's buffers in the heap, 41
+          MiB for a 4K picture, so set it yourself for a shell that changes
+          wallpapers.
+        </p>
+        <p>
           <code>crabshell::run</code> exits with status 1 if the root closure
           panics, or if every <code>per_output</code> closure panics for the
           outputs there at startup and no other window was made, and with 2 if
@@ -488,7 +495,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "0.14"
+crabshell = "0.15"
 
 [profile.dev]
 opt-level = 1
@@ -509,7 +516,8 @@ overflow-checks = false</code></pre>
           <code>[dependencies]</code>. To opt into the
           <a href="drawing.html#gpu">GPU renderer</a>, change the dependency
           line to
-          <code>crabshell = { version = "0.14", features = ["gpu"] }</code>. The
+          <code>crabshell = { version = "0.15", features = ["gpu"] }</code>,
+          after reading <a href="performance.html#gpu">what it costs</a>. The
           config must build exactly one program.
         </p>
       </article>

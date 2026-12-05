@@ -315,7 +315,8 @@ Button::new(Text::new("Drop here"))
                 <code>PageUp</code>, <code>PageDown</code>,
                 <code>Function(n)</code>, <code>Shift</code>, <code>Ctrl</code>,
                 <code>Alt</code>, <code>Logo</code> (Super),
-                <code>Character(c)</code> or <code>Other(keysym)</code>.
+                <code>Character(c)</code> or <code>Other(keysym)</code>, which
+                AltGr still is.
               </td>
             </tr>
             <tr>
@@ -360,12 +361,13 @@ Button::new(Text::new("Drop here"))
           <code>key</code>.
         </p>
         <p>
-          Limits: only a <code>PanelWindow</code> takes
-          <code>on_key_release</code>; buttons, fields, lock surfaces and
-          floating windows get no releases. A key let go while another program
-          has the keyboard is never told, so the switcher must take the keyboard
-          before Alt comes up. While the compositor binds Alt+Tab, its bind
-          takes each Tab and the window never sees it, so bind Alt+Tab to a
+          Limits: only a <code>PanelWindow</code> or a
+          <code>FloatingWindow</code> takes <code>on_key_release</code>;
+          buttons, fields and lock surfaces get no releases. A key let go while
+          another program has the keyboard is never told, so the switcher must
+          take the keyboard before Alt comes up. While the compositor binds
+          Alt+Tab, its bind takes each Tab and the window never sees it, so bind
+          Alt+Tab to a
           <a href="#keybinds-ipc"><code>crabshell ipc</code></a> call that opens
           the switcher or moves its pick.
         </p>
