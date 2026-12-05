@@ -537,3 +537,25 @@ fn fit_content_fits_only_the_unset_sides_and_not_a_maximized_window() {
     (300, (false, false), (500, 0))
   );
 }
+
+#[test]
+fn panicking_app_id_and_fit_content_bindings_are_logged_and_the_window_stays() {
+  let mut h = Harness::new();
+  let logs = capture_logs(|| {
+    let floating = FloatingWindow::new()
+      .app_id(|| -> String { panic!("no id") })
+      .fit_content(|| -> bool { panic!("no fit") })
+      .child(Row::new().style(Style::new().width(120.0).height(40.0)));
+    let window = build(&mut h, floating);
+    // The defaults stand: the shared app id and the default size.
+    let config = shown(&window);
+    assert_eq!(config.app_id, "crabshell");
+    assert_eq!((config.width, config.height), FloatingWindow::DEFAULT_SIZE);
+  });
+  for name in ["app_id", "fit_content"] {
+    assert!(
+      logs.contains(&format!("FloatingWindow.{name} panicked and is disabled")),
+      "{logs}"
+    );
+  }
+}
