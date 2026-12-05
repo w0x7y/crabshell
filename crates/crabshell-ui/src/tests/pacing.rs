@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::{Harness, node_at};
+use super::{Harness, capture_logs, node_at};
 use crate::{
   Button, Color, Easing, Icon, Point, Row, Step, Style, Transition, advance_animations, animating,
   fire_timers, next_timer,
@@ -189,4 +189,119 @@ fn a_capped_style_fade_repaints_that_many_frames_a_second() {
   assert!(wakeups <= 23, "{wakeups} wakeups");
   let shown = node_at(window.view().root(), &[0, 0]).style().background;
   assert_eq!(shown, Some(Color::rgb(200, 0, 0)));
+}
+
+#[test]
+fn a_slower_speed_stretches_every_animation_and_its_delay() {
+  let h = Harness::new();
+  let target = h.cx.signal(0.0_f32);
+  let late = h.cx.animate(move || target.get(), LINEAR.delay(100));
+  let spin = h.cx.cycle(|| true, LINEAR);
+  let start = Instant::now();
+  crate::animation::set_speed(0.5, start);
+  h.runtime.flush();
+  target.set(100.0);
+  h.runtime.flush();
+  assert!(advance_animations(start), "the cycle ticks");
+  let woken = next_timer().expect("the delay sleeps") - start;
+  assert_eq!(
+    woken,
+    Duration::from_millis(200),
+    "a 100 ms delay at half speed"
+  );
+  tick(start, 100);
+  assert!((spin.get() - 0.5).abs() < 0.01, "{}", spin.get());
+  tick(start, 150);
+  let still = next_timer().map(|deadline| deadline - start);
+  assert_eq!(still, Some(Duration::from_millis(200)), "not woken early");
+  tick(start, 200);
+  tick(start, 300);
+  assert!((late.get() - 50.0).abs() < 0.5, "{}", late.get());
+  tick(start, 400);
+  assert_eq!(late.get(), 100.0);
+}
+
+#[test]
+fn a_new_speed_carries_on_from_where_a_moving_value_is() {
+  let h = Harness::new();
+  let target = h.cx.signal(0.0_f32);
+  let value = h.cx.animate(move || target.get(), LINEAR);
+  h.runtime.flush();
+  target.set(100.0);
+  h.runtime.flush();
+  let start = Instant::now();
+  tick(start, 0);
+  tick(start, 50);
+  assert!((value.get() - 50.0).abs() < 0.5);
+  crate::animation::set_speed(0.25, start + Duration::from_millis(50));
+  tick(start, 90);
+  assert!((value.get() - 60.0).abs() < 0.5, "{}", value.get());
+  assert!(tick(start, 240), "50 ms of time left take 200 at a quarter");
+  assert!(!tick(start, 251));
+  assert_eq!(value.get(), 100.0);
+}
+
+#[test]
+fn a_frame_cap_keeps_real_time_in_slow_motion() {
+  let h = Harness::new();
+  let target = h.cx.signal(0.0_f32);
+  let value = h.cx.animate(
+    move || target.get(),
+    Transition::new(1000).easing(Easing::Linear).max_fps(20),
+  );
+  crate::animation::set_speed(0.5, Instant::now());
+  h.runtime.flush();
+  target.set(1.0);
+  h.runtime.flush();
+  let seen = RefCell::new(Vec::new());
+  let wakeups = display(Instant::now(), 2100, || distinct(&seen, value.get()));
+  assert!(
+    (37..=44).contains(&wakeups),
+    "{wakeups} wakeups over 2 s at 20 fps"
+  );
+  assert_eq!(value.get(), 1.0);
+}
+
+#[test]
+fn a_speed_that_isnt_above_0_is_logged_and_ignored() {
+  let h = Harness::new();
+  for speed in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+    let logs = capture_logs(|| h.cx.set_animation_speed(speed));
+    assert!(logs.contains("ignored"), "{speed}: {logs}");
+  }
+  let target = h.cx.signal(0.0_f32);
+  let value = h.cx.animate(move || target.get(), LINEAR);
+  h.runtime.flush();
+  target.set(100.0);
+  h.runtime.flush();
+  let start = Instant::now();
+  tick(start, 0);
+  tick(start, 50);
+  assert!((value.get() - 50.0).abs() < 0.5, "still real time");
+}
+
+const LINEAR: Transition = Transition::new(100).easing(Easing::Linear);
+
+/// Wakes what sleeps until `ms` past `start` and ticks the clock there.
+fn tick(start: Instant, ms: u64) -> bool {
+  let at = start + Duration::from_millis(ms);
+  fire_timers(at);
+  advance_animations(at)
+}
+
+#[test]
+fn a_sleeper_in_slow_motion_wakes_at_its_real_deadline_not_before() {
+  let h = Harness::new();
+  let target = h.cx.signal(0.0_f32);
+  h.cx.animate(move || target.get(), LINEAR.delay(100));
+  let start = Instant::now();
+  crate::animation::set_speed(0.5, start);
+  h.runtime.flush();
+  target.set(1.0);
+  h.runtime.flush();
+  assert!(!advance_animations(start));
+  fire_timers(start + Duration::from_millis(150));
+  assert!(!animating(), "still asleep at 150 ms");
+  fire_timers(start + Duration::from_millis(200));
+  assert!(animating(), "woken at 200 ms");
 }

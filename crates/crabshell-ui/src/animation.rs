@@ -372,7 +372,9 @@ impl Transition {
       .easing
       .hold(t, forward)
       .map(|hold| Duration::from_secs_f64((f64::from(hold) + 1e-5) * f64::from(self.ms) / 1000.0));
-    let frame = (self.max_fps > 0).then(|| Duration::from_secs(1) / self.max_fps);
+    // A frame is real time, so on the clock it lasts as long as the speed.
+    let speed = SPEED.get().0;
+    let frame = (self.max_fps > 0).then(|| (Duration::from_secs(1) / self.max_fps).mul_f64(speed));
     jump.max(frame)
   }
 
@@ -664,6 +666,47 @@ thread_local! {
   static SLEEP: Cell<Option<Nap>> = const { Cell::new(None) };
   /// When the clock last ticked.
   static LAST_TICK: Cell<Option<Instant>> = const { Cell::new(None) };
+  /// How fast the clock runs against real time, and the real time and
+  /// clock time when it last changed speed; no change keeps real time.
+  static SPEED: Cell<(f64, Option<(Instant, Instant)>)> = const { Cell::new((1.0, None)) };
+}
+
+/// The animation clock's time at the real time `real`. Every animation
+/// counts on this clock, so a speed scales them all at once.
+fn clock(real: Instant) -> Instant {
+  let (speed, Some((at, clock_at))) = SPEED.get() else {
+    return real;
+  };
+  if real >= at {
+    clock_at + (real - at).mul_f64(speed)
+  } else {
+    clock_at
+      .checked_sub((at - real).mul_f64(speed))
+      .unwrap_or(clock_at)
+  }
+}
+
+/// The real time when the animation clock reads `time`.
+fn real(time: Instant) -> Instant {
+  let (speed, Some((at, clock_at))) = SPEED.get() else {
+    return time;
+  };
+  if time >= clock_at {
+    at + (time - clock_at).div_f64(speed)
+  } else {
+    at.checked_sub((clock_at - time).div_f64(speed))
+      .unwrap_or(at)
+  }
+}
+
+/// Runs the animation clock at `speed` times real time from the real time
+/// `now`; one that isn't finite and above 0 is logged and ignored.
+pub(crate) fn set_speed(speed: f32, now: Instant) {
+  if !(speed.is_finite() && speed > 0.0) {
+    tracing::warn!("animation speed {speed} isn't finite and above 0, so it's ignored");
+    return;
+  }
+  SPEED.set((f64::from(speed), Some((now, clock(now)))));
 }
 
 /// Starts `step`, named `label` for log lines and counted in `busy`'s
@@ -783,15 +826,17 @@ fn sweep_asleep() {
 /// When the first sleeping step wakes, having freed the stale ones.
 pub(crate) fn next_wake() -> Option<Instant> {
   sweep_asleep();
-  ASLEEP.with(|asleep| {
+  let deadline = ASLEEP.with(|asleep| {
     let asleep = asleep.borrow();
     asleep.iter().map(|sleeper| sleeper.nap.deadline).min()
-  })
+  });
+  deadline.map(real)
 }
 
 /// Puts the sleeping steps due at `now` back on the clock, having freed
 /// the stale ones.
 pub(crate) fn wake(now: Instant) {
+  let now = clock(now);
   sweep_asleep();
   let due: Vec<Running> = ASLEEP.with(|asleep| {
     let mut asleep = asleep.borrow_mut();
@@ -869,6 +914,7 @@ pub fn animating() -> bool {
 /// it began, so `now` there is its time 0. One that panics is logged and
 /// dropped.
 pub fn advance_animations(now: Instant) -> bool {
+  let now = clock(now);
   LAST_TICK.with(|last| last.set(Some(now)));
   judge_watches();
   let steps = RUNNING.with(|running| std::mem::take(&mut *running.borrow_mut()));
@@ -1256,6 +1302,28 @@ impl Cx {
     transition: impl IntoProp<Transition>,
   ) -> ReadSignal<T> {
     self.follow("cx.animate", target, transition).value
+  }
+
+  /// Plays every animation at `speed` times its pace from now on, to
+  /// watch motion in slow motion: at 0.25 a 200 ms transition takes
+  /// 800 ms. It holds for the whole shell, every window, until set again,
+  /// and scales transitions and their delays, springs, cycles, sequences,
+  /// [`Cx::frames`], style fades, slides, kinetic scrolls and image
+  /// transitions, one already moving included. Timers, GIFs and
+  /// [`Transition::max_fps`] keep real time. A speed that isn't finite
+  /// and above 0 is logged and ignored; 1 is the default.
+  ///
+  /// ```
+  /// use crabshell_ui::Cx;
+  ///
+  /// fn debug(cx: &Cx) {
+  ///     if std::env::var_os("SLOW_MOTION").is_some() {
+  ///         cx.set_animation_speed(0.2);
+  ///     }
+  /// }
+  /// ```
+  pub fn set_animation_speed(&self, speed: f32) {
+    set_speed(speed, Instant::now());
   }
 
   /// A value that follows `target` as [`Cx::animate`]'s does, and whether

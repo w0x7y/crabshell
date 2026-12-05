@@ -380,6 +380,19 @@ Row::new().style(move || {
           <a href="performance.html#motion">What costs memory and CPU</a> has
           the numbers.
         </p>
+        <h2 id="slow-motion">Slow motion</h2>
+        <p>
+          <code>cx.set_animation_speed(speed)</code> plays every animation at
+          that pace, to check motion frame by frame: at 0.25 a 200 ms transition
+          takes 800 ms. It covers transitions and their delays, springs, cycles,
+          sequences, <code>cx.frames</code>, style fades, slides, kinetic
+          scrolls and image transitions, one already moving included. Timers,
+          GIFs and <code>max_fps</code> keep real time. It holds for the whole
+          shell until set again, and 1 is the default.
+        </p>
+        <pre><code class="rs">if std::env::var_os("SLOW_MOTION").is_some() {
+  cx.set_animation_speed(0.2);
+}</code></pre>
         <h2 id="desktop-visible">Pausing while nobody sees it</h2>
         <p>
           <code>cx.desktop_visible(output)</code> is a

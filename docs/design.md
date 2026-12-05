@@ -305,6 +305,7 @@ API rules settled in Phase 14, time and motion:
 - `Easing::Spline` takes several segments, for curves such as Material 3's emphasized one.
 - `Transition::delay(ms)` waits before it moves, style fades included, and `Transition::alternate()` makes a cycle come back.
 - `Easing::Steps(n)` holds still and jumps a `1/n` of the way at each `1/n` of the time, as CSS's `steps(n)`, landing on 1 when the time is up. `Transition::max_fps(fps)` shows at most `fps` frames a second, counted in real time; 0, the default, shows every frame.
+- `cx.set_animation_speed(speed)` plays every animation at `speed` times its pace from then on, for slow motion while debugging. It is one setting for the whole shell; timers, GIFs and `max_fps` keep real time.
 - A button's style fades back to its own over `Style::transition_out` whenever it returns there from a hover, pressed or focus style, and over `transition` without it. Fades toward a state style, or between state styles, take the new style's `transition`. Only the button's own style's `transition_out` is read, and `merge` keeps the bottom style's.
 - An `Animation`'s `running()` is true from a new target, through its delay, until it settles. An effect on it is where whatever follows an animation goes, as Qt's `onFinished`. `cx.animate` is `cx.animation`'s `value()`.
 - `cx.animate` and `cx.animation` take the transition as a value or a closure, read untracked as each new target starts, so one animation can pick its curve by direction. `cx.cycle` keeps a fixed `Transition`.
@@ -1940,6 +1941,8 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 ### API rules settled in 0.16
 
 - An animation on a `Transition` sleeps off the clock until it next changes what it shows: through its delay, between the jumps of `Easing::Steps`, and between the frames `Transition::max_fps` allows. That covers `cx.animate`, `cx.animation`, `cx.cycle`, sequences, `AnimationController`, style fades, `.displaced` slides and image transitions. A sleeper wakes on the timer queue, a hundred-thousandth of the transition's time past a step so f32 rounding can't land it short. An `AnimationController`'s `progress()` updates only at those ticks.
+
+- The animation clock runs at `cx.set_animation_speed`'s pace: `advance_animations` and the sleepers' wakeups map real time onto it from the real and clock times of the last speed change, so a value already moving goes on from where it is. Every animation counts on that clock and nothing else does. A speed that isn't finite and above 0 is logged and ignored.
 
 ### Breaking changes in 0.16
 
