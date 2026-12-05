@@ -72,8 +72,10 @@
         <p>
           The <a href="drawing.html#gpu"><code>gpu</code> feature</a> holds its
           memory while nothing moves. A shell used about 53 MiB on an AMD
-          integrated GPU and 350 to 490 MiB with NVIDIA's driver, against about
-          20 MiB on the CPU. It pays off only for full-screen effects: a 1080p
+          integrated GPU, against about 20 MiB on the CPU. With NVIDIA's driver
+          a shell used 350 to 490 MiB before 0.16; since 0.16 a 1080p
+          wallpaper's draw peaks at 181 MiB, down from 293. It pays off only for
+          full-screen effects: a 1080p
           <a href="windows.html#wall-picker"><code>WallPicker</code></a> slide
           repaints the whole window in about 28 ms on the CPU and 4.9 ms on the
           AMD GPU. Keep the CPU renderer unless you have measured dropped

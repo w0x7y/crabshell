@@ -286,6 +286,13 @@ impl Renderer {
     self.icons.lookups()
   }
 
+  /// The largest block of GPU memory reserved, or `None` without a GPU
+  /// renderer, for tests.
+  #[cfg(all(test, feature = "gpu"))]
+  pub(crate) fn gpu_largest_block(&self) -> Option<u64> {
+    self.gpu.as_ref()?.largest_block()
+  }
+
   /// The number of glyph images cached, for tests.
   #[cfg(test)]
   pub(crate) fn cached_glyphs(&self) -> usize {

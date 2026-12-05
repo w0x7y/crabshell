@@ -203,6 +203,13 @@ impl GpuCache {
   }
 }
 
+/// wgpu's instance flags: its release defaults whatever the build, since
+/// wgpu turns on validation layers wherever debug assertions are, plus
+/// what `WGPU_VALIDATION` and `WGPU_DEBUG` ask for.
+pub(crate) fn instance_flags() -> wgpu::InstanceFlags {
+  wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL.with_env()
+}
+
 /// The GPU renderer state owned by [`crate::Renderer`] when active.
 pub(crate) struct GpuRenderer {
   device: wgpu::Device,
@@ -219,7 +226,10 @@ pub(crate) struct GpuRenderer {
 impl GpuRenderer {
   /// Initializes `wgpu` + `vello` on an available GPU adapter.
   pub(crate) fn try_new() -> Result<GpuRenderer, String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+      flags: instance_flags(),
+      ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
     let adapter = request_adapter(&instance, wgpu::PowerPreference::LowPower)
       .or_else(|_| request_adapter(&instance, wgpu::PowerPreference::HighPerformance))?;
     let info = adapter.get_info();
@@ -227,6 +237,8 @@ impl GpuRenderer {
       label: Some("crabshell-gpu"),
       required_features: wgpu::Features::empty(),
       required_limits: wgpu::Limits::default(),
+      // The default, `Performance`, reserves memory in 128 MiB blocks.
+      memory_hints: wgpu::MemoryHints::MemoryUsage,
       ..Default::default()
     }))
     .map_err(|error| format!("couldn't open GPU device: {error}"))?;
@@ -270,6 +282,13 @@ impl GpuRenderer {
       cache: GpuCache::new(),
       shaders: shader::ShaderEngine::default(),
     })
+  }
+
+  /// The largest block of GPU memory wgpu has reserved, for tests.
+  #[cfg(test)]
+  pub(crate) fn largest_block(&self) -> Option<u64> {
+    let report = self.device.generate_allocator_report()?;
+    report.blocks.iter().map(|block| block.size).max()
   }
 
   pub(crate) fn forget_captures(&mut self, gone: &[u64]) {

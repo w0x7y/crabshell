@@ -786,9 +786,11 @@ Image::new(move || picture.get())
         <div class="warn">
           <p>
             The GPU renderer costs memory even when nothing moves. A shell used
-            about 53 MiB on an AMD integrated GPU and 350 to 490 MiB with
-            NVIDIA's driver, against about 20 MiB on the CPU. Keep the CPU
-            renderer unless you have measured that you need the GPU.
+            about 53 MiB on an AMD integrated GPU, against about 20 MiB on the
+            CPU. With NVIDIA's driver a shell used 350 to 490 MiB before 0.16;
+            since 0.16 a 1080p wallpaper's draw peaks at 181 MiB, down from 293.
+            Keep the CPU renderer unless you have measured that you need the
+            GPU.
           </p>
         </div>
         <h2 id="shaders">Custom WGSL shaders</h2>

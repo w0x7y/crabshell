@@ -1249,4 +1249,36 @@ mod accelerated {
       }
     }
   }
+
+  /// A window's draw reserves GPU memory in small blocks: wgpu's default
+  /// hints reserve 64 MiB blocks of host memory and 128 MiB of device
+  /// memory, which NVIDIA's driver partly maps into the shell's.
+  #[test]
+  fn a_gpu_draw_reserves_memory_in_small_blocks() {
+    let mut scene = gpu_scene();
+    let panel = scene.panel().child(
+      Stack::new()
+        .child(Image::new(fixture("stripes.jpg")).style(Style::new().width(1920.0).height(1080.0)))
+        .child(Text::new("12:34")),
+    );
+    let window = scene.window(panel, 1920.0, 1080.0);
+    scene.full(&window, 1.0);
+    let Some(largest) = scene.renderer.gpu_largest_block() else {
+      return;
+    };
+    assert!(largest < 128 << 20, "a {} MiB block", largest >> 20);
+  }
+
+  /// A debug build of a config doesn't turn on wgpu's validation layers,
+  /// which cost memory and time; `WGPU_VALIDATION=1` still does.
+  #[test]
+  fn the_gpu_instance_validates_only_when_asked() {
+    let flags = crate::gpu::instance_flags();
+    assert!(
+      !flags.intersects(wgpu::InstanceFlags::VALIDATION | wgpu::InstanceFlags::DEBUG)
+        || std::env::var_os("WGPU_VALIDATION").is_some()
+        || std::env::var_os("WGPU_DEBUG").is_some(),
+      "{flags:?}"
+    );
+  }
 }
