@@ -60,7 +60,8 @@ pub struct Toplevel {
   /// Hyprland answers.
   pub hyprland_address: Option<String>,
   /// The name of the workspace it is on, from the compositor's IPC on
-  /// Hyprland and Sway; `None` elsewhere, and from this platform alone.
+  /// Hyprland and Sway, or niri's id for it as text on niri; `None`
+  /// elsewhere, and from this platform alone.
   pub workspace: Option<String>,
   /// Where it is in the compositor's layout, in logical pixels, without
   /// the compositor's borders and title bar, from the IPC as `workspace`

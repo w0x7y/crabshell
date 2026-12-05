@@ -800,7 +800,8 @@ impl Toplevels {
   /// Every window, in the order the compositor announced them. Empty
   /// until the compositor answers, and without the protocol. On Hyprland
   /// and Sway each one's `workspace` and `rect` come from the compositor's
-  /// IPC, which the first `cx.toplevels()` connects to.
+  /// IPC, which the first `cx.toplevels()` connects to, and on niri its
+  /// `workspace`, niri's id for it.
   pub fn list(&self) -> ReadSignal<Vec<Toplevel>> {
     self.list
   }

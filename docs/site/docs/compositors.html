@@ -505,12 +505,14 @@ Row::new().children_keyed(
           sits in the compositor's layout in logical pixels, without borders and
           title bar, from the compositor's IPC; on Hyprland its
           <code>hyprland_address</code> names it to <code>cx.hyprland()</code>.
-          Elsewhere those are <code>None</code>. <code>hidden</code> is true for
-          a window the compositor keeps out of sight without minimizing it: a
-          Hyprland group's tab behind the one shown, or a window in Sway's
-          scratchpad, but not a Sway tab behind another. The methods take an id:
-          <code>activate</code>, <code>close</code>,
-          <code>set_maximized(id, bool)</code>,
+          On niri its <code>workspace</code> is niri's workspace id as text,
+          paired by app id and title as on Sway, and its <code>rect</code> is
+          <code>None</code>. Elsewhere those are <code>None</code>.
+          <code>hidden</code> is true for a window the compositor keeps out of
+          sight without minimizing it: a Hyprland group's tab behind the one
+          shown, or a window in Sway's scratchpad, but not a Sway tab behind
+          another. The methods take an id: <code>activate</code>,
+          <code>close</code>, <code>set_maximized(id, bool)</code>,
           <code>set_minimized(id, bool)</code> and
           <code>set_fullscreen(id, bool)</code>.
         </p>

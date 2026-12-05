@@ -82,12 +82,12 @@
           <li>
             <code>cx.toplevels()</code> gives a window's
             <code>workspace</code> and <code>rect</code> on Hyprland and Sway
-            only; on niri and other compositors they are <code>None</code>, and
-            on a Hyprland without
-            <code>hyprland_toplevel_mapping_manager_v1</code> too. On Sway they
-            come from pairing by app id and title, so two windows with the same
-            both can swap. Neither compositor tells a resize, so it shows only
-            at the next window event.
+            only, and on niri only the <code>workspace</code>; on other
+            compositors they are <code>None</code>, and on a Hyprland without
+            <code>hyprland_toplevel_mapping_manager_v1</code> too. On Sway and
+            niri they come from pairing by app id and title, so two windows with
+            the same both can swap. Neither compositor tells a resize, so it
+            shows only at the next window event.
           </li>
           <li>
             An output capture holds the shell's own windows. A

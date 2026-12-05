@@ -1,7 +1,7 @@
 //! What `cx.toplevels()` adds from Hyprland's and Sway's IPC.
 
 use crabshell_reactive::Runtime;
-use crabshell_services::{HyprlandToplevel, SwayWindow};
+use crabshell_services::{HyprlandToplevel, NiriWindow, SwayWindow};
 use crabshell_ui::Rect;
 use crabshell_wayland::Toplevel;
 
@@ -56,6 +56,17 @@ fn sway(id: i64, title: &str, workspace: &str, x: f32) -> SwayWindow {
     title: title.to_owned(),
     workspace: workspace.to_owned(),
     rect: Rect::new(x, 0.0, 100.0, 100.0),
+  }
+}
+
+fn niri(id: u64, title: Option<&str>, workspace_id: Option<u64>) -> NiriWindow {
+  NiriWindow {
+    id,
+    title: title.map(str::to_owned),
+    app_id: Some(String::from("app")),
+    workspace_id,
+    is_focused: false,
+    is_urgent: false,
   }
 }
 
@@ -160,6 +171,46 @@ fn a_sway_window_whose_new_title_the_tree_lacks_keeps_its_last_place() {
   // A window never placed stays unplaced.
   let (other, _) = placement.apply(&[toplevel(2, "new", None)], &[], &before);
   assert_eq!(placed(&other), [(2, None, None)]);
+  owner.dispose();
+}
+
+#[test]
+fn niri_pairs_windows_by_app_id_and_title_and_names_the_workspace_by_its_id() {
+  let owner = Runtime::current().new_owner();
+  let windows = owner.signal(vec![
+    niri(20, Some("same"), Some(3)),
+    niri(21, Some("other"), Some(4)),
+    niri(22, Some("same"), Some(5)),
+    niri(23, None, Some(6)),
+    niri(24, Some("floating"), None),
+  ]);
+  let list = [
+    toplevel(1, "same", None),
+    toplevel(2, "gone", None),
+    toplevel(3, "same", None),
+    toplevel(4, "other", None),
+    // A window with no title pairs with niri's untitled one.
+    toplevel(5, "", None),
+    toplevel(6, "floating", None),
+  ];
+  let placement = Placement::Niri(windows.read_only());
+  let (list, recent) = placement.apply(&list, &[4], &[]);
+  assert_eq!(
+    placed(&list),
+    [
+      (1, Some("3".into()), None),
+      (2, None, None),
+      (3, Some("5".into()), None),
+      (4, Some("4".into()), None),
+      (5, Some("6".into()), None),
+      (6, None, None),
+    ]
+  );
+  assert!(hidden(&list).is_empty());
+  assert_eq!(recent, [4, 1, 2, 3, 5, 6]);
+  // A new title niri hasn't told yet keeps the last workspace.
+  let (after, _) = placement.apply(&[toplevel(1, "new", None)], &[], &list);
+  assert_eq!(placed(&after), [(1, Some("3".into()), None)]);
   owner.dispose();
 }
 

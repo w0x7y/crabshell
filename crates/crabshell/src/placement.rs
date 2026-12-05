@@ -2,7 +2,7 @@
 //! IPC: each window's workspace and rectangle, and the focus order.
 
 use crabshell_reactive::ReadSignal;
-use crabshell_services::{HyprlandToplevel, ServicesExt, SwayWindow};
+use crabshell_services::{HyprlandToplevel, NiriWindow, ServicesExt, SwayWindow};
 use crabshell_ui::{Cx, Rect};
 use crabshell_wayland::Toplevel;
 
@@ -11,7 +11,8 @@ use crabshell_wayland::Toplevel;
 pub(crate) enum Placement {
   Hyprland(ReadSignal<Vec<HyprlandToplevel>>),
   Sway(ReadSignal<Vec<SwayWindow>>),
-  /// niri, or a compositor without IPC the shell knows.
+  Niri(ReadSignal<Vec<NiriWindow>>),
+  /// A compositor without IPC the shell knows.
   Unknown,
 }
 
@@ -23,9 +24,7 @@ impl Placement {
     if set("HYPRLAND_INSTANCE_SIGNATURE") {
       Placement::Hyprland(cx.hyprland().toplevels())
     } else if set("NIRI_SOCKET") {
-      // shortcut: niri's IPC has no window rectangles here; pair its
-      // windows by app id and title, as Sway's are, if a config needs them.
-      Placement::Unknown
+      Placement::Niri(cx.niri().windows())
     } else if set("SWAYSOCK") {
       Placement::Sway(cx.sway().windows())
     } else {
@@ -48,6 +47,10 @@ impl Placement {
       Placement::Hyprland(windows) => windows.with(|windows| hyprland(&mut list, windows)),
       Placement::Sway(windows) => {
         windows.with(|windows| sway(&mut list, windows, previous));
+        Vec::new()
+      }
+      Placement::Niri(windows) => {
+        windows.with(|windows| niri(&mut list, windows, previous));
         Vec::new()
       }
       Placement::Unknown => Vec::new(),
@@ -76,21 +79,51 @@ fn hyprland(list: &mut [Toplevel], windows: &[HyprlandToplevel]) -> Vec<Option<u
 }
 
 /// Fills each toplevel's workspace, rectangle and `hidden`, being in the
-/// scratchpad, from Sway's window of the same app id and title, pairing
-/// equal ones in order, since the two share no identifier. One with none
-/// keeps its place in `previous`, as a new title reaches the list before
-/// Sway's tree has it.
+/// scratchpad, from Sway's window of the same app id and title.
 fn sway(list: &mut [Toplevel], windows: &[SwayWindow], previous: &[Toplevel]) {
+  fn key(window: &SwayWindow) -> (&str, &str) {
+    (&window.app_id, &window.title)
+  }
+  pair(list, windows, key, previous, |toplevel, window| {
+    toplevel.workspace = Some(window.workspace.clone());
+    toplevel.rect = Some(window.rect);
+    toplevel.hidden = window.workspace == "__i3_scratch";
+  });
+}
+
+/// Fills each toplevel's workspace, niri's id for it as text, from niri's
+/// window of the same app id and title, a missing one counting as empty.
+/// niri's IPC gives no rectangle, and nothing it keeps is hidden.
+fn niri(list: &mut [Toplevel], windows: &[NiriWindow], previous: &[Toplevel]) {
+  fn key(window: &NiriWindow) -> (&str, &str) {
+    let app_id = window.app_id.as_deref().unwrap_or_default();
+    (app_id, window.title.as_deref().unwrap_or_default())
+  }
+  pair(list, windows, key, previous, |toplevel, window| {
+    toplevel.workspace = window.workspace_id.map(|id| id.to_string());
+  });
+}
+
+/// Calls `place` for each toplevel with the compositor's window of the
+/// same app id and title, as `key` gives them, pairing equal ones in
+/// order, since the two share no identifier. One with none keeps its
+/// place in `previous`, as a new title reaches the list before the
+/// compositor's IPC has it.
+fn pair<W>(
+  list: &mut [Toplevel],
+  windows: &[W],
+  key: impl Fn(&W) -> (&str, &str),
+  previous: &[Toplevel],
+  place: impl Fn(&mut Toplevel, &W),
+) {
   let mut taken = vec![false; windows.len()];
   for toplevel in list {
     let found = windows.iter().enumerate().position(|(index, window)| {
-      !taken[index] && window.app_id == toplevel.app_id && window.title == toplevel.title
+      !taken[index] && key(window) == (toplevel.app_id.as_str(), toplevel.title.as_str())
     });
     if let Some(index) = found {
       taken[index] = true;
-      toplevel.workspace = Some(windows[index].workspace.clone());
-      toplevel.rect = Some(windows[index].rect);
-      toplevel.hidden = windows[index].workspace == "__i3_scratch";
+      place(toplevel, &windows[index]);
     } else if let Some(was) = previous.iter().find(|was| was.id == toplevel.id) {
       toplevel.workspace = was.workspace.clone();
       toplevel.rect = was.rect;
