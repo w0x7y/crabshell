@@ -1334,6 +1334,65 @@ fn reserved_edges_keep_their_zones_at_each_scale_and_wake_nothing() {
   wakes_nothing(&mut shell, "holding two zones");
 }
 
+/// A panel's `visible` and `shown` signals.
+type Shown = (Signal<bool>, Signal<bool>);
+
+/// A magenta 300 by 200 panel at the top of each output, shown while the
+/// first signal is true and 150 ms more, writing the second.
+fn start_hidden_panel(sway: &Sway) -> (Shell, Signal<bool>, Signal<bool>) {
+  let held: Rc<Cell<Option<Shown>>> = Rc::default();
+  let hold = Rc::clone(&held);
+  let shell = Shell::new(sway.connect(), move |cx| {
+    let (visible, shown) = (cx.signal(false), cx.signal(false));
+    hold.set(Some((visible, shown)));
+    cx.per_output(move |_cx, output| {
+      PanelWindow::new(output)
+        .anchors(Edge::Top)
+        .width(300)
+        .height(200)
+        .visible(move || visible.get())
+        .exit(Duration::from_millis(150))
+        .shown(shown)
+        .style(Style::new().background(Color::rgb(0xff, 0x00, 0xff)))
+    });
+  })
+  .expect("the root closure runs");
+  let (visible, shown) = held.get().expect("the root ran");
+  (shell, visible, shown)
+}
+
+/// Whether the screen shows magenta in the middle of the panel's place.
+fn magenta_at_top(sway: &Sway) -> bool {
+  let shot = sway.screenshot("HEADLESS-1");
+  let at = ((100 * shot.width + shot.width / 2) * 4) as usize;
+  shot.rgba[at..at + 3] == [0xff, 0x00, 0xff]
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_hidden_panel_leaves_the_screen_after_its_exit_and_shown_follows_at_each_scale() {
+  let sway = Sway::start();
+  let (mut shell, visible, shown) = start_hidden_panel(&sway);
+  settle(&mut shell);
+  assert_eq!(shell.platform().windows().count(), 1, "held while hidden");
+  assert_eq!(drawn(shell.platform()), 0, "with no surface");
+  wakes_nothing(&mut shell, "while hidden");
+  for scale in ["1", "1.25", "1.5", "1.75", "2"] {
+    sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
+    visible.set(true);
+    run_until(&mut shell, "the panel on screen", |_| shown.get_untracked());
+    assert!(magenta_at_top(&sway), "at {scale}");
+    visible.set(false);
+    let hidden = Instant::now();
+    run_until(&mut shell, "the panel to leave", |_| !shown.get_untracked());
+    assert!(hidden.elapsed() >= Duration::from_millis(100), "at {scale}");
+    assert!(!magenta_at_top(&sway), "gone at {scale}");
+    assert_eq!(shell.platform().windows().count(), 1);
+  }
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "after the exit");
+}
+
 /// A 300 by 200 popover tied to the signal it returns, on every output.
 fn start_popover(sway: &Sway) -> (Shell, Signal<bool>) {
   let held: Rc<Cell<Option<Signal<bool>>>> = Rc::default();

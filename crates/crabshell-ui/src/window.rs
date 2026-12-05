@@ -217,6 +217,11 @@ pub struct PanelWindow {
   pub(crate) on_key_release: Option<KeyHandler>,
   pub(crate) position: Option<Signal<Point>>,
   pub(crate) popover: Option<(Signal<bool>, Prop<crate::Reveal>)>,
+  pub(crate) visible: Option<Prop<bool>>,
+  pub(crate) exit: Option<Prop<std::time::Duration>>,
+  pub(crate) shown: Option<Signal<bool>>,
+  /// Whether it wants a surface, from `visible` and `exit`.
+  pub(crate) mapped: Option<crabshell_reactive::Memo<bool>>,
   pub(crate) style: Option<Prop<Style>>,
   pub(crate) child: Option<Box<dyn Widget>>,
   /// Whether the pointer is anywhere on the window, whatever its child,
@@ -244,6 +249,10 @@ impl PanelWindow {
       on_key_release: None,
       position: None,
       popover: None,
+      visible: None,
+      exit: None,
+      shown: None,
+      mapped: None,
       style: None,
       child: None,
       pointer_inside: None,
@@ -559,7 +568,10 @@ impl Window {
       .child()
       .named(path.to_string())
       .at(Rc::new(Anchor::default()));
-    untrack(|| crate::popover::mount(&cx, &mut panel, &path));
+    untrack(|| {
+      crate::popover::mount(&cx, &mut panel, &path);
+      crate::lifetime::mount(&cx, &mut panel, &path);
+    });
     // Describe the whole tree first: that runs the user's `into_element`
     // code, which must not see the tree borrowed or subscribe whatever
     // effect is building this window.
@@ -618,6 +630,19 @@ impl Window {
         (mask, _) => mask.clone(),
       },
     }
+  }
+
+  /// Whether a panel wants a surface now: shown, or moving out after
+  /// [`PanelWindow::visible`] turned false. Always `true` for other
+  /// windows.
+  pub fn wants_surface(&self) -> bool {
+    self.tree.borrow().surface.mapped
+  }
+
+  /// The signal a panel was given with [`PanelWindow::shown`], which the
+  /// platform writes.
+  pub fn shown_signal(&self) -> Option<Signal<bool>> {
+    self.tree.borrow().surface.shown
   }
 
   /// Whether a panel's mask is what its content draws, as its

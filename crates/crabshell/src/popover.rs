@@ -2,13 +2,12 @@
 //! `cx.popover_group`, which keeps at most one of several open, and
 //! `cx.ipc_toggle`, the command line's way to open and close one.
 
-use std::cell::RefCell;
 use std::panic::{self, AssertUnwindSafe, Location};
 use std::rc::Rc;
 use std::time::Duration;
 
 use crabshell_reactive::{Memo, Signal, untrack};
-use crabshell_ui::{Cx, Output, Prop, Reveal};
+use crabshell_ui::{Cx, Output, Prop, Reveal, linger};
 
 use crate::per_output::IntoPanels;
 use crate::shell::{ipc_at, panic_message, per_output_at};
@@ -57,43 +56,20 @@ pub(crate) fn show<W: IntoPanels>(
     .memo(move || reveal())
     .named(format!("cx.popover at {at}: reveal"));
   let reveal = move || reveal.try_get().unwrap_or(Reveal::pop());
-  // Holds the timer that ends the move out, so it goes with its wait.
-  let wait: Rc<RefCell<Option<Cx>>> = Rc::default();
-  let closing = cx.signal(false);
-  // A set notifies even with the value it has; the memo passes only a
-  // change on.
-  let opened = cx.memo(move || open.get());
-  let (parent, waiting) = (cx.clone(), Rc::clone(&wait));
-  let mut was = false;
-  cx.effect(move || {
-    let now = opened.get();
-    if let Some(old) = waiting.take() {
-      old.owner().dispose();
-    }
-    if was && !now {
-      let exit = untrack(reveal).exit;
-      let time = Duration::from_millis(u64::from(exit.ms) + u64::from(exit.delay));
-      if !time.is_zero() {
-        let scope = parent.child();
-        scope.after(time, move || closing.set(false));
-        *waiting.borrow_mut() = Some(scope);
-        closing.set(true);
-      }
-    } else if now && untrack(|| closing.get()) {
-      closing.set(false);
-    }
-    was = now;
-  });
-  let shown = cx.memo(move || opened.get() || closing.get());
+  let shown = linger(
+    cx,
+    move || open.get(),
+    move || {
+      let exit = reveal().exit;
+      Duration::from_millis(u64::from(exit.ms) + u64::from(exit.delay))
+    },
+  );
   let on_close = cx.signal(None::<CloseHandler>);
   let (parent, build) = (cx.clone(), Rc::new(build));
   let mut built: Option<Cx> = None;
   cx.effect(move || {
     let now = shown.get();
     if let Some(old) = built.take() {
-      if let Some(old) = wait.take() {
-        old.owner().dispose();
-      }
       old.owner().dispose();
       closed(&parent, on_close, at);
     }

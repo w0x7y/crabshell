@@ -146,6 +146,7 @@ impl CompositorHandler for Platform {
 
   fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &WlSurface, _: u32) {
     if let Some(Entry {
+      id,
       window,
       surface: Some(ours),
       ..
@@ -153,7 +154,9 @@ impl CompositorHandler for Platform {
     {
       ours.frames.pacing.frame_done();
       window.frame_presented();
+      let (id, shown) = (*id, window.shown_signal());
       self.called_back = true;
+      self.frame_shown(id, shown);
     }
   }
 

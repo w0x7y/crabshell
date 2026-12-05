@@ -428,6 +428,8 @@ pub struct Platform {
   /// the compositor answered.
   pub(crate) syncs_sent: u64,
   pub(crate) syncs_done: u64,
+  /// The panels' `shown` signals and the syncs that turn them false.
+  pub(crate) shown: crate::shown::Shown,
 }
 
 impl Platform {
@@ -556,6 +558,7 @@ impl Platform {
       stats: Stats::default(),
       syncs_sent: 0,
       syncs_done: 0,
+      shown: crate::shown::Shown::default(),
     };
     platform.renderer.decode_off_thread();
     // sctk tells `new_seat` only about seats that come later.
@@ -1038,6 +1041,7 @@ impl Platform {
     self.report_toplevels();
     self.report_windowsets();
     self.advance_at_callback();
+    self.answer_gone();
     // Effects created in a flush run in it, so every popup opened so far,
     // by a handler or an effect, has its bindings run.
     self.runtime.flush();
@@ -1087,6 +1091,8 @@ impl Platform {
     self.arm_holds();
     self.commit_windowsets();
     self.send_activation();
+    // After every destroy this iteration sent.
+    self.sync_gone();
     if let Err(error) = self.connection.flush() {
       tracing::warn!(%error, "couldn't flush the Wayland connection");
     }
@@ -1099,6 +1105,7 @@ impl Platform {
     self
       .windows
       .remove_where(|entry| entry.window.wants_close());
+    self.hide_panels();
     self.create_surfaces();
     self.update_toplevels();
     self.lay_out_and_draw(drawn);
@@ -1300,6 +1307,9 @@ impl Platform {
           config = entry.window.floating_config().unwrap_or(config);
         }
         self.create_toplevel(index, &config);
+        continue;
+      }
+      if !entry.window.wants_surface() {
         continue;
       }
       let name = entry.window.output().name();

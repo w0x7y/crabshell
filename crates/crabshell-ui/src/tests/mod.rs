@@ -31,6 +31,7 @@ mod keyboard;
 mod keyed;
 mod kinetic;
 mod layout;
+mod lifetime;
 mod links;
 mod lists;
 mod lock;

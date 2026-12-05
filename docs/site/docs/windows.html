@@ -804,6 +804,16 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
             </tr>
             <tr>
               <td>
+                <code>visible(bool)</code>, with <code>exit(duration)</code> to
+                animate out first
+              </td>
+              <td>
+                No surface; the window keeps its bindings and state. Right for
+                toasts and islands that come and go.
+              </td>
+            </tr>
+            <tr>
+              <td>
                 Return an empty <code>Vec</code> from <code>per_output</code>
               </td>
               <td>No window, decided when the monitor appears.</td>
@@ -831,7 +841,23 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
           </tbody>
         </table>
         <p>
-          A floating window has <code>visible</code>. A
+          A panel's <code>visible</code> takes a value or a closure. After it
+          turns false, <code>exit</code> keeps the surface that long, taking no
+          clicks or keys, so the content can animate out on the same signal:
+        </p>
+        <pre><code class="rs">let any = cx.memo(move || !popups.with(Vec::is_empty));
+let shown = cx.signal(false);
+PanelWindow::new(output)
+  .visible(move || any.get())
+  .exit(Duration::from_millis(400))
+  .shown(shown)
+  .child(toasts(cx, any))</code></pre>
+        <p>
+          <code>shown(signal)</code> turns true once the compositor has shown
+          the window's first frame, and false once its surface is gone and the
+          compositor has handled that. An effect on it is the place for whatever
+          waits until the window is off the screen, such as taking a screenshot.
+          A floating window has <code>visible</code> too. A
           <a href="lock.html">session lock</a> has rules of its own.
         </p>
         <h2 id="hot-edges">Hot edges</h2>

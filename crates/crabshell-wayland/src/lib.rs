@@ -71,6 +71,7 @@ mod popups;
 mod scale;
 mod screencopy;
 mod shortcuts_inhibit;
+mod shown;
 mod surface;
 mod sync;
 mod text_input;

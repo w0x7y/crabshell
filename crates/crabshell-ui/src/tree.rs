@@ -415,6 +415,10 @@ pub(crate) struct Surface {
   /// Whether a `mask` of `None` is what the content draws rather than
   /// the whole window.
   pub(crate) mask_content: bool,
+  /// Whether a panel wants a surface: visible, or moving out.
+  pub(crate) mapped: bool,
+  /// Written by the platform: whether the compositor shows the panel.
+  pub(crate) shown: Option<Signal<bool>>,
   /// A panel's or floating window's blur region.
   pub(crate) blur: Option<Region>,
   /// Whether a panel or floating window keeps the screen from idling.
@@ -457,6 +461,8 @@ impl Default for Surface {
       namespace: String::from(DEFAULT_NAMESPACE),
       mask: None,
       mask_content: false,
+      mapped: true,
+      shown: None,
       blur: None,
       inhibit_idle: false,
       inhibit_shortcuts: false,
@@ -856,6 +862,10 @@ impl Tree {
       on_key_release,
       position,
       popover: _,
+      visible: _,
+      exit: _,
+      shown,
+      mapped,
       style,
       child: _,
       pointer_inside,
@@ -901,6 +911,13 @@ impl Tree {
         tree.needs_layout = true;
       }
     });
+    self.surface.shown = shown;
+    if let Some(mapped) = mapped {
+      let mapped = (move || mapped.get()).into_prop();
+      self.bind(root, mapped, "visible", |tree, _, value| {
+        tree.surface.set(|s| &mut s.mapped, value);
+      });
+    }
     self.bind_opt(root, mask_content, "mask_content", |tree, _, value| {
       tree.surface.set(|s| &mut s.mask_content, value);
     });

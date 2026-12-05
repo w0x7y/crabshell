@@ -1766,3 +1766,77 @@ fn a_content_mask_goes_out_with_the_frame_that_draws_it() {
     assert_eq!(commits, 1, "the frame's own commit carries it: {log:?}");
   }
 }
+
+/// A 200 by 100 panel on `FAKE-1` shown while `visible`, writing `shown`.
+fn hidden_panel(
+  cx: &Cx,
+  event_loop: &mut EventLoop,
+  visible: crabshell_reactive::Signal<bool>,
+  shown: crabshell_reactive::Signal<bool>,
+) -> WindowId {
+  let panel = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Top)
+    .width(200)
+    .height(100)
+    .visible(move || visible.get())
+    .exit(Duration::from_millis(50))
+    .shown(shown)
+    .style(Style::new().background(Color::rgb(0x20, 0x20, 0x20)));
+  event_loop.platform().add_window(Window::new(cx, panel))
+}
+
+/// `visible` takes the layer surface away once the exit passed, keeping
+/// the window, and gives it a new one; `shown` turns true once the
+/// compositor shows a frame and false only after it handled the destroy.
+#[test]
+fn a_hidden_panel_has_no_layer_surface_and_shown_follows_the_compositor() {
+  let (fake, mut event_loop) = connect(Globals {
+    toplevels: true,
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let visible = cx.signal(false);
+  let shown = cx.signal(false);
+  let id = hidden_panel(&cx, &mut event_loop, visible, shown);
+  run_for(&mut event_loop, Duration::from_millis(50));
+  assert!(
+    fake.log().is_empty(),
+    "no surface while hidden: {:?}",
+    fake.log()
+  );
+
+  visible.set(true);
+  wait(&mut event_loop, "the first frame shown", |_| {
+    shown.get_untracked()
+  });
+  fake.clear();
+  visible.set(false);
+  let hidden = Instant::now();
+  wait(&mut event_loop, "the destroy", |_| {
+    fake.log().iter().any(|line| line == "layer destroyed")
+  });
+  assert!(
+    hidden.elapsed() >= Duration::from_millis(40),
+    "after the exit"
+  );
+  wait(&mut event_loop, "shown to turn false", |_| {
+    !shown.get_untracked()
+  });
+  assert_eq!(
+    event_loop.platform().windows().count(),
+    1,
+    "the window stays"
+  );
+  let info = event_loop.platform().window_info(id).expect("held");
+  assert!(!info.shown);
+
+  visible.set(true);
+  wait(&mut event_loop, "shown again", |_| shown.get_untracked());
+  assert!(fake.log().iter().any(|line| line == "layer commit"));
+
+  // Dropping the window counts as leaving the screen too.
+  event_loop.platform().remove_window(id);
+  wait(&mut event_loop, "shown to turn false", |_| {
+    !shown.get_untracked()
+  });
+}

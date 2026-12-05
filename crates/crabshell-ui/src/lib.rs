@@ -74,6 +74,7 @@ mod input;
 mod keyboard;
 mod keyed;
 mod layout;
+mod lifetime;
 mod lock;
 mod menu;
 mod panel_move;
@@ -130,6 +131,8 @@ pub use input::{
   CursorShape, Drag, DragPhase, Pinch, PinchPhase, PointerButton, ScrollSource, Wheel, WheelAxis,
 };
 pub use keyboard::{Clipboard, Key, KeyEvent, Modifiers};
+#[doc(hidden)]
+pub use lifetime::linger;
 pub use lock::{Lock, SessionLock};
 pub use menu::{Menu, MenuEntry, MenuToggle};
 pub use popover::Reveal;
