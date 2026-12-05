@@ -180,6 +180,8 @@ pub(crate) struct Node {
   pub(crate) casts: bool,
   /// Whether a content shadow it couldn't cast was logged.
   pub(crate) shadow_refused: bool,
+  /// Whether a `rotate_layout` it can't take was logged.
+  pub(crate) turn_refused: bool,
   /// A style change fading in, and the count of fades started, which
   /// tells a fade's clock step whether it was replaced.
   pub(crate) fade: Option<Fade>,
@@ -558,6 +560,7 @@ impl Node {
       clips: false,
       casts: false,
       shadow_refused: false,
+      turn_refused: false,
       fade: None,
       fades: 0,
       changed: true,

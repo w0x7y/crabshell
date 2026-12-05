@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use crabshell_ui::{
   Align, BorderSide, Canvas, Color, Column, IconPixels, IconSource, Image, PanelWindow, Path,
-  Point, Region, Row, Shadow, Stroke, Style, Text,
+  Point, Quarter, Region, Row, Shadow, Stroke, Style, Text,
 };
 
 use super::{Scene, assert_golden};
@@ -23,7 +23,20 @@ const LIGHT: Color = Color::hex("#dfdfdf");
 
 /// Draws the window `build` makes at each scale and checks it against
 /// `<name>@<scale>.png`, then, with the GPU, that it draws the same.
-fn check(name: &str, (width, height): (f32, f32), build: impl Fn(&Scene) -> PanelWindow) {
+fn check(name: &str, size: (f32, f32), build: impl Fn(&Scene) -> PanelWindow) {
+  check_within(name, size, 0.01, build);
+}
+
+/// [`check`], with the GPU allowed `share` of its pixels far from the
+/// CPU's.
+fn check_within(
+  name: &str,
+  (width, height): (f32, f32),
+  share: f64,
+  build: impl Fn(&Scene) -> PanelWindow,
+) {
+  #[cfg(not(feature = "gpu"))]
+  let _ = share;
   super::golden::check_fonts();
   for (scale, suffix) in SCALES {
     let mut scene = Scene::new();
@@ -31,13 +44,19 @@ fn check(name: &str, (width, height): (f32, f32), build: impl Fn(&Scene) -> Pane
     assert_golden(&format!("{name}@{suffix}"), &scene.full(&window, scale));
   }
   #[cfg(feature = "gpu")]
-  gpu_matches(name, (width, height), &build);
+  gpu_matches(name, (width, height), share, &build);
 }
 
-/// The GPU's drawing of each scale against the CPU's golden: at most 1% of
-/// pixels more than 48 apart in a channel, as for content shadows.
+/// The GPU's drawing of each scale against the CPU's golden: at most
+/// `limit` of its pixels more than 48 apart in a channel, 1% as for
+/// content shadows.
 #[cfg(feature = "gpu")]
-fn gpu_matches(name: &str, (width, height): (f32, f32), build: &impl Fn(&Scene) -> PanelWindow) {
+fn gpu_matches(
+  name: &str,
+  (width, height): (f32, f32),
+  limit: f64,
+  build: &impl Fn(&Scene) -> PanelWindow,
+) {
   for (scale, suffix) in SCALES {
     let mut scene = Scene::new();
     assert_eq!(
@@ -61,7 +80,7 @@ fn gpu_matches(name: &str, (width, height): (f32, f32), build: &impl Fn(&Scene) 
       .count();
     let share = far as f64 / f64::from(w * h);
     assert!(
-      share < 0.01,
+      share < limit,
       "{:.1}% of {name}@{suffix}'s pixels are far from the CPU's",
       share * 100.0
     );
@@ -279,5 +298,44 @@ fn border_sides() {
         .child(group)
         .child(Row::new().style(accent.width(50.0).height(40.0))),
     )
+  });
+}
+
+/// Labels turned a quarter each way and upside down, and a striped
+/// picture turned a quarter, each taking its turned size in the row.
+#[test]
+fn turned_labels() {
+  // A turned box is drawn through its transform, where nothing snaps, so
+  // at 1.5 its edges and glyphs fall between pixels and the two renderers
+  // smooth them apart a little more.
+  check_within("turned_labels", (150.0, 80.0), 0.02, |scene| {
+    let label = |text: &str, turn: Quarter, color: &str| {
+      Text::new(text).style(
+        Style::new()
+          .padding(1, 4)
+          .background(Color::hex(color))
+          .color(Color::hex("#1e1e2e"))
+          .rotate_layout(turn),
+      )
+    };
+    scene
+      .panel()
+      .style(Style::new().background(Color::hex("#1e1e2e")))
+      .child(
+        Row::new()
+          .padding(4, 4)
+          .gap(6)
+          .align(Align::Start)
+          .child(label("12:45", Quarter::Clockwise, "#89b4fa"))
+          .child(label("Volume", Quarter::Counterclockwise, "#a6e3a1"))
+          .child(label("Upside", Quarter::Half, "#f9e2af"))
+          .child(
+            Image::new(super::fixture("stripes.png"))
+              .width(50)
+              .height(16)
+              .fit(crabshell_ui::Fit::Fill)
+              .style(Style::new().rotate_layout(Quarter::Clockwise)),
+          ),
+      )
   });
 }

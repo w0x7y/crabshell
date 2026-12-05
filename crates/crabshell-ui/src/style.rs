@@ -559,6 +559,33 @@ pub enum TextAlign {
   Justify,
 }
 
+/// A turn the layout sees, for [`Style::rotate_layout`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quarter {
+  /// A quarter turn clockwise: text reads down.
+  Clockwise,
+  /// A half turn: upside down, the same size.
+  Half,
+  /// A quarter turn counterclockwise: text reads up.
+  Counterclockwise,
+}
+
+impl Quarter {
+  /// Whether the turn swaps the widget's width and height.
+  pub(crate) const fn swaps(self) -> bool {
+    !matches!(self, Quarter::Half)
+  }
+
+  /// The turn's sine and cosine, clockwise on screen.
+  pub(crate) const fn sin_cos(self) -> (f32, f32) {
+    match self {
+      Quarter::Clockwise => (1.0, 0.0),
+      Quarter::Half => (0.0, -1.0),
+      Quarter::Counterclockwise => (-1.0, 0.0),
+    }
+  }
+}
+
 /// One side of a [`Border`]: its width and color, and optionally a second
 /// color for its inner half, as a bevel's two rings or an etched line.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1466,6 +1493,10 @@ pub struct Style {
   pub scale: Option<f32>,
   /// How many degrees it is turned clockwise, around `origin`.
   pub rotate: Option<f32>,
+  /// A quarter turn the layout sees: turned a quarter, the widget takes
+  /// its height across and its width down. Only text, icons, images,
+  /// canvases and screen captures turn.
+  pub rotate_layout: Option<Quarter>,
   /// The point it is scaled and turned around, as fractions of its box:
   /// `(0, 0)` is the top-left corner, and the default `(0.5, 0.5)` the
   /// middle.
@@ -1543,6 +1574,7 @@ impl Style {
       translate: None,
       scale: None,
       rotate: None,
+      rotate_layout: None,
       origin: None,
       perspective: None,
       rotate_x: None,
@@ -2054,6 +2086,31 @@ impl Style {
     }
   }
 
+  /// Turns the widget by `turn` in the layout too, as a sideways label in
+  /// a vertical bar wants: turned a quarter, it takes its height across
+  /// and its width down in its parent, and its own box, sizes and padding
+  /// are turned about its middle into that place. A `rotate`, `scale` or
+  /// `translate` then works on the turned place. Only text, icons, images,
+  /// canvases and screen captures turn; a container lays out unturned and
+  /// says so once in the log.
+  ///
+  /// ```
+  /// use crabshell_ui::{Quarter, Style};
+  ///
+  /// // A clock written down a 30-pixel bar: 90 long and 20 tall of its
+  /// // own, so 20 across and 90 down.
+  /// const DOWN: Style = Style::new()
+  ///   .width(90.0)
+  ///   .height(20.0)
+  ///   .rotate_layout(Quarter::Clockwise);
+  /// ```
+  pub const fn rotate_layout(self, turn: Quarter) -> Style {
+    Style {
+      rotate_layout: Some(turn),
+      ..self
+    }
+  }
+
   /// Sets the point the widget is scaled and turned around, as fractions
   /// of its box: `(0.0, 0.0)` is the top-left corner, `(1.0, 1.0)` the
   /// bottom-right. The default is the middle, `(0.5, 0.5)`.
@@ -2212,6 +2269,7 @@ impl Style {
       translate: or(over.translate, self.translate),
       scale: or(over.scale, self.scale),
       rotate: or(over.rotate, self.rotate),
+      rotate_layout: or(over.rotate_layout, self.rotate_layout),
       origin: or(over.origin, self.origin),
       perspective: or(over.perspective, self.perspective),
       rotate_x: or(over.rotate_x, self.rotate_x),
@@ -2263,6 +2321,7 @@ impl Style {
       && self.right == other.right
       && self.bottom == other.bottom
       && self.span == other.span
+      && self.rotate_layout == other.rotate_layout
       && self.clips() == other.clips()
   }
 

@@ -193,6 +193,13 @@ Button::new(label).style(CHIP).hover_style(HOVER)</code></pre>
               <td><a href="#transforms">Transforms</a>.</td>
             </tr>
             <tr>
+              <td><code>rotate_layout(Quarter)</code></td>
+              <td>
+                A quarter or half turn the layout sees:
+                <a href="#transforms">Transforms</a>.
+              </td>
+            </tr>
+            <tr>
               <td><code>transition(transition)</code></td>
               <td>
                 How a change to this style <a href="#transitions">fades in</a>.
@@ -443,6 +450,17 @@ CARD.translate(0.0, (1.0 - shown.get()) * 80.0).scale(0.9 + 0.1 * shown.get())</
         <p>
           Transforms change where a widget is drawn and hit, never the layout,
           so nothing around it moves.
+        </p>
+        <pre><code class="rs">// A clock written down a vertical bar: 90 by 20 of its own, 20 by 90 in the bar.
+const DOWN: Style = Style::new().width(90.0).height(20.0).rotate_layout(Quarter::Clockwise);</code></pre>
+        <p>
+          <code>rotate_layout(turn)</code> turns a widget in the layout too.
+          <code>Quarter::Clockwise</code> and
+          <code>Quarter::Counterclockwise</code> make it take its height across
+          and its width down; <code>Quarter::Half</code> turns it over in place.
+          Its width, height and padding stay its own, measured unturned, so a
+          label wraps along its lines. It works on text, icons, images, canvases
+          and screen captures; a container lays out unturned and logs a warning.
         </p>
         <p>
           For 3D perspective tilt and depth, set

@@ -138,7 +138,7 @@ pub mod prelude {
     Image, ImageStatus, ImageTransition, IntoProp, Join, Justify, Key, KeyEvent, KeyboardFocus,
     Layer, ListView, Margins, Mask, Matrix4, Menu, MenuEntry, MenuToggle, Modifiers, Output,
     Padding, Paint, PanelWindow, Path, PathAnimation, PathView, Pen, Pinch, PinchPhase, Point,
-    PointerButton, PopupWindow, Property, Radii, Rect, Region, Reveal, Row, ScreenCorners,
+    PointerButton, PopupWindow, Property, Quarter, Radii, Rect, Region, Reveal, Row, ScreenCorners,
     ScreencopyView, ScrollSource, ScrollView, SessionLock, ShaderEffect, Shadow, Size, Slider,
     Spacer, Span, Spring, Stack, Step, Stroke, Style, SubpixelOrder, SwipeView, TableColumn,
     TableView, Text, TextAlign, TextArea, TextHinting, TextInput, TextMetrics, Timer, Transition,

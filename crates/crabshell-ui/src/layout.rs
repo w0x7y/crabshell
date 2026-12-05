@@ -23,7 +23,7 @@ use taffy::{
 
 use crate::geometry::{Affine, Point, Projective, Rect};
 use crate::scroll::{BAR_MIN_LENGTH, BAR_WIDTH};
-use crate::style::{Font, Shadow, Style};
+use crate::style::{Font, Quarter, Shadow, Style};
 use crate::text::{Fonts, TextStyle, fonts_added};
 use crate::text_input::DEFAULT_WIDTH;
 use crate::tree::{Axis, Node, NodeId, NodeKind, Tree, add_damage, centered, icon_rect};
@@ -446,20 +446,48 @@ impl Tree {
       cumulative.x + unrounded.location.x,
       cumulative.y + unrounded.location.y,
     );
-    let rect = Rect::new(
+    // Where taffy put it; a turned widget's own box is turned into it.
+    let slot = Rect::new(
       origin.x + layout.location.x,
       origin.y + layout.location.y,
       layout.size.width,
       layout.size.height,
     );
-    let inset_left = layout.padding.left + layout.border.left;
-    let inset_top = layout.padding.top + layout.border.top;
-    let content = Rect::new(
-      rect.x + inset_left,
-      rect.y + inset_top,
-      (layout.content_box_width()).max(0.0),
-      (layout.content_box_height()).max(0.0),
-    );
+    let turn = self.node(id).and_then(turn_of);
+    let (rect, content) = match (turn, self.node(id)) {
+      (Some(turn), Some(node)) => {
+        let rect = if turn.swaps() {
+          Rect::new(
+            slot.x + (slot.width - slot.height) / 2.0,
+            slot.y + (slot.height - slot.width) / 2.0,
+            slot.height,
+            slot.width,
+          )
+        } else {
+          slot
+        };
+        let padding = node.padding();
+        let (left, top) = (padding.left as f32, padding.top as f32);
+        let content = Rect::new(
+          rect.x + left,
+          rect.y + top,
+          (rect.width - left - padding.right as f32).max(0.0),
+          (rect.height - top - padding.bottom as f32).max(0.0),
+        );
+        (rect, content)
+      }
+      _ => {
+        let inset_left = layout.padding.left + layout.border.left;
+        let inset_top = layout.padding.top + layout.border.top;
+        let content = Rect::new(
+          slot.x + inset_left,
+          slot.y + inset_top,
+          (layout.content_box_width()).max(0.0),
+          (layout.content_box_height()).max(0.0),
+        );
+        (slot, content)
+      }
+    };
 
     // A scroll view shows its child moved up, or left, by the offset,
     // clamped so neither end scrolls past the box.
@@ -518,11 +546,31 @@ impl Tree {
       return rect;
     };
     let shown = node.shown_style();
-    let projective = shown.projective(rect, node.displace);
+    if node.effective_style().rotate_layout.is_some()
+      && turn.is_none()
+      && !std::mem::replace(&mut node.turn_refused, true)
+    {
+      tracing::warn!(
+        "{}: rotate_layout turns only text, icons, images, canvases and captures, so it lays out unturned",
+        node.path
+      );
+    }
+    // The style's own transform works on the place the turn lands in.
+    let quarter = turn.map(|turn| quarter(turn, rect));
+    let projective = shown
+      .projective(slot, node.displace)
+      .map(|projective| match quarter {
+        Some(quarter) => projective_after(projective, &quarter),
+        None => projective,
+      });
     let transform = if projective.is_some() {
       None
     } else {
-      displaced(shown.transform(rect), node.displace)
+      let own = match (shown.transform(slot), quarter) {
+        (Some(own), Some(quarter)) => Some(own.after(&quarter)),
+        (own, quarter) => own.or(quarter),
+      };
+      displaced(own, node.displace)
     };
     node.transform = transform;
     node.projective = projective;
@@ -912,9 +960,79 @@ fn bar_width(bar: Style) -> f32 {
     .unwrap_or(BAR_WIDTH)
 }
 
+/// Measures a leaf as [`measure_own`] does, on its side when it is
+/// turned a quarter.
+pub(crate) fn measure(
+  node: Option<&mut Node>,
+  fonts: &mut FontSystem,
+  known: taffy::Size<Option<f32>>,
+  available: taffy::Size<AvailableSpace>,
+) -> taffy::Size<f32> {
+  if node
+    .as_deref()
+    .and_then(turn_of)
+    .is_some_and(Quarter::swaps)
+  {
+    swapped(measure_own(node, fonts, swapped(known), swapped(available)))
+  } else {
+    measure_own(node, fonts, known, available)
+  }
+}
+
+/// The quarter turn `node` is laid out in: its style's, when it is a leaf
+/// that can turn.
+fn turn_of(node: &Node) -> Option<Quarter> {
+  let turn = node.effective_style().rotate_layout?;
+  matches!(
+    node.kind,
+    NodeKind::Text(_)
+      | NodeKind::Icon(_)
+      | NodeKind::Image(_)
+      | NodeKind::Canvas(_)
+      | NodeKind::Capture(_)
+  )
+  .then_some(turn)
+}
+
+/// `size` on its side.
+fn swapped<T>(size: taffy::Size<T>) -> taffy::Size<T> {
+  taffy::Size {
+    width: size.height,
+    height: size.width,
+  }
+}
+
+/// `turn` about the middle of `rect`.
+fn quarter(turn: Quarter, rect: Rect) -> Affine {
+  let (sin, cos) = turn.sin_cos();
+  let (x, y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+  Affine {
+    sx: cos,
+    ky: sin,
+    kx: -sin,
+    sy: cos,
+    tx: x - (cos * x - sin * y),
+    ty: y - (sin * x + cos * y),
+  }
+}
+
+/// `inner`, then `outer`.
+fn projective_after(outer: Projective, inner: &Affine) -> Projective {
+  let inner = [
+    [inner.sx, inner.kx, inner.tx],
+    [inner.ky, inner.sy, inner.ty],
+    [0.0, 0.0, 1.0],
+  ];
+  Projective {
+    m: std::array::from_fn(|row| {
+      std::array::from_fn(|column| (0..3).map(|k| outer.m[row][k] * inner[k][column]).sum())
+    }),
+  }
+}
+
 /// Measures a leaf: text through its buffer, an icon as a square, an
 /// image at its size.
-pub(crate) fn measure(
+fn measure_own(
   node: Option<&mut Node>,
   fonts: &mut FontSystem,
   known: taffy::Size<Option<f32>>,
@@ -1094,6 +1212,19 @@ fn taffy_style(node: &Node, parent: Parent, size: crate::Size) -> taffy::Style {
   let own = node.effective_style();
   if !matches!(node.kind, NodeKind::Root) {
     own_layout(&mut style, &own, parent);
+  }
+  if turn_of(node).is_some_and(Quarter::swaps) {
+    // Its place is its own box on its side.
+    style.size = swapped(style.size);
+    style.min_size = swapped(style.min_size);
+    style.max_size = swapped(style.max_size);
+    let padding = style.padding;
+    style.padding = taffy::Rect {
+      left: padding.top,
+      right: padding.bottom,
+      top: padding.left,
+      bottom: padding.right,
+    };
   }
   if parent == Parent::Scroll {
     // A child with a height of its own would otherwise shrink to what its
