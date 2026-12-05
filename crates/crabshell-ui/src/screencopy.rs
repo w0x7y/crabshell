@@ -549,9 +549,8 @@ impl Window {
     });
   }
 
-  /// The window's surface went, as a hidden floating window's does: no
-  /// view in it is on screen.
-  pub fn unmapped(&self) {
+  /// The window's surface went: no view in it is on screen.
+  pub(crate) fn views_unmapped(&self) {
     self.each_view(|_, _| Seen::Unseen);
   }
 

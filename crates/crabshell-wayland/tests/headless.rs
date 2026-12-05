@@ -2344,6 +2344,7 @@ fn a_fitted_dialog_has_its_app_id_and_closes_on_escape() {
   let open = cx.signal(true);
   let wide = cx.signal(false);
   let released = cx.signal(Vec::new());
+  let focused = cx.signal(false);
   let body = move || {
     let width = if wide.get() { 300.0 } else { 240.0 };
     Style::new().width(width).height(90.0)
@@ -2353,6 +2354,7 @@ fn a_fitted_dialog_has_its_app_id_and_closes_on_escape() {
     .app_id("crabshell-test.dialog")
     .fit_content(true)
     .visible(move || open.get())
+    .focused(focused)
     .on_close(move |_| open.set(false))
     .on_key(|cx, event| {
       let escape = event.key == Key::Escape;
@@ -2406,6 +2408,9 @@ fn a_fitted_dialog_has_its_app_id_and_closes_on_escape() {
   assert_eq!(sway_node(&sway, TITLE).1[3], 110);
 
   // Sway gave the new window the keyboard.
+  run_until(&mut shell.event_loop, "focused", |_| {
+    focused.get_untracked()
+  });
   keyboard.tap(keys::A);
   run_until(&mut shell.event_loop, "a's release", |_| {
     !released.with_untracked(Vec::is_empty)
@@ -2417,6 +2422,7 @@ fn a_fitted_dialog_has_its_app_id_and_closes_on_escape() {
   });
   settle(&mut shell.event_loop);
   assert!(!sway_tree(&sway).contains(TITLE));
+  assert!(!focused.get_untracked(), "hidden, it has no keyboard");
   // Escape's release may come before the window hides.
   assert_eq!(released.get_untracked()[0], Key::Character('a'));
 }

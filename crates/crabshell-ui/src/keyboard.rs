@@ -125,6 +125,8 @@ pub(crate) struct Keyboard {
   pub(crate) release: Option<KeyHandler>,
   /// A lock surface's opt-in observer.
   pub(crate) observer: Option<KeyHandler>,
+  /// A floating window's `focused` signal, written as `entered` changes.
+  pub(crate) entered_signal: Option<Signal<bool>>,
   /// The modifiers held as the platform last said, which a press reads.
   pub(crate) modifiers: Modifiers,
 }
@@ -144,12 +146,17 @@ impl Window {
   /// style again.
   pub fn keyboard_enter(&self) {
     let mut tree = borrow(&self.tree);
-    if !std::mem::replace(&mut tree.keyboard.entered, true) {
+    let came = !std::mem::replace(&mut tree.keyboard.entered, true);
+    if came {
       let root = tree.root;
       tree.node_event(root, |id| AccessEvent::Active(id, true));
     }
     let focused = tree.keyboard.focused;
     tree.show_focus(focused, true);
+    let signal = tree.keyboard.entered_signal.filter(|_| came);
+    drop(tree);
+    // A signal whose owner is gone just isn't written.
+    signal.map(|signal| signal.try_set(true));
   }
 
   /// The keyboard left the window. The focused button stays focused for
@@ -163,6 +170,9 @@ impl Window {
       let root = tree.root;
       tree.node_event(root, |id| AccessEvent::Active(id, false));
     }
+    let signal = tree.keyboard.entered_signal.filter(|_| was);
+    drop(tree);
+    signal.map(|signal| signal.try_set(false));
   }
 
   /// The modifiers held on the seat, which the platform tells before a

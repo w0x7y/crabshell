@@ -439,6 +439,33 @@ fn escape_reaches_a_floating_windows_on_key_and_releases_its_on_key_release() {
 }
 
 #[test]
+fn focused_follows_the_keyboard_and_turns_false_when_hidden() {
+  let mut h = Harness::new();
+  let focused = h.cx.signal(false);
+  let window = build(
+    &mut h,
+    FloatingWindow::new()
+      .focused(focused)
+      .child(Button::new(Text::new("OK"))),
+  );
+  assert!(!focused.get_untracked());
+  window.keyboard_enter();
+  assert!(focused.get_untracked(), "the keyboard came in");
+  window.keyboard_leave();
+  assert!(!focused.get_untracked(), "the keyboard went elsewhere");
+  // Written only on a change: a second leave leaves a value set from
+  // outside alone.
+  focused.set(true);
+  window.keyboard_leave();
+  assert!(focused.get_untracked());
+  focused.set(false);
+  // Hiding drops the surface, and the compositor tells no leave for it.
+  window.keyboard_enter();
+  window.unmapped();
+  assert!(!focused.get_untracked(), "hidden, it has no keyboard");
+}
+
+#[test]
 fn panicking_floating_key_handlers_are_logged_with_their_path() {
   let mut h = Harness::new();
   let window = build(

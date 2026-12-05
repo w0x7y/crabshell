@@ -767,9 +767,19 @@ impl Window {
 /// `geometry` keep moving widgets.
 const GEOMETRY_ROUNDS: usize = 8;
 
+impl Window {
+  /// The window's surface went, as a hidden floating window's does: no
+  /// view in it is on screen, and it has no keyboard, since the
+  /// compositor tells no leave for a surface that is gone.
+  pub fn unmapped(&self) {
+    self.views_unmapped();
+    self.keyboard_leave();
+  }
+}
+
 impl Drop for Window {
   fn drop(&mut self) {
-    // A `hovered` or `shown` signal owned elsewhere mustn't stay `true`,
+    // A `hovered`, `shown` or `focused` signal owned elsewhere mustn't stay `true`,
     // and a drag on a window going away ends without running anything.
     self.unmapped();
     let mut tree = borrow(&self.tree);

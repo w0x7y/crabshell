@@ -57,6 +57,7 @@ pub struct FloatingWindow {
   pub(crate) on_key: Option<KeyHandler>,
   pub(crate) on_key_release: Option<KeyHandler>,
   pub(crate) on_close: Option<CloseHandler>,
+  pub(crate) focused: Option<Signal<bool>>,
   pub(crate) style: Option<Prop<Style>>,
   pub(crate) title_bar: Option<Box<dyn Widget>>,
   pub(crate) child: Option<Box<dyn Widget>>,
@@ -89,6 +90,7 @@ impl FloatingWindow {
       on_key: None,
       on_key_release: None,
       on_close: None,
+      focused: None,
       style: None,
       title_bar: None,
       child: None,
@@ -266,6 +268,17 @@ impl FloatingWindow {
       handler(cx, event);
       false
     })));
+    self
+  }
+
+  /// Shares whether the window has the keyboard: the window sets
+  /// `focused` to `true` when the compositor gives it the keyboard and
+  /// back to `false` when the keyboard goes elsewhere, the window hides
+  /// or it goes, so a taskbar can tell which of the shell's dialogs is
+  /// active. Written only on a change; a shell window that takes the
+  /// keyboard, such as a popover, takes it from this one.
+  pub fn focused(mut self, focused: Signal<bool>) -> FloatingWindow {
+    self.focused = Some(focused);
     self
   }
 
@@ -601,6 +614,7 @@ impl Tree {
       on_key,
       on_key_release,
       on_close: _,
+      focused,
       style,
       title_bar: _,
       child: _,
@@ -612,6 +626,7 @@ impl Tree {
     });
     self.keyboard.handler = on_key;
     self.keyboard.release = on_key_release;
+    self.keyboard.entered_signal = focused;
     self.bind_opt(root, app_id, "app_id", |tree, _, value| {
       tree.set_floating(|f| &mut f.app_id, value);
     });
