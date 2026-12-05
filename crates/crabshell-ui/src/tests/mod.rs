@@ -44,6 +44,7 @@ mod menu;
 mod on_change;
 mod pacing;
 mod panel_move;
+mod pixel_art;
 mod placement;
 mod pointer;
 mod popover;

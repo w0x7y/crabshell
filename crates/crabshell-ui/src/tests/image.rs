@@ -404,6 +404,7 @@ fn an_image_of_a_source_shows_it_and_a_panicking_one_is_logged_with_its_path() {
     width: 1,
     height: 1,
     data: std::rc::Rc::from(&[255, 0, 0, 0][..]),
+    pixel_art: false,
   });
   let shown = pixels.clone();
   let row = Row::new()

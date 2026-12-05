@@ -33,6 +33,7 @@ fn pixels(seed: u8) -> IconSource {
     width: 1,
     height: 1,
     data: Rc::from(&[255, seed, 0, 0][..]),
+    pixel_art: false,
   })
 }
 
@@ -70,6 +71,7 @@ fn an_icon_that_fails_is_logged_once_and_draws_nothing() {
       width: 4,
       height: 4,
       data: Rc::from(&[0; 5][..]),
+      pixel_art: false,
     })))
     .child(Icon::new("audio-volume-high"));
   let window = scene.window(scene.panel().child(row), 100.0, 24.0);
@@ -108,6 +110,7 @@ fn a_failed_icon_dropped_from_the_cache_is_not_logged_again() {
     width: 2,
     height: 2,
     data: Rc::from(&[0; 3][..]),
+    pixel_art: false,
   });
   let others: Vec<IconSource> = (0..=200).map(pixels).collect();
   let mut icons = Icons::new();
@@ -422,6 +425,7 @@ fn tray_pixels_over_512_are_refused() {
         width,
         height: 1,
         data: Rc::from(vec![255; width as usize * 4]),
+        pixel_art: false,
       })
     };
     let (drawn, logs) = rasterize_briefly(source).expect("it returned quickly");
@@ -440,6 +444,7 @@ fn tray_pixels_are_cached_by_their_shared_data() {
       width: 1,
       height: 1,
       data,
+      pixel_art: false,
     })
   };
   let mut icons = Icons::new();
@@ -464,6 +469,7 @@ fn icons_used_by_any_recent_draw_stay_cached() {
           width: 1,
           height: 1,
           data: Rc::from(&[255, (seed % 256) as u8, (seed / 256) as u8, 7][..]),
+          pixel_art: false,
         }))
         .size(2),
       )

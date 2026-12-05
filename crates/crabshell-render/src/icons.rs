@@ -296,6 +296,7 @@ enum Key {
   Picture {
     data: Shared,
     pixels: (u32, u32),
+    pixel_art: bool,
     size: (u32, u32),
     fit: Fit,
     filters: FilterKey,
@@ -308,6 +309,7 @@ enum Key {
     data: Shared,
     width: u32,
     height: u32,
+    pixel_art: bool,
     side: u32,
     tint: Option<Color>,
   },
@@ -664,6 +666,7 @@ impl Icons {
         data: Shared(Rc::clone(&pixels.data)),
         width: pixels.width,
         height: pixels.height,
+        pixel_art: pixels.pixel_art,
         side,
         tint,
       },
@@ -678,6 +681,9 @@ impl Icons {
             Some(path) => rasterize(&Encoded::File(path), side),
             None => Err(format!("no icon named {name:?} in theme {theme:?}")),
           }
+        }
+        (_, IconSource::Pixels(pixels)) if pixels.pixel_art => {
+          from_argb(pixels).and_then(|image| whole_cells(&image, side))
         }
         (_, IconSource::Pixels(pixels)) => from_argb(pixels).and_then(|image| fit(&image, side)),
         (_, source) => Err(format!("no icon {}", describe(source))),
@@ -1157,6 +1163,7 @@ impl Icons {
         let key = Key::Picture {
           data: Shared(Rc::clone(&pixels.data)),
           pixels: (pixels.width, pixels.height),
+          pixel_art: pixels.pixel_art,
           size: (width, height),
           fit: image.fit,
           filters,
@@ -1268,6 +1275,11 @@ impl Icons {
         }
         (_, IconSource::Pixels(pixels)) => from_argb(pixels)
           .and_then(|pixmap| {
+            // Placed with hard edges first, so `finish` keeps them.
+            let pixmap = match pixels.pixel_art {
+              true => crate::images::hard_edged(pixmap.as_ref(), size, image.fit)?,
+              false => pixmap,
+            };
             let picture = crate::images::Picture::Pixels(pixmap);
             crate::images::finish(&picture, size, image.fit, &image.filters, scale)
           })
@@ -1853,6 +1865,28 @@ fn fit(image: &Pixmap, side: u32) -> Result<Pixmap, String> {
   );
   let paint = PixmapPaint {
     quality: FilterQuality::Bicubic,
+    ..PixmapPaint::default()
+  };
+  pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, transform, None);
+  Ok(pixmap)
+}
+
+/// Pixel art `image` in a `side` pixel square, every cell the same whole
+/// number of pixels, as many as fit, centered on whole pixels; art larger
+/// than the square is shrunk to it. Sampled without blending, so edges
+/// stay hard.
+fn whole_cells(image: &Pixmap, side: u32) -> Result<Pixmap, String> {
+  let longest = image.width().max(image.height());
+  let cell = match side / longest {
+    0 => side as f32 / longest as f32,
+    cells => cells as f32,
+  };
+  let mut pixmap = empty(side)?;
+  let offset = |length: u32| ((side as f32 - length as f32 * cell) / 2.0).floor();
+  let transform =
+    Transform::from_scale(cell, cell).post_translate(offset(image.width()), offset(image.height()));
+  let paint = PixmapPaint {
+    quality: FilterQuality::Nearest,
     ..PixmapPaint::default()
   };
   pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, transform, None);

@@ -278,6 +278,30 @@ Icon::new(IconSource::Bytes(include_bytes!("../assets/logo.svg")))  // an SVG or
           <code>None</code> for both.
         </p>
         <pre><code class="rs">Icon::new(move || IconSource::Name(entry.get().icon)).fallback("application-x-executable")</code></pre>
+        <h3 id="pixel-icons">Pixel art</h3>
+        <p>
+          <code>IconSource::pixels(rows, palette)</code> draws pixel art from
+          rows of characters, one per pixel, in the colors the palette gives
+          each. <code>.</code>, a space and a character the palette lacks are
+          clear. Keep both as <code>const</code> items: each pair is read once
+          and shared after.
+        </p>
+        <pre><code class="rs">const VOLUME: &amp;[&amp;str] = &amp;[
+    "...#...", "..##.#.", "####..#", "####..#", "####..#", "..##.#.", "...#...",
+];
+const INK: &amp;[(char, Color)] = &amp;[('#', Color::rgb(0xcd, 0xd6, 0xf4))];
+
+Icon::new(IconSource::pixels(VOLUME, INK)).size(14)
+// One color that follows a signal: tint it.
+Icon::new(IconSource::pixels(VOLUME, INK)).size(14).tint(move || Some(accent.get()))</code></pre>
+        <p>
+          An icon draws every cell the same whole number of pixels, as many as
+          fit its size at the output's scale, centered, so the edges stay hard
+          at 1.25 or 1.75 too; the 7-cell icon above is 14 pixels at 1×, 21 at
+          1.5× and 2× gives 28. An <code>Image</code> of pixel art fills its box
+          as its <code>fit</code> says, with hard edges, and cells may then
+          differ by a pixel. Art over 256 pixels a side is refused and logged.
+        </p>
         <h2 id="images">Images</h2>
         <p>
           <code>Image::new(path)</code> shows a PNG, JPEG, GIF, WebP or SVG

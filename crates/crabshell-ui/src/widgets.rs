@@ -359,6 +359,90 @@ impl IconSource {
     let named = !text.is_empty() && !text.contains('/');
     named.then(|| IconSource::Name(text.to_owned()))
   }
+
+  /// Pixel art drawn from `rows`, one character per pixel, each the
+  /// color `palette` gives it; `.`, a space and a character the palette
+  /// lacks are clear, and a short row is padded clear. It is drawn with
+  /// hard edges, an [`Icon`] in whole pixels per cell. Both are usually
+  /// `const` items: the pixels are made once per pair and shared after.
+  /// Art over 256 pixels a side is refused, logged, and draws nothing.
+  ///
+  /// ```
+  /// use crabshell_ui::{Color, Icon, IconSource};
+  ///
+  /// const HEART: &[&str] = &[".#.#.", "#####", ".###.", "..#.."];
+  /// const RED: &[(char, Color)] = &[('#', Color::rgb(0xf3, 0x8b, 0xa8))];
+  ///
+  /// let heart = Icon::new(IconSource::pixels(HEART, RED)).size(10);
+  /// ```
+  pub fn pixels(rows: &'static [&'static str], palette: &'static [(char, Color)]) -> IconSource {
+    thread_local! {
+      static PARSED: std::cell::RefCell<std::collections::HashMap<[usize; 4], IconPixels>> =
+        Default::default();
+    }
+    // Static data lives forever, so its address names it.
+    let key = [
+      rows.as_ptr() as usize,
+      rows.len(),
+      palette.as_ptr() as usize,
+      palette.len(),
+    ];
+    let parsed = PARSED.with_borrow_mut(|parsed| {
+      parsed
+        .entry(key)
+        .or_insert_with(|| pixel_art(rows, palette))
+        .clone()
+    });
+    IconSource::Pixels(parsed)
+  }
+}
+
+/// The most pixels a side [`IconSource::pixels`] takes.
+const MAX_ART_SIDE: usize = 256;
+
+/// `rows` in `palette`'s colors as ARGB pixels.
+fn pixel_art(rows: &[&str], palette: &[(char, Color)]) -> IconPixels {
+  let width = rows
+    .iter()
+    .map(|row| row.chars().count())
+    .max()
+    .unwrap_or(0);
+  if width > MAX_ART_SIDE || rows.len() > MAX_ART_SIDE {
+    tracing::error!(
+      width,
+      height = rows.len(),
+      "pixel art over {MAX_ART_SIDE} pixels a side is refused, so it draws nothing"
+    );
+    return IconPixels {
+      width: 0,
+      height: 0,
+      data: Rc::from([]),
+      pixel_art: true,
+    };
+  }
+  let mut data = Vec::with_capacity(width * rows.len() * 4);
+  for row in rows {
+    let mut cells = row.chars();
+    for _ in 0..width {
+      let cell = cells.next().unwrap_or('.');
+      let color = palette
+        .iter()
+        .find(|(key, _)| *key == cell)
+        .map(|(_, c)| *c);
+      if color.is_none() && cell != '.' && cell != ' ' {
+        tracing::warn!("pixel art uses {cell:?}, which its palette lacks, so it is clear");
+      }
+      let Color { r, g, b, a } = color.unwrap_or(Color::rgba(0, 0, 0, 0));
+      data.extend([a, r, g, b]);
+    }
+  }
+  // Both sides are at most 256, so they fit.
+  IconPixels {
+    width: width as u32,
+    height: rows.len() as u32,
+    data: data.into(),
+    pixel_art: true,
+  }
 }
 
 /// The path a local `file://` URI names, with its `%xx` escapes undone.
@@ -416,6 +500,9 @@ pub struct IconPixels {
   pub height: u32,
   /// `width * height * 4` bytes. Shared, so the same icon isn't copied.
   pub data: Rc<[u8]>,
+  /// Drawn as pixel art, with hard edges, instead of smoothly scaled:
+  /// what [`IconSource::pixels`] makes.
+  pub pixel_art: bool,
 }
 
 /// The methods every container has: `child`, `children_keyed`, `exit`

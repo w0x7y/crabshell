@@ -822,6 +822,7 @@ fn icons() {
         255, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 128, 255, 255, 255,
       ][..],
     ),
+    pixel_art: false,
   };
   check("icons", 120.0, 32.0, |scene| {
     scene.panel().style(BAR).child(
@@ -835,6 +836,44 @@ fn icons() {
         .child(Icon::new(fixture("shapes.svg").as_path()).size(12)),
     )
   });
+}
+
+const HEART: &[&str] = &[
+  ".rr.rr.", "rwrrrrr", "rrrrrrr", "rrrrrrr", ".rrrrr.", "..rrr..", "...r...",
+];
+const HEART_COLORS: &[(char, Color)] = &[
+  ('r', Color::rgb(0xf3, 0x8b, 0xa8)),
+  ('w', Color::rgb(255, 255, 255)),
+];
+const BOX: &[&str] = &["#####", "#...#", "#.#.#", "#####"];
+const ONE_COLOR: &[(char, Color)] = &[('#', Color::rgb(255, 255, 255))];
+
+/// Pixel art, every cell a hard-edged square: a 7 by 7 heart as icons of
+/// 14, a size its grid doesn't divide (16) and 21, one tinted, and a 5 by
+/// 4 box as a 40 by 32 image. Every scale, since whole cells are what
+/// the odd ones change.
+pub(super) fn pixel_art_panel(scene: &Scene) -> crabshell_ui::PanelWindow {
+  let heart = || Icon::new(IconSource::pixels(HEART, HEART_COLORS));
+  scene.panel().style(BAR).child(
+    Row::new()
+      .padding(4, 4)
+      .gap(4)
+      .align(Align::Center)
+      .child(heart().size(14))
+      .child(heart().size(16))
+      .child(heart().size(21))
+      .child(heart().size(14).tint(Color::hex("#a6e3a1")))
+      .child(
+        Image::from_source(Some(IconSource::pixels(BOX, ONE_COLOR)))
+          .width(40)
+          .height(32),
+      ),
+  )
+}
+
+#[test]
+fn pixel_art() {
+  check_at(&ALL_SCALES, "pixel_art", 140.0, 40.0, pixel_art_panel);
 }
 
 #[test]
@@ -1115,6 +1154,7 @@ fn stylized_images() {
     width,
     height,
     data: Rc::from(data),
+    pixel_art: false,
   };
   check("stylized_images", 370.0, 34.0, |scene| {
     let image = || {

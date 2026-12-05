@@ -24,6 +24,7 @@ fn columns() -> IconSource {
     width: 16,
     height: 8,
     data: Rc::from(row.repeat(8)),
+    pixel_art: false,
   })
 }
 
@@ -103,6 +104,7 @@ fn bad_pixels_fail_and_are_logged_once() {
       width,
       height,
       data: Rc::from(data),
+      pixel_art: false,
     });
     let window = tile(&mut scene, source, status);
     let logs = capture_logs(|| {
@@ -209,6 +211,7 @@ fn a_transition_leaves_one_set_of_pixels_for_another() {
       width: 1,
       height: 1,
       data: Rc::from(&[255, 0, 0, 255][..]),
+      pixel_art: false,
     }),
   );
   let view = |leaving| crabshell_ui::ImageView {
@@ -248,6 +251,7 @@ fn a_gone_images_pixels_leave_the_cache() {
     width: 512,
     height: 512,
     data,
+    pixel_art: false,
   });
   let source = scene.cx.signal(Some(pixels));
   let status = scene.cx.signal(ImageStatus::Empty);
@@ -269,4 +273,53 @@ fn a_gone_images_pixels_leave_the_cache() {
   }
   assert_eq!(weak.strong_count(), 0, "nothing holds the pixels");
   assert!(scene.renderer.cached_bytes() < 512 * 512 * 4);
+}
+
+/// Pixel art keeps hard edges at every scale: each drawn pixel is a
+/// palette color or the background, never a blend of them, and as an
+/// icon every cell is the same whole number of pixels.
+#[test]
+fn pixel_art_draws_hard_edged_whole_cells() {
+  const ART: &[&str] = &["r.r", ".r.", "r.r"];
+  const PALETTE: &[(char, crabshell_ui::Color)] = &[('r', crabshell_ui::Color::rgb(255, 0, 0))];
+  for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+    let mut scene = Scene::new();
+    let panel = scene.panel().child(
+      Row::new()
+        .align(Align::Start)
+        .child(crabshell_ui::Icon::new(IconSource::pixels(ART, PALETTE)).size(10))
+        .child(
+          Image::from_source(Some(IconSource::pixels(ART, PALETTE)))
+            .width(20)
+            .height(14),
+        ),
+    );
+    let window = scene.window(panel, 40.0, 20.0);
+    let buffer = scene.full(&window, scale);
+    let mut red_runs = std::collections::BTreeSet::new();
+    for y in 0..buffer.height {
+      let mut run = 0;
+      for x in 0..buffer.width {
+        let pixel = buffer.pixel(x, y);
+        assert!(
+          pixel == RED || pixel[3] == 0,
+          "a blended pixel {pixel:?} at {x}, {y} at scale {scale}"
+        );
+        let icon = (x as f32) < 10.0 * scale;
+        if pixel == RED {
+          run += 1;
+        } else if run > 0 {
+          if icon {
+            red_runs.insert(run);
+          }
+          run = 0;
+        }
+      }
+    }
+    assert_eq!(
+      red_runs.len(),
+      1,
+      "uneven icon cells at {scale}: {red_runs:?}"
+    );
+  }
 }

@@ -692,11 +692,13 @@ mod accelerated {
       width: 1,
       height: 1,
       data: Rc::from([255, 0, 0, 255]),
+      pixel_art: false,
     });
     let tex0_red = IconSource::Pixels(IconPixels {
       width: 1,
       height: 1,
       data: Rc::from([255, 255, 0, 0]),
+      pixel_art: false,
     });
     let wgsl = r#"
       fn shade(uv: vec2<f32>) -> vec4<f32> {
@@ -838,6 +840,7 @@ mod accelerated {
       data: std::rc::Rc::from([
         255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0,
       ]),
+      pixel_art: false,
     });
     let custom_wgsl = r#"
       fn shade(uv: vec2<f32>) -> vec4<f32> {
@@ -1048,6 +1051,7 @@ mod accelerated {
       width: 16,
       height: 16,
       data: std::rc::Rc::from([255, 255, 0, 0].repeat(16 * 16)),
+      pixel_art: false,
     });
     let img_panel = PanelWindow::new(&Output::new("DP-1"))
       .style(Style::new().background(Color::rgb(0x10, 0x10, 0x14)))
@@ -1237,6 +1241,38 @@ mod accelerated {
         "{:.1}% of pixels at {suffix} are far from the CPU's canvas shadows",
         share * 100.0
       );
+    }
+  }
+
+  /// Pixel art is placed from the same pixmaps on the GPU, so it keeps
+  /// the CPU goldens' hard edges at every scale.
+  #[test]
+  fn gpu_pixel_art_matches_the_cpu_goldens() {
+    for (scale, suffix) in [
+      (1.0, "1x"),
+      (1.25, "1.25x"),
+      (1.5, "1.5x"),
+      (1.75, "1.75x"),
+      (2.0, "2x"),
+    ] {
+      let mut gpu = gpu_scene();
+      let panel = super::super::golden::pixel_art_panel(&gpu);
+      let window = gpu.window(panel, 140.0, 40.0);
+      let drawn = gpu.full(&window, scale);
+      let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/golden/pixel_art@{suffix}.png"));
+      let (golden, width, height) = super::super::read_png(&path).expect("the CPU's golden");
+      assert_eq!((width, height), (drawn.width, drawn.height));
+      let golden = super::super::premultiplied(&golden);
+      let far = drawn
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(golden.as_chunks::<4>().0)
+        .filter(|(a, b)| !close(**a, **b, 2))
+        .count();
+      assert_eq!(far, 0, "pixels at {suffix} differ from the CPU's pixel art");
     }
   }
 

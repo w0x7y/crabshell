@@ -669,6 +669,7 @@ fn the_picture_comes_from_the_hints_in_the_specs_order() {
     width: 1,
     height: 1,
     data: vec![40, 10, 20, 30].into(),
+    pixel_art: false,
   });
   // The app's icon, the hints, and the picture they make.
   type Case = (
@@ -786,6 +787,7 @@ fn pictures_past_the_budget_fall_back_to_the_app_icon_oldest_first() {
       width: 1,
       height: 1,
       data: vec![0; bytes].into(),
+      pixel_art: false,
     })),
     ..sample("picture")
   };

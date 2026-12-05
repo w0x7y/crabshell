@@ -164,6 +164,7 @@ fn sample_item(id: &str) -> TrayItem {
       width: 2,
       height: 1,
       data: Rc::from(&[255, 1, 2, 3, 255, 4, 5, 6][..]),
+      pixel_art: false,
     }],
     attention_icon_name: "dialog-warning".into(),
     icon_theme_path: "/nonexistent".into(),
@@ -819,6 +820,7 @@ fn the_icon_is_the_attention_name_the_name_or_the_closest_pixmap() {
     width: side,
     height: side,
     data: vec![0; (side * side * 4) as usize].into(),
+    pixel_art: false,
   };
   let mut item = sample_item("x");
   item.icon_theme_path.clear();

@@ -349,6 +349,7 @@ pub(super) fn image_pixels(raw: &RawImage<'_>) -> Option<IconPixels> {
     width: width as u32,
     height: height as u32,
     data: argb.into(),
+    pixel_art: false,
   })
 }
 

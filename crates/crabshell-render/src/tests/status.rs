@@ -357,6 +357,7 @@ fn pixel(seed: u8) -> crabshell_ui::IconSource {
     width: 1,
     height: 1,
     data: std::rc::Rc::from(&[255, seed, 0, 0][..]),
+    pixel_art: false,
   })
 }
 

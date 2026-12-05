@@ -871,6 +871,7 @@ fn pixmaps(id: &str, raw: Pixmaps) -> Vec<IconPixels> {
         width,
         height,
         data: data.into(),
+        pixel_art: false,
       })
     })
     .collect();

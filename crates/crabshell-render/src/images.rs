@@ -598,6 +598,29 @@ pub(crate) fn scale(
   Ok(pixmap)
 }
 
+/// Pixel art `image` as a `width` by `height` pixmap, scaled as `fit`
+/// says without blending, so its edges stay hard.
+pub(crate) fn hard_edged(
+  image: PixmapRef<'_>,
+  (width, height): (u32, u32),
+  fit: Fit,
+) -> Result<Pixmap, String> {
+  let mut pixmap = Pixmap::new(width, height).ok_or("an image with no pixels")?;
+  let source = (image.width() as f32, image.height() as f32);
+  let (x, y) = factors(source, (width, height), fit);
+  // Placed on whole pixels, so no cell is cut in two.
+  let transform = Transform::from_scale(x, y).post_translate(
+    ((width as f32 - source.0 * x) / 2.0).floor(),
+    ((height as f32 - source.1 * y) / 2.0).floor(),
+  );
+  let paint = PixmapPaint {
+    quality: FilterQuality::Nearest,
+    ..PixmapPaint::default()
+  };
+  pixmap.draw_pixmap(0, 0, image, &paint, transform, None);
+  Ok(pixmap)
+}
+
 /// How much `fit` scales a `source` sized picture across and down to fill
 /// `target`.
 pub(crate) fn factors(source: (f32, f32), target: (u32, u32), fit: Fit) -> (f32, f32) {
