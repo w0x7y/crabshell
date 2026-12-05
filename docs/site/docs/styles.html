@@ -330,13 +330,16 @@ const PRESSED: Style = Style::new().border_sides([SHADED, LIT, LIT, SHADED]);</c
           <code>border_sides</code> takes a <code>BorderSide</code> each side,
           clockwise from the top. <code>.inner(color)</code> paints a side's
           inner half in a second color, so a bevel's two rings are one border.
-          Each corner goes whole to one side: the top left to the top, the top
-          right and bottom right to the right, the bottom left to the bottom. A
-          side 0 wide draws nothing and gives its corners to the side it meets.
-          Dashes apply only to a border that is the same all round. For a titled
-          group box, place the title with <code>top</code> and
-          <code>left</code>, a negative <code>top</code> to sit on the line, and
-          give it the face color as its background.
+          Two sides meet on the line from the outer corner to the inner one, as
+          in CSS. A square corner is cut along whole pixels, so a bevel stays
+          crisp: a pixel on the line goes to the top at the top left and to the
+          right or the bottom elsewhere, where Windows puts a bevel's dark
+          edges. A rounded corner blends along the line. A side 0 wide draws
+          nothing and gives its corners to the side it meets. Dashes apply only
+          to a border that is the same all round. For a titled group box, place
+          the title with <code>top</code> and <code>left</code>, a negative
+          <code>top</code> to sit on the line, and give it the face color as its
+          background.
         </p>
         <h2 id="gradients">Gradients</h2>
         <pre><code class="rs">Gradient::linear(90.0, from, to)   // along a line: 0 runs bottom to top, 90 left to right

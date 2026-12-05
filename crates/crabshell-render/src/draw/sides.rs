@@ -61,39 +61,63 @@ pub(crate) fn pieces(
     None => 0.0,
   });
   let outer: Sides = std::array::from_fn(|index| widths[index] - inner[index]);
-  let mut out = band(area, corners, outer, sides.map(|side| side.color));
+  let colors = sides.map(|side| side.color);
+  let mut out: Vec<_> = band(area, corners, outer)
+    .into_iter()
+    .map(|(side, points)| (points, colors[side]))
+    .collect();
   if let Some(within) = inside(area, outer) {
     let colors = sides.map(|side| side.inner.unwrap_or(side.color));
-    out.extend(band(within, inset_sides(corners, outer), inner, colors));
+    let inner_band = band(within, inset_sides(corners, outer), inner);
+    out.extend(
+      inner_band
+        .into_iter()
+        .map(|(side, points)| (points, colors[side])),
+    );
   }
+  out.retain(|(_, color)| color.a > 0);
   out
 }
 
+/// The outer corner of each corner, from the top left clockwise, as an
+/// index into `[left, top, right, bottom]`, and which way is inward.
+const CORNERS: [(usize, usize, f32, f32); 4] = [
+  (0, 1, 1.0, 1.0),
+  (2, 1, -1.0, 1.0),
+  (2, 3, -1.0, -1.0),
+  (0, 3, 1.0, -1.0),
+];
+
+/// The side across the top or bottom and the side down the left or right
+/// that meet at each corner, and whether the one across takes a pixel
+/// centered on their join: the top at the top left, the right at the top
+/// right and the bottom at the bottom two, as Windows draws a bevel's dark
+/// bottom and right edges last.
+const MEET: [(usize, usize, bool); 4] = [(0, 3, true), (0, 1, false), (2, 1, true), (2, 3, true)];
+
 /// One band of a border: the ring between `area` with `corners` and the
-/// same less `widths`, cut where the sides meet. A corner goes whole to
-/// one side, the top-left to the top and the others to the right or the
-/// bottom, the right at the bottom-right, as a bevel lit from the top
-/// left wants; a side 0 wide gives its corners to the side it meets. The
-/// cuts fall on whole pixels, so sides of different colors meet without a
-/// seam.
-fn band(
-  area: Area,
-  corners: Corners,
-  widths: Sides,
-  colors: [Color; 4],
-) -> Vec<(Vec<(f32, f32)>, Color)> {
+/// same less `widths`, each piece with its side. Two sides meet on the
+/// line from the outer corner to the inner one, as in CSS and Qt. A square
+/// corner is cut along whole pixels instead, each to the side whose edge
+/// its center is nearer, so a bevel stays crisp; a rounded one blends
+/// along the line. The cells around the corners end on whole pixels, so
+/// sides of different colors meet without a seam.
+fn band(area: Area, corners: Corners, widths: Sides) -> Vec<(usize, Vec<(f32, f32)>)> {
   let [left, top, right, bottom] = area;
   let [top_left, top_right, bottom_right, bottom_left] = corners;
   let [wt, wr, wb, wl] = widths;
-  // Where each corner's cell ends, across and down.
-  let a = (left + top_left.max(wl)).ceil();
-  let b = (top + top_left.max(wt)).ceil();
-  let c = (right - top_right.max(wr)).floor();
-  let d = (top + top_right.max(wt)).ceil();
-  let e = (right - bottom_right.max(wr)).floor();
-  let f = (bottom - bottom_right.max(wb)).floor();
-  let g = (left + bottom_left.max(wl)).ceil();
-  let h = (bottom - bottom_left.max(wb)).floor();
+  // Where each corner's cell ends, across and down: on the width for a
+  // square corner, on a whole pixel past the curve for a round one.
+  let up = |at: f32, radius: f32| if radius > 0.0 { at.ceil() } else { at };
+  let down = |at: f32, radius: f32| if radius > 0.0 { at.floor() } else { at };
+  let a = up(left + top_left.max(wl), top_left);
+  let b = up(top + top_left.max(wt), top_left);
+  let c = down(right - top_right.max(wr), top_right);
+  let d = up(top + top_right.max(wt), top_right);
+  let e = down(right - bottom_right.max(wr), bottom_right);
+  let f = down(bottom - bottom_right.max(wb), bottom_right);
+  let g = up(left + bottom_left.max(wl), bottom_left);
+  let h = down(bottom - bottom_left.max(wb), bottom_left);
   let within = inside(area, widths);
   let inner_corners = inset_sides(corners, widths);
   let outline = |index: usize, from: (f32, f32), turn: [(f32, f32); 2], cell: (f32, f32)| {
@@ -113,63 +137,129 @@ fn band(
     points
   };
   let [il, it, ir, ib] = within.unwrap_or([a, b, e, f]);
-  let corner_pieces = [
-    (
-      if wt > 0.0 { 0 } else { 3 },
-      outline(
-        0,
-        (left, b),
-        [(a, top), (a, if within.is_some() { it } else { b })],
-        (il, b),
-      ),
+  let outlines = [
+    outline(
+      0,
+      (left, b),
+      [(a, top), (a, if within.is_some() { it } else { b })],
+      (il, b),
     ),
-    (
-      if wr > 0.0 { 1 } else { 0 },
-      outline(
-        1,
-        (c, top),
-        [(right, d), (if within.is_some() { ir } else { c }, d)],
-        (c, it),
-      ),
+    outline(
+      1,
+      (c, top),
+      [(right, d), (if within.is_some() { ir } else { c }, d)],
+      (c, it),
     ),
-    (
-      if wr > 0.0 { 1 } else { 2 },
-      outline(
-        2,
-        (right, f),
-        [(e, bottom), (e, if within.is_some() { ib } else { f })],
-        (ir, f),
-      ),
+    outline(
+      2,
+      (right, f),
+      [(e, bottom), (e, if within.is_some() { ib } else { f })],
+      (ir, f),
     ),
-    (
-      if wb > 0.0 { 2 } else { 3 },
-      outline(
-        3,
-        (g, bottom),
-        [(left, h), (if within.is_some() { il } else { g }, h)],
-        (g, ib),
-      ),
+    outline(
+      3,
+      (g, bottom),
+      [(left, h), (if within.is_some() { il } else { g }, h)],
+      (g, ib),
     ),
   ];
+  let mut out = Vec::new();
+  for (index, outline) in outlines.into_iter().enumerate() {
+    let (x, y, dx, dy) = CORNERS[index];
+    let (across, down_side, tie) = MEET[index];
+    let (wh, wv) = (widths[across], widths[down_side]);
+    let origin = (area[x], area[y]);
+    if corners[index] > 0.0 {
+      // How far a point is on the side across's side of the join.
+      let side = |(px, py): (f32, f32)| (px - origin.0) * dx * wh - (py - origin.1) * dy * wv;
+      out.push((across, clip(&outline, side)));
+      out.push((down_side, clip(&outline, |point| -side(point))));
+    } else {
+      out.extend(stairs(origin, (dx, dy), (wh, wv), tie, (across, down_side)));
+    }
+  }
   let middles = [
     (0, [a, top, c, top + wt]),
     (1, [right - wr, d, right, f]),
     (2, [g, bottom - wb, e, bottom]),
     (3, [left, b, left + wl, h]),
   ];
-  let shows = |side: usize| widths[side] > 0.0 && colors[side].a > 0;
-  let mut out: Vec<(Vec<(f32, f32)>, Color)> = corner_pieces
-    .into_iter()
-    .filter(|(side, _)| shows(*side))
-    .map(|(side, points)| (points, colors[side]))
-    .collect();
   out.extend(
     middles
       .into_iter()
-      .filter(|(side, [l, t, r, b])| shows(*side) && l < r && t < b)
-      .map(|(side, [l, t, r, b])| (vec![(l, t), (r, t), (r, b), (l, b)], colors[side])),
+      .filter(|(_, [l, t, r, b])| l < r && t < b)
+      .map(|(side, rect)| (side, rectangle(rect))),
   );
+  out.retain(|(side, points)| widths[*side] > 0.0 && points.len() >= 3);
   out
+}
+
+/// A square corner at `origin`, inward along `(dx, dy)`, between a side
+/// `wh` wide across and one `wv` wide down, cut along whole pixels: each
+/// row's pixels go to the side whose edge their centers are nearer, a
+/// center on the join to the side across when `tie` says so.
+fn stairs(
+  origin: (f32, f32),
+  (dx, dy): (f32, f32),
+  (wh, wv): (f32, f32),
+  tie: bool,
+  (across, down_side): (usize, usize),
+) -> Vec<(usize, Vec<(f32, f32)>)> {
+  let place = |p: f32, q: f32| (origin.0 + dx * p, origin.1 + dy * q);
+  let cell = |p0: f32, p1: f32, q0: f32, q1: f32| {
+    let ((x0, y0), (x1, y1)) = (place(p0, q0), place(p1, q1));
+    rectangle([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
+  };
+  let mut out = Vec::new();
+  let mut row = 0.0;
+  while row < wh {
+    let middle = row + 0.5;
+    let goes_across = |column: f32| {
+      let (near, far) = (middle * wv, (column + 0.5) * wh);
+      near < far || (near == far && tie)
+    };
+    // The columns that go down, before the first that goes across.
+    let mut split = 0.0;
+    while split < wv && !goes_across(split) {
+      split += 1.0;
+    }
+    let split = split.min(wv);
+    let next = (row + 1.0).min(wh);
+    if split > 0.0 {
+      out.push((down_side, cell(0.0, split, row, next)));
+    }
+    if split < wv {
+      out.push((across, cell(split, wv, row, next)));
+    }
+    row += 1.0;
+  }
+  out
+}
+
+/// The part of `polygon` where `side` is at least 0, cut where it crosses
+/// 0.
+pub(crate) fn clip(polygon: &[(f32, f32)], side: impl Fn((f32, f32)) -> f32) -> Vec<(f32, f32)> {
+  let mut out = Vec::new();
+  for (index, &point) in polygon.iter().enumerate() {
+    let next = polygon[(index + 1) % polygon.len()];
+    let (here, there) = (side(point), side(next));
+    if here >= 0.0 {
+      out.push(point);
+    }
+    if (here >= 0.0) != (there >= 0.0) {
+      let t = here / (here - there);
+      out.push((
+        point.0 + t * (next.0 - point.0),
+        point.1 + t * (next.1 - point.1),
+      ));
+    }
+  }
+  out
+}
+
+/// The rectangle `[left, top, right, bottom]` as an outline.
+fn rectangle([left, top, right, bottom]: Area) -> Vec<(f32, f32)> {
+  vec![(left, top), (right, top), (right, bottom), (left, bottom)]
 }
 
 /// The points corner `index` of `area` with `corners` is drawn through,

@@ -1790,12 +1790,14 @@ impl Style {
 
   /// Sets a border with its own width and color each side, clockwise
   /// from the top, as CSS's `border-top`, `border-right`, `border-bottom`
-  /// and `border-left`. A side 0 wide draws nothing. Each corner goes
-  /// whole to one side, never split along a diagonal: the top-left one to
-  /// the top, the other three to the right or the bottom side there, the
-  /// right one at the bottom right, so a bevel lit from the top left keeps
-  /// its pixels where Windows 95 put them; a side 0 wide gives its corners
-  /// to the side it meets. A side's [`inner`](BorderSide::inner) color
+  /// and `border-left`. A side 0 wide draws nothing and gives its corners
+  /// to the side it meets. Two sides meet on the line from the outer
+  /// corner to the inner one, as in CSS and Qt's style sheets. A square
+  /// corner is cut along whole pixels, each to the side whose edge its
+  /// center is nearer, and one centered on the line to the top at the top
+  /// left and to the right or the bottom elsewhere, as Windows draws a
+  /// bevel's dark edges last, so a bevel stays crisp; a rounded corner
+  /// blends along the line. A side's [`inner`](BorderSide::inner) color
   /// paints its inner half, which makes the two rings of a bevel one
   /// border.
   ///

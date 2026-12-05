@@ -65,7 +65,7 @@ fn check(buffer: &Buffer, scale: f32, expected: &[((u32, u32), Color)], what: &s
 }
 
 #[test]
-fn each_side_paints_its_color_and_each_corner_goes_whole_to_one_side() {
+fn each_side_paints_its_color_and_corners_split_on_the_diagonal() {
   let style = Style::new().border_sides([
     BorderSide::new(2.0, RED),
     BorderSide::new(3.0, GREEN),
@@ -93,21 +93,125 @@ fn each_side_paints_its_color_and_each_corner_goes_whole_to_one_side() {
           ((0, 10), WHITE),
           ((4, 10), WHITE),
           ((5, 10), FILL),
-          // The top-left corner to the top, the top-right and
-          // bottom-right ones to the right, the bottom-left one to the
-          // bottom.
-          ((0, 0), RED),
+          // Each corner goes to the side whose edge a pixel is nearer, on
+          // the line from the outer corner to the inner one.
+          ((1, 0), RED),
           ((4, 1), RED),
-          ((29, 0), GREEN),
-          ((27, 1), GREEN),
-          ((29, 19), GREEN),
-          ((27, 16), GREEN),
-          ((0, 19), BLUE),
-          ((4, 16), BLUE),
+          ((0, 1), WHITE),
+          ((27, 0), RED),
+          ((29, 1), GREEN),
+          ((29, 16), GREEN),
+          ((27, 19), BLUE),
+          ((4, 19), BLUE),
+          ((0, 19), WHITE),
+          ((0, 16), WHITE),
         ],
         &what,
       );
     }
+  }
+}
+
+#[test]
+fn a_pixel_on_a_square_join_goes_whole_to_the_bottom_or_right_side() {
+  let style = Style::new().border_sides([
+    BorderSide::new(3.0, RED),
+    BorderSide::new(3.0, GREEN),
+    BorderSide::new(3.0, BLUE),
+    BorderSide::new(3.0, WHITE),
+  ]);
+  for backend in backends() {
+    // Scaled, the mirrored pixels leave the diagonal, so at 1 only.
+    let buffer = boxed(backend, style, None, 1.0);
+    let mut expected = vec![
+      ((1, 0), RED),
+      ((0, 1), WHITE),
+      ((28, 0), RED),
+      ((29, 1), GREEN),
+      ((29, 18), GREEN),
+      ((28, 19), BLUE),
+      ((0, 18), WHITE),
+      ((1, 19), BLUE),
+    ];
+    // On the diagonal: the top at the top left, as the side drawn last
+    // there, and the right or the bottom at the other three, as Windows
+    // draws a bevel's dark edges last.
+    for k in 0..3 {
+      expected.extend([
+        ((k, k), RED),
+        ((29 - k, k), GREEN),
+        ((29 - k, 19 - k), BLUE),
+        ((k, 19 - k), BLUE),
+      ]);
+    }
+    check(&buffer, 1.0, &expected, &format!("{backend:?}"));
+  }
+}
+
+#[test]
+fn a_raised_bevel_is_crisp_at_every_scale() {
+  const LIGHT: Color = Color::rgb(223, 223, 223);
+  const DARK: Color = Color::rgb(0, 0, 0);
+  let lit = BorderSide::new(2.0, WHITE).inner(LIGHT);
+  let shaded = BorderSide::new(2.0, DARK).inner(GRAY);
+  let raised = Style::new().border_sides([lit, shaded, shaded, lit]);
+  for backend in backends() {
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+      let buffer = boxed(backend, raised, None, scale);
+      let (width, height) = ((30.0 * scale) as u32, (20.0 * scale) as u32);
+      for y in 0..height {
+        for x in 0..width {
+          assert!(
+            [WHITE, LIGHT, GRAY, DARK, FILL]
+              .iter()
+              .any(|&color| is(&buffer, (x, y), color)),
+            "{backend:?} at {scale}: ({x}, {y}) is {:?}",
+            buffer.pixel(x, y)
+          );
+        }
+      }
+    }
+    // A real Windows 95 button's top-right and bottom-left pixels are dark.
+    let buffer = boxed(backend, raised, None, 1.0);
+    let corners = [
+      ((0, 0), WHITE),
+      ((29, 0), DARK),
+      ((0, 19), DARK),
+      ((29, 19), DARK),
+      ((28, 1), GRAY),
+      ((1, 18), GRAY),
+      ((1, 1), LIGHT),
+    ];
+    check(&buffer, 1.0, &corners, &format!("{backend:?}"));
+  }
+}
+
+#[test]
+fn a_rounded_join_blends_along_the_diagonal() {
+  let style = Style::new()
+    .border_sides([
+      BorderSide::new(4.0, RED),
+      BorderSide::new(4.0, BLUE),
+      BorderSide::new(4.0, BLUE),
+      BorderSide::new(4.0, GREEN),
+    ])
+    .radius(10.0);
+  for backend in backends() {
+    let buffer = boxed(backend, style, None, 1.0);
+    let what = format!("{backend:?}");
+    check(&buffer, 1.0, &[((6, 3), RED), ((3, 6), GREEN)], &what);
+    // A translucent side shows nothing of the other under it.
+    let mut glass = style;
+    if let Some(border) = glass.border.as_mut() {
+      border.left.color = Color::rgba(0, 255, 0, 128);
+    }
+    let buffer = boxed(backend, glass, None, 1.0);
+    check(&buffer, 1.0, &[((3, 6), Color::rgb(20, 148, 20))], &what);
+    let [r, g, ..] = buffer.pixel(4, 4);
+    assert!(
+      (30..225).contains(&r) && (30..225).contains(&g),
+      "{what}: the join blends, {r} red and {g} green"
+    );
   }
 }
 
