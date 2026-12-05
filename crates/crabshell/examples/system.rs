@@ -196,14 +196,10 @@ fn bar(
         .child(Text::new(move || stats.with(|s| share("mem", s, memory_used(s)))).style(BODY))
         .child(
           Text::new(move || {
-            stats.with(|s| {
-              cpu_temperature(s)
-                .map(|c| format!("{c:.0}°C"))
-                .unwrap_or_default()
-            })
+            stats.with(|s| s.cpu_temp.map(|c| format!("{c:.0}°C")).unwrap_or_default())
           })
           .style(BODY)
-          .visible(move || stats.with(|s| cpu_temperature(s).is_some())),
+          .visible(move || stats.with(|s| s.cpu_temp.is_some())),
         )
         .child(brightness(cx, feeds.backlights))
         .child(Text::new(move || {
@@ -223,27 +219,15 @@ fn bar(
 /// `label` and `value` as a percentage, or a dash before the first
 /// sample, which is the only one with no memory.
 pub fn share(label: &str, stats: &SystemStats, value: f32) -> String {
-  match stats.memory_total {
-    0 => format!("{label} –"),
-    _ => format!("{label} {:.0}%", value * 100.0),
+  match stats.sampled {
+    false => format!("{label} –"),
+    true => format!("{label} {:.0}%", value * 100.0),
   }
 }
 
 /// The share of memory in use, from 0 to 1.
 fn memory_used(stats: &SystemStats) -> f32 {
   1.0 - stats.memory_available as f32 / stats.memory_total.max(1) as f32
-}
-
-/// The CPU's temperature: the first sensor of a CPU's chip, or else the
-/// first sensor.
-pub fn cpu_temperature(stats: &SystemStats) -> Option<f32> {
-  let cpu = ["k10temp", "coretemp", "zenpower", "cpu"];
-  let sensors = &stats.temperatures;
-  sensors
-    .iter()
-    .find(|sensor| cpu.iter().any(|chip| sensor.name.starts_with(chip)))
-    .or(sensors.first())
-    .map(|sensor| sensor.celsius)
 }
 
 /// `output`'s workspaces, niri's when `NIRI_SOCKET` is set and Sway's

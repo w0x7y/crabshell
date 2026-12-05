@@ -903,19 +903,24 @@ Text::new(move || format!("{:.0}%", stats.get().cpu * 100.0))</code></pre>
           shows a moment after the bar.
         </p>
         <p>
-          Each <code>Temperature</code> has a <code>name</code> (chip and sensor
-          label) and <code>celsius</code> (an <code>f32</code> in degrees
-          Celsius). Pick a name reported on your machine. A sensor may be absent
-          or asleep.
+          <code>cpu_temp</code> is the CPU's own temperature in °C, whichever
+          driver reports it: AMD's k10temp or zenpower, Intel's coretemp, or
+          <code>cpu_thermal</code> on ARM boards. <code>sampled</code> is
+          <code>false</code> until the first sample arrives, so a card can show
+          a dash until then.
         </p>
         <pre><code class="rs">Text::new(move || {
-  stats.with(|s| {
-    s.temperatures
-      .iter()
-      .find(|t| t.name == "coretemp Package id 0")
-      .map_or_else(|| "—".into(), |t| format!("{:.0} °C", t.celsius))
+  stats.with(|s| match s.cpu_temp {
+    Some(celsius) =&gt; format!("{celsius:.0} °C"),
+    None =&gt; "—".into(),
   })
 })</code></pre>
+        <p>
+          <code>temperatures</code> lists every sensor, each a
+          <code>Temperature</code> with a <code>name</code> (chip and sensor
+          label, such as <code>nvme Composite</code>) and <code>celsius</code>.
+          A sensor may be absent or asleep.
+        </p>
         <p>
           <code>network</code> lists interfaces with
           <code>rx_bytes_per_second</code> and <code>tx_bytes_per_second</code>.

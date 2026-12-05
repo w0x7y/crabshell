@@ -564,6 +564,7 @@ API rules settled in 0.16:
 - `HyprlandWorkspace::number()` gives a workspace's number, its id while above zero, and `None` for named and special ones; `is_special()` says whether its name starts with `special:`. `cx.hyprland().workspaces_on(monitor)` gives a `Memo` of one monitor's workspaces, special ones included, living with the asking context. `focus_relative_workspace(delta)` steps through the open workspaces as Hyprland's `e+1` and `e-1` do, in the syntax Hyprland reads; 0 does nothing.
 - `cx.hyprland().keyboard_layouts()` gives `Option<HyprlandKeyboardLayouts>` for the main keyboard: `keyboard`, `layouts` (XKB codes such as `us`), `current_idx`, `None` on a Hyprland that doesn't report it (before about 0.51), and `current_name` such as `English (US)`. `next_keyboard_layout()` and `set_keyboard_layout(index)` switch it, as `hyprctl switchxkblayout current …` does.
 - The prelude adds `HyprlandKeyboardLayouts`.
+- `SystemStats::cpu_temp` gives the CPU package's temperature from the sensor its driver reports it on, and `SystemStats::sampled` is `false` only before the first sample arrives.
 
 ### Keybinds
 
@@ -1727,6 +1728,7 @@ Rules settled while building `crabshell-services` (0.16):
 - Sway: `windows()` reads `GET_TREE` at its first call and again after each window event whose change is `new`, `close`, `move`, `title`, `fullscreen_mode` or `floating` and each workspace `rename` or `move`, one read for the events read together. Focus, urgency and marks move nothing, so they read nothing. A resize or a layout change sends no event, so a rectangle can be stale until the next event that reads the tree. A window is a node with `shell`; its rectangle is `rect` moved by `window_rect`, without borders and title bar. An X11 window's app id is its `class`. Titles and app ids are cut to 4 KiB, and past 4096 windows the rest are left out. A dropped connection empties the list, as it does the workspaces.
 - Hyprland: `focus_history_id` is `focusHistoryID` from `j/clients`, read again after each event that reads the clients, `activewindow` among them, and `None` for its -1 or where it is missing. `hidden` is the window's `hidden`, `false` where it is missing, and `togglegroup`, `moveintogroup` and `moveoutofgroup` read the clients again; switching a group's tab focuses it, which reads them as `activewindow`.
 - Hyprland: `j/devices` is read at the first `keyboard_layouts()`, after a reconnect, and on each `activelayout` and `configreloaded` event; a read still queued is dropped for the new one, and only the latest read's reply shows. The main keyboard is the one marked `main`, else the first. A bare `none` index, which Hyprland writes for a keyboard without a keymap, reads as no index; a reply that isn't JSON is logged and the last layouts kept. At most 32 layouts are kept. A layout switch is the request `switchxkblayout current next` or `… current <index>`, not a dispatch, so it reads the same under Lua; it shares the dispatches' queue of 64, and any reply but `ok` is logged.
+- Stats: `cpu_temp` is the first of k10temp's or zenpower's `Tdie`, then their `Tctl`, coretemp's `Package id 0` and `cpu_thermal temp1`, by the name `temperatures` gives, so it shares their 64-sensor cap and leaves a sleeping chip unread. Tdie comes first because Tctl may carry an offset of up to 27 °C on early Ryzen and Threadripper parts.
 - Hyprland: `focus_relative_workspace(delta)` is `focus_workspace("e+<delta>")` or `"e-<delta>"`, so it waits for `j/status` as the other typed commands do.
 
 Rules settled while building the `Tray` widget (Phase 4, step 5):
@@ -1956,6 +1958,7 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 
 - A style fade, a `.displaced` slide, an image transition and a `cx.cycle` used to tick every frame through their delay; they now sleep until it ends, as `cx.animate` did.
 - `Units` has the new variant `MetricMs`, so an exhaustive `match` over it needs an arm for it.
+- Struct literals of `SystemStats` need the new `sampled` and `cpu_temp` fields, or `..SystemStats::default()`.
 - The prelude adds `HyprlandKeyboardLayouts`, so a config that also glob-imports a module with one of its own must import the one it means by name.
 
 ## Rules for AI agents

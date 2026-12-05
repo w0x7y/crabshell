@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use calloop::timer::{TimeoutAction, Timer};
 use crabshell_reactive::Runtime;
 
-use super::{Sampler, Service, SystemStats, Temperature};
+use super::{Sampler, Service, SystemStats, Temperature, cpu_temp};
 use crate::testing::{Harness, TempDir, capture_logs, offline};
 use crate::{Config, ServicesExt};
 
@@ -201,6 +201,63 @@ fn temperatures_are_named_by_chip_and_label_or_number() {
       temperature("late temp1", 20.0),
     ]
   );
+}
+
+#[test]
+fn cpu_temp_is_the_cpus_own_sensor_whatever_the_chip() {
+  let temperatures = |names: &[&str]| -> Vec<Temperature> {
+    let celsius = (1..).map(|n| n as f32);
+    let pairs = names.iter().zip(celsius);
+    pairs
+      .map(|(name, celsius)| Temperature {
+        name: (*name).to_owned(),
+        celsius,
+      })
+      .collect()
+  };
+  let cases: &[(&[&str], Option<f32>)] = &[
+    (&["coretemp Core 0", "coretemp Package id 0"], Some(2.0)),
+    (
+      &["nvme Composite", "k10temp Tctl", "k10temp Tccd1"],
+      Some(2.0),
+    ),
+    // Tctl may carry an offset; Tdie, where given, doesn't.
+    (&["k10temp Tctl", "k10temp Tdie"], Some(2.0)),
+    (&["zenpower Tdie", "zenpower Tctl"], Some(1.0)),
+    (&["cpu_thermal temp1", "gpu_thermal temp1"], Some(1.0)),
+    (&["acpitz temp1", "nvme Composite", "amdgpu edge"], None),
+  ];
+  for (names, expected) in cases {
+    assert_eq!(cpu_temp(&temperatures(names)), *expected, "{names:?}");
+  }
+}
+
+#[test]
+fn a_sample_says_it_arrived_and_carries_the_cpu_temperature() {
+  let dir = TempDir::new();
+  let sys = dir.path().join("sys/class/hwmon");
+  write(
+    &sys,
+    "hwmon1/name",
+    "k10temp
+",
+  );
+  write(
+    &sys,
+    "hwmon1/temp1_input",
+    "61250
+",
+  );
+  write(
+    &sys,
+    "hwmon1/temp1_label",
+    "Tctl
+",
+  );
+  assert!(!SystemStats::default().sampled);
+  let stats = sampler(&dir).sample();
+  assert!(stats.sampled);
+  assert_eq!(stats.cpu_temp, Some(61.25));
 }
 
 #[test]

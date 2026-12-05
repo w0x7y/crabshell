@@ -7231,6 +7231,8 @@ fn pinned_stats() -> SystemStats {
         celsius: 52.4,
       },
     ],
+    cpu_temp: Some(52.4),
+    sampled: true,
     ..SystemStats::default()
   }
 }
@@ -7744,22 +7746,8 @@ fn the_system_bar_reads_the_weather_pictures_and_the_cpus_temperature() {
     "cpu –",
     "before a sample"
   );
-  assert_eq!(system::cpu_temperature(&empty), None);
-  let mut stats = pinned_stats();
+  let stats = pinned_stats();
   assert_eq!(system::share("mem", &stats, 0.4), "mem 40%");
-  assert_eq!(
-    system::cpu_temperature(&stats),
-    Some(52.4),
-    "the CPU's chip"
-  );
-  stats.temperatures.remove(1);
-  assert_eq!(
-    system::cpu_temperature(&stats),
-    Some(40.0),
-    "else the first"
-  );
-  stats.temperatures.clear();
-  assert_eq!(system::cpu_temperature(&stats), None);
 }
 
 #[test]

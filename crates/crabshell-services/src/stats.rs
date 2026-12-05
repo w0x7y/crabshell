@@ -44,6 +44,9 @@ const MAX_LISTED: usize = 1024;
 /// The system's load, from `cx.system_stats(period)`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SystemStats {
+  /// Whether a sample arrived: `false` only in the empty stats a signal
+  /// starts with, before the first read comes back.
+  pub sampled: bool,
   /// The share of time every CPU was busy over the last period, from 0
   /// to 1; 0 until the second sample.
   pub cpu: f32,
@@ -62,6 +65,11 @@ pub struct SystemStats {
   /// whose device sleeps. Hot-added chips and sensors appear on the next
   /// sample without re-reading unchanged chips' labels.
   pub temperatures: Vec<Temperature>,
+  /// The CPU package's temperature in degrees Celsius, from the sensor its
+  /// driver reports it on: k10temp's or zenpower's `Tdie`, else `Tctl`,
+  /// coretemp's `Package id 0`, or `cpu_thermal` on ARM boards. `None`
+  /// with none of those.
+  pub cpu_temp: Option<f32>,
   /// Per-interface traffic rates, in interface name order, up to 256.
   pub network: Vec<NetworkThroughput>,
   /// DRM cards in card number order, up to 32.
@@ -418,10 +426,14 @@ impl Sampler {
         "a test's sensor panicked"
       );
     }
-    let mut stats = SystemStats::default();
+    let mut stats = SystemStats {
+      sampled: true,
+      ..SystemStats::default()
+    };
     self.cpu(&mut stats);
     self.memory(&mut stats);
     self.temperatures(&mut stats);
+    stats.cpu_temp = cpu_temp(&stats.temperatures);
     self.network(&mut stats, Instant::now());
     self.gpus(&mut stats);
     self.disks(&mut stats);
@@ -936,6 +948,21 @@ fn parse_bytes(value: &str) -> Option<u64> {
     (None, None) => Some(number),
     _ => None,
   }
+}
+
+/// The CPU's temperature among `temperatures`, from the first of the
+/// sensors drivers report the whole package on.
+fn cpu_temp(temperatures: &[Temperature]) -> Option<f32> {
+  const PACKAGE: [&str; 6] = [
+    "k10temp Tdie",
+    "zenpower Tdie",
+    "k10temp Tctl",
+    "zenpower Tctl",
+    "coretemp Package id 0",
+    "cpu_thermal temp1",
+  ];
+  let find = |name: &&str| temperatures.iter().find(|sensor| sensor.name == *name);
+  PACKAGE.iter().find_map(find).map(|sensor| sensor.celsius)
 }
 
 /// A sensor's label from `temp<sensor>_label`, or `temp<sensor>`.
