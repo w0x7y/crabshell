@@ -52,6 +52,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod apps;
 mod clipboard;
 mod colors;
 mod control;

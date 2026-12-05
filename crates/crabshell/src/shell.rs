@@ -12,9 +12,9 @@ use calloop::generic::Generic;
 use calloop::{Interest, Mode};
 use crabshell_reactive::{Owner, ReadSignal, Runtime, Signal};
 use crabshell_render::IconLookup;
-use crabshell_services::Sway;
+use crabshell_services::{DesktopEntry, Notification, ServicesExt, Sway};
 use crabshell_ui::{
-  Color, Cx, FloatingWindow, IntoProp, Lock, Output, Reveal, SessionLock, Window,
+  Color, Cx, FloatingWindow, IconSource, IntoProp, Lock, Output, Reveal, SessionLock, Window,
 };
 use crabshell_wayland::{
   Event, EventLoop, LoopSignal, OutputInfo, Platform, RenderBackend, Toplevel, WindowId, Windowset,
@@ -24,6 +24,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tracing::level_filters::LevelFilter;
 
+use crate::apps;
 use crate::clipboard::{Clipboard, History};
 use crate::colors::{self, Handle};
 use crate::control;
@@ -1235,6 +1236,49 @@ pub trait ShellExt {
   /// `wlr-foreign-toplevel-management` it stays empty, and that is logged.
   fn toplevels(&self) -> Toplevels;
 
+  /// The window in [`toplevels`](Self::toplevels) that `notification`
+  /// most likely came from, for a click that brings its app forward with
+  /// [`Toplevels::activate`], or `None`. The first rule that matches any
+  /// window decides, and among the windows it matches the focused one
+  /// wins, else the first listed:
+  ///
+  /// 1. The window's app id and the notification's `desktop_entry` or
+  ///    `app_name` lead to the same desktop entry, as
+  ///    [`DesktopEntries::lookup`] finds one, or as an entry's name equals
+  ///    the app name ignoring ASCII case. Visual Studio Code's "Visual
+  ///    Studio Code" finds its `code` window this way.
+  /// 2. The app id equals the desktop entry hint, with or without
+  ///    `.desktop`, or the app name, counting only letters and digits and
+  ///    ignoring case, so `Telegram Desktop` matches `TelegramDesktop` and
+  ///    `Google Chrome` matches `google-chrome`. A reverse-DNS app id's
+  ///    last part counts too, so `Firefox` matches `org.mozilla.firefox`,
+  ///    and the hint's last part counts against a whole app id, but two
+  ///    last parts never match each other, since the `desktop` in
+  ///    `org.telegram.desktop` says nothing.
+  /// 3. The window's title holds the app name, at least three characters,
+  ///    as a whole word ignoring case: an Electron app whose app id says
+  ///    nothing, or a terminal program such as `aerc` in a terminal titled
+  ///    after it.
+  ///
+  /// A notification with neither field matches nothing, as does
+  /// `notify-send` from a shell, which has no window. It reads the
+  /// windows and the desktop entries as a binding does, and starts
+  /// [`cx.desktop_entries()`](crabshell_services::ServicesExt::desktop_entries)
+  /// on the first call.
+  ///
+  /// [`DesktopEntries::lookup`]: crabshell_services::DesktopEntries::lookup
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// fn open_app(cx: &Cx, notification: &Notification) {
+  ///   if let Some(id) = cx.notification_toplevel(notification) {
+  ///     cx.toplevels().activate(id);
+  ///   }
+  /// }
+  /// ```
+  fn notification_toplevel(&self, notification: &Notification) -> Option<u64>;
+
   /// The compositor's workspaces through `ext-workspace-v1`, as
   /// Quickshell's `WindowManager`: windowsets, the projections they are
   /// shown in, and requests to activate, deactivate, remove, move and
@@ -1329,6 +1373,48 @@ pub trait ShellExt {
   /// `set_icon_theme` before setting it, and read it in the binding that
   /// calls this. `None` without the shell [`run`] starts.
   fn icon_path(&self, name: &str, size: u32) -> Option<PathBuf>;
+
+  /// The icon to draw for an app at `size` logical pixels: a window's
+  /// app id or X11 class, a desktop entry's ID, a notification's
+  /// `app_icon` or `desktop_entry`, or any icon name, path or `file://`
+  /// URI. The first of these that is there wins:
+  ///
+  /// 1. A path or a local `file://` URI, `%xx` escapes undone, gives that
+  ///    file if it is one, else `None`.
+  /// 2. The desktop entry [`DesktopEntries::lookup`] finds: its icon file,
+  ///    or its icon name in the theme.
+  /// 3. `name` itself, then lowercased, as an X11 class such as `Spotify`
+  ///    names its icon `spotify`, in the theme.
+  /// 4. Each of those names with `-symbolic`, in the theme.
+  ///
+  /// `None` otherwise, so a config picks its own fallback:
+  /// `.unwrap_or(IconSource::Name("application-x-executable".into()))`.
+  /// The theme is asked as [`icon_path`](Self::icon_path) asks, so a
+  /// refused theme file counts as missing; a path or an entry's file is
+  /// only checked to be a file. A call in a binding runs again when the
+  /// desktop entries change, so an icon found from the app id alone
+  /// before the entries finish loading, a moment after the first frame,
+  /// turns into the entry's once they do. The theme isn't followed:
+  /// after [`set_icon_theme`](Self::set_icon_theme), read the theme's
+  /// name in the binding as for `icon_path`. A name, as opposed to a path,
+  /// starts [`cx.desktop_entries()`](crabshell_services::ServicesExt::desktop_entries)
+  /// on the first call.
+  ///
+  /// [`DesktopEntries::lookup`]: crabshell_services::DesktopEntries::lookup
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// fn window_icon(cx: &Cx, window: Memo<Toplevel>) -> Icon {
+  ///   let cx = cx.clone();
+  ///   Icon::new(move || {
+  ///     let found = cx.app_icon(&window.get().app_id, 24);
+  ///     found.unwrap_or(IconSource::Name("application-x-executable".into()))
+  ///   })
+  ///   .size(24)
+  /// }
+  /// ```
+  fn app_icon(&self, name: &str, size: u32) -> Option<IconSource>;
 
   /// A signal whose value survives a reload, but not a restart, logout or
   /// crash; [`saved_state`](Self::saved_state) keeps a setting on disk for
@@ -1631,6 +1717,31 @@ impl ShellExt for Cx {
     )
   }
 
+  fn notification_toplevel(&self, notification: &Notification) -> Option<u64> {
+    let entries = self.desktop_entries();
+    let applications = entries.applications();
+    let named = |name: &str| {
+      let named = |apps: &Vec<DesktopEntry>| {
+        let found = apps.iter().find(|app| app.name.eq_ignore_ascii_case(name));
+        found.map(|app| app.id.clone())
+      };
+      applications.try_with(named).flatten()
+    };
+    let entry_of = |key: &str| {
+      entries
+        .lookup(key)
+        .map(|entry| entry.id)
+        .or_else(|| named(key))
+    };
+    let list = self.toplevels().list().get();
+    let Notification {
+      desktop_entry,
+      app_name,
+      ..
+    } = notification;
+    apps::notification_toplevel(&list, desktop_entry, app_name, entry_of)
+  }
+
   fn toplevels(&self) -> Toplevels {
     let Some(service) = self.service::<Service>() else {
       tracing::error!("cx.toplevels needs the shell crabshell::run starts; the list stays empty");
@@ -1793,6 +1904,13 @@ impl ShellExt for Cx {
 
   fn icon_path(&self, name: &str, size: u32) -> Option<PathBuf> {
     self.service::<IconLookup>()?.find(name, size)
+  }
+
+  fn app_icon(&self, name: &str, size: u32) -> Option<IconSource> {
+    let entry_icon = |name: &str| self.desktop_entries().lookup(name).map(|entry| entry.icon);
+    apps::app_icon(name, entry_icon, |name| {
+      self.icon_path(name, size).is_some()
+    })
   }
 
   fn set_icon_theme(&self, theme: impl Into<String>) {

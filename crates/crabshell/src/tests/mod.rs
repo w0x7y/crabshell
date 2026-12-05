@@ -5,6 +5,7 @@
 #[path = "../../../crabshell-wayland/tests/fake/mod.rs"]
 mod fake;
 
+mod apps;
 mod clipboard;
 mod colors;
 mod control;

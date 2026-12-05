@@ -2480,6 +2480,54 @@ fn run_as_child() {
       });
       cx.per_output(counter::bar);
     }),
+    // `cx.app_icon` and `cx.notification_toplevel` in bindings, before
+    // and after the fixtures' desktop entries load, with a floating window
+    // whose app id names the fixtures' app.
+    Ok("app icon") => crabshell::run(|cx| {
+      cx.set_icon_theme(FIXTURE_ICONS);
+      let probe = cx.clone();
+      cx.effect(move || {
+        let icon = probe.app_icon("crabshell-test-app", 16);
+        eprintln!("app icon: {icon:?}");
+      });
+      cx.floating(
+        FloatingWindow::new()
+          .title("a window")
+          .app_id("crabshell-test-app")
+          .child(Text::new("app")),
+      );
+      // Only the entry's name, Hermit, ties the app name to the app id.
+      let notification = Notification {
+        id: 1,
+        app_name: String::from("Hermit"),
+        app_icon: String::new(),
+        summary: String::from("hello"),
+        body: String::new(),
+        actions: Vec::new(),
+        urgency: Urgency::Normal,
+        timeout: Timeout::Default,
+        image: None,
+        desktop_entry: String::new(),
+        category: String::new(),
+        resident: false,
+        transient: false,
+        received: SystemTime::now(),
+      };
+      let probe = cx.clone();
+      cx.effect(move || {
+        let found = probe.notification_toplevel(&notification);
+        let list = probe.toplevels().list().get();
+        let ours = list
+          .iter()
+          .find(|window| window.app_id == "crabshell-test-app");
+        let ours = ours.map(|window| window.id);
+        eprintln!(
+          "notification window found: {}",
+          found.is_some() && found == ours
+        );
+      });
+      cx.per_output(counter::bar);
+    }),
     // A red icon from the fixtures' theme, as a missing icon's fallback,
     // on a bar that names no theme.
     Ok("themed icon") => crabshell::run(|cx| {
@@ -6080,6 +6128,27 @@ fn icon_path_sees_a_new_icon_theme_at_once() {
   shell.wait_for("set then found: true");
   shell.wait_for(&format!("bound to {FIXTURE_ICONS}: true"));
   shell.wait_for("bound to hicolor: false");
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn an_app_icon_and_a_notifications_window_follow_the_desktop_entries() {
+  const TEST: &str = "an_app_icon_and_a_notifications_window_follow_the_desktop_entries";
+  run_as_child();
+  let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+  let fixtures = fixtures.to_str().expect("UTF-8");
+  // The fixtures' entries only, not the user's.
+  let env = [
+    (CHILD, "app icon"),
+    ("XDG_DATA_DIRS", fixtures),
+    ("XDG_DATA_HOME", fixtures),
+  ];
+  let sway = Sway::start();
+  let shell = ExampleBar::spawn(&sway, this_as_shell(TEST), &env);
+  // The app id isn't in the theme, and the entries come a turn later.
+  shell.wait_for("app icon: None");
+  shell.wait_for(r#"app icon: Some(Name("computer-symbolic"))"#);
+  shell.wait_for("notification window found: true");
 }
 
 #[test]
