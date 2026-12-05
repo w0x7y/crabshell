@@ -2,6 +2,7 @@ mod events;
 mod headless;
 mod occupied;
 mod outputs;
+mod windows;
 
 use std::cell::Cell;
 use std::io::{self, ErrorKind, Read, Write};

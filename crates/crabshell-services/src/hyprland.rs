@@ -136,6 +136,11 @@ pub struct HyprlandToplevel {
   /// Whether it asks for attention: from its `urgent` event until it is
   /// focused.
   pub urgent: bool,
+  /// Its place in Hyprland's focus history, 0 for the window focused
+  /// last. `None` for one Hyprland has no place for.
+  pub focus_history_id: Option<u32>,
+  /// Whether Hyprland hides it, as a group's tab behind the one shown.
+  pub hidden: bool,
 }
 
 /// One line from Hyprland's event socket, such as `workspacev2>>2,2`,
@@ -412,7 +417,9 @@ impl Query {
       "moveworkspace" | "renameworkspace" | "changeworkspaceid" | "monitoradded"
       | "monitorremoved" | "configreloaded" => &[Workspaces, Monitors, Clients],
       "openwindow" | "closewindow" | "movewindow" => &[Workspaces, Clients],
-      "windowtitle" | "changefloatingmode" | "fullscreen" => &[Clients],
+      // A group's change hides or shows its tabs.
+      "windowtitle" | "changefloatingmode" | "fullscreen" | "togglegroup" | "moveintogroup"
+      | "moveoutofgroup" => &[Clients],
       // A focused window's new class comes only as `activewindow`.
       "activewindow" => &[Clients, ActiveWindow],
       _ => &[],
@@ -1302,6 +1309,8 @@ impl State {
       fullscreen: window.fullscreen.is_fullscreen(),
       focused: raw.active.as_ref() == Some(&window.address),
       urgent: self.urgent.contains(&window.address),
+      focus_history_id: window.focus_history.and_then(|id| u32::try_from(id).ok()),
+      hidden: window.hidden,
     });
     set_changed(self.workspaces, workspaces);
     set_changed(self.monitors, monitors.collect());
@@ -1443,6 +1452,11 @@ struct RawWindow {
   monitor: i64,
   floating: bool,
   fullscreen: Fullscreen,
+  /// -1 for a window that isn't in the history.
+  #[serde(default, rename = "focusHistoryID")]
+  focus_history: Option<i64>,
+  #[serde(default)]
+  hidden: bool,
 }
 
 /// A window's fullscreen state: a flag in older Hyprland, then its mode,

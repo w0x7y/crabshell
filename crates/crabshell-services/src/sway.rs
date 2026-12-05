@@ -19,11 +19,12 @@ use std::time::{Duration, Instant};
 use calloop::timer::TimeoutAction;
 use calloop::{Interest, RegistrationToken};
 use crabshell_reactive::{Owner, ReadSignal, Signal, untrack};
-use crabshell_ui::Cx;
+use crabshell_ui::{Cx, Rect};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::Shared;
+use crate::hyprland::{MAX_LIST, cut};
 use crate::lines::panic_message;
 
 /// How long the service waits before each reconnect.
@@ -71,6 +72,23 @@ pub struct SwayOutput {
   /// Its scale, such as 1.5. 1 for an output that isn't active, which
   /// Sway gives -1 and SwayFX none.
   pub scale: f64,
+}
+
+/// One of Sway's windows, as `GET_TREE` describes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SwayWindow {
+  /// Sway's id for it, its container's.
+  pub id: i64,
+  /// Its app id, or an X11 window's class, or `""`.
+  pub app_id: String,
+  /// Its title, or `""`.
+  pub title: String,
+  /// The name of the workspace it is on; `__i3_scratch` while it is in
+  /// the scratchpad.
+  pub workspace: String,
+  /// Where the window is, in the layout's logical pixels, without Sway's
+  /// borders and title bar.
+  pub rect: Rect,
 }
 
 /// An output as Sway sends it. A non-desktop one, such as a VR headset,
@@ -250,6 +268,18 @@ impl Sway {
     }
   }
 
+  /// Every window, tiling, floating or in the scratchpad, in the tree's
+  /// order, from Sway's tree, asked for again after each window event
+  /// that can move one or change its title, and each workspace rename
+  /// or move. Empty while Sway isn't connected. Sway is asked on the
+  /// first call, so a config that never asks doesn't wake for windows.
+  pub fn windows(&self) -> ReadSignal<Vec<SwayWindow>> {
+    match &self.service {
+      Some(service) => service.windows(),
+      None => self.owner.signal(Vec::new()).read_only(),
+    }
+  }
+
   /// When the workspace event that led to the current list arrived, so
   /// the shell can log how long a switch took to reach the screen.
   /// `None` for a list that followed no event, such as the first.
@@ -372,6 +402,8 @@ struct State {
   /// `None` until a config asks which workspaces hold windows, so nothing
   /// else subscribes to window events.
   occupied: Option<Signal<Vec<String>>>,
+  /// `None` until a config asks for the windows, as `occupied`.
+  windows: Option<Signal<Vec<SwayWindow>>>,
   changed_at: Option<Instant>,
   /// The config's handlers, in the order given.
   listeners: Vec<Listener>,
@@ -407,17 +439,37 @@ struct Connection {
 }
 
 /// A node of `GET_TREE`'s answer, with only what tells whether a
-/// workspace holds windows.
+/// workspace holds windows and where they are.
 #[derive(Deserialize)]
 struct Node {
+  #[serde(default)]
+  id: i64,
   #[serde(default)]
   name: Option<String>,
   #[serde(rename = "type", default)]
   kind: String,
   #[serde(default)]
+  app_id: Option<String>,
+  #[serde(default)]
+  window_properties: Option<WindowProperties>,
+  /// Set on a window only, as `xdg_shell` or `xwayland`.
+  #[serde(default)]
+  shell: Option<String>,
+  #[serde(default)]
+  rect: RawRect,
+  /// The window inside `rect`, relative to it.
+  #[serde(default)]
+  window_rect: RawRect,
+  #[serde(default)]
   nodes: Vec<Node>,
   #[serde(default)]
   floating_nodes: Vec<Node>,
+}
+
+#[derive(Deserialize)]
+struct WindowProperties {
+  #[serde(default)]
+  class: Option<String>,
 }
 
 impl Node {
@@ -434,6 +486,41 @@ impl Node {
     }
     for node in &self.nodes {
       node.occupied(names);
+    }
+  }
+
+  /// Adds the windows under this node to `windows`, at most
+  /// [`MAX_LIST`]; `workspace` is the one it is on.
+  fn windows(&self, workspace: &str, windows: &mut Vec<SwayWindow>) {
+    if windows.len() >= MAX_LIST {
+      return;
+    }
+    if self.shell.is_some() {
+      let class = self
+        .window_properties
+        .as_ref()
+        .and_then(|x11| x11.class.as_ref());
+      let (outer, inner) = (&self.rect, &self.window_rect);
+      windows.push(SwayWindow {
+        id: self.id,
+        app_id: cut(self.app_id.as_ref().or(class).cloned().unwrap_or_default()),
+        title: cut(self.name.clone().unwrap_or_default()),
+        workspace: workspace.to_owned(),
+        rect: Rect::new(
+          (outer.x + inner.x) as f32,
+          (outer.y + inner.y) as f32,
+          inner.width as f32,
+          inner.height as f32,
+        ),
+      });
+      return;
+    }
+    let workspace = match self.kind.as_str() {
+      "workspace" => self.name.as_deref().unwrap_or_default(),
+      _ => workspace,
+    };
+    for node in self.nodes.iter().chain(&self.floating_nodes) {
+      node.windows(workspace, windows);
     }
   }
 }
@@ -471,6 +558,7 @@ impl Service {
       workspaces,
       outputs: None,
       occupied: None,
+      windows: None,
       changed_at: None,
       listeners: Vec::new(),
       next_listener: 0,
@@ -521,6 +609,24 @@ impl Service {
       self.flush_with(state);
     }
     occupied.read_only()
+  }
+
+  /// The windows, asking Sway if this is the first ask.
+  fn windows(self: &Rc<Self>) -> ReadSignal<Vec<SwayWindow>> {
+    let mut state = self.state.borrow_mut();
+    let state = state.as_mut().expect("invariant: started by cx.sway()");
+    if let Some(windows) = state.windows {
+      return windows.read_only();
+    }
+    let windows = self.shared.root.signal(Vec::new());
+    state.windows = Some(windows);
+    let wanted = state.wanted();
+    if let Some(connection) = state.connection.as_mut() {
+      connection.subscribe(&wanted);
+      connection.request(ipc::GET_TREE, b"");
+      self.flush_with(state);
+    }
+    windows.read_only()
   }
 
   /// Adds a handler, subscribing to the kinds no other wants yet. Its id.
@@ -658,7 +764,7 @@ impl Service {
     if state.outputs.is_some() {
       connection.request(ipc::GET_OUTPUTS, b"");
     }
-    if state.occupied.is_some() {
+    if state.reads_tree() {
       connection.request(ipc::GET_TREE, b"");
     }
     state.connection = Some(connection);
@@ -814,6 +920,9 @@ impl Service {
     if let Some(occupied) = state.occupied {
       replace(occupied, Vec::new());
     }
+    if let Some(windows) = state.windows {
+      replace(windows, Vec::new());
+    }
     self.retry_later();
   }
 
@@ -875,7 +984,7 @@ impl State {
     if self.outputs.is_some() {
       wanted.push("output");
     }
-    if self.occupied.is_some() {
+    if self.reads_tree() {
       wanted.push("window");
     }
     for kind in self.listeners.iter().flat_map(|listener| &listener.kinds) {
@@ -887,11 +996,18 @@ impl State {
     wanted
   }
 
+  /// Whether a config asked for something from the tree, which window
+  /// events change.
+  fn reads_tree(&self) -> bool {
+    self.occupied.is_some() || self.windows.is_some()
+  }
+
   /// Acts on each whole message in the inbox, and returns the events the
   /// config's handlers want. An error means the stream can't be read any
   /// further.
   fn take_messages(&mut self) -> Result<Vec<SwayEvent>, String> {
     let mut events = Vec::new();
+    let reads_tree = self.reads_tree();
     let Some(connection) = self.connection.as_mut() else {
       return Ok(events);
     };
@@ -930,6 +1046,11 @@ impl State {
               tree.occupied(&mut names);
               replace(occupied, names);
             }
+            if let Some(windows) = self.windows {
+              let mut list = Vec::new();
+              tree.windows("", &mut list);
+              replace(windows, list);
+            }
           }
           Err(error) => tracing::warn!(%error, "a bad tree from Sway"),
         },
@@ -965,11 +1086,19 @@ impl State {
             && matches!(kind, SwayEventKind::Workspace | SwayEventKind::Output);
           outputs_changed |= outputs;
           // Only these change which workspaces hold windows; a title
-          // change, the commonest, doesn't.
-          let moved = self.occupied.is_some()
-            && kind == SwayEventKind::Window
-            && serde_json::from_slice::<Change>(&payload)
-              .is_ok_and(|event| matches!(event.change.as_str(), "new" | "close" | "move"));
+          // change, the commonest, doesn't, but it changes the windows.
+          let change = match kind {
+            SwayEventKind::Window | SwayEventKind::Workspace => {
+              serde_json::from_slice::<Change>(&payload).map_or(String::new(), |event| event.change)
+            }
+            _ => String::new(),
+          };
+          let moved = match (kind, change.as_str()) {
+            (SwayEventKind::Window, "new" | "close" | "move") => reads_tree,
+            (SwayEventKind::Window, "title" | "fullscreen_mode" | "floating")
+            | (SwayEventKind::Workspace, "rename" | "move") => self.windows.is_some(),
+            _ => false,
+          };
           windows_moved |= moved;
           let listened = self
             .listeners
@@ -984,7 +1113,7 @@ impl State {
             }
           } else if kind != SwayEventKind::Workspace
             && !outputs
-            && !(kind == SwayEventKind::Window && self.occupied.is_some())
+            && !(kind == SwayEventKind::Window && reads_tree)
           {
             connection.stale = true;
           }

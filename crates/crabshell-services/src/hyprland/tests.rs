@@ -142,7 +142,7 @@ const MONITORS: &str = r#"[
 
 const CLIENTS: &str = r#"[
   {"address":"0x5a1","mapped":true,"hidden":false,"at":[0,30],"size":[2560,1410],"workspace":{"id":1,"name":"1"},"floating":false,"monitor":0,"class":"kitty","title":"vim","initialClass":"kitty","initialTitle":"kitty","pid":10,"xwayland":false,"pinned":false,"fullscreen":0,"fullscreenClient":0,"grouped":[],"tags":[],"swallowing":"0x0","focusHistoryID":0},
-  {"address":"0x5b2","mapped":true,"hidden":false,"at":[0,0],"size":[2560,1440],"workspace":{"id":3,"name":"3"},"floating":true,"monitor":0,"class":"firefox","title":"Crabshell","initialClass":"firefox","initialTitle":"Firefox","pid":11,"xwayland":false,"pinned":false,"fullscreen":2,"fullscreenClient":2,"grouped":[],"tags":[],"swallowing":"0x0","focusHistoryID":1}
+  {"address":"0x5b2","mapped":true,"hidden":true,"at":[0,0],"size":[2560,1440],"workspace":{"id":3,"name":"3"},"floating":true,"monitor":0,"class":"firefox","title":"Crabshell","initialClass":"firefox","initialTitle":"Firefox","pid":11,"xwayland":false,"pinned":false,"fullscreen":2,"fullscreenClient":2,"grouped":[],"tags":[],"swallowing":"0x0","focusHistoryID":-1}
 ]"#;
 
 const ACTIVE_WINDOW: &str = r#"{"address":"0x5a1","class":"kitty","title":"vim"}"#;
@@ -197,6 +197,8 @@ fn expected_toplevels() -> Vec<HyprlandToplevel> {
       fullscreen: false,
       focused: true,
       urgent: false,
+      focus_history_id: Some(0),
+      hidden: false,
     },
     HyprlandToplevel {
       address: "0x5b2".to_owned(),
@@ -211,6 +213,8 @@ fn expected_toplevels() -> Vec<HyprlandToplevel> {
       fullscreen: true,
       focused: false,
       urgent: false,
+      focus_history_id: None,
+      hidden: true,
     },
   ]
 }
@@ -1315,6 +1319,9 @@ fn every_event_reads_the_lists_it_can_change() {
         "windowtitlev2",
         "changefloatingmode",
         "fullscreen",
+        "togglegroup",
+        "moveintogroup",
+        "moveoutofgroup",
       ],
       &["j/clients"],
     ),
