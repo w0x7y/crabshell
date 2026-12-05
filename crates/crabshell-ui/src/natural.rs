@@ -45,6 +45,11 @@ impl Natural {
     }
   }
 
+  /// The measured widget.
+  pub(crate) fn node(&self) -> NodeId {
+    self.node
+  }
+
   /// Brings the copy up to date with `taffy` and lays it out, giving the
   /// size when it isn't the one last written.
   fn measure(&mut self, taffy: &mut TaffyTree<Node>, fonts: &mut FontSystem) -> Option<Size> {

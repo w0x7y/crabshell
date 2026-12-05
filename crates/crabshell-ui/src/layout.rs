@@ -380,6 +380,20 @@ impl Tree {
     }
   }
 
+  /// Whether a `measured` widget is `id` or inside it.
+  fn holds_measured(&self, id: NodeId) -> bool {
+    self.naturals.iter().any(|natural| {
+      let mut at = Some(natural.node());
+      while let Some(node) = at {
+        if node == id {
+          return true;
+        }
+        at = self.taffy.parent(node);
+      }
+      false
+    })
+  }
+
   /// The first pass: gives taffy each node's style, and reshapes text.
   /// `inherited` is the text style inherited from the ancestors.
   fn sync(&mut self, id: NodeId, parent: Parent, inherited: TextStyle, text: &mut Fonts) {
@@ -421,8 +435,9 @@ impl Tree {
       self.touch(id, true);
     }
     // taffy lays out nothing inside a hidden node, and showing it lays the
-    // window out again.
-    if !visible {
+    // window out again; a `measured` widget at or under it still reads its
+    // styles.
+    if !visible && !self.holds_measured(id) {
       return;
     }
     for child in self.taffy.children(id).unwrap_or_default() {
