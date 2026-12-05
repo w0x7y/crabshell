@@ -178,7 +178,7 @@ impl GridView {
 
   /// Sets the grid's style.
   pub fn style(mut self, style: impl IntoProp<Style>) -> GridView {
-    self.props.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.props.style, style.into_prop());
     self
   }
 

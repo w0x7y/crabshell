@@ -107,7 +107,7 @@ impl PopupWindow {
   /// Sets the popup's style. Its color and font are inherited by every
   /// [`Text`](crate::Text) in it that doesn't set its own.
   pub fn style(mut self, style: impl IntoProp<Style>) -> PopupWindow {
-    self.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.style, style.into_prop());
     self
   }
 

@@ -50,6 +50,41 @@ impl<T: 'static> Prop<T> {
   }
 }
 
+impl Prop<Style> {
+  /// This style with `over` laid on it, as a second `.style()` call does:
+  /// each field `over` sets wins, `transition_out` too, and the rest stay.
+  pub(crate) fn overlay(self, over: Prop<Style>) -> Prop<Style> {
+    let lay = |under: Style, over: Style| Style {
+      transition_out: over.transition_out.or(under.transition_out),
+      ..under.merge(over)
+    };
+    let (mut under, mut over) = match (self.0, over.0) {
+      (PropKind::Value(under), PropKind::Value(over)) => {
+        return Prop(PropKind::Value(lay(under, over)));
+      }
+      (under, over) => (Prop(under).into_fn(), Prop(over).into_fn()),
+    };
+    Prop(PropKind::Binding(Box::new(move || lay(under(), over()))))
+  }
+
+  /// The property as one closure, which a value's simply returns.
+  fn into_fn(self) -> Box<dyn FnMut() -> Style> {
+    match self.0 {
+      PropKind::Value(value) => Box::new(move || value),
+      PropKind::Binding(compute) => compute,
+    }
+  }
+}
+
+/// Sets a widget's style `slot` to `style`, laid over any style an earlier
+/// `.style()` call set.
+pub(crate) fn add_style(slot: &mut Option<Prop<Style>>, style: Prop<Style>) {
+  *slot = Some(match slot.take() {
+    Some(under) => under.overlay(style),
+    None => style,
+  });
+}
+
 pub(crate) enum PropKind<T> {
   Value(T),
   Binding(Box<dyn FnMut() -> T>),

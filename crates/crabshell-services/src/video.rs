@@ -121,7 +121,8 @@ pub struct Video {
   looping: Option<Prop<bool>>,
   fps: Option<Prop<u32>>,
   decode_size: Option<Prop<Option<(u32, u32)>>>,
-  style: Option<Prop<Style>>,
+  /// Each `.style()` call's, laid over the ones before.
+  style: Vec<Prop<Style>>,
   visible: Option<Prop<bool>>,
   geometry: Option<Signal<Rect>>,
   mapped_geometry: Option<Signal<Rect>>,
@@ -145,7 +146,7 @@ impl Video {
       looping: None,
       fps: None,
       decode_size: None,
-      style: None,
+      style: Vec::new(),
       visible: None,
       geometry: None,
       mapped_geometry: None,
@@ -202,10 +203,11 @@ impl Video {
     self
   }
 
-  /// Sets the widget's style. Rounded corners clip the video frame unless
+  /// Sets the widget's style, laid over any an earlier call set: each
+  /// field this one sets wins. Rounded corners clip the video frame unless
   /// `clip` is explicitly set to `false`.
   pub fn style(mut self, style: impl IntoProp<Style>) -> Video {
-    self.style = Some(style.into_prop());
+    self.style.push(style.into_prop());
     self
   }
 
@@ -259,14 +261,16 @@ impl Widget for Video {
     let visible: Option<SharedProp<bool>> = self.visible.map(Prop::shared);
 
     let outer_visible = visible.clone();
-    let style_prop = self.style.map(Prop::shared);
+    let styles: Vec<SharedProp<Style>> = self.style.into_iter().map(Prop::shared).collect();
     let width_prop = self.width.map(Prop::shared);
     let height_prop = self.height.map(Prop::shared);
 
     let mut outer = Row::new().align(Align::Stretch);
-    if style_prop.is_some() || width_prop.is_some() || height_prop.is_some() {
+    if !styles.is_empty() || width_prop.is_some() || height_prop.is_some() {
       outer = outer.style(move || {
-        let mut style = style_prop.as_ref().map_or_else(Style::new, |prop| prop());
+        let mut style = styles
+          .iter()
+          .fold(Style::new(), |style, prop| style.merge(prop()));
         if let Some(width) = &width_prop {
           style.width = Some(width() as f32);
         }

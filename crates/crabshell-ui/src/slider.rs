@@ -156,7 +156,7 @@ impl Slider {
 
   /// Sets the track's style, its size included.
   pub fn style(mut self, style: impl IntoProp<Style>) -> Slider {
-    self.props.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.props.style, style.into_prop());
     self
   }
 

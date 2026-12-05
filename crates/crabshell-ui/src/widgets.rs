@@ -576,7 +576,7 @@ macro_rules! style_method {
   () => {
     /// Sets the widget's [`Style`](crate::Style).
     pub fn style(mut self, style: impl $crate::IntoProp<$crate::Style>) -> Self {
-      self.common.style = Some(style.into_prop());
+      $crate::prop::add_style(&mut self.common.style, style.into_prop());
       self
     }
 

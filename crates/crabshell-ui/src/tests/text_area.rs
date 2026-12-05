@@ -110,7 +110,10 @@ fn long_lines_wrap_at_the_width_unless_wrap_is_off() {
   assert_eq!(rect_at(&window, &[0, 0]).width, 200.0);
 
   let text = h.cx.signal(words);
-  let window = area(&mut h, text, |area| area.wrap(false).style(Style::new()));
+  let column = Column::new().child(TextArea::new(text).focus(true).wrap(false));
+  let window = h.window(h.panel().child(column), 300.0, 200.0);
+  window.keyboard_enter();
+  h.frame(&window);
   let (rect, _) = shown(&window);
   assert_eq!(rect.height, LINE);
   assert!(rect.width > 200.0, "as wide as its line: {rect:?}");

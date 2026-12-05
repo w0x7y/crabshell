@@ -171,7 +171,7 @@ impl ScrollView {
   /// Sets the style. A scroll view cuts its child to the inside of its
   /// border whatever `clip` says.
   pub fn style(mut self, style: impl IntoProp<Style>) -> ScrollView {
-    self.common.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.common.style, style.into_prop());
     self
   }
 
@@ -363,7 +363,7 @@ impl ListView {
 
   /// Sets the list's style.
   pub fn style(mut self, style: impl IntoProp<Style>) -> ListView {
-    self.props.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.props.style, style.into_prop());
     self
   }
 

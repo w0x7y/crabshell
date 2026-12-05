@@ -819,7 +819,7 @@ impl Canvas {
   /// Sets the style: its `width` and `height` size the canvas, and its
   /// background and border are drawn under the drawing.
   pub fn style(mut self, style: impl crate::IntoProp<Style>) -> Canvas {
-    self.common.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.common.style, style.into_prop());
     self
   }
 

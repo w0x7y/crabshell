@@ -101,7 +101,7 @@ impl SwipeView {
 
   /// Sets the swipe view's style. Children are always clipped to its box.
   pub fn style(mut self, style: impl IntoProp<Style>) -> SwipeView {
-    self.props.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.props.style, style.into_prop());
     self
   }
 
@@ -395,7 +395,7 @@ impl PathView {
 
   /// Sets the path view's style.
   pub fn style(mut self, style: impl IntoProp<Style>) -> PathView {
-    self.props.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.props.style, style.into_prop());
     self
   }
 
@@ -740,7 +740,7 @@ impl TableView {
 
   /// Sets the outer table container's style.
   pub fn style(mut self, style: impl IntoProp<Style>) -> TableView {
-    self.props.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.props.style, style.into_prop());
     self
   }
 

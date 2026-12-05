@@ -165,7 +165,7 @@ impl ScreencopyView {
 
   /// Sets the style, whose `width` and `height` give the view its size.
   pub fn style(mut self, style: impl IntoProp<Style>) -> ScreencopyView {
-    self.common.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.common.style, style.into_prop());
     self
   }
 

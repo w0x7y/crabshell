@@ -43,7 +43,7 @@ const CHIP_ON: Style = CHIP.background(Color::rgb(0x89, 0xb4, 0xfa)).color(Color
         <p>
           A style can start from another, as <code>CHIP_ON</code> starts from
           <code>CHIP</code>. There are no selectors, classes or cascade. A
-          widget has the one style you give it, and a closure changes it at run
+          widget has the style you give it, and a closure changes it at run
           time.
         </p>
         <pre><code class="rs">Button::new(label).style(move || if on.get() { CHIP_ON } else { CHIP })</code></pre>
@@ -54,6 +54,14 @@ const CHIP_ON: Style = CHIP.background(Color::rgb(0x89, 0xb4, 0xfa)).color(Color
         </p>
         <pre><code class="rs">const HOVER: Style = Style::new().background(Color::rgb(0x58, 0x5b, 0x70));
 Button::new(label).style(CHIP).hover_style(HOVER)</code></pre>
+        <p>
+          Calling <code>.style()</code> again merges the same way: each field
+          the later call sets wins, and the rest stay. Keep the constant part a
+          value and put only the part that changes in a closure.
+        </p>
+        <pre><code class="rs">Button::new(label)
+  .style(CHIP)
+  .style(move || Style::new().opacity(if muted.get() { 0.5 } else { 1.0 }))</code></pre>
         <h2 id="fields">Every field</h2>
         <table>
           <thead>

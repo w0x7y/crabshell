@@ -57,6 +57,7 @@ mod sequence;
 mod services;
 mod slider;
 mod style;
+mod style_calls;
 mod text;
 mod text_area;
 mod text_input;

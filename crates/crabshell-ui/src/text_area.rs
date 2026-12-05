@@ -129,7 +129,7 @@ impl TextArea {
   /// Its text takes the font, color, alignment, line height and
   /// decorations it inherits or sets, as a [`Text`](crate::Text) does.
   pub fn style(mut self, style: impl IntoProp<Style>) -> TextArea {
-    self.common.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.common.style, style.into_prop());
     self
   }
 

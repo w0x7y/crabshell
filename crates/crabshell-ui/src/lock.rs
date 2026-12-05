@@ -82,7 +82,7 @@ impl SessionLock {
   /// inherited by every [`Text`](crate::Text) on them that doesn't set its
   /// own.
   pub fn style(mut self, style: impl IntoProp<Style>) -> SessionLock {
-    self.style = Some(style.into_prop());
+    crate::prop::add_style(&mut self.style, style.into_prop());
     self
   }
 

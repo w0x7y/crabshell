@@ -1949,10 +1949,13 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 
 - A style fade runs each `Property` group on its own clock. A change restarts only the groups whose target changed, from what showed, over that group's transition: its `transition_for`, else `transition_out` on the way back to a button's own style, else `transition`. The other groups keep their fades unless the new style gives them no fade, which lands them; a group at rest shows its style exactly, and a fade whose groups all rest ends. The clock step sleeps until the soonest group next needs a tick. `merge` keeps each group's transition from the top style that sets one.
 
+- A second `.style()` call on a widget lays its fields over the earlier calls', as `merge` does, except that its `transition_out` wins too. Each call keeps its value or closure, so a constant base and a closure for the field that changes can sit side by side. The calls run as one binding, so a panic in any of them is logged at the widget's `.style` path and the style stays as it was. `Video` merges its calls too.
+
 ### Breaking changes in 0.16
 
-- `Style` has a new public field, `transitions`, so a struct literal without `..Style::new()` no longer builds, and the crate exports a new `Property` enum, which a glob import can collide with.
+- `Style` has a new public field, `transitions`, so a struct literal without `..Style::new()` no longer builds, and the crate and its prelude export a new `Property` enum, which a glob import can collide with.
 - `Transition` has a new public field, `max_fps`, so a struct literal without `..Transition::new(ms)` no longer builds, and `Easing` has a new variant, `Steps(u32)`, so an exhaustive `match` on it needs an arm.
+- A second `.style()` call on a widget used to replace the first; it now lays its fields over it. A field an earlier call sets can no longer be cleared by a later one, so build that widget's style in one call or one closure.
 
 ### Fixes in 0.16
 

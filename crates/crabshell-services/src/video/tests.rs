@@ -531,3 +531,27 @@ fn panicking_user_closures_are_caught_logged_and_keep_shell_running() {
     "playing panic logged: {logs}"
   );
 }
+
+#[test]
+fn a_second_style_call_lays_its_fields_over_the_first() {
+  let shell = Harness::new(Config {
+    ffmpeg: PathBuf::from("/nonexistent/crabshell-ffmpeg"),
+    ..offline()
+  });
+  let red = crabshell_ui::Color::rgb(200, 0, 0);
+  let blue = crabshell_ui::Color::rgb(0, 0, 200);
+  let mut window = None;
+  capture_logs(|| {
+    window = Some(mount(
+      &shell,
+      Video::new("/nonexistent/clip.mp4")
+        .style(Style::new().width(30.0).height(20.0).background(red))
+        .style(Style::new().background(blue)),
+    ));
+  });
+  let window = window.expect("mounted");
+  let view = window.view();
+  let style = view.root().children().next().expect("the video").style();
+  assert_eq!(style.background, Some(blue));
+  assert_eq!((style.width, style.height), (Some(30.0), Some(20.0)));
+}
