@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use crabshell_ui::Span;
+
 use super::DesktopEntry;
 
 /// Each matched character.
@@ -67,6 +69,37 @@ pub(super) fn matched(query: &str, text: &str) -> Option<Vec<usize>> {
   let (_, places) = placed(&query, text)?;
   let offsets: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
   Some(places.into_iter().map(|j| offsets[j]).collect())
+}
+
+/// `text` in spans: each run of characters `query` matched takes
+/// `matched`'s settings, and the runs between are plain.
+pub(super) fn highlighted(query: &str, text: &str, matched: Span) -> Vec<Span> {
+  let mut hits = self::matched(query, text)
+    .unwrap_or_default()
+    .into_iter()
+    .peekable();
+  let mut spans: Vec<Span> = Vec::new();
+  let mut last = None;
+  for (at, c) in text.char_indices() {
+    let hit = hits.next_if_eq(&at).is_some();
+    if last != Some(hit) {
+      let span = if hit {
+        matched.clone()
+      } else {
+        Span::default()
+      };
+      spans.push(Span {
+        text: String::new(),
+        ..span
+      });
+      last = Some(hit);
+    }
+    spans.last_mut().expect("a span was pushed").text.push(c);
+  }
+  if spans.is_empty() {
+    spans.push(Span::default());
+  }
+  spans
 }
 
 /// How well `query`, already lowercase, matches `text` as a subsequence

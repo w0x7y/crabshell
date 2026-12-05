@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use calloop::timer::TimeoutAction;
 use crabshell_reactive::{ReadSignal, Signal, untrack};
-use crabshell_ui::Cx;
+use crabshell_ui::{Cx, Span};
 use inotify::{EventMask, WatchMask};
 use zbus::OwnedObjectPath;
 use zbus::names::WellKnownName;
@@ -215,7 +215,18 @@ impl DesktopEntries {
   /// starts a character of `text`. `None` when `query` doesn't match it,
   /// and no offsets for an empty query. Call it with the field shown,
   /// such as the name; an app [`search`](Self::search) found by a keyword
-  /// may not match its name.
+  /// may not match its name. [`highlighted`](Self::highlighted) turns the
+  /// offsets into spans to show.
+  pub fn matched(query: &str, text: &str) -> Option<Vec<usize>> {
+    search::matched(query, text)
+  }
+
+  /// `text` as spans for [`Text::rich`](crabshell_ui::Text::rich), with
+  /// the characters `query` [`matched`](Self::matched) in `matched`'s
+  /// settings, such as `Span::default().bold()`; its own text is unused.
+  /// Neighboring matched characters share one span and the runs between
+  /// are plain. The whole text is one plain span when `query` is empty or
+  /// doesn't match it.
   ///
   /// ```no_run
   /// use crabshell_reactive::ReadSignal;
@@ -224,18 +235,11 @@ impl DesktopEntries {
   ///
   /// // An app's name with the letters the query matched in bold.
   /// fn name(query: ReadSignal<String>, name: String) -> Text {
-  ///     Text::rich(move || {
-  ///         let hits = DesktopEntries::matched(&query.get(), &name).unwrap_or_default();
-  ///         let span = |(at, c): (usize, char)| {
-  ///             let span = Span::new(c.to_string());
-  ///             if hits.contains(&at) { span.bold() } else { span }
-  ///         };
-  ///         name.char_indices().map(span).collect::<Vec<_>>()
-  ///     })
+  ///   Text::rich(move || DesktopEntries::highlighted(&query.get(), &name, Span::default().bold()))
   /// }
   /// ```
-  pub fn matched(query: &str, text: &str) -> Option<Vec<usize>> {
-    search::matched(query, text)
+  pub fn highlighted(query: &str, text: &str, matched: Span) -> Vec<Span> {
+    search::highlighted(query, text, matched)
   }
 
   /// The application a window's app id names, as a task bar finds the

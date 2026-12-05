@@ -181,6 +181,17 @@ let shown = cx.memo({
               </td>
             </tr>
             <tr>
+              <td>
+                <code>DesktopEntries::highlighted(query, text, span)</code>
+              </td>
+              <td>
+                The text as spans for <code>Text::rich</code>: each run of
+                matched characters takes <code>span</code>'s settings, such as
+                <code>Span::default().bold()</code>, and the rest is plain. The
+                whole text is one plain span when nothing matches.
+              </td>
+            </tr>
+            <tr>
               <td><code>loaded()</code></td>
               <td>
                 A signal that turns true once the list was first read, a moment
@@ -229,14 +240,7 @@ let shown = cx.memo({
           profile swapped behind a link.
         </p>
         <pre><code class="rs">// An app's name with the letters the query matched in bold.
-Text::rich(move || {
-  let hits = DesktopEntries::matched(&amp;query.get(), &amp;name).unwrap_or_default();
-  let span = |(at, c): (usize, char)| {
-    let span = Span::new(c.to_string());
-    if hits.contains(&amp;at) { span.bold() } else { span }
-  };
-  name.char_indices().map(span).collect::&lt;Vec&lt;_&gt;&gt;()
-})</code></pre>
+Text::rich(move || DesktopEntries::highlighted(&amp;query.get(), &amp;name, Span::default().bold()))</code></pre>
         <p>
           An entry with <code>DBusActivatable=true</code> is started over D-Bus,
           as the spec asks, and its <code>Exec</code> runs only when the app

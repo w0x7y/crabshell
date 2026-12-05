@@ -922,3 +922,38 @@ fn matched_gives_the_bytes_search_scored_for_highlighting() {
     Some(Vec::new())
   );
 }
+
+#[test]
+fn highlighted_joins_neighboring_matched_letters_and_leaves_the_rest_plain() {
+  use crabshell_ui::Span;
+  let bold = || Span::default().bold();
+  assert_eq!(
+    DesktopEntries::highlighted("fm", "File Manager", bold()),
+    [
+      Span::new("F").bold(),
+      Span::new("ile "),
+      Span::new("M").bold(),
+      Span::new("anager"),
+    ]
+  );
+  // A run of matched letters is one span, and the matched span's text is
+  // replaced.
+  assert_eq!(
+    DesktopEntries::highlighted("fi", "File", Span::new("ignored").underline()),
+    [Span::new("Fi").underline(), Span::new("le")]
+  );
+  // Matched letters at the end, and characters wider than a byte.
+  assert_eq!(
+    DesktopEntries::highlighted("ab", "éab", bold()),
+    [Span::new("é"), Span::new("ab").bold()]
+  );
+  // No match and an empty query both give the text as one plain span.
+  for query in ["zz", "", "  "] {
+    assert_eq!(
+      DesktopEntries::highlighted(query, "File Manager", bold()),
+      [Span::new("File Manager")],
+      "{query:?}"
+    );
+  }
+  assert_eq!(DesktopEntries::highlighted("", "", bold()), [Span::new("")]);
+}
