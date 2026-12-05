@@ -3,11 +3,25 @@
 //! code points.
 
 use super::{Harness, capture_logs, node_at};
-use crate::text::{Fonts, TextNode};
+use crate::text::{Fonts, TextNode, ligature_char};
 use crate::{Content, Font, Style, Text};
 
 /// Release DejaVu names its glyphs in its `post` table.
 const DEJAVU: Font = Font::new("DejaVu Sans", 20.0);
+
+/// A 1 KB icon font made with fontTools for these tests, as Phosphor's
+/// fonts are made: blank letters, no glyph names, and three icons on
+/// U+E000 to U+E002 that `liga` spells `speaker-high`, `bell-fill` (in an
+/// extension lookup) and `house`.
+const LIGATURES: &[u8] = include_bytes!("ligatures.ttf");
+const ICONS: Font = Font::new("Ligature Test", 20.0);
+
+/// Fonts holding `bytes`, bundled as `cx.add_font` bundles them.
+fn bundled(bytes: &'static [u8]) -> Fonts {
+  let mut text = Fonts::new();
+  text.add(bytes);
+  text
+}
 
 /// What a glyph text named `name` shows in `font`.
 fn shown(name: &str, font: Font, text: &mut Fonts) -> String {
@@ -32,6 +46,52 @@ fn a_name_the_font_lacks_is_shaped_as_text_for_its_ligatures_and_logged() {
   // An icon font whose ligatures spell its icons draws one glyph for it.
   assert_eq!(content, "no-such-icon");
   assert!(logs.contains("no-such-icon"), "{logs}");
+}
+
+#[test]
+fn a_name_an_icon_font_spells_with_hyphens_shows_its_icon() {
+  let mut text = bundled(LIGATURES);
+  let logs = capture_logs(|| {
+    assert_eq!(shown("speaker-high", ICONS, &mut text), "\u{e000}");
+    assert_eq!(shown("bell-fill", ICONS, &mut text), "\u{e001}");
+    assert_eq!(shown("house", ICONS, &mut text), "\u{e002}");
+  });
+  assert!(!logs.contains("no glyph has this name"), "{logs}");
+}
+
+#[test]
+fn only_a_whole_ligature_names_an_icon() {
+  let mut text = bundled(LIGATURES);
+  for name in ["speaker", "speaker-highs", "bell-", "fill"] {
+    assert_eq!(shown(name, ICONS, &mut text), name);
+  }
+}
+
+#[test]
+fn a_broken_ligature_table_is_skipped() {
+  // The GSUB table past its version, every byte 0xFF: every offset in it
+  // points past the end.
+  let mut bytes = LIGATURES.to_vec();
+  let tables = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+  let record = (0..tables)
+    .map(|i| 12 + 16 * i)
+    .find(|at| &bytes[*at..*at + 4] == b"GSUB")
+    .expect("the test font has a GSUB table");
+  let word = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+  let (start, len) = (word(record + 8), word(record + 12));
+  bytes[start + 4..start + len].fill(0xFF);
+  let mut text = bundled(Box::leak(bytes.into_boxed_slice()));
+  assert_eq!(shown("speaker-high", ICONS, &mut text), "speaker-high");
+}
+
+#[test]
+fn a_ligature_search_past_its_budget_gives_up() {
+  // `speaker-high` is the first ligature of the first subtable: two reads.
+  assert_eq!(
+    ligature_char(LIGATURES, 0, "speaker-high", 2),
+    Some('\u{e000}')
+  );
+  assert_eq!(ligature_char(LIGATURES, 0, "speaker-high", 1), None);
 }
 
 #[test]

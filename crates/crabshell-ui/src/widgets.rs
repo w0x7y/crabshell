@@ -1087,10 +1087,10 @@ impl Text {
 
   /// The glyph named `name` in the text's font, such as `"house"` in an
   /// icon font: a string, or a closure that returns a `String`. The name
-  /// is looked up in the font's `post` or CFF glyph names, the first
-  /// time each is shaped. A name the font lacks shows as text, which a
-  /// font whose ligatures spell its icons draws as one glyph; with any
-  /// other font it is logged.
+  /// is looked up in the font's `post` or CFF glyph names, then among
+  /// its ligatures, as Phosphor, Lucide and Material Symbols spell their
+  /// icons (`bell-fill`), the first time each is shaped. A name neither
+  /// finds shows as text and is logged.
   pub fn glyph(name: impl IntoProp<String>) -> Text {
     Text::shows(None, None, Some(name.into_prop()))
   }

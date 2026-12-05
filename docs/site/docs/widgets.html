@@ -335,9 +335,9 @@ Text::rich(move || parse_markup(&amp;body.get())).on_link(open)</code></pre>
           <code>Text::glyph(name)</code> shows the glyph an icon font names, so
           a config writes <code>Text::glyph("house")</code> in Phosphor instead
           of the icon's code point. The name is looked up in the font's glyph
-          names the first time it is shaped. A name the font lacks shows as
-          text, which a font whose ligatures spell its icons, as Material
-          Symbols does, draws as the icon; any other font logs it.
+          names, then among its ligatures, as Phosphor, Lucide and Material
+          Symbols spell their icons, hyphens and all, the first time it is
+          shaped. A name neither finds shows as text and is logged.
         </p>
         <pre><code class="rs">const PHOSPHOR: Style = Style::new().font(Font::new("Phosphor", 16.0));
 Text::glyph("house").style(PHOSPHOR)

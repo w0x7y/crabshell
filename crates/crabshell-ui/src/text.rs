@@ -20,7 +20,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cosmic_text::fontdb::{self, Database, FaceInfo, ID, Query, Source};
-use cosmic_text::skrifa::{FontRef, GlyphNameSource, MetadataProvider};
+use cosmic_text::skrifa::raw::TableProvider;
+use cosmic_text::skrifa::raw::tables::gsub::SubstitutionSubtables;
+use cosmic_text::skrifa::{FontRef, GlyphId, GlyphNameSource, MetadataProvider};
 use cosmic_text::{
   Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Command, Ellipsize, EllipsizeHeightLimit, Family,
   FeatureTag, FontFeatures, FontSystem, FontVariations, Hinting, LayoutGlyph, LayoutRun, Metrics,
@@ -135,6 +137,10 @@ const GLYPH_NAMES: usize = 1024;
 
 /// The longest glyph name looked up: the `post` table's limit.
 const GLYPH_NAME_BYTES: usize = 63;
+
+/// The most GSUB subtables and ligatures one name is compared against,
+/// so a font's table costs a bounded time however large it claims to be.
+const LIGATURES_READ: usize = 1 << 16;
 
 /// Calls `add` with every point where the outline `commands` reach
 /// furthest along either axis.
@@ -460,8 +466,9 @@ impl Fonts {
   }
 
   /// The character the glyph named `name` in `font`'s face draws, from
-  /// the names in its `post` or CFF table and its character map. `None`
-  /// for a name over [`GLYPH_NAME_BYTES`], a face without names, or a
+  /// the names in its `post` or CFF table, else the ligature its GSUB
+  /// table makes of `name`'s characters, and its character map. `None`
+  /// for a name over [`GLYPH_NAME_BYTES`], a name neither finds, or a
   /// glyph no character maps to.
   pub(crate) fn glyph(&mut self, font: &Font, name: &str) -> Option<char> {
     if name.is_empty() || name.len() > GLYPH_NAME_BYTES {
@@ -477,7 +484,10 @@ impl Fonts {
     let found = self
       .fonts
       .get_font(id, Weight(font.weight))
-      .and_then(|face| named_char(face.data(), index, name));
+      .and_then(|face| {
+        named_char(face.data(), index, name)
+          .or_else(|| ligature_char(face.data(), index, name, LIGATURES_READ))
+      });
     if self.glyph_names.len() >= GLYPH_NAMES {
       self.glyph_names.clear();
     }
@@ -840,6 +850,56 @@ fn named_char(data: &[u8], index: u32, name: &str) -> Option<char> {
     return None;
   }
   let (glyph, _) = names.iter().find(|(_, found)| found.as_str() == name)?;
+  char_of(&font, glyph)
+}
+
+/// The lowest character that maps to the glyph one GSUB ligature in face
+/// `index` makes of all of `name`'s characters, as icon fonts that spell
+/// their icons, such as Phosphor, make `bell-fill`. Shaped as text, such a
+/// name never ligates: cosmic-text shapes it a word at a time, and a
+/// hyphen ends a word. A table that doesn't read is skipped, and past
+/// `budget` subtables and ligatures the search gives up.
+pub(crate) fn ligature_char(data: &[u8], index: u32, name: &str, budget: usize) -> Option<char> {
+  let font = FontRef::from_index(data, index).ok()?;
+  let charmap = font.charmap();
+  let glyphs: Vec<GlyphId> = name
+    .chars()
+    .map(|ch| charmap.map(ch))
+    .collect::<Option<_>>()?;
+  let (first, rest) = glyphs.split_first()?;
+  let lookups = font.gsub().ok()?.lookup_list().ok()?;
+  let mut budget = budget;
+  for lookup in lookups.lookups().iter().flatten() {
+    let Ok(SubstitutionSubtables::Ligature(subtables)) = lookup.subtables() else {
+      continue;
+    };
+    for subtable in subtables.iter().flatten() {
+      budget = budget.checked_sub(1)?;
+      let Some(at) = subtable.coverage().ok().and_then(|cover| cover.get(*first)) else {
+        continue;
+      };
+      let Ok(set) = subtable.ligature_sets().get(usize::from(at)) else {
+        continue;
+      };
+      for ligature in set.ligatures().iter().flatten() {
+        budget = budget.checked_sub(1)?;
+        let parts = ligature.component_glyph_ids();
+        let whole = parts.len() == rest.len()
+          && parts
+            .iter()
+            .zip(rest)
+            .all(|(part, glyph)| GlyphId::from(part.get()) == *glyph);
+        if whole {
+          return char_of(&font, ligature.ligature_glyph().into());
+        }
+      }
+    }
+  }
+  None
+}
+
+/// The lowest character `font`'s character map maps to `glyph`.
+fn char_of(font: &FontRef, glyph: GlyphId) -> Option<char> {
   let chars = font.charmap().mappings();
   let chars = chars.filter(|&(_, mapped)| mapped == glyph);
   chars.filter_map(|(ch, _)| char::from_u32(ch)).min()
