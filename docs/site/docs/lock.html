@@ -466,7 +466,9 @@ cx.per_output(move |cx, output| {
           Without the folder, <code>shared_wallpaper</code> gives
           <code>None</code> and logs a line naming the setup command, so the
           greeter shows its own background. A PNG, JPEG, WebP, GIF or SVG up to
-          32 MiB is shared; anything else is logged and skipped.
+          32 MiB is shared, told by its first bytes as an <code>Image</code>
+          tells it, so a file without an extension works; anything else is
+          logged and skipped.
         </p>
         <h2 id="polkit">Polkit agent</h2>
         <p>

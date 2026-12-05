@@ -110,6 +110,26 @@ fn a_wallpaper_is_copied_once_readable_by_the_group_and_replaced_on_change() {
 }
 
 #[test]
+fn a_wallpaper_is_named_by_its_first_bytes_before_its_extension() {
+  let dirs = Dirs::new();
+  let runtime = Runtime::current();
+  let png = b"\x89PNG\r\n\x1a\n a picture";
+  // No extension, as a file another program writes may have none.
+  let bare = dirs.picture("wallpaper-of-the-day", png);
+  let _bare = sharing(&runtime, dirs.cache(), bare);
+  until("the copy", || {
+    names(&dirs.cache()) == ["wallpaper", "wallpaper.png"]
+  });
+  // Named `.jpg` but a PNG.
+  let misnamed = dirs.picture("photo.jpg", b"\x89PNG\r\n\x1a\n another");
+  let _misnamed = sharing(&runtime, dirs.cache(), misnamed);
+  until("the new copy", || {
+    std::fs::read(dirs.cache().join("wallpaper.png")).is_ok_and(|bytes| bytes.ends_with(b"another"))
+  });
+  assert_eq!(names(&dirs.cache()), ["wallpaper", "wallpaper.png"]);
+}
+
+#[test]
 fn a_missing_folder_is_logged_once_naming_the_setup_command() {
   let dirs = Dirs::new();
   let runtime = Runtime::current();
@@ -148,7 +168,7 @@ fn what_isnt_a_picture_within_the_cap_is_logged_and_skipped() {
     let _folder = sharing(&runtime, dirs.cache(), dirs.0.join("home"));
     let _empty = sharing(&runtime, dirs.cache(), PathBuf::new());
   });
-  assert!(logs.contains("by its extension"), "{logs}");
+  assert!(logs.contains("not a PNG, JPEG"), "{logs}");
   assert!(logs.contains("over 32 MiB"), "{logs}");
   assert!(logs.contains("not a regular file"), "{logs}");
   std::thread::sleep(Duration::from_millis(50));

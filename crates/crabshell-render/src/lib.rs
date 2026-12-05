@@ -87,4 +87,5 @@ pub use crabshell_ui::RenderBackend;
 pub use damage::{BufferAge, DamageHistory, PixelRect};
 pub use draw::{Canvas, CanvasError, PixelFormat, Renderer};
 pub use icons::DEFAULT_THEME as DEFAULT_ICON_THEME;
+pub use images::image_extension;
 pub use theme::IconLookup;

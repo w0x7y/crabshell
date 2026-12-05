@@ -20,8 +20,6 @@ pub(crate) const FOLDER: &str = "/var/cache/crabshell-greeter";
 const LINK: &str = "wallpaper";
 /// The largest picture copied, the decoders' own cap.
 const MAX_BYTES: u64 = 32 << 20;
-/// What the decoders read, by extension.
-const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "svg"];
 
 /// `cx.share_wallpaper`, copying into `folder`.
 pub(crate) fn share(cx: &Cx, folder: PathBuf, path: Prop<PathBuf>, at: &'static Location) {
@@ -96,12 +94,9 @@ fn plan(folder: &Path, path: &Path) -> Result<Option<Planned>, String> {
   if meta.len() > MAX_BYTES {
     return Err(String::from("over 32 MiB"));
   }
-  let extension = from
-    .extension()
-    .and_then(|extension| extension.to_str())
-    .map(str::to_ascii_lowercase)
-    .filter(|extension| EXTENSIONS.contains(&extension.as_str()))
-    .ok_or("not a PNG, JPEG, WebP, GIF or SVG file by its extension")?;
+  // Its first bytes, else its extension, as an `Image` tells them.
+  let extension = crabshell_render::image_extension(&from)
+    .ok_or("not a PNG, JPEG, WebP, GIF or SVG file by its first bytes or extension")?;
   let modified = meta.modified().map_err(|error| error.to_string())?;
   let name = format!("wallpaper.{extension}");
   let linked = fs::read_link(folder.join(LINK)).is_ok_and(|to| to == Path::new(&name));

@@ -236,6 +236,28 @@ pub(crate) enum Format {
   Webp,
 }
 
+impl Format {
+  /// The usual file extension for it.
+  fn extension(self) -> &'static str {
+    match self {
+      Format::Svg => "svg",
+      Format::Png => "png",
+      Format::Jpeg => "jpg",
+      Format::Gif => "gif",
+      Format::Webp => "webp",
+    }
+  }
+}
+
+/// The usual extension for the image file at `path`, such as `png`, its
+/// format told as an `Image`'s is, or `None` if no decoder reads it.
+pub fn image_extension(path: &Path) -> Option<&'static str> {
+  Encoded::File(path.to_owned())
+    .format()
+    .ok()
+    .map(Format::extension)
+}
+
 impl Encoded {
   /// The format, from the first bytes, or for a file whose first bytes
   /// don't tell, from its extension. A file's bytes beat its name: an
