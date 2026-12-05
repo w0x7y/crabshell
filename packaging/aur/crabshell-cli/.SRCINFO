@@ -1,6 +1,6 @@
 pkgbase = crabshell-cli
 	pkgdesc = The crabshell command: creates, checks, runs and calls into a Rust Wayland desktop shell config
-	pkgver = 0.14.1
+	pkgver = 0.15.0
 	pkgrel = 1
 	url = https://github.com/w0x7y/crabshell
 	arch = x86_64
@@ -24,7 +24,7 @@ pkgbase = crabshell-cli
 	optdepends = curl: http requests, cover art and the weather service
 	optdepends = dbus: a private session bus for crabshell preview
 	options = !lto
-	source = crabshell-0.14.1.tar.gz::https://github.com/w0x7y/crabshell/archive/refs/tags/v0.14.1.tar.gz
-	sha256sums = 7118ec758d946d7ef7aeaa55eb266277e1cd029f20a143036d1b03ffdb59d208
+	source = crabshell-0.15.0.tar.gz::https://github.com/w0x7y/crabshell/archive/refs/tags/v0.15.0.tar.gz
+	sha256sums = 1eeb5a1089cc0b42e1a0e3262e872af00499352a9b8246030f8513ca9ff8b0dc
 
 pkgname = crabshell-cli
