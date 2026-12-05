@@ -173,10 +173,12 @@ cx.ipc("lock", "on", move |_| {
           config folder can change how the lock screen checks passwords. Its
           rules include your system's <code>login</code> service, so the lock
           checks a password as a console login does. Until the file is there,
-          <code>cx.pam("crabshell")</code> logs a line naming the command, and
-          PAM refuses every password. <code>start(None)</code> checks the
-          shell's own user, found through NSS, so users from LDAP or
-          systemd-homed work.
+          <code>cx.pam("crabshell")</code> logs a line naming the command and
+          checks passwords through <code>login</code> itself. Either way the
+          system's <code>pam_faillock</code> counts each wrong password, and
+          enough of them in a row lock the account for a while.
+          <code>start(None)</code> checks the shell's own user, found through
+          NSS, so users from LDAP or systemd-homed work.
         </p>
         <pre><code class="rs">let pam = cx.pam("crabshell");
 let state = pam.state();</code></pre>

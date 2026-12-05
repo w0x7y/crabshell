@@ -511,3 +511,36 @@ fn a_missing_service_file_is_logged_once_naming_the_setup_command() {
   });
   assert!(!found.contains("pam.d"), "{found}");
 }
+
+#[test]
+fn crabshell_without_its_file_checks_through_login_until_it_is_installed() {
+  let root = crate::testing::TempDir::new();
+  let dir = root.path().join("etc/pam.d");
+  std::fs::create_dir_all(&dir).expect("pam.d");
+  std::fs::write(dir.join("login"), "auth include system-local-login\n").expect("login");
+  let log = Log::default();
+  let mut config = offline();
+  config.root = root.path().to_owned();
+  config.pam = Arc::new(FakePam {
+    script: Vec::new(),
+    log: Arc::clone(&log),
+  });
+  let mut shell = Harness::new(config);
+  let pam = shell.cx.pam("crabshell");
+  pam.start(Some("alice"));
+  wait(&mut shell, "result", || done(&pam));
+  assert!(logged(&log, "login for alice"), "{:?}", log.lock().unwrap());
+  // Only `crabshell` falls back, and only to a `login` that is there.
+  assert_eq!(super::checked_service(root.path(), "lock"), "lock");
+  let bare = crate::testing::TempDir::new();
+  assert_eq!(
+    super::checked_service(bare.path(), "crabshell"),
+    "crabshell"
+  );
+
+  std::fs::write(dir.join("crabshell"), "auth include login\n").expect("installed");
+  pam.start(Some("alice"));
+  wait(&mut shell, "the second result", || {
+    logged(&log, "crabshell for alice") && done(&pam)
+  });
+}

@@ -239,15 +239,33 @@ pub(crate) fn pam(cx: &Cx, service: &str) -> Pam {
 
 /// The service whose file `sudo crabshell setup lock` installs.
 const OWN_SERVICE: &str = "crabshell";
+/// What [`OWN_SERVICE`] falls back to while its file is missing.
+const FALLBACK: &str = "login";
+
+/// Whether `/etc/pam.d` or `/usr/lib/pam.d` under `root` holds `service`.
+fn installed(root: &Path, service: &str) -> bool {
+  ["etc/pam.d", "usr/lib/pam.d"]
+    .iter()
+    .any(|dir| root.join(dir).join(service).is_file())
+}
+
+/// The service an attempt runs: `login` for `crabshell` while only
+/// `login` is installed, read at each start so the setup command takes
+/// effect without a restart, else `service`.
+fn checked_service<'a>(root: &Path, service: &'a str) -> &'a str {
+  if service == OWN_SERVICE && !installed(root, service) && installed(root, FALLBACK) {
+    return FALLBACK;
+  }
+  service
+}
 
 /// Logs once per service when neither `/etc/pam.d` nor `/usr/lib/pam.d`
-/// under `root` holds its file, since libpam then uses `other`, which
-/// usually refuses everyone, and a lock screen could never unlock.
+/// under `root` holds its file: `crabshell` checks through `login`
+/// meanwhile, and any other falls back to libpam's `other`, which usually
+/// refuses everyone.
 fn log_missing(root: &Path, service: &str) {
   static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
-  let found = ["etc/pam.d", "usr/lib/pam.d"]
-    .iter()
-    .any(|dir| root.join(dir).join(service).is_file());
+  let found = installed(root, service);
   let mut logged = LOGGED
     .lock()
     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -257,8 +275,9 @@ fn log_missing(root: &Path, service: &str) {
   logged.push(service.to_owned());
   if service == OWN_SERVICE {
     tracing::warn!(
-      "/etc/pam.d/crabshell is missing, so PAM falls back to its `other` service, which \
-       usually refuses every password; install it with `sudo crabshell setup lock`"
+      "/etc/pam.d/crabshell is missing, so passwords are checked through `login`, whose \
+       pam_faillock counts each failure toward a lockout; install it with \
+       `sudo crabshell setup lock`"
     );
   } else {
     tracing::warn!(
@@ -364,7 +383,7 @@ impl Inner {
       return;
     };
     let backend = Arc::clone(&shared.config.pam);
-    let service = self.service.clone();
+    let service = checked_service(&shared.config.root, &self.service).to_owned();
     let talk = Talk {
       events,
       answers: inbox,

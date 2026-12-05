@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use crabshell::prelude::*;
 
 /// The PAM service that checks the password: `/etc/pam.d/crabshell`,
-/// which `sudo crabshell setup lock` installs.
+/// which `sudo crabshell setup lock` installs, or `login` until it is.
 const SERVICE: &str = "crabshell";
 
 const SCREEN: Style = Style::new()
