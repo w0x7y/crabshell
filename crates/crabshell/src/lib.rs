@@ -107,20 +107,20 @@ pub mod prelude {
   pub use crabshell_services::Scanner;
   pub use crabshell_services::SystemInfo;
   pub use crabshell_services::{
-    AudioChannel, AudioNode, AudioStream, AuthRequest, AuthState, BatteryState, Bluetooth,
-    BluetoothAdapter, BluetoothAdapterState, BluetoothAgent, BluetoothDevice, BluetoothDeviceState,
-    CloseReason, ConnectionFailReason, Connectivity, DesktopAction, DesktopEntries, DesktopEntry,
-    DeviceKind, DiskUsage, FileError, FileErrorKind, FileView, FolderEntry, FolderView, GpuStats,
-    GreetMessage, GreetState, Greetd, Http, HttpError, HttpErrorKind, Hyprland, HyprlandEvent,
-    HyprlandKeyboardLayouts, HyprlandMonitor, HyprlandToplevel, HyprlandWorkspace, IntoCommand,
-    LoopStatus, Mpris, Network, NetworkDevice, NetworkKind, NetworkState, NetworkThroughput, Niri,
-    NiriKeyboardLayouts, NiriWindow, NiriWorkspace, Notification, Notifications, PairingKind,
-    PairingRequest, Pam, PamError, PamMessage, PamResult, PamState, PeakTarget,
-    PerformanceDegradation, PlaybackStatus, Player, PolkitAgent, PowerDevice, PowerProfile,
-    PowerProfiles, Precision, Process, SavedConnection, ServicesExt, Sink, Socket, SocketServer,
-    Sway, SwayEvent, SwayEventKind, SwayOutput, SwayWindow, SystemStats, Temperature, Timeout,
-    Tray, TrayCategory, TrayHost, TrayItem, TrayMenu, TrayStatus, UPower, Urgency, Video, WifiMode,
-    WifiNetwork, WifiSecurity, Workspace,
+    ActiveConnection, AudioChannel, AudioNode, AudioStream, AuthRequest, AuthState, BatteryState,
+    Bluetooth, BluetoothAdapter, BluetoothAdapterState, BluetoothAgent, BluetoothDevice,
+    BluetoothDeviceState, CloseReason, ConnectionFailReason, Connectivity, DesktopAction,
+    DesktopEntries, DesktopEntry, DeviceKind, DiskUsage, FileError, FileErrorKind, FileView,
+    FolderEntry, FolderView, GpuStats, GreetMessage, GreetState, Greetd, Http, HttpError,
+    HttpErrorKind, Hyprland, HyprlandEvent, HyprlandKeyboardLayouts, HyprlandMonitor,
+    HyprlandToplevel, HyprlandWorkspace, IntoCommand, LoopStatus, Mpris, Network, NetworkDevice,
+    NetworkKind, NetworkState, NetworkThroughput, Niri, NiriKeyboardLayouts, NiriWindow,
+    NiriWorkspace, Notification, Notifications, PairingKind, PairingRequest, Pam, PamError,
+    PamMessage, PamResult, PamState, PeakTarget, PerformanceDegradation, PlaybackStatus, Player,
+    PolkitAgent, PowerDevice, PowerProfile, PowerProfiles, Precision, Process, SavedConnection,
+    ServicesExt, Sink, Socket, SocketServer, Sway, SwayEvent, SwayEventKind, SwayOutput,
+    SwayWindow, SystemStats, Temperature, Timeout, Tray, TrayCategory, TrayHost, TrayItem,
+    TrayMenu, TrayStatus, UPower, Urgency, Video, WifiMode, WifiNetwork, WifiSecurity, Workspace,
   };
   pub use crabshell_services::{Backlight, Brightness, Logind};
   pub use crabshell_services::{

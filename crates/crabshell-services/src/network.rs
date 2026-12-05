@@ -105,7 +105,8 @@ pub enum NetworkKind {
   Other,
 }
 
-/// How a network device is doing, from NetworkManager's `State`.
+/// How a network device or an active connection is doing, from
+/// NetworkManager's `State`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NetworkState {
   /// Connected.
@@ -308,6 +309,25 @@ pub struct WifiNetwork {
   pub access_point: String,
 }
 
+/// A connection NetworkManager has up or is bringing up, from
+/// [`Network::active_connections`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveConnection {
+  /// Its name, as [`SavedConnection::id`].
+  pub id: String,
+  /// The uuid of the saved connection it came from, as
+  /// [`SavedConnection::uuid`].
+  pub uuid: String,
+  /// NetworkManager's type for it, as [`SavedConnection::kind`], such as
+  /// `802-11-wireless`, `vpn` or `wireguard`.
+  pub kind: String,
+  /// How it is doing. It is never `Unavailable` unless NetworkManager
+  /// gives a state not known.
+  pub state: NetworkState,
+  /// Whether it is a VPN: a NetworkManager VPN plugin's, or WireGuard.
+  pub vpn: bool,
+}
+
 /// Networking from NetworkManager, from `cx.network()`. Cloning it is
 /// cheap.
 #[derive(Clone)]
@@ -320,6 +340,9 @@ pub struct Network {
   devices: ReadSignal<Vec<NetworkDevice>>,
   wifi_networks: ReadSignal<Vec<WifiNetwork>>,
   saved_connections: ReadSignal<Vec<SavedConnection>>,
+  active_connections: ReadSignal<Vec<ActiveConnection>>,
+  vpn_active: ReadSignal<bool>,
+  primary_interface: ReadSignal<Option<String>>,
 }
 
 impl Network {
@@ -347,6 +370,25 @@ impl Network {
     self.wifi_networks
   }
 
+  /// The connections NetworkManager has up or is bringing up, in its
+  /// order, at most 64, without loopback's. Empty while it isn't running.
+  pub fn active_connections(&self) -> ReadSignal<Vec<ActiveConnection>> {
+    self.active_connections
+  }
+
+  /// Whether a VPN is connected: an active connection with
+  /// [`vpn`](ActiveConnection::vpn) that is `Connected`.
+  pub fn vpn_active(&self) -> ReadSignal<bool> {
+    self.vpn_active
+  }
+
+  /// The interface of NetworkManager's primary connection, the one with
+  /// the default route, such as `wlan0` or `wg0`: its first device's.
+  /// `None` without one, or while NetworkManager isn't running.
+  pub fn primary_interface(&self) -> ReadSignal<Option<String>> {
+    self.primary_interface
+  }
+
   /// Asks every Wi-Fi device that is on to look for networks now and
   /// every 10 s after, while the context that called `cx.network()` lives,
   /// so call it inside the popup that shows the networks. Scanners share
@@ -367,6 +409,15 @@ impl Network {
   pub fn set_wifi_enabled(&self, enabled: bool) {
     let body = (NM, "WirelessEnabled", Variant::from(enabled));
     self.call(NM_PATH, PROPERTIES, "Set", body);
+  }
+
+  /// Turns every radio on or off, Wi-Fi and mobile broadband, as
+  /// `nmcli radio all` does.
+  pub fn set_radios_enabled(&self, enabled: bool) {
+    for radio in ["WirelessEnabled", "WwanEnabled"] {
+      let body = (NM, radio, Variant::from(enabled));
+      self.call(NM_PATH, PROPERTIES, "Set", body);
+    }
   }
 
   /// Asks the Wi-Fi device at `device`, its path, to look for networks.
@@ -399,7 +450,7 @@ impl Network {
       .and_then(|service| {
         let state = service.state.borrow();
         let object = state.as_ref()?.objects.get(&network.access_point)?;
-        Some(ssid(object.access_point.as_ref()?))
+        Some(ssid(object.access_point.as_ref()?, "Ssid"))
       })
       .unwrap_or_else(|| network.ssid.clone().into_bytes());
     let wireless = HashMap::from([("ssid", Variant::from(ssid))]);
@@ -428,7 +479,7 @@ impl Network {
       .and_then(|service| {
         let state = service.state.borrow();
         let object = state.as_ref()?.objects.get(&network.access_point)?;
-        Some(self::ssid(object.access_point.as_ref()?))
+        Some(self::ssid(object.access_point.as_ref()?, "Ssid"))
       })
       .unwrap_or(ssid);
     spawner.spawn(async move {
@@ -629,6 +680,9 @@ pub(crate) fn network(cx: &Cx) -> Network {
       devices: cx.signal(Vec::new()).read_only(),
       wifi_networks: cx.signal(Vec::new()).read_only(),
       saved_connections: cx.signal(Vec::new()).read_only(),
+      active_connections: cx.signal(Vec::new()).read_only(),
+      vpn_active: cx.signal(false).read_only(),
+      primary_interface: cx.signal(None).read_only(),
     };
   };
   service.start(cx.owner())
@@ -648,6 +702,9 @@ struct State {
   connectivity: Signal<Connectivity>,
   devices: Signal<Vec<NetworkDevice>>,
   wifi_networks: Signal<Vec<WifiNetwork>>,
+  active_connections: Signal<Vec<ActiveConnection>>,
+  vpn_active: Signal<bool>,
+  primary_interface: Signal<Option<String>>,
   /// The saved connections, followed apart once a config lists them.
   saved: Rc<SavedConnections>,
   /// NetworkManager's objects that this service reads, by path.
@@ -668,6 +725,9 @@ impl State {
       devices: self.devices.read_only(),
       wifi_networks: self.wifi_networks.read_only(),
       saved_connections: self.saved.list.read_only(),
+      active_connections: self.active_connections.read_only(),
+      vpn_active: self.vpn_active.read_only(),
+      primary_interface: self.primary_interface.read_only(),
     }
   }
 }
@@ -750,10 +810,10 @@ fn by_number(a: &str, b: &str) -> Ordering {
   (a.len(), a).cmp(&(b.len(), b))
 }
 
-/// An access point's SSID, cut to 802.11's 32 bytes. Empty for one that
-/// isn't an `ay`.
-fn ssid(props: &Props) -> Vec<u8> {
-  let bytes = dbus::get::<&Array>(props, "Ssid");
+/// The SSID in `props`' `name`, cut to 802.11's 32 bytes. Empty for one
+/// that isn't an `ay`.
+fn ssid(props: &Props, name: &str) -> Vec<u8> {
+  let bytes = dbus::get::<&Array>(props, name);
   let bytes = bytes.iter().flat_map(|bytes| bytes.inner());
   let bytes = bytes.map_while(|byte| match byte {
     Variant::U8(byte) => Some(*byte),
@@ -848,7 +908,10 @@ fn secured(security: WifiSecurity) -> bool {
 /// nothing new.
 fn read(interface: &str, name: &str) -> bool {
   match interface {
-    NM => matches!(name, "WirelessEnabled" | "Connectivity"),
+    NM => matches!(
+      name,
+      "WirelessEnabled" | "Connectivity" | "ActiveConnections" | "PrimaryConnection"
+    ),
     DEVICE => matches!(
       name,
       "Interface"
@@ -866,7 +929,7 @@ fn read(interface: &str, name: &str) -> bool {
       name,
       "Ssid" | "Strength" | "Flags" | "WpaFlags" | "RsnFlags"
     ),
-    ACTIVE => matches!(name, "Id" | "Uuid"),
+    ACTIVE => matches!(name, "Id" | "Uuid" | "Type" | "State" | "Vpn" | "Devices"),
     IP4 => name == "AddressData",
     _ => false,
   }
@@ -890,7 +953,7 @@ fn wifi_networks(objects: &BTreeMap<String, Object>) -> Vec<WifiNetwork> {
       else {
         continue;
       };
-      let ssid = ssid(point);
+      let ssid = ssid(point, "Ssid");
       // Hidden: empty, or NUL bytes standing in for its length.
       if ssid.iter().all(|byte| *byte == 0) {
         continue;
@@ -928,6 +991,43 @@ fn wifi_networks(objects: &BTreeMap<String, Object>) -> Vec<WifiNetwork> {
   networks
 }
 
+/// The manager's `ActiveConnections` in its order, without loopback's.
+fn active_connections(
+  manager: &Props,
+  objects: &BTreeMap<String, Object>,
+) -> Vec<ActiveConnection> {
+  let active =
+    paths(manager, "ActiveConnections").filter_map(|at| objects.get(at)?.active.as_ref());
+  let active = active.map(|props| {
+    let kind = dbus::text(props, "Type");
+    ActiveConnection {
+      id: dbus::text(props, "Id"),
+      uuid: dbus::text(props, "Uuid"),
+      state: match dbus::get::<u32>(props, "State") {
+        Some(1) => NetworkState::Connecting,
+        Some(2) => NetworkState::Connected,
+        Some(3) => NetworkState::Disconnecting,
+        Some(4) => NetworkState::Disconnected,
+        _ => NetworkState::Unavailable,
+      },
+      vpn: dbus::get(props, "Vpn").unwrap_or(false) || kind == "wireguard",
+      kind,
+    }
+  });
+  let active = active.filter(|active| active.kind != "loopback");
+  active.take(MAX_DEVICES).collect()
+}
+
+/// The interface of the first device of the manager's
+/// `PrimaryConnection`, which is `/` without one.
+fn primary_interface(manager: &Props, objects: &BTreeMap<String, Object>) -> Option<String> {
+  let at = dbus::get::<&ObjectPath>(manager, "PrimaryConnection")?;
+  let active = objects.get(at.as_str())?.active.as_ref()?;
+  let device = paths(active, "Devices").next()?;
+  let interface = dbus::text(objects.get(device)?.device.as_ref()?, "Interface");
+  Some(interface).filter(|interface| !interface.is_empty())
+}
+
 impl NetworkService {
   pub(crate) fn new(shared: Rc<Shared>) -> NetworkService {
     NetworkService {
@@ -948,6 +1048,9 @@ impl NetworkService {
       connectivity: root.signal(Connectivity::Unknown),
       devices: root.signal(Vec::new()),
       wifi_networks: root.signal(Vec::new()),
+      active_connections: root.signal(Vec::new()),
+      vpn_active: root.signal(false),
+      primary_interface: root.signal(None),
       saved: SavedConnections::new(Rc::clone(&self.shared)),
       objects: BTreeMap::new(),
       connection: None,
@@ -1061,17 +1164,27 @@ impl NetworkService {
         .collect::<Vec<_>>();
       devices.sort_by(|a, b| by_number(&a.path, &b.path));
       devices.truncate(MAX_DEVICES);
+      let active = manager.map_or(Vec::new(), |props| active_connections(props, objects));
+      let vpn = active
+        .iter()
+        .any(|active| active.vpn && active.state == NetworkState::Connected);
       let shown = (
         enabled.unwrap_or(false),
         connectivity,
         devices,
         wifi_networks(objects),
+        active,
+        vpn,
+        manager.and_then(|props| primary_interface(props, objects)),
       );
       let signals = (
         state.wifi_enabled,
         state.connectivity,
         state.devices,
         state.wifi_networks,
+        state.active_connections,
+        state.vpn_active,
+        state.primary_interface,
       );
       (signals, shown)
     });
@@ -1080,6 +1193,9 @@ impl NetworkService {
       set_changed(signals.1, shown.1);
       set_changed(signals.2, shown.2);
       set_changed(signals.3, shown.3);
+      set_changed(signals.4, shown.4);
+      set_changed(signals.5, shown.5);
+      set_changed(signals.6, shown.6);
     }
   }
 }

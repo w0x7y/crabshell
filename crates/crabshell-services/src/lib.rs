@@ -94,8 +94,8 @@ pub use logind::Logind;
 pub use mpris::{LoopStatus, Mpris, PlaybackStatus, Player};
 pub use network::Scanner;
 pub use network::{
-  ConnectionFailReason, Connectivity, Network, NetworkDevice, NetworkKind, NetworkState,
-  SavedConnection, WifiMode, WifiNetwork, WifiSecurity,
+  ActiveConnection, ConnectionFailReason, Connectivity, Network, NetworkDevice, NetworkKind,
+  NetworkState, SavedConnection, WifiMode, WifiNetwork, WifiSecurity,
 };
 pub use niri::{Niri, NiriKeyboardLayouts, NiriWindow, NiriWorkspace};
 pub use notifications::{CloseReason, Notification, Notifications, Timeout, Urgency};

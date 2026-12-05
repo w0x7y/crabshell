@@ -638,8 +638,30 @@ Text::new(move || {
               <td><code>saved_connections()</code></td>
               <td>
                 <code>Vec&lt;SavedConnection&gt;</code>: <code>uuid</code>,
-                <code>id</code>, <code>kind</code> and the
-                <code>settings</code> without secrets.
+                <code>id</code>, <code>kind</code>, the Wi-Fi
+                <code>ssid</code> and the <code>settings</code> without secrets.
+              </td>
+            </tr>
+            <tr>
+              <td><code>active_connections()</code></td>
+              <td>
+                <code>Vec&lt;ActiveConnection&gt;</code>: the connections up or
+                coming up, each with <code>id</code>, <code>uuid</code>,
+                <code>kind</code>, <code>state</code> and <code>vpn</code>,
+                which is true for a VPN plugin's and for WireGuard.
+              </td>
+            </tr>
+            <tr>
+              <td><code>vpn_active()</code></td>
+              <td>Whether a VPN is connected.</td>
+            </tr>
+            <tr>
+              <td><code>primary_interface()</code></td>
+              <td>
+                The interface with the default route, such as
+                <code>wlan0</code>, or <code>None</code>. Match it against
+                <code>network</code> in <code>cx.system_stats</code> to show the
+                traffic that counts.
               </td>
             </tr>
           </tbody>
@@ -655,6 +677,13 @@ Text::new(move || {
             <tr>
               <td><code>set_wifi_enabled(bool)</code></td>
               <td>Turns Wi-Fi on or off.</td>
+            </tr>
+            <tr>
+              <td><code>set_radios_enabled(bool)</code></td>
+              <td>
+                Turns Wi-Fi and mobile broadband on or off together, as
+                <code>nmcli radio all</code> does, for an airplane mode switch.
+              </td>
             </tr>
             <tr>
               <td><code>scan(device)</code></td>

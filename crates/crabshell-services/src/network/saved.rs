@@ -10,7 +10,7 @@ use crabshell_reactive::Signal;
 use serde_json::Value as Json;
 use zbus::{Connection, Message, OwnedObjectPath, Variant};
 
-use super::{NM, by_number};
+use super::{NM, by_number, ssid};
 use crate::Shared;
 use crate::dbus::{self, CALL_TIMEOUT, Daemon, Props, set_changed};
 
@@ -42,6 +42,10 @@ pub struct SavedConnection {
   /// `802-3-ethernet`, `vpn` or `wireguard`. Its settings for that type
   /// are under the same name.
   pub kind: String,
+  /// The Wi-Fi network's name, for a Wi-Fi connection, with bytes that
+  /// aren't UTF-8 shown as `�`, as [`WifiNetwork::ssid`](super::WifiNetwork::ssid).
+  /// `None` for any other.
+  pub ssid: Option<String>,
   /// Its settings by group and name, such as `settings["ipv4"]["method"]`,
   /// without secrets, which NetworkManager never hands out with them. A
   /// byte array, such as an SSID, is an array of numbers. `null` for one
@@ -54,17 +58,21 @@ impl SavedConnection {
   fn named(settings: &HashMap<String, Props>) -> SavedConnection {
     let about = settings.get("connection");
     let text = |name| about.map_or(String::new(), |props| dbus::text(props, name));
+    let wireless = settings.get("802-11-wireless");
+    let ssid = wireless.map(|props| ssid(props, "ssid"));
     SavedConnection {
       uuid: text("uuid"),
       id: text("id"),
       kind: text("type"),
+      ssid: ssid.map(|ssid| String::from_utf8_lossy(&ssid).into_owned()),
       settings: Json::Null,
     }
   }
 
   /// About the memory it takes without its settings.
   fn weight(&self) -> usize {
-    size_of::<SavedConnection>() + self.uuid.len() + self.id.len() + self.kind.len()
+    let ssid = self.ssid.as_ref().map_or(0, String::len);
+    size_of::<SavedConnection>() + self.uuid.len() + self.id.len() + self.kind.len() + ssid
   }
 }
 

@@ -8,8 +8,8 @@ use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 use super::saved::{SAVED, SETTINGS, SETTINGS_PATH};
 use super::{
-  ACCESS_POINT, ACTIVE, ConnectionFailReason, Connectivity, DEVICE, IP4, NM, NM_PATH,
-  NetworkDevice, NetworkKind, NetworkState, SavedConnection, WIRED, WIRELESS, WifiMode,
+  ACCESS_POINT, ACTIVE, ActiveConnection, ConnectionFailReason, Connectivity, DEVICE, IP4, NM,
+  NM_PATH, NetworkDevice, NetworkKind, NetworkState, SavedConnection, WIRED, WIRELESS, WifiMode,
   WifiNetwork, WifiSecurity,
 };
 use crate::dbus::OBJECT_MANAGER;
@@ -29,6 +29,9 @@ const BRIDGE: &str = "/org/freedesktop/NetworkManager/Devices/4";
 const DOCK: &str = "/org/freedesktop/NetworkManager/Devices/10";
 const LO_CONNECTION: &str = "/org/freedesktop/NetworkManager/ActiveConnection/1";
 const HOME_CONNECTION: &str = "/org/freedesktop/NetworkManager/ActiveConnection/2";
+const VPN_CONNECTION: &str = "/org/freedesktop/NetworkManager/ActiveConnection/3";
+const WG_CONNECTION: &str = "/org/freedesktop/NetworkManager/ActiveConnection/4";
+const WG: &str = "/org/freedesktop/NetworkManager/Devices/5";
 const HOME: &str = "/org/freedesktop/NetworkManager/AccessPoint/1";
 const HOME_FAR: &str = "/org/freedesktop/NetworkManager/AccessPoint/2";
 const LIBRARY: &str = "/org/freedesktop/NetworkManager/AccessPoint/3";
@@ -126,14 +129,26 @@ fn fake_nm_with(
     NM,
     &[
       ("WirelessEnabled", Variant::from(true)),
+      ("WwanEnabled", Variant::from(true)),
       ("Connectivity", Variant::from(4u32)),
       ("Version", Variant::from("1.52.0")),
+      (
+        "ActiveConnections",
+        paths(&[LO_CONNECTION, HOME_CONNECTION]),
+      ),
+      ("PrimaryConnection", path(HOME_CONNECTION)),
     ],
   );
   let settings = format!("{NM_PATH}/Settings");
   nm.add(&settings, "org.freedesktop.NetworkManager.Settings", &[]);
   nm.add(LO, DEVICE, &device("lo", 32, 100, LO_CONNECTION));
-  nm.add(LO_CONNECTION, ACTIVE, &[("Id", Variant::from("lo"))]);
+  let lo = [
+    ("Id", Variant::from("lo")),
+    ("Type", Variant::from("loopback")),
+    ("State", Variant::from(2u32)),
+    ("Devices", paths(&[LO])),
+  ];
+  nm.add(LO_CONNECTION, ACTIVE, &lo);
   let mut wlan = device("wlan0", 2, 100, HOME_CONNECTION);
   wlan[6].1 = path(WLAN_IP4);
   wlan[7].1 = Variant::from("a0:b1:c2:d3:e4:f5");
@@ -155,6 +170,10 @@ fn fake_nm_with(
   let home = [
     ("Id", Variant::from("home")),
     ("Uuid", Variant::from(HOME_UUID)),
+    ("Type", Variant::from("802-11-wireless")),
+    ("State", Variant::from(2u32)),
+    ("Vpn", Variant::from(false)),
+    ("Devices", paths(&[WLAN])),
   ];
   nm.add(HOME_CONNECTION, ACTIVE, &home);
   nm.add(ETH, DEVICE, &device("eth0", 1, 20, "/"));
@@ -466,6 +485,92 @@ fn property_changes_show() {
   assert_eq!(devices.get_untracked()[1], eth, "the rest stays");
 }
 
+fn home_active() -> ActiveConnection {
+  ActiveConnection {
+    id: "home".into(),
+    uuid: HOME_UUID.into(),
+    kind: "802-11-wireless".into(),
+    state: NetworkState::Connected,
+    vpn: false,
+  }
+}
+
+#[test]
+fn active_connections_vpns_and_the_primary_interface_follow_networkmanager() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let nm = fake_nm(&mut shell, &bus);
+  let network = shell.cx.network();
+  let (active, vpn, primary) = (
+    network.active_connections(),
+    network.vpn_active(),
+    network.primary_interface(),
+  );
+  wait_for(&mut shell, "the active connections", || {
+    !active.get_untracked().is_empty()
+  });
+  assert_eq!(active.get_untracked(), [home_active()], "without loopback");
+  assert!(!vpn.get_untracked());
+  assert_eq!(primary.get_untracked().as_deref(), Some("wlan0"));
+
+  // A VPN plugin's connection, on its way up over Wi-Fi.
+  let work = vec![
+    ("Id", Variant::from("work")),
+    ("Uuid", Variant::from(VPN_UUID)),
+    ("Type", Variant::from("vpn")),
+    ("Vpn", Variant::from(true)),
+    ("State", Variant::from(1u32)),
+    ("Devices", paths(&[WLAN])),
+  ];
+  added(&nm, &mut shell, VPN_CONNECTION, vec![(ACTIVE, work)]);
+  let up = paths(&[LO_CONNECTION, HOME_CONNECTION, VPN_CONNECTION]);
+  nm.set(&mut shell, NM_PATH, NM, &[("ActiveConnections", up)]);
+  wait_for(&mut shell, "the VPN", || active.get_untracked().len() == 2);
+  assert_eq!(active.get_untracked()[1].state, NetworkState::Connecting);
+  assert!(active.get_untracked()[1].vpn);
+  assert!(!vpn.get_untracked(), "not up yet");
+  let state = |state: u32| [("State", Variant::from(state))];
+  nm.set(&mut shell, VPN_CONNECTION, ACTIVE, &state(2));
+  wait_for(&mut shell, "the VPN up", || vpn.get_untracked());
+  nm.set(&mut shell, VPN_CONNECTION, ACTIVE, &state(4));
+  wait_for(&mut shell, "the VPN down", || !vpn.get_untracked());
+
+  // WireGuard, which NetworkManager doesn't mark `Vpn`, takes the
+  // default route.
+  added(
+    &nm,
+    &mut shell,
+    WG,
+    vec![(DEVICE, device("wg0", 29, 100, WG_CONNECTION))],
+  );
+  let wireguard = vec![
+    ("Id", Variant::from("wg")),
+    ("Type", Variant::from("wireguard")),
+    ("Vpn", Variant::from(false)),
+    ("State", Variant::from(2u32)),
+    ("Devices", paths(&[WG])),
+  ];
+  added(&nm, &mut shell, WG_CONNECTION, vec![(ACTIVE, wireguard)]);
+  let up = paths(&[LO_CONNECTION, HOME_CONNECTION, WG_CONNECTION]);
+  let primary_wg = [
+    ("ActiveConnections", up),
+    ("PrimaryConnection", path(WG_CONNECTION)),
+  ];
+  nm.set(&mut shell, NM_PATH, NM, &primary_wg);
+  wait_for(&mut shell, "WireGuard first", || {
+    primary.get_untracked().as_deref() == Some("wg0")
+  });
+  assert!(vpn.get_untracked());
+  let kinds = active.get_untracked().into_iter().map(|c| c.kind);
+  assert_eq!(kinds.collect::<Vec<_>>(), ["802-11-wireless", "wireguard"]);
+
+  let offline = [("PrimaryConnection", path("/"))];
+  nm.set(&mut shell, NM_PATH, NM, &offline);
+  wait_for(&mut shell, "no default route", || {
+    primary.get_untracked().is_none()
+  });
+}
+
 #[test]
 fn a_devices_own_network_follows_networkmanager() {
   let bus = PrivateBus::start();
@@ -645,12 +750,13 @@ fn methods_reach_networkmanager_and_the_password_is_never_logged() {
 
   let logs = capture_logs(|| {
     network.set_wifi_enabled(false);
+    network.set_radios_enabled(false);
     network.scan(WLAN);
     network.connect(&home(), None);
     network.connect(&networks.get_untracked()[2], Some("hunter22"));
     network.disconnect(WLAN);
     let calls = Rc::clone(&nm.calls);
-    wait_for(&mut shell, "every call", || calls.borrow().len() == 5);
+    wait_for(&mut shell, "every call", || calls.borrow().len() == 7);
     wait_for(&mut shell, "Wi-Fi off", || !enabled.get_untracked());
     // The refusal's reply, after the call.
     shell.run_until(Instant::now() + Duration::from_millis(100));
@@ -665,6 +771,8 @@ fn methods_reach_networkmanager_and_the_password_is_never_logged() {
       format!("Disconnect {WLAN}"),
       format!("RequestScan {WLAN}"),
       format!("Set {NM_PATH} WirelessEnabled"),
+      format!("Set {NM_PATH} WirelessEnabled"),
+      format!("Set {NM_PATH} WwanEnabled"),
     ]
   );
   let mut bodies = bodies.borrow().clone();
@@ -1430,6 +1538,7 @@ fn home_shown() -> SavedConnection {
     uuid: HOME_UUID.into(),
     id: "home".into(),
     kind: "802-11-wireless".into(),
+    ssid: Some("home".into()),
     settings: serde_json::json!({
       "connection": { "id": "home", "uuid": HOME_UUID, "type": "802-11-wireless" },
       "802-11-wireless": { "ssid": [104, 111, 109, 101], "mode": "infrastructure", "hidden": false },
@@ -1448,6 +1557,7 @@ fn vpn_shown() -> SavedConnection {
     uuid: VPN_UUID.into(),
     id: "work".into(),
     kind: "vpn".into(),
+    ssid: None,
     settings: serde_json::json!({
       "connection": { "id": "work", "uuid": VPN_UUID, "type": "vpn" },
       "vpn": { "data": { "gateway": "vpn.example.org" } },
@@ -1460,6 +1570,7 @@ fn dock_shown() -> SavedConnection {
     uuid: DOCK_UUID.into(),
     id: "dock".into(),
     kind: "802-3-ethernet".into(),
+    ssid: None,
     settings: serde_json::json!({
       "connection": { "id": "dock", "uuid": DOCK_UUID, "type": "802-3-ethernet" },
     }),
@@ -1855,7 +1966,10 @@ fn weight(list: &[SavedConnection]) -> usize {
     };
     size_of::<Value>() + inside
   }
-  let strings = |saved: &SavedConnection| saved.uuid.len() + saved.id.len() + saved.kind.len();
+  let strings = |saved: &SavedConnection| {
+    let ssid = saved.ssid.as_ref().map_or(0, String::len);
+    saved.uuid.len() + saved.id.len() + saved.kind.len() + ssid
+  };
   let each = |saved| size_of::<SavedConnection>() + strings(saved) + json(&saved.settings);
   list.iter().map(each).sum()
 }
