@@ -175,13 +175,10 @@ fn applications(cx: &Cx, open: Signal<bool>, recent: Signal<Vec<String>>) -> Col
       |entry: &DesktopEntry| entry.id.clone(),
       move |cx, entry| {
         let hovered = cx.signal(false);
+        let cx = cx.clone();
         let icon = move || {
-          let icon = entry.get().icon;
-          if icon.starts_with('/') {
-            IconSource::File(icon.into())
-          } else {
-            IconSource::Name(icon)
-          }
+          let found = cx.app_icon(&entry.get().id, 20);
+          found.unwrap_or(IconSource::Name("application-x-executable".into()))
         };
         Button::new(
           Row::new()

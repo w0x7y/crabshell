@@ -101,16 +101,11 @@ pub fn launcher(cx: &Cx, output: &Output, about: Signal<bool>) -> PanelWindow {
           ListView::new(
             move || shown.get(),
             |app| app.id.clone(),
-            move |_, app| {
-              // shortcut: an entry's icon is a theme name or a file, told apart by
-              // hand as overview.rs does; a `DesktopEntry::icon_source()` would do it.
+            move |cx, app| {
+              let cx = cx.clone();
               let icon = move || {
-                let icon = app.get().icon;
-                if icon.starts_with('/') {
-                  IconSource::File(icon.into())
-                } else {
-                  IconSource::Name(icon)
-                }
+                let found = cx.app_icon(&app.get().id, 16);
+                found.unwrap_or(IconSource::Name("application-x-executable".into()))
               };
               Row::new()
                 .gap(8)
