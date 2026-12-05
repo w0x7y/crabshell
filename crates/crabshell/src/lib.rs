@@ -61,6 +61,7 @@ mod icon_theme;
 mod ipc;
 mod per_output;
 mod persist;
+mod placement;
 mod popover;
 mod shell;
 mod switch_log;
@@ -115,8 +116,9 @@ pub mod prelude {
     PamError, PamMessage, PamResult, PamState, PeakTarget, PerformanceDegradation, PlaybackStatus,
     Player, PolkitAgent, PowerDevice, PowerProfile, PowerProfiles, Precision, Process,
     SavedConnection, ServicesExt, Sink, Socket, SocketServer, Sway, SwayEvent, SwayEventKind,
-    SwayOutput, SystemStats, Temperature, Timeout, Tray, TrayCategory, TrayHost, TrayItem,
-    TrayMenu, TrayStatus, UPower, Urgency, Video, WifiMode, WifiNetwork, WifiSecurity, Workspace,
+    SwayOutput, SwayWindow, SystemStats, Temperature, Timeout, Tray, TrayCategory, TrayHost,
+    TrayItem, TrayMenu, TrayStatus, UPower, Urgency, Video, WifiMode, WifiNetwork, WifiSecurity,
+    Workspace,
   };
   pub use crabshell_services::{Backlight, Brightness, Logind};
   pub use crabshell_services::{

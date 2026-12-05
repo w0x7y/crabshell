@@ -2353,6 +2353,36 @@ fn run_as_child() {
       std::process::exit(0);
     }
     Ok("counter") => crabshell::run(|cx| cx.per_output(counter::bar)),
+    // Lists the app windows as `title workspace x,y,width,height` by
+    // title, a hidden one's title ending in `!`, then every window's
+    // title, the most recently focused first.
+    Ok("toplevels") => crabshell::run(|cx| {
+      let toplevels = cx.toplevels();
+      cx.ipc("toplevels", "dump", move |_| {
+        let list = toplevels.list().get_untracked();
+        let apps = list.iter().filter(|toplevel| toplevel.app_id == "app");
+        let mut apps: Vec<String> = apps
+          .map(|toplevel| {
+            let workspace = toplevel.workspace.clone().unwrap_or_default();
+            let rect = toplevel.rect.map_or(String::new(), |r| {
+              format!("{},{},{},{}", r.x, r.y, r.width, r.height)
+            });
+            let hidden = if toplevel.hidden { "!" } else { "" };
+            format!("{}{hidden} {workspace} {rect}", toplevel.title)
+          })
+          .collect();
+        apps.sort();
+        let recent: Vec<String> = toplevels
+          .recent()
+          .get_untracked()
+          .iter()
+          .filter_map(|id| list.iter().find(|toplevel| toplevel.id == *id))
+          .map(|toplevel| toplevel.title.clone())
+          .collect();
+        Ok(format!("{} | {}", apps.join("; "), recent.join(",")))
+      });
+      cx.per_output(counter::bar);
+    }),
     Ok("v0.1") => run_v0_1_bar_logging_its_volume(),
     Ok("exits") => crabshell::run(|cx| {
       let program = cx.process(|| ["sh", "-c", "echo $$; exec sleep 30"]);
@@ -4312,6 +4342,66 @@ fn a_signal_ends_the_shell_with_its_programs_and_socket() {
       std::thread::sleep(Duration::from_millis(50));
     }
   }
+}
+
+/// Under Sway, `cx.toplevels()` gives each window the workspace and
+/// rectangle Sway's tree has for it, and keeps the focus order: the
+/// window focused at the start first, then the one focused since. A
+/// window moved to the scratchpad is hidden.
+#[test]
+#[ignore = "needs headless Sway"]
+fn cx_toplevels_places_sways_windows_and_orders_them_by_focus() {
+  run_as_child();
+  let sway = Sway::start();
+  sway.msg(&["default_border", "none"]);
+  let _one = AppWindow::new(&sway, "app", "one");
+  sway.msg(&["workspace", "2"]);
+  let _two = AppWindow::new(&sway, "app", "two");
+  let _shell = ExampleBar::spawn(
+    &sway,
+    this_as_shell("cx_toplevels_places_sways_windows_and_orders_them_by_focus"),
+    &[(CHILD, "toplevels")],
+  );
+  // Where Sway's tree puts the window titled `title`.
+  let rect = |title: &str| {
+    let tree: serde_json::Value =
+      serde_json::from_str(&sway.msg(&["-t", "get_tree", "-r"])).expect("swaymsg prints the tree");
+    fn find<'a>(node: &'a serde_json::Value, title: &str) -> Option<&'a serde_json::Value> {
+      if node["name"] == title && node["shell"].is_string() {
+        return Some(node);
+      }
+      let mut kids = node["nodes"].as_array().into_iter().flatten();
+      kids.find_map(|kid| find(kid, title))
+    }
+    let node = find(&tree, title).expect("the window is in the tree");
+    let (outer, inner) = (&node["rect"], &node["window_rect"]);
+    let at = |key: &str| outer[key].as_i64().unwrap_or(0) + inner[key].as_i64().unwrap_or(0);
+    let size = |key: &str| inner[key].as_i64().unwrap_or(0);
+    format!(
+      "{},{},{},{}",
+      at("x"),
+      at("y"),
+      size("width"),
+      size("height")
+    )
+  };
+  let wait = |want: &str| {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+      let reply = ipc_call(&sway, "toplevels", "dump");
+      if reply.contains(want) {
+        return reply;
+      }
+      assert!(Instant::now() < deadline, "never {want}: {reply}");
+      std::thread::sleep(Duration::from_millis(50));
+    }
+  };
+  let placed = format!("one 1 {}; two 2 {}", rect("one"), rect("two"));
+  wait(&format!("{placed} | two,one"));
+  sway.msg(&["[title=one]", "focus"]);
+  wait(&format!("{placed} | one,two"));
+  sway.msg(&["[title=two]", "move", "scratchpad"]);
+  wait("two! __i3_scratch ");
 }
 
 /// `cx.exit(code)` ends the shell with that status, its programs stopped

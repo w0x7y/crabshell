@@ -6,7 +6,7 @@
 
 use std::panic::{self, AssertUnwindSafe};
 
-use crabshell_ui::KeyboardFocus;
+use crabshell_ui::{KeyboardFocus, Rect};
 
 use smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput;
 use smithay_client_toolkit::reexports::client::{
@@ -59,6 +59,18 @@ pub struct Toplevel {
   /// `HyprlandToplevel::address` has it. `None` elsewhere, and until
   /// Hyprland answers.
   pub hyprland_address: Option<String>,
+  /// The name of the workspace it is on, from the compositor's IPC on
+  /// Hyprland and Sway; `None` elsewhere, and from this platform alone.
+  pub workspace: Option<String>,
+  /// Where it is in the compositor's layout, in logical pixels, without
+  /// the compositor's borders and title bar, from the IPC as `workspace`
+  /// is. Neither compositor tells a resize, so it can lag one until the
+  /// next window event.
+  pub rect: Option<Rect>,
+  /// Whether the compositor keeps it out of sight without minimizing it:
+  /// a Hyprland group's tab behind the one shown, or a window in Sway's
+  /// scratchpad. From the IPC as `workspace` is; `false` elsewhere.
+  pub hidden: bool,
 }
 
 /// The toplevels, once a watch asked for them.
@@ -276,6 +288,9 @@ impl Platform {
           fullscreen: state.fullscreen,
           parent: state.parent,
           hyprland_address: handle.address.clone(),
+          workspace: None,
+          rect: None,
+          hidden: false,
         })
       })
       .collect();

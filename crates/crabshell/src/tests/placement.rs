@@ -1,0 +1,176 @@
+//! What `cx.toplevels()` adds from Hyprland's and Sway's IPC.
+
+use crabshell_reactive::Runtime;
+use crabshell_services::{HyprlandToplevel, SwayWindow};
+use crabshell_ui::Rect;
+use crabshell_wayland::Toplevel;
+
+use crate::placement::Placement;
+
+fn toplevel(id: u64, title: &str, address: Option<&str>) -> Toplevel {
+  Toplevel {
+    id,
+    title: title.to_owned(),
+    app_id: String::from("app"),
+    outputs: Vec::new(),
+    activated: false,
+    maximized: false,
+    minimized: false,
+    fullscreen: false,
+    parent: None,
+    hyprland_address: address.map(str::to_owned),
+    workspace: None,
+    rect: None,
+    hidden: false,
+  }
+}
+
+fn hyprland(
+  address: &str,
+  workspace: &str,
+  x: i32,
+  focus_history_id: Option<u32>,
+) -> HyprlandToplevel {
+  HyprlandToplevel {
+    address: address.to_owned(),
+    stable_id: None,
+    at: Some([x, 30]),
+    size: Some([800, 600]),
+    class: String::from("app"),
+    title: String::new(),
+    workspace: workspace.to_owned(),
+    monitor: String::from("DP-1"),
+    floating: false,
+    fullscreen: false,
+    focused: false,
+    urgent: false,
+    focus_history_id,
+    hidden: address == "0xc",
+  }
+}
+
+fn sway(id: i64, title: &str, workspace: &str, x: f32) -> SwayWindow {
+  SwayWindow {
+    id,
+    app_id: String::from("app"),
+    title: title.to_owned(),
+    workspace: workspace.to_owned(),
+    rect: Rect::new(x, 0.0, 100.0, 100.0),
+  }
+}
+
+/// The workspace and rectangle of each, and the order.
+fn placed(list: &[Toplevel]) -> Vec<(u64, Option<String>, Option<Rect>)> {
+  let placed = list.iter().map(|t| (t.id, t.workspace.clone(), t.rect));
+  placed.collect()
+}
+
+/// The ids of those hidden.
+fn hidden(list: &[Toplevel]) -> Vec<u64> {
+  let hidden = list.iter().filter(|t| t.hidden).map(|t| t.id);
+  hidden.collect()
+}
+
+#[test]
+fn hyprland_places_windows_by_address_and_orders_the_unfocused_by_its_history() {
+  let owner = Runtime::current().new_owner();
+  let windows = owner.signal(vec![
+    hyprland("0xa", "1", 0, Some(2)),
+    hyprland("0xb", "web", 900, Some(0)),
+    hyprland("0xc", "1", 0, None),
+    hyprland("0xd", "2", 0, Some(1)),
+  ]);
+  let list = [
+    toplevel(1, "a", Some("0xa")),
+    toplevel(2, "b", Some("0xb")),
+    toplevel(3, "c", Some("0xc")),
+    toplevel(4, "d", Some("0xd")),
+    toplevel(5, "unmapped", None),
+  ];
+  let (list, recent) = Placement::Hyprland(windows.read_only()).apply(&list, &[3], &[]);
+  let rect = |x| Some(Rect::new(x, 30.0, 800.0, 600.0));
+  assert_eq!(
+    placed(&list),
+    [
+      (1, Some("1".into()), rect(0.0)),
+      (2, Some("web".into()), rect(900.0)),
+      (3, Some("1".into()), rect(0.0)),
+      (4, Some("2".into()), rect(0.0)),
+      (5, None, None),
+    ]
+  );
+  // 0xc is a group's tab behind the one shown.
+  assert_eq!(hidden(&list), [3]);
+  // 3 was focused since the start; the rest by Hyprland's history, then
+  // those it doesn't rank in list order.
+  assert_eq!(recent, [3, 2, 4, 1, 5]);
+  owner.dispose();
+}
+
+#[test]
+fn sway_pairs_windows_by_app_id_and_title_and_orders_the_unfocused_by_the_list() {
+  let owner = Runtime::current().new_owner();
+  let windows = owner.signal(vec![
+    sway(10, "same", "1", 0.0),
+    sway(11, "other", "2", 50.0),
+    sway(12, "same", "3", 100.0),
+    sway(13, "notes", "__i3_scratch", 0.0),
+  ]);
+  let list = [
+    toplevel(1, "same", None),
+    toplevel(2, "gone", None),
+    toplevel(3, "same", None),
+    toplevel(4, "other", None),
+    toplevel(5, "notes", None),
+  ];
+  let (list, recent) = Placement::Sway(windows.read_only()).apply(&list, &[4, 3], &[]);
+  let rect = |x| Some(Rect::new(x, 0.0, 100.0, 100.0));
+  assert_eq!(
+    placed(&list),
+    [
+      (1, Some("1".into()), rect(0.0)),
+      (2, None, None),
+      (3, Some("3".into()), rect(100.0)),
+      (4, Some("2".into()), rect(50.0)),
+      (5, Some("__i3_scratch".into()), rect(0.0)),
+    ]
+  );
+  // A window in the scratchpad is hidden.
+  assert_eq!(hidden(&list), [5]);
+  assert_eq!(recent, [4, 3, 1, 2, 5]);
+  owner.dispose();
+}
+
+/// A new title reaches the list before Sway's tree has it; the window
+/// keeps where it was until the tree catches up.
+#[test]
+fn a_sway_window_whose_new_title_the_tree_lacks_keeps_its_last_place() {
+  let owner = Runtime::current().new_owner();
+  let windows = owner.signal(vec![sway(10, "old", "1", 0.0)]);
+  let placement = Placement::Sway(windows.read_only());
+  let (before, _) = placement.apply(&[toplevel(1, "old", None)], &[], &[]);
+  let (after, _) = placement.apply(&[toplevel(1, "new", None)], &[], &before);
+  assert_eq!(placed(&after), placed(&before));
+  // Hidden too: the scratchpad's window stays hidden.
+  windows.set(vec![sway(10, "old", "__i3_scratch", 0.0)]);
+  let (before, _) = placement.apply(&[toplevel(1, "old", None)], &[], &[]);
+  let (after, _) = placement.apply(&[toplevel(1, "new", None)], &[], &before);
+  assert_eq!(hidden(&after), [1]);
+  assert_eq!(after[0].title, "new");
+  // A window never placed stays unplaced.
+  let (other, _) = placement.apply(&[toplevel(2, "new", None)], &[], &before);
+  assert_eq!(placed(&other), [(2, None, None)]);
+  owner.dispose();
+}
+
+#[test]
+fn elsewhere_nothing_is_placed_and_the_unfocused_follow_in_list_order() {
+  let list = [
+    toplevel(1, "a", None),
+    toplevel(2, "b", None),
+    toplevel(3, "c", None),
+  ];
+  let (placed_list, recent) = Placement::Unknown.apply(&list, &[2], &[]);
+  assert_eq!(placed_list, list);
+  assert_eq!(recent, [2, 1, 3]);
+}

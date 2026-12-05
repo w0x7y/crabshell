@@ -171,6 +171,17 @@ Row::new().gap(4).children_keyed(
         <pre><code class="rs">let occupied = cx.sway().occupied_workspaces();
 let dot = move |name: &amp;str| occupied.with(|names| names.iter().any(|n| n == name));</code></pre>
         <p>
+          <code>windows()</code> gives every window in Sway's tree as a
+          <code>SwayWindow</code> with Sway's <code>id</code>,
+          <code>app_id</code> (an X11 window's class), <code>title</code>,
+          <code>workspace</code> (<code>__i3_scratch</code> in the scratchpad)
+          and <code>rect</code>, without borders and title bar. Sway is asked on
+          the first call and again when a window opens, closes, moves, floats,
+          goes fullscreen or changes its title, and when a workspace is renamed
+          or moved. Sway sends nothing for a resize, so a rectangle can lag one
+          until the next of those.
+        </p>
+        <p>
           Sway deletes an empty workspace once it isn't shown. For a fixed set
           of numbered slots, build them yourself and look each one up in the
           list.
@@ -239,6 +250,9 @@ let toplevels = hyprland.toplevels();</code></pre>
                 <code>size</code> give the window's position and size in logical
                 pixels. Subtract its monitor's <code>x</code> and
                 <code>y</code> for the position on that monitor.
+                <code>focus_history_id</code> is its place in Hyprland's focus
+                history, 0 for the window focused last, and <code>hidden</code>
+                says a group shows another of its tabs.
               </td>
             </tr>
             <tr>
@@ -450,8 +464,17 @@ Row::new().children_keyed(
           <code>app_id</code>, the <code>outputs</code> it is on,
           <code>activated</code>, <code>maximized</code>,
           <code>minimized</code>, <code>fullscreen</code> and its
-          <code>parent</code>. The methods take an id: <code>activate</code>,
-          <code>close</code>, <code>set_maximized(id, bool)</code>,
+          <code>parent</code>. On Hyprland and Sway it also has the
+          <code>workspace</code> it is on and its <code>rect</code>, where it
+          sits in the compositor's layout in logical pixels, without borders and
+          title bar, from the compositor's IPC; on Hyprland its
+          <code>hyprland_address</code> names it to <code>cx.hyprland()</code>.
+          Elsewhere those are <code>None</code>. <code>hidden</code> is true for
+          a window the compositor keeps out of sight without minimizing it: a
+          Hyprland group's tab behind the one shown, or a window in Sway's
+          scratchpad, but not a Sway tab behind another. The methods take an id:
+          <code>activate</code>, <code>close</code>,
+          <code>set_maximized(id, bool)</code>,
           <code>set_minimized(id, bool)</code> and
           <code>set_fullscreen(id, bool)</code>.
         </p>
@@ -462,6 +485,34 @@ Row::new().children_keyed(
           exclusively, so the request waits until none of the shell's windows
           does: a switcher calls <code>activate</code> and closes itself in the
           same handler, with no timer.
+        </p>
+        <p>
+          <code>recent()</code> gives every listed window's id, the most
+          recently focused first, which is the order an Alt+Tab switcher shows.
+          The shell keeps it from the windows' <code>activated</code> state, so
+          it works on every compositor, and a closed window leaves it. Windows
+          not focused since the shell started come after, in Hyprland's own
+          focus history there, so a fresh shell has the right order, and in list
+          order elsewhere.
+        </p>
+        <pre><code class="rs">let (list, recent) = (toplevels.list(), toplevels.recent());
+let in_order = move || {
+  let list = list.get();
+  let ids = recent.get();
+  ids.iter().filter_map(|id| list.iter().find(|t| t.id == *id).cloned()).collect::&lt;Vec&lt;_&gt;&gt;()
+};</code></pre>
+        <p>
+          Sway pairs a window with its place in Sway's tree by app id and title,
+          since the two share no identifier, so two windows with the same app id
+          and title may swap places; a window keeps its place while Sway's tree
+          catches up with a new title. Neither Sway nor Hyprland sends an event
+          for a resize, so a <code>rect</code> can lag one until the next window
+          event. On Hyprland the pairing needs
+          <code>hyprland_toplevel_mapping_manager_v1</code>; a Hyprland without
+          it leaves <code>workspace</code>, <code>rect</code> and
+          <code>hyprland_address</code> <code>None</code>, and
+          <code>recent()</code> falls back to list order for windows not focused
+          since the start.
         </p>
         <p>
           For a window's icon,

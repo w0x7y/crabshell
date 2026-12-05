@@ -80,6 +80,16 @@
             swap. Hyprland 0.57 gives exact capture ids.
           </li>
           <li>
+            <code>cx.toplevels()</code> gives a window's
+            <code>workspace</code> and <code>rect</code> on Hyprland and Sway
+            only; on niri and other compositors they are <code>None</code>, and
+            on a Hyprland without
+            <code>hyprland_toplevel_mapping_manager_v1</code> too. On Sway they
+            come from pairing by app id and title, so two windows with the same
+            both can swap. Neither compositor tells a resize, so it shows only
+            at the next window event.
+          </li>
+          <li>
             An output capture holds the shell's own windows. A
             <code>ShaderEffect</code> can't see the layers under its window,
             only a capture.
@@ -341,7 +351,11 @@
             </tr>
             <tr>
               <td><a href="compositors.html#toplevels">Toplevels</a></td>
-              <td>1024 windows; titles and app ids cut to 4 KiB</td>
+              <td>
+                1024 windows; titles and app ids cut to 4 KiB. Sway's
+                <code>windows()</code>: 4096 windows, titles and app ids cut to
+                4 KiB
+              </td>
             </tr>
           </tbody>
         </table>

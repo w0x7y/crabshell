@@ -15,6 +15,7 @@ mod ipc;
 mod logging;
 mod per_output;
 mod persist;
+mod placement;
 mod prelude;
 mod renderer;
 mod startup;

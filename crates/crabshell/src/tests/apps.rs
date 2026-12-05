@@ -23,6 +23,9 @@ fn window(id: u64, app_id: &str, title: &str) -> Toplevel {
     fullscreen: false,
     parent: None,
     hyprland_address: None,
+    workspace: None,
+    rect: None,
+    hidden: false,
   }
 }
 

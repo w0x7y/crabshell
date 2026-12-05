@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use calloop::generic::Generic;
 use calloop::{Interest, Mode};
-use crabshell_reactive::{Owner, ReadSignal, Runtime, Signal};
+use crabshell_reactive::{Owner, ReadSignal, Runtime, Signal, untrack};
 use crabshell_render::IconLookup;
 use crabshell_services::{DesktopEntry, Notification, ServicesExt, Sway};
 use crabshell_ui::{
@@ -32,6 +32,7 @@ use crate::icon_theme;
 use crate::ipc::Ipc;
 use crate::per_output::{self, Host, IntoPanels, PerOutput};
 use crate::persist::{self, Persisted, Stored};
+use crate::placement::Placement;
 use crate::switch_log::SwitchLog;
 
 /// The exit status when the config is broken: the root closure panicked,
@@ -782,15 +783,28 @@ impl Service {
 #[derive(Clone, Copy)]
 pub struct Toplevels {
   list: ReadSignal<Vec<Toplevel>>,
+  recent: ReadSignal<Vec<u64>>,
   /// `None` on a context the shell didn't set up.
   requests: Option<ReadSignal<Requests>>,
 }
 
 impl Toplevels {
   /// Every window, in the order the compositor announced them. Empty
-  /// until the compositor answers, and without the protocol.
+  /// until the compositor answers, and without the protocol. On Hyprland
+  /// and Sway each one's `workspace` and `rect` come from the compositor's
+  /// IPC, which the first `cx.toplevels()` connects to.
   pub fn list(&self) -> ReadSignal<Vec<Toplevel>> {
     self.list
+  }
+
+  /// The id of every window in [`list`](Self::list), the most recently
+  /// focused first, as a window switcher orders them. The shell keeps it
+  /// from the compositor's `activated` changes, so it works the same on
+  /// every compositor; a window closed leaves it. Windows not focused
+  /// since the shell started follow, by Hyprland's own focus history
+  /// there, and in list order elsewhere, after the focused one.
+  pub fn recent(&self) -> ReadSignal<Vec<u64>> {
+    self.recent
   }
 
   /// Asks the compositor to focus window `id`, switching to its
@@ -1747,6 +1761,7 @@ impl ShellExt for Cx {
       tracing::error!("cx.toplevels needs the shell crabshell::run starts; the list stays empty");
       return Toplevels {
         list: self.signal(Vec::new()).read_only(),
+        recent: self.signal(Vec::new()).read_only(),
         requests: None,
       };
     };
@@ -1754,14 +1769,28 @@ impl ShellExt for Cx {
       return toplevels;
     }
     // Under the root owner, so every caller can share them.
-    let list = service.root.signal(Vec::new());
+    let root = &service.root;
+    let heard = root.signal((Vec::new(), Vec::new()));
+    let (list, recent) = (root.signal(Vec::new()), root.signal(Vec::new()));
     let toplevels = Toplevels {
       list: list.read_only(),
+      recent: recent.read_only(),
       requests: Some(service.requests()),
     };
     service.toplevels.set(Some(toplevels));
+    let placement = Placement::new(self);
+    root.effect(move || {
+      let previous = list.get_untracked();
+      let (now, order) = heard.with(|(now, focused)| placement.apply(now, focused, &previous));
+      untrack(|| {
+        set_if_changed(list, &now);
+        set_if_changed(recent, &order);
+      });
+    });
     service.with_platform("cx.toplevels", move |platform| {
-      platform.watch_toplevels(move |now, _| set_if_changed(list, now));
+      platform.watch_toplevels(move |now, focused| {
+        heard.try_set((now.to_vec(), focused.to_vec()));
+      });
     });
     toplevels
   }
