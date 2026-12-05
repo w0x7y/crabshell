@@ -1,4 +1,4 @@
-//! A field's `max_length` and `read_only`.
+//! A field's `max_length` and `read_only`, and keys it has no use for.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -202,6 +202,27 @@ fn read_only_refuses_edits_and_passes_their_keys_on() {
   text.set(String::from("set"));
   h.frame(&window);
   assert_eq!(shown(&window), "set");
+}
+
+#[test]
+fn delete_with_nothing_after_the_caret_goes_on() {
+  let mut h = Harness::new();
+  let text = h.cx.signal(String::from("ab"));
+  let (window, seen) = window(&mut h, input(text));
+  window.key(&key(Key::End));
+  window.key(&key(Key::Delete));
+  assert_eq!(*seen.borrow(), [Key::Delete], "nothing to delete");
+
+  window.key(&key(Key::Home));
+  window.key(&key(Key::Delete));
+  window.key(&ctrl("a"));
+  window.key(&key(Key::Delete));
+  h.frame(&window);
+  assert_eq!(text.get(), "");
+  assert_eq!(seen.borrow().len(), 1, "a Delete that deletes stays");
+
+  window.key(&key(Key::Delete));
+  assert_eq!(*seen.borrow(), [Key::Delete, Key::Delete], "an empty field");
 }
 
 #[test]

@@ -129,7 +129,8 @@ impl Edit {
 
   /// What `event` does. Ctrl moves and deletes by word, and Shift extends
   /// the selection. Copying and cutting need `copyable`, which a password
-  /// isn't. Read-only, a key that would edit is unused.
+  /// isn't. Read-only, a key that would edit is unused, and so is Delete
+  /// with nothing selected or after the caret, for a list's own Delete.
   pub(crate) fn key(&mut self, event: &KeyEvent, copyable: bool) -> Keyed {
     let modifiers = event.modifiers;
     let word = modifiers.ctrl;
@@ -162,6 +163,9 @@ impl Edit {
       Key::Character('a' | 'A') if modifiers.ctrl && !modifiers.alt => {
         self.anchor = Some(0);
         self.cursor = self.text.len();
+      }
+      Key::Delete if self.selection().is_none() && self.cursor == self.text.len() => {
+        return Keyed::Unused;
       }
       Key::Backspace => self.erase(|edit| edit.back(edit.cursor, word)),
       Key::Delete => self.erase(|edit| edit.forward(edit.cursor, word)),

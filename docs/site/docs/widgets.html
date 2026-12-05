@@ -660,7 +660,9 @@ TextInput::new(query)
           The field has a caret, a selection, word movement with Ctrl, the
           clipboard on Ctrl+C, Ctrl+X and Ctrl+V, and input methods. A password
           field pastes but never copies. Keys it doesn't use go on to the
-          window's <code>on_key</code>. Its window needs a
+          window's <code>on_key</code>, and so does Delete with nothing selected
+          or after the caret, so a launcher can take it to remove the picked
+          entry. Its window needs a
           <a href="windows.html#keyboard-focus">keyboard focus</a>. Dragging
           selects, a double click selects a word, a triple click the line, and
           Shift with a click extends the selection. A drag after a double or

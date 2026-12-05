@@ -615,6 +615,7 @@ API rules settled in 0.16:
 - `PanelWindow::visible(on)` and `PanelWindow::exit(duration)` take a value or a closure, read in memos named `PanelWindow[<output>].visible` and `.exit`; a panic shows the window, and an exit that can't say is 0. The panel has a layer surface while `visible` is true and for `exit` after it turns false, read as it does; meanwhile it takes no keys and an empty mask, and turning true again keeps the surface. Hidden, the platform drops the surface and its popups and keeps the `Window`, with its bindings and state, and makes a new surface when it wants one again. `Window::wants_surface` says which. The wait is `crabshell_ui::linger`, a hidden helper `cx.popover` uses too: a child context whose one-shot timer frees itself once it ran, so neither leaves anything to wake.
 - `PanelWindow::shown(signal)` is written `true` at the frame callback of the first frame the window's current surface showed, and `false` once that surface is gone, whether hidden, dropped with its owner or output, or closed by the compositor, at the answer of a `wl_display.sync` sent after the destroy in the same iteration. A new surface's frames come after that answer, so a quick hide and show writes `false` then `true`. Only a change is written. A hidden panel isn't waited for before `ready`. Animations have `Animation::running()` for when they settle and screencopy views `shown(signal)` for when their picture is on screen, so the fix list's `on_settled` and `on_presented` are those; `shown` is its `on_hidden`.
 - Disposing an owner takes everything under it out of use at once: it counts as disposed, nothing new can be created under it, and its effects don't run, even in a flush a `Drop` starts. Then it frees one node at a time with no borrow held, children before their owner and siblings newest first, as Rust drops a scope's locals, so a `Drop` still reads the signals made before it in its owner and above it.
+- In a `TextInput` or `TextArea`, Delete with nothing selected and the caret at the end of the text deletes nothing, so it goes on to the window's `on_key` as an unused key does.
 
 ### Keybinds
 
@@ -2038,6 +2039,7 @@ Rules settled while building `crabshell-render` (0.16, goldens):
 - The prelude adds `HyprlandKeyboardLayouts` and `ActiveConnection`, so a config that also glob-imports a module with one of its own must import the one it means by name.
 - Struct literals of `SavedConnection` need the new `ssid` field.
 - Struct literals of `ImageFilters` need the new `wash` and `thumbnail` fields, and those of `ImageView` the new `preload` field.
+- Delete in a `TextInput` or `TextArea` with nothing selected and the caret at the end now goes on to the window's `on_key`, which used to never see it while a field had the focus.
 
 ### Fixes in 0.16
 
