@@ -464,10 +464,11 @@ Row::new().children_keyed(
           same handler, with no timer.
         </p>
         <p>
-          For a window's icon, look its <code>app_id</code> up in the
-          <a href="system.html#desktop-entries">desktop entries</a>.
+          For a window's icon,
+          <a href="system.html#app-icons"><code>cx.app_icon</code></a> looks its
+          <code>app_id</code> up in the desktop entries and the icon theme.
         </p>
-        <pre><code class="rs">let icon = cx.desktop_entries().lookup(&amp;toplevel.app_id).map(|entry| entry.icon);</code></pre>
+        <pre><code class="rs">let icon = cx.app_icon(&amp;toplevel.app_id, 24).unwrap_or(IconSource::Name("application-x-executable".into()));</code></pre>
         <h2 id="screencopy">Live pictures of windows and monitors</h2>
         <p>
           <code>ScreencopyView</code> shows what a monitor or a window shows,

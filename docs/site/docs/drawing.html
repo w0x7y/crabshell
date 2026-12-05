@@ -221,14 +221,18 @@ Icon::new(IconSource::Bytes(include_bytes!("../assets/logo.svg")))  // an SVG or
         <p>
           A <code>&amp;str</code> is always a theme name. For a file, pass a
           <code>std::path::Path</code> or a <code>PathBuf</code>, since the
-          prelude's own <code>Path</code> is the canvas one. A desktop entry's
-          icon can be either, so check it.
+          prelude's own <code>Path</code> is the canvas one. An icon string from
+          another program, such as a desktop entry's or a notification's, can be
+          a name, a path or a <code>file://</code> URI, and
+          <code>IconSource::parse</code> tells which.
         </p>
-        <pre><code class="rs">let icon = move || {
-  let icon = entry.get().icon;
-  if icon.starts_with('/') { IconSource::File(icon.into()) } else { IconSource::Name(icon) }
-};
-Icon::new(icon).size(20)</code></pre>
+        <pre><code class="rs">Icon::new(move || IconSource::parse(&amp;entry.get().icon).unwrap_or(IconSource::Name(String::new()))).size(20)</code></pre>
+        <p>
+          For an app's icon, from a window's app id, a desktop entry or a
+          notification,
+          <a href="system.html#app-icons"><code>cx.app_icon</code></a> finds one
+          the theme has.
+        </p>
         <p>
           Names follow the freedesktop icon theme rules, and the default theme
           is the one GTK apps use, or <code>hicolor</code> when GTK names none.

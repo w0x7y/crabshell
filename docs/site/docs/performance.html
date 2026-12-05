@@ -183,6 +183,21 @@
           MiB for a 4K picture. A setuid shell can't start itself again, so it
           logs why and runs without.
         </p>
+        <h2 id="desktop-entries">Desktop entries</h2>
+        <p>
+          <a href="system.html#desktop-entries"
+            ><code>cx.desktop_entries()</code></a
+          >
+          reads every <code>.desktop</code> file once, on the loop's turn after
+          the first call, and watches their directories. So do
+          <a href="system.html#app-icons"><code>cx.app_icon</code></a> with a
+          name and
+          <a href="services.html#notification-window"
+            ><code>cx.notification_toplevel</code></a
+          >, which use them. With 48 entries the read took 3 to 4 ms and about 1
+          MiB, measured the way the table above was. A config that never calls
+          any of them pays nothing.
+        </p>
         <h2 id="motion">Animation</h2>
         <p>
           While anything animates, the shell draws once a frame of the fastest

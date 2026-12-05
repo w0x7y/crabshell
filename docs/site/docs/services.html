@@ -474,6 +474,52 @@ notifications.on_notification(move |notification| {
           The key <code>default</code> is what a click on the notification
           itself means.
         </p>
+        <h3 id="notification-window">The app's window</h3>
+        <p>
+          <code>cx.notification_toplevel(&amp;notification)</code> gives the id
+          of the open window the notification most likely came from, for
+          <a href="compositors.html#toplevels"
+            ><code>cx.toplevels().activate(id)</code></a
+          >, or <code>None</code>. For the app's icon, pass its
+          <code>app_icon</code> or <code>desktop_entry</code> to
+          <a href="system.html#app-icons"><code>cx.app_icon</code></a
+          >.
+        </p>
+        <pre><code class="rs">.on_click(move |cx| {
+  if let Some(id) = cx.notification_toplevel(&amp;notification.get()) {
+    cx.toplevels().activate(id);
+  }
+})</code></pre>
+        <p>
+          The first rule that matches any window decides. Among the windows it
+          matches, the focused one wins, else the first listed.
+        </p>
+        <ol>
+          <li>
+            The window's app id and the notification's
+            <code>desktop_entry</code> or <code>app_name</code> lead to the same
+            <a href="system.html#desktop-entries">desktop entry</a>, or the app
+            name is the entry's name. "Visual Studio Code" finds the
+            <code>code</code> window this way.
+          </li>
+          <li>
+            The app id is the desktop entry hint, with or without
+            <code>.desktop</code>, or the app name, counting only letters and
+            digits and ignoring case: "Telegram Desktop" matches
+            <code>TelegramDesktop</code>. The last part of a reverse-DNS app id
+            counts too, so "Firefox" matches <code>org.mozilla.firefox</code>.
+          </li>
+          <li>
+            The window's title holds the app name, three characters or more, as
+            a whole word. This catches an Electron app whose app id says
+            nothing, or a program such as <code>aerc</code> running in a
+            terminal titled after it.
+          </li>
+        </ol>
+        <p>
+          <code>notify-send</code> from a shell has no window, so it gives
+          <code>None</code> unless a title names it.
+        </p>
         <p>
           The <a href="examples.html#desktop">desktop</a> and
           <a href="examples.html#motion">motion</a> examples show toasts, and

@@ -212,6 +212,21 @@
         <h2 id="services">Services</h2>
         <ul>
           <li>
+            <a href="services.html#notification-window"
+              ><code>cx.notification_toplevel</code></a
+            >
+            guesses from names: a notification doesn't say which window sent it.
+            Among several windows of one app it picks the focused one, else the
+            first listed, and a web page's notification brings the browser
+            window forward, not the tab.
+          </li>
+          <li>
+            <a href="system.html#app-icons"><code>cx.app_icon</code></a> checks
+            only that a path or a desktop entry's file is there, not that it
+            draws, so give the <code>Icon</code> a <code>fallback</code> for a
+            refused file.
+          </li>
+          <li>
             In Russian and Polish, a month's name from <code>%B</code> is the
             form used inside a date.
           </li>

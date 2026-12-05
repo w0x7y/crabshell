@@ -560,6 +560,46 @@ Row::new().style(move || Style::new().background(accent.get()))</code></pre>
           to, or <code>None</code> when the theme lacks it or the file is
           refused.
         </p>
+        <h2 id="app-icons">App icons</h2>
+        <p>
+          <code>cx.app_icon(name, size)</code> gives the icon to draw for an
+          app, or <code>None</code> so the config picks its own fallback.
+          <code>name</code> can be a window's app id or X11 class, a desktop
+          entry's ID, a notification's <code>app_icon</code> or
+          <code>desktop_entry</code>, or an icon name, path or
+          <code>file://</code> URI.
+        </p>
+        <pre><code class="rs">let cx = cx.clone();
+Icon::new(move || {
+  let found = cx.app_icon(&amp;window.get().app_id, 24);
+  found.unwrap_or(IconSource::Name("application-x-executable".into()))
+})
+.size(24)</code></pre>
+        <p>The first of these that is there wins:</p>
+        <ol>
+          <li>
+            A path or a <code>file://</code> URI gives that file, or
+            <code>None</code> when it isn't there.
+          </li>
+          <li>
+            The icon of the <a href="#desktop-entries">desktop entry</a>
+            <code>lookup(name)</code> finds: its file, or its name in the theme.
+          </li>
+          <li>
+            <code>name</code> itself, then lowercased, since an X11 class such
+            as <code>Spotify</code> names the icon <code>spotify</code>.
+          </li>
+          <li>Each of those names with <code>-symbolic</code> added.</li>
+        </ol>
+        <p>
+          Theme names are checked as <code>cx.icon_path</code> checks them, so a
+          refused file counts as missing. In a binding,
+          <code>cx.app_icon</code> runs again when the desktop entries change,
+          so an icon found from the app id alone before the entries load, a
+          moment after the first frame, turns into the entry's once they do. As
+          with <code>cx.icon_path</code>, read the theme's name in the binding
+          if the config changes themes.
+        </p>
         <h2 id="renderer">The renderer</h2>
         <p>
           <code>cx.set_renderer(RenderBackend::Gpu)</code> switches window
