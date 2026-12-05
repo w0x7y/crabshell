@@ -4,17 +4,20 @@
 //! 044a434), under the BSD-3-Clause license beside it.
 
 macro_rules! hyprland_protocol {
-  ($name:ident, $path:literal) => {
+  // The paths after it are the protocols whose interfaces this one names.
+  ($name:ident, $path:literal $(, $($import:ident)::+)*) => {
     pub(crate) mod $name {
       #![allow(dead_code, non_camel_case_types, unused_imports, missing_docs)]
       #![allow(non_upper_case_globals, clippy::all)]
 
       use smithay_client_toolkit::reexports::client as wayland_client;
       use wayland_client::protocol::*;
+      $(use $($import)::+::*;)*
 
       pub(crate) mod __interfaces {
         use smithay_client_toolkit::reexports::client::backend as wayland_backend;
         use smithay_client_toolkit::reexports::client::protocol::__interfaces::*;
+        $(use $($import)::+::__interfaces::*;)*
         wayland_scanner::generate_interfaces!($path);
       }
       use self::__interfaces::*;
@@ -30,3 +33,9 @@ hyprland_protocol!(
 );
 hyprland_protocol!(focus_grab, "protocols/hyprland/hyprland-focus-grab-v1.xml");
 hyprland_protocol!(surface, "protocols/hyprland/hyprland-surface-v1.xml");
+hyprland_protocol!(
+  toplevel_mapping,
+  "protocols/hyprland/hyprland-toplevel-mapping-v1.xml",
+  wayland_protocols::ext::foreign_toplevel_list::v1::client,
+  wayland_protocols_wlr::foreign_toplevel::v1::client
+);

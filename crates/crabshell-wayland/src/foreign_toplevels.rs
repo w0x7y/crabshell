@@ -1,7 +1,8 @@
 //! Every program's windows, through
 //! `wlr-foreign-toplevel-management-unstable-v1`: their titles, app ids,
 //! outputs and states, and requests to activate, close, maximize,
-//! minimize and fullscreen them.
+//! minimize and fullscreen them. On Hyprland,
+//! `hyprland-toplevel-mapping-v1` gives each one's window address.
 
 use std::panic::{self, AssertUnwindSafe};
 
@@ -18,6 +19,12 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_m
   self, ZwlrForeignToplevelManagerV1,
 };
 
+use crate::hyprland::toplevel_mapping::hyprland_toplevel_mapping_manager_v1::{
+  self, HyprlandToplevelMappingManagerV1,
+};
+use crate::hyprland::toplevel_mapping::hyprland_toplevel_window_mapping_handle_v1::{
+  self, HyprlandToplevelWindowMappingHandleV1,
+};
 use crate::platform::Platform;
 
 /// The longest title or app id kept, in bytes.
@@ -48,6 +55,10 @@ pub struct Toplevel {
   pub fullscreen: bool,
   /// The id of the window it belongs to, such as a dialog's main window.
   pub parent: Option<u64>,
+  /// Hyprland's address for it, such as `0x55d4c8a3b0c0`, as
+  /// `HyprlandToplevel::address` has it. `None` elsewhere, and until
+  /// Hyprland answers.
+  pub hyprland_address: Option<String>,
 }
 
 /// The toplevels, once a watch asked for them.
@@ -65,10 +76,14 @@ pub(crate) struct Foreign {
   on_change: Option<Watch>,
   /// The toplevel last asked to be activated, until it is sent.
   activating: Option<u64>,
+  /// The ids activated since the watch started, the last one first.
+  recent: Vec<u64>,
+  /// Hyprland's mapping to window addresses, if it has one.
+  mapping: Option<HyprlandToplevelMappingManagerV1>,
 }
 
 /// What [`Platform::watch_toplevels`] calls.
-type Watch = Box<dyn FnMut(&[Toplevel])>;
+type Watch = Box<dyn FnMut(&[Toplevel], &[u64])>;
 
 impl Foreign {
   fn handle(&self, id: u64) -> Option<&ZwlrForeignToplevelHandleV1> {
@@ -105,6 +120,8 @@ struct Handle {
   pending: State,
   /// As of the last `done`; `None` before the first, when it isn't listed.
   current: Option<State>,
+  /// What Hyprland's mapping said, formatted as its IPC does.
+  address: Option<String>,
 }
 
 impl Drop for Handle {
@@ -127,19 +144,23 @@ struct State {
 
 impl Platform {
   /// Calls `on_change` with every toplevel, in the order the compositor
-  /// announced them: after the next dispatch, then after each dispatch
-  /// that changed one. It replaces any watch set before. If it panics, the
-  /// panic is logged and the watch kept.
+  /// announced them, and the ids of those activated since the first
+  /// watch, the last one first: after the next dispatch, then after each
+  /// dispatch that changed one. It replaces any watch set before. If it
+  /// panics, the panic is logged and the watch kept.
   ///
   /// The first watch binds `zwlr_foreign_toplevel_manager_v1`, so a shell
   /// that never asks hears nothing of other windows. Without it, the list
-  /// stays empty, and that is logged.
-  pub fn watch_toplevels(&mut self, on_change: impl FnMut(&[Toplevel]) + 'static) {
+  /// stays empty, and that is logged. It binds Hyprland's
+  /// `hyprland_toplevel_mapping_manager_v1` too, where there is one.
+  pub fn watch_toplevels(&mut self, on_change: impl FnMut(&[Toplevel], &[u64]) + 'static) {
     self.foreign.on_change = Some(Box::new(on_change));
     self.foreign.changed = true;
     if std::mem::replace(&mut self.foreign.asked, true) {
       return;
     }
+    // Before the toplevels, so each can be mapped as it comes.
+    self.foreign.mapping = self.registry.bind_one(&self.qh, 1..=1, ()).ok();
     // The handles it announces carry everything from here on.
     let bound = self
       .registry
@@ -254,11 +275,13 @@ impl Platform {
           minimized: state.minimized,
           fullscreen: state.fullscreen,
           parent: state.parent,
+          hyprland_address: handle.address.clone(),
         })
       })
       .collect();
+    let recent = &self.foreign.recent;
     if let Some(on_change) = &mut self.foreign.on_change
-      && let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| on_change(&list)))
+      && let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| on_change(&list, recent)))
     {
       let message = crate::events::panic_message(payload.as_ref());
       tracing::error!("a toplevel watch panicked: {message}");
@@ -279,7 +302,7 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Platform {
     event: zwlr_foreign_toplevel_manager_v1::Event,
     _: &(),
     _: &Connection,
-    _: &QueueHandle<Platform>,
+    qh: &QueueHandle<Platform>,
   ) {
     let foreign = &mut platform.foreign;
     match event {
@@ -291,11 +314,15 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Platform {
           toplevel.destroy();
           return;
         }
+        if let Some(mapping) = &foreign.mapping {
+          mapping.get_window_for_toplevel_wlr(&toplevel, qh, foreign.next);
+        }
         foreign.handles.push(Handle {
           proxy: toplevel,
           id: foreign.next,
           pending: State::default(),
           current: None,
+          address: None,
         });
         foreign.next += 1;
       }
@@ -303,6 +330,7 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Platform {
         tracing::info!("the compositor stopped listing windows");
         foreign.changed |= !foreign.handles.is_empty();
         foreign.handles.clear();
+        foreign.recent.clear();
       }
       _ => {}
     }
@@ -362,10 +390,16 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Platform {
       Event::Done if handle.current.as_ref() != Some(&handle.pending) => {
         handle.current = Some(handle.pending.clone());
         foreign.changed = true;
+        if handle.pending.activated {
+          let id = handle.id;
+          foreign.recent.retain(|recent| *recent != id);
+          foreign.recent.insert(0, id);
+        }
       }
       Event::Closed => {
         foreign.changed |= handle.current.is_some();
         let closed = foreign.handles.remove(index).id;
+        foreign.recent.retain(|recent| *recent != closed);
         // The protocol doesn't promise to tell a child its parent went;
         // wlroots does, others may not.
         for other in &mut foreign.handles {
@@ -383,6 +417,48 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Platform {
         }
       }
       _ => {}
+    }
+  }
+}
+
+impl Dispatch<HyprlandToplevelMappingManagerV1, ()> for Platform {
+  fn event(
+    _: &mut Platform,
+    _: &HyprlandToplevelMappingManagerV1,
+    _: hyprland_toplevel_mapping_manager_v1::Event,
+    _: &(),
+    _: &Connection,
+    _: &QueueHandle<Platform>,
+  ) {
+  }
+}
+
+impl Dispatch<HyprlandToplevelWindowMappingHandleV1, u64> for Platform {
+  fn event(
+    platform: &mut Platform,
+    proxy: &HyprlandToplevelWindowMappingHandleV1,
+    event: hyprland_toplevel_window_mapping_handle_v1::Event,
+    id: &u64,
+    _: &Connection,
+    _: &QueueHandle<Platform>,
+  ) {
+    use hyprland_toplevel_window_mapping_handle_v1::Event;
+    proxy.destroy();
+    let Event::WindowAddress {
+      address_hi,
+      address,
+    } = event
+    else {
+      return;
+    };
+    let foreign = &mut platform.foreign;
+    // A toplevel that closed meanwhile isn't here.
+    if let Some(handle) = foreign.handles.iter_mut().find(|handle| handle.id == *id) {
+      handle.address = Some(format!(
+        "0x{:x}",
+        u64::from(address_hi) << 32 | u64::from(address)
+      ));
+      foreign.changed |= handle.current.is_some();
     }
   }
 }

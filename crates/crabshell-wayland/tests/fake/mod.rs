@@ -100,9 +100,11 @@ pub struct Globals {
   /// `wl_data_device_manager` 3, for drags.
   pub data_device: bool,
   /// `zwlr_foreign_toplevel_manager_v1` 3 listing one window, `editor`,
-  /// which logs `activate editor`. The layer surfaces then log
+  /// and those a test opens; see `foreign.rs`. The layer surfaces then log
   /// `keyboard <interactivity>`, `layer commit` and `layer destroyed`.
   pub toplevels: bool,
+  /// Hyprland's `hyprland_toplevel_mapping_manager_v1` beside them.
+  pub toplevel_mapping: bool,
   /// Answers frame callbacks only at vblanks this far apart, as a screen
   /// does, instead of at the next commit.
   pub vblank: Option<Duration>,
@@ -144,6 +146,7 @@ impl Fake {
       copying: false,
       tokens: 0,
       dnd: dnd::Dnd::default(),
+      foreign: foreign::Foreign::default(),
     };
     let thread = std::thread::spawn(move || serve(ours, state, received));
     let fake = Fake {
@@ -223,7 +226,7 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
     capture::globals(&handle);
   }
   if state.globals.toplevels {
-    foreign::globals(&handle);
+    foreign::globals(&handle, state.globals.toplevel_mapping);
   }
   handle
     .insert_client(stream, Arc::new(Gone))
@@ -296,6 +299,7 @@ pub struct State {
   /// The activation tokens handed out.
   tokens: u32,
   dnd: dnd::Dnd,
+  foreign: foreign::Foreign,
 }
 
 impl State {

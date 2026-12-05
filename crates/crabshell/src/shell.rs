@@ -1761,7 +1761,7 @@ impl ShellExt for Cx {
     };
     service.toplevels.set(Some(toplevels));
     service.with_platform("cx.toplevels", move |platform| {
-      platform.watch_toplevels(move |now| set_if_changed(list, now));
+      platform.watch_toplevels(move |now, _| set_if_changed(list, now));
     });
     toplevels
   }

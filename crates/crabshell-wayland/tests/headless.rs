@@ -3415,7 +3415,7 @@ type Heard = Rc<RefCell<(Vec<Toplevel>, u32)>>;
 fn watch_toplevels(shell: &mut Shell) -> Heard {
   let heard = Heard::default();
   let log = Rc::clone(&heard);
-  shell.event_loop.platform().watch_toplevels(move |list| {
+  shell.event_loop.platform().watch_toplevels(move |list, _| {
     let mut log = log.borrow_mut();
     *log = (list.to_vec(), log.1 + 1);
   });
@@ -3634,7 +3634,7 @@ fn a_toplevel_watch_that_panics_is_logged_and_the_shell_goes_on() {
   shell
     .event_loop
     .platform()
-    .watch_toplevels(|_| panic!("toplevel panic"));
+    .watch_toplevels(|_, _| panic!("toplevel panic"));
   run_until(&mut shell.event_loop, "the panic logged", |_| {
     logs
       .text()
@@ -4122,7 +4122,7 @@ fn views_of_windows_show_their_pixels_and_keep_the_last_frame() {
   let log = Rc::clone(&heard);
   event_loop
     .platform()
-    .watch_toplevels(move |list| *log.borrow_mut() = list.to_vec());
+    .watch_toplevels(move |list, _| *log.borrow_mut() = list.to_vec());
   // An id no window has yet is waited for.
   let source = cx.signal(CaptureSource::Toplevel(u64::MAX));
   let viewer = PanelWindow::new(&Output::new("HEADLESS-1"))

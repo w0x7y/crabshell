@@ -1245,6 +1245,7 @@ Rules settled while building `crabshell-render` (0.15):
 | `wl_data_device_manager`                                                                                                                                                  | The clipboard                                                                                        |
 | `ext_idle_notifier_v1`, `zwp_idle_inhibit_manager_v1`                                                                                                                     | Idle watches and inhibitors (Phase 9)                                                                |
 | `zwlr_foreign_toplevel_manager_v1`                                                                                                                                        | Every program's windows (Phase 10)                                                                   |
+| `hyprland_toplevel_mapping_manager_v1`                                                                                                                                    | Each toplevel's Hyprland address (0.16)                                                              |
 | `ext_image_copy_capture_manager_v1`, `ext_output_image_capture_source_manager_v1`, `ext_foreign_toplevel_list_v1`, `ext_foreign_toplevel_image_capture_source_manager_v1` | `ScreencopyView` (Phase 10)                                                                          |
 | `ext_session_lock_manager_v1`                                                                                                                                             | `cx.session_lock` (Phase 11)                                                                         |
 | `ext_workspace_manager_v1`                                                                                                                                                | `cx.window_manager` (Phase 12)                                                                       |
@@ -1473,7 +1474,12 @@ Rules settled while building `crabshell-wayland` (0.15):
 Rules settled while building `crabshell-wayland` (0.15.1):
 
 - A toplevel activation goes at the end of the turn, after the windows' commits, and waits while any of the shell's layer surfaces was last sent `KeyboardFocus::Exclusive`, so it follows the commit or destroy that lets go, on the same connection. Hyprland refuses a window the focus while an exclusive layer surface holds the keyboard (`rawWindowFocus`, 0.57.2) and, when that surface lets go, focuses the window that had it before. So on Sway too, an activation asked while such a window stays open waits for it to let go. Only the last activation asked waits, one for a window gone by then is dropped, and the wait needs no wakeup: the loop sends it in the turn the window lets go. Proven on the wire with the fake compositor.
-- Hyprland's `zwlr_foreign_toplevel_handle_v1.activate` calls `activate(true)`, which ignores `misc:focus_on_activate` (checked in 0.41, 0.48 and 0.57.2), so `cx.toplevels().activate(id)` focuses a switcher's pick on Hyprland as on Sway and niri, with no Hyprland address. `hyprland_toplevel_mapping_manager_v1` isn't bound.
+- Hyprland's `zwlr_foreign_toplevel_handle_v1.activate` calls `activate(true)`, which ignores `misc:focus_on_activate` (checked in 0.41, 0.48 and 0.57.2), so `cx.toplevels().activate(id)` focuses a switcher's pick on Hyprland as on Sway and niri, with no Hyprland address.
+
+Rules settled while building `crabshell-wayland` (0.16):
+
+- The first `watch_toplevels` binds Hyprland's `hyprland_toplevel_mapping_manager_v1` version 1 where it is offered, before the toplevel manager, and asks it for each toplevel's window address as the toplevel is announced. The answer is kept as `0x` and lowercase hex, as Hyprland's IPC writes `address`, and a `failed` leaves it `None`. Each mapping handle is destroyed at its answer. Proven with the fake compositor, which offers the protocol's server side.
+- The watch also hears the ids of the toplevels activated since the first watch, the last one first: a `done` that says `activated` moves its toplevel to the front, and a `closed` or `finished` takes it out. A window focused before the shell started is in it only once the compositor says it is activated, which every compositor does for the focused window when the manager is bound.
 
 ## Services
 
@@ -1902,6 +1908,11 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 ### Fixes in 0.15.1
 
 - A window switcher that holds the keyboard exclusively and calls `cx.toplevels().activate(id)` as it closes now focuses its pick on Hyprland. The activation used to reach the compositor before the commit that let go of the keyboard, so Hyprland refused it and gave the focus back to the old window. It now goes after that commit, or after the switcher's window is destroyed, and the 60 to 80 ms timer configs used is no longer needed.
+
+### Breaking changes in 0.16
+
+- `Toplevel` has the new field `hyprland_address`, so a struct literal or an exhaustive pattern of it needs it.
+- `Platform::watch_toplevels` calls its closure with a second argument, the ids of the toplevels activated since the first watch, the last one first.
 
 ## Rules for AI agents
 
