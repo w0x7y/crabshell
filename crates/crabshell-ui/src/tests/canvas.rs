@@ -666,6 +666,56 @@ fn a_rounded_polygon_keeps_straight_and_unrounded_corners_sharp_and_refuses_bad_
   );
 }
 
+#[test]
+fn append_adds_the_other_paths_pieces_each_starting_its_own() {
+  let p = Point::new;
+  let square = Path::rect(Rect::new(0.0, 0.0, 10.0, 10.0));
+  let tick = Path::new().move_to(p(1.0, 1.0)).line_to(p(2.0, 2.0));
+  let both = square.clone().append(&tick);
+  assert_eq!(both.commands()[..5], square.commands()[..]);
+  assert_eq!(both.commands()[5..], tick.commands()[..]);
+  // A path that starts with an arc, as a rounded polygon does, or with a
+  // line, starts a piece where it would alone instead of joining the last.
+  let ring =
+    Path::circle(p(5.0, 5.0), 4.0).append(&Path::rounded_rect(Rect::new(3.0, 3.0, 4.0, 4.0), 1.0));
+  let inner = Path::rounded_polygon(&[p(3.0, 3.0), p(7.0, 3.0), p(7.0, 7.0)], 1.0);
+  let joined = rounded(&square.clone().append(&inner));
+  let PathCommand::Arc {
+    center,
+    radius,
+    start,
+    ..
+  } = inner.commands()[0]
+  else {
+    panic!("a rounded polygon starts with an arc");
+  };
+  let (sin, cos) = start.to_radians().sin_cos();
+  let begin = rounded(&Path::new().move_to(p(center.x + radius * cos, center.y + radius * sin)));
+  assert_eq!(joined[5], begin[0]);
+  assert_eq!(joined[6..], rounded(&inner)[..]);
+  let line = square
+    .clone()
+    .append(&Path::new().close().line_to(p(3.0, 4.0)));
+  assert_eq!(
+    line.commands()[5..],
+    [
+      PathCommand::MoveTo(p(3.0, 4.0)),
+      PathCommand::LineTo(p(3.0, 4.0))
+    ]
+  );
+  // An empty path adds nothing, and an empty one takes the other whole.
+  assert_eq!(square.clone().append(&Path::new()), square);
+  assert_eq!(Path::new().append(&tick), tick);
+  assert_eq!(
+    ring
+      .commands()
+      .iter()
+      .filter(|c| matches!(c, PathCommand::MoveTo(_)))
+      .count(),
+    2
+  );
+}
+
 /// The wallpaper's outline on a 1920 by 1080 frame, clockwise, with a
 /// drawer `open` of its 400 pixels out of the top edge between 560 and
 /// 1360.

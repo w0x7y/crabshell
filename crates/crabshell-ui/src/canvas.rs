@@ -160,6 +160,37 @@ impl Path {
     self.with(PathCommand::Close)
   }
 
+  /// Adds `other`'s pieces after this path's, as Qt's
+  /// `QPainterPath::addPath` does. Its first piece starts where it would
+  /// alone, never joined to this path's last. A fill uses the nonzero
+  /// rule, so for a ring wind the inner piece the other way, such as a
+  /// rounded polygon with its corners in reverse order.
+  pub fn append(mut self, other: &Path) -> Path {
+    // A close before anything is drawn closes nothing alone.
+    let rest = other
+      .commands
+      .iter()
+      .skip_while(|command| matches!(command, PathCommand::Close));
+    let start = match rest.clone().next() {
+      Some(PathCommand::LineTo(to)) => Some(*to),
+      Some(PathCommand::QuadTo { control, .. }) => Some(*control),
+      Some(PathCommand::CubicTo { first, .. }) => Some(*first),
+      Some(PathCommand::Arc {
+        center,
+        radius,
+        start,
+        ..
+      }) => {
+        let (sin, cos) = start.to_radians().sin_cos();
+        Some(Point::new(center.x + radius * cos, center.y + radius * sin))
+      }
+      _ => None,
+    };
+    self.commands.extend(start.map(PathCommand::MoveTo));
+    self.commands.extend(rest.copied());
+    self
+  }
+
   /// A rectangle.
   pub fn rect(rect: Rect) -> Path {
     Path::new()

@@ -154,9 +154,19 @@ let ring = Canvas::new(move |pen| {
           points into a closed shape with every corner rounded by an arc
           touching both edges, shrunk to fit short ones, and
           <code>Path::rounded_polygon_corners(&amp;[(point, radius)])</code>
-          gives each corner its own radius. <code>length()</code>,
-          <code>sample(t)</code> and <code>tangent(t)</code> measure and query
-          points and angles along any path, as used by
+          gives each corner its own radius. <code>a.append(&amp;b)</code> adds
+          <code>b</code>'s pieces after <code>a</code>'s, each starting its own.
+          Fills use the nonzero rule, so for a ring append an inset copy wound
+          the other way, such as the same corners reversed:
+        </p>
+        <pre><code class="rs">let inner: Vec&lt;(Point, f32)&gt; = inset.iter().rev().copied().collect();
+let ring = Path::rounded_polygon_corners(&amp;outline)
+  .append(&amp;Path::rounded_polygon_corners(&amp;inner));
+pen.fill(&amp;ring, ACCENT);</code></pre>
+        <p>
+          <code>length()</code>, <code>sample(t)</code> and
+          <code>tangent(t)</code> measure and query points and angles along any
+          path, as used by
           <a href="motion.html#path-animation"
             ><code>cx.path_animation</code></a
           >

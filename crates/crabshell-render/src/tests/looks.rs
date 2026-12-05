@@ -274,6 +274,43 @@ fn rounded_polygons() {
   });
 }
 
+/// A ring filled from one path: a rounded notched outline with an inset
+/// copy appended, its corners reversed so the nonzero fill leaves the
+/// middle open.
+#[test]
+fn appended_ring() {
+  check("appended_ring", (90.0, 70.0), |scene| {
+    let p = Point::new;
+    let canvas = Canvas::new(move |pen| {
+      let outline = [
+        (p(4.0, 4.0), 12.0),
+        (p(82.0, 4.0), 12.0),
+        (p(82.0, 62.0), 12.0),
+        (p(44.0, 62.0), 6.0),
+        (p(36.0, 46.0), 6.0),
+        (p(4.0, 46.0), 12.0),
+      ];
+      let inset = [
+        (p(12.0, 12.0), 4.0),
+        (p(74.0, 12.0), 4.0),
+        (p(74.0, 54.0), 4.0),
+        (p(49.0, 54.0), 14.0),
+        (p(41.0, 38.0), 14.0),
+        (p(12.0, 38.0), 4.0),
+      ];
+      let inner: Vec<(Point, f32)> = inset.iter().rev().copied().collect();
+      let ring =
+        Path::rounded_polygon_corners(&outline).append(&Path::rounded_polygon_corners(&inner));
+      pen.fill(&ring, Color::hex("#a6e3a1"));
+    })
+    .style(Style::new().width(86.0).height(66.0));
+    scene
+      .panel()
+      .style(Style::new().background(Color::hex("#1e1e2e")))
+      .child(Row::new().padding(2, 2).align(Align::Start).child(canvas))
+  });
+}
+
 /// Windows 95's raised button and sunken field, each one border of two
 /// rings; an etched group box whose title sits on its top line; and a
 /// rounded card with a wider accent side.
