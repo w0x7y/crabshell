@@ -9,12 +9,13 @@ use crabshell_reactive::{Signal, untrack};
 use crate::access::AccessEvent;
 use crate::cx::{Anchor, Cx};
 use crate::input::{CursorShape, Handler, run_isolated};
+use crate::keyboard::{KeyEvent, KeyHandler};
 use crate::prop::{IntoProp, Prop};
 use crate::region::Region;
 use crate::style::Style;
 use crate::tree::{Tree, borrow};
 use crate::widgets::{Button, Column, Stack, Widget};
-use crate::window::{Anchors, Hints, Output, Window};
+use crate::window::{Anchors, DEFAULT_NAMESPACE, Hints, Output, Window};
 
 pub(crate) type CloseHandler = Rc<Handler<dyn Fn(&Cx)>>;
 
@@ -34,6 +35,7 @@ pub(crate) type CloseHandler = Rc<Handler<dyn Fn(&Cx)>>;
 /// ```
 pub struct FloatingWindow {
   pub(crate) title: Option<Prop<String>>,
+  pub(crate) app_id: Option<Prop<String>>,
   pub(crate) width: Option<Prop<u32>>,
   pub(crate) height: Option<Prop<u32>>,
   pub(crate) min_size: Option<Prop<(u32, u32)>>,
@@ -41,7 +43,10 @@ pub struct FloatingWindow {
   pub(crate) maximized: Option<Prop<bool>>,
   pub(crate) fullscreen: Option<Prop<bool>>,
   pub(crate) visible: Option<Prop<bool>>,
+  pub(crate) fit_content: Option<Prop<bool>>,
   pub(crate) hints: Hints,
+  pub(crate) on_key: Option<KeyHandler>,
+  pub(crate) on_key_release: Option<KeyHandler>,
   pub(crate) on_close: Option<CloseHandler>,
   pub(crate) style: Option<Prop<Style>>,
   pub(crate) title_bar: Option<Box<dyn Widget>>,
@@ -62,6 +67,7 @@ impl FloatingWindow {
   pub fn new() -> FloatingWindow {
     FloatingWindow {
       title: None,
+      app_id: None,
       width: None,
       height: None,
       min_size: None,
@@ -69,7 +75,10 @@ impl FloatingWindow {
       maximized: None,
       fullscreen: None,
       visible: None,
+      fit_content: None,
       hints: Hints::default(),
+      on_key: None,
+      on_key_release: None,
       on_close: None,
       style: None,
       title_bar: None,
@@ -80,6 +89,16 @@ impl FloatingWindow {
   /// Sets the title the compositor shows, as in a title bar or task list.
   pub fn title(mut self, title: impl IntoProp<String>) -> FloatingWindow {
     self.title = Some(title.into_prop());
+    self
+  }
+
+  /// Sets the app id, which compositors match window rules on and task
+  /// lists group by, such as Hyprland's `class` and Sway's `app_id`. The
+  /// default is `"crabshell"`, which also replaces an id holding a NUL
+  /// byte. Give each kind of window its own, such as
+  /// `"my-shell.settings"`, to tell them apart.
+  pub fn app_id(mut self, app_id: impl IntoProp<String>) -> FloatingWindow {
+    self.app_id = Some(app_id.into_prop());
     self
   }
 
@@ -107,6 +126,18 @@ impl FloatingWindow {
   /// 0 leaves a side free.
   pub fn max_size(mut self, size: impl IntoProp<(u32, u32)>) -> FloatingWindow {
     self.max_size = Some(size.into_prop());
+    self
+  }
+
+  /// Sizes each side whose [`width`](Self::width) or
+  /// [`height`](Self::height) is unset from the window's content, title
+  /// bar included, and pins that side's minimum and maximum to it, so
+  /// the user can't resize it and Sway and Hyprland float the window
+  /// when both sides fit. The window grows and shrinks when its content
+  /// does. Maximized or fullscreen, it takes the compositor's size.
+  /// `false` by default.
+  pub fn fit_content(mut self, fit: impl IntoProp<bool>) -> FloatingWindow {
+    self.fit_content = Some(fit.into_prop());
     self
   }
 
@@ -195,6 +226,40 @@ impl FloatingWindow {
     self
   }
 
+  /// Runs `handler` for each key the window gets that its focused button
+  /// didn't use, as [`PanelWindow::on_key`](crate::PanelWindow::on_key)
+  /// does: it returns `true` when it used the key, and otherwise Tab,
+  /// Enter and Space do what they do by default. For Escape to close,
+  /// call [`Cx::close_window`] from it.
+  ///
+  /// ```
+  /// use crabshell_ui::{FloatingWindow, Key};
+  ///
+  /// let dialog = FloatingWindow::new().on_key(|cx, event| {
+  ///     let escape = event.key == Key::Escape;
+  ///     if escape {
+  ///         cx.close_window();
+  ///     }
+  ///     escape
+  /// });
+  /// ```
+  pub fn on_key(mut self, handler: impl Fn(&Cx, &KeyEvent) -> bool + 'static) -> FloatingWindow {
+    self.on_key = Some(Rc::new(Handler::new(handler)));
+    self
+  }
+
+  /// Runs `handler` for each key let go while the window has the
+  /// keyboard, as
+  /// [`PanelWindow::on_key_release`](crate::PanelWindow::on_key_release)
+  /// does.
+  pub fn on_key_release(mut self, handler: impl Fn(&Cx, &KeyEvent) + 'static) -> FloatingWindow {
+    self.on_key_release = Some(Rc::new(Handler::new(move |cx: &Cx, event: &KeyEvent| {
+      handler(cx, event);
+      false
+    })));
+    self
+  }
+
   /// Runs `handler` when the user or compositor asks the window to close,
   /// as with a title bar's close button. Without one, the window hides
   /// until `visible` turns false and true again.
@@ -262,6 +327,11 @@ pub struct FloatingConfig {
   /// Whether it draws its own title bar, so it asks for none from the
   /// compositor.
   pub title_bar: bool,
+  /// The app id.
+  pub app_id: String,
+  /// Which sides, width then height, fit the content: the window keeps
+  /// its own size on them whatever size the compositor gives.
+  pub fits: (bool, bool),
 }
 
 /// What a widget asked of the floating window it is in. Moving and
@@ -280,12 +350,14 @@ pub enum WindowRequest {
 /// A floating window's settings in its tree.
 pub(crate) struct FloatingState {
   title: String,
-  width: u32,
-  height: u32,
+  app_id: String,
+  /// As set; 0 is unset, which the default size or the content fills.
+  pub(crate) width: u32,
+  pub(crate) height: u32,
   min_size: (u32, u32),
   max_size: (u32, u32),
-  maximized: bool,
-  fullscreen: bool,
+  pub(crate) maximized: bool,
+  pub(crate) fullscreen: bool,
   visible: bool,
   title_bar: bool,
   /// Closed with no `on_close`: hidden until `visible` turns false.
@@ -353,25 +425,35 @@ impl Window {
   pub fn floating_config(&self) -> Option<FloatingConfig> {
     let tree = self.tree.borrow();
     let floating = tree.floating.as_ref()?;
-    let (width, height) = FloatingWindow::DEFAULT_SIZE;
+    let (default_width, default_height) = FloatingWindow::DEFAULT_SIZE;
+    // Before the first layout, nothing is fitted yet.
+    let (fit_width, fit_height) = tree.fit_axes();
+    let (fitted_width, fitted_height) = tree.surface.fitted;
+    let fit_width = fit_width && fitted_width > 0;
+    let fit_height = fit_height && fitted_height > 0;
+    let side = |fit: bool, fitted: u32, asked: u32, default: u32| match () {
+      _ if fit => fitted,
+      _ if asked == 0 => default,
+      _ => asked,
+    };
+    let pin = |limit: (u32, u32)| {
+      (
+        if fit_width { fitted_width } else { limit.0 },
+        if fit_height { fitted_height } else { limit.1 },
+      )
+    };
     Some(FloatingConfig {
       title: floating.title.clone(),
-      width: if floating.width == 0 {
-        width
-      } else {
-        floating.width
-      },
-      height: if floating.height == 0 {
-        height
-      } else {
-        floating.height
-      },
-      min_size: floating.min_size,
-      max_size: floating.max_size,
+      width: side(fit_width, fitted_width, floating.width, default_width),
+      height: side(fit_height, fitted_height, floating.height, default_height),
+      min_size: pin(floating.min_size),
+      max_size: pin(floating.max_size),
       maximized: floating.maximized,
       fullscreen: floating.fullscreen,
       shown: floating.visible && !floating.dismissed,
       title_bar: floating.title_bar,
+      app_id: floating.app_id.clone(),
+      fits: (fit_width, fit_height),
     })
   }
 
@@ -474,11 +556,11 @@ impl Tree {
     on_close: Signal<Option<CloseHandler>>,
     title_bar: bool,
   ) {
-    let (width, height) = FloatingWindow::DEFAULT_SIZE;
     self.floating = Some(FloatingState {
       title: String::new(),
-      width,
-      height,
+      app_id: String::from(DEFAULT_NAMESPACE),
+      width: 0,
+      height: 0,
       min_size: (0, 0),
       max_size: (0, 0),
       maximized: false,
@@ -492,6 +574,7 @@ impl Tree {
     let root = self.root;
     let FloatingWindow {
       title,
+      app_id,
       width,
       height,
       min_size,
@@ -499,7 +582,10 @@ impl Tree {
       maximized,
       fullscreen,
       visible,
+      fit_content,
       hints,
+      on_key,
+      on_key_release,
       on_close: _,
       style,
       title_bar: _,
@@ -510,11 +596,24 @@ impl Tree {
         tree.node_event(root, AccessEvent::NameChanged);
       }
     });
+    self.keyboard.handler = on_key;
+    self.keyboard.release = on_key_release;
+    self.bind_opt(root, app_id, "app_id", |tree, _, value| {
+      tree.set_floating(|f| &mut f.app_id, value);
+    });
+    // Which sides fit depends on the size settings, so each lays out again.
     self.bind_opt(root, width, "width", |tree, _, value| {
-      tree.set_floating(|f| &mut f.width, value);
+      tree.needs_layout |= tree.set_floating(|f| &mut f.width, value);
     });
     self.bind_opt(root, height, "height", |tree, _, value| {
-      tree.set_floating(|f| &mut f.height, value);
+      tree.needs_layout |= tree.set_floating(|f| &mut f.height, value);
+    });
+    self.bind_opt(root, fit_content, "fit_content", |tree, _, value| {
+      if tree.surface.fit_content != value {
+        tree.surface.fit_content = value;
+        tree.surface.changed = true;
+        tree.needs_layout = true;
+      }
     });
     self.bind_opt(root, min_size, "min_size", |tree, _, value| {
       tree.set_floating(|f| &mut f.min_size, value);
@@ -523,10 +622,10 @@ impl Tree {
       tree.set_floating(|f| &mut f.max_size, value);
     });
     self.bind_opt(root, maximized, "maximized", |tree, _, value| {
-      tree.set_floating(|f| &mut f.maximized, value);
+      tree.needs_layout |= tree.set_floating(|f| &mut f.maximized, value);
     });
     self.bind_opt(root, fullscreen, "fullscreen", |tree, _, value| {
-      tree.set_floating(|f| &mut f.fullscreen, value);
+      tree.needs_layout |= tree.set_floating(|f| &mut f.fullscreen, value);
     });
     self.bind_opt(root, visible, "visible", |tree, _, value| {
       // Hiding forgets a close, so showing again shows.

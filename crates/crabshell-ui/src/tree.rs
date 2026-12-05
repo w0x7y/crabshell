@@ -756,8 +756,6 @@ impl Tree {
     children
   }
 
-  /// Which panel sides fit their content: each side left at 0 and not
-  /// anchored to both opposite edges while `fit_content` is true.
   /// The size a panel asks for: its own sides, or the fitted ones.
   pub(crate) fn requested_size(&self) -> (u32, u32) {
     let (fit_w, fit_h) = self.fit_axes();
@@ -776,9 +774,20 @@ impl Tree {
     )
   }
 
+  /// Which sides fit their content while `fit_content` is true: a
+  /// panel's sides left at 0 and not anchored to both opposite edges, a
+  /// floating window's unset sides.
   pub(crate) fn fit_axes(&self) -> (bool, bool) {
-    if !self.surface.fit_content || self.popup.is_some() || self.floating.is_some() {
+    if !self.surface.fit_content || self.popup.is_some() {
       return (false, false);
+    }
+    // A floating window fits each side it leaves unset, unless the
+    // compositor sizes it whole.
+    if let Some(floating) = &self.floating {
+      if floating.maximized || floating.fullscreen {
+        return (false, false);
+      }
+      return (floating.width == 0, floating.height == 0);
     }
     let anchors = self.surface.anchors;
     let width = self.surface.width == 0

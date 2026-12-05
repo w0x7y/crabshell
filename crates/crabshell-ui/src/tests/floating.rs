@@ -5,6 +5,7 @@ use crate::{
   Button, CursorShape, Edge, FloatingConfig, FloatingWindow, Icon, Point, PointerButton, Row, Size,
   Spacer, Style, Text, Window, WindowRequest,
 };
+use crate::{Key, KeyEvent, Modifiers};
 
 fn shown(window: &Window) -> FloatingConfig {
   window.floating_config().expect("a floating window")
@@ -45,6 +46,8 @@ fn settings_reach_the_config_and_changes_are_reported() {
       fullscreen: false,
       shown: true,
       title_bar: false,
+      app_id: String::from("crabshell"),
+      fits: (false, false),
     }
   );
   big.set(true);
@@ -369,5 +372,168 @@ fn close_window_outside_a_floating_window_is_logged() {
   assert!(
     logs.contains("close_window works only in a floating window"),
     "{logs}"
+  );
+}
+
+#[test]
+fn the_app_id_defaults_to_crabshells_and_follows_its_binding() {
+  let mut h = Harness::new();
+  let plain = build(&mut h, FloatingWindow::new());
+  assert_eq!(shown(&plain).app_id, "crabshell");
+  let dialog = h.cx.signal(false);
+  let window = build(
+    &mut h,
+    FloatingWindow::new().app_id(move || {
+      if dialog.get() {
+        "shell.dialog".to_owned()
+      } else {
+        "shell.notes".to_owned()
+      }
+    }),
+  );
+  assert_eq!(shown(&window).app_id, "shell.notes");
+  window.take_surface_changed();
+  dialog.set(true);
+  h.frame(&window);
+  assert!(window.take_surface_changed());
+  assert_eq!(shown(&window).app_id, "shell.dialog");
+}
+
+fn key(key: Key) -> KeyEvent {
+  KeyEvent {
+    key,
+    text: None,
+    modifiers: Modifiers::default(),
+    repeat: false,
+  }
+}
+
+#[test]
+fn escape_reaches_a_floating_windows_on_key_and_releases_its_on_key_release() {
+  let mut h = Harness::new();
+  let open = h.cx.signal(true);
+  let released = h.cx.signal(Vec::new());
+  let window = build(
+    &mut h,
+    FloatingWindow::new()
+      .visible(move || open.get())
+      .on_close(move |_| open.set(false))
+      .on_key(|cx, event| {
+        let escape = event.key == Key::Escape;
+        if escape {
+          cx.close_window();
+        }
+        escape
+      })
+      .on_key_release(move |_, event| released.update(|keys| keys.push(event.key.clone())))
+      .child(Button::new(Text::new("OK"))),
+  );
+  window.keyboard_enter();
+  window.key(&key(Key::Character('a')));
+  assert!(open.get_untracked(), "only Escape closes");
+  window.key_release(&key(Key::Character('a')));
+  window.key(&key(Key::Escape));
+  h.frame(&window);
+  assert!(!open.get_untracked(), "Escape closed it");
+  assert_eq!(released.get_untracked(), [Key::Character('a')]);
+}
+
+#[test]
+fn panicking_floating_key_handlers_are_logged_with_their_path() {
+  let mut h = Harness::new();
+  let window = build(
+    &mut h,
+    FloatingWindow::new()
+      .on_key(|_, _| panic!("key failure"))
+      .on_key_release(|_, _| panic!("release failure"))
+      .child(Button::new(Text::new("OK"))),
+  );
+  window.keyboard_enter();
+  let logs = capture_logs(|| {
+    window.key(&key(Key::Tab));
+    window.key_release(&key(Key::Tab));
+  });
+  for name in ["on_key", "on_key_release"] {
+    assert!(
+      logs.contains(&format!(
+        "handler FloatingWindow.{name} panicked and is disabled"
+      )),
+      "{logs}"
+    );
+  }
+  // The window keeps running: Tab still moves the focus.
+  window.key(&key(Key::Tab));
+  assert!(window.focused().is_some());
+}
+
+#[test]
+fn fit_content_sizes_the_window_from_its_content_and_pins_its_limits() {
+  let mut h = Harness::new();
+  let wide = h.cx.signal(false);
+  let fit = h.cx.signal(true);
+  let body = move || {
+    let width = if wide.get() { 150.0 } else { 120.0 };
+    Style::new().width(width).height(40.0)
+  };
+  let window = build(
+    &mut h,
+    FloatingWindow::new()
+      .fit_content(move || fit.get())
+      .min_size((10, 10))
+      .title_bar(Row::new().style(Style::new().height(20.0)))
+      .child(Row::new().style(body)),
+  );
+  let config = shown(&window);
+  assert_eq!((config.width, config.height), (120, 60), "the bar's 20 too");
+  assert_eq!((config.min_size, config.max_size), ((120, 60), (120, 60)));
+  assert_eq!(config.fits, (true, true));
+  assert_eq!(window.size(), Size::new(120.0, 60.0));
+
+  window.take_surface_changed();
+  wide.set(true);
+  h.frame(&window);
+  assert!(window.take_surface_changed(), "the content grew");
+  assert_eq!(
+    (shown(&window).width, shown(&window).max_size),
+    (150, (150, 60))
+  );
+
+  // Turned off, it asks for the default size and its own limits again.
+  fit.set(false);
+  h.frame(&window);
+  let config = shown(&window);
+  assert_eq!((config.width, config.height), FloatingWindow::DEFAULT_SIZE);
+  assert_eq!(
+    (config.min_size, config.max_size, config.fits),
+    ((10, 10), (0, 0), (false, false))
+  );
+}
+
+#[test]
+fn fit_content_fits_only_the_unset_sides_and_not_a_maximized_window() {
+  let mut h = Harness::new();
+  let maximized = h.cx.signal(false);
+  let window = build(
+    &mut h,
+    FloatingWindow::new()
+      .fit_content(true)
+      .width(300)
+      .max_size((500, 0))
+      .maximized(move || maximized.get())
+      .child(Row::new().style(Style::new().width(120.0).height(40.0))),
+  );
+  let config = shown(&window);
+  assert_eq!(
+    (config.width, config.height, config.fits),
+    (300, 40, (false, true))
+  );
+  assert_eq!((config.min_size, config.max_size), ((0, 40), (500, 40)));
+
+  maximized.set(true);
+  h.frame(&window);
+  let config = shown(&window);
+  assert_eq!(
+    (config.height, config.fits, config.max_size),
+    (300, (false, false), (500, 0))
   );
 }
