@@ -581,27 +581,18 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "0.15"
-
-[profile.dev]
-opt-level = 1
-
-[profile.dev.package."*"]
-opt-level = 3
-debug-assertions = false
-overflow-checks = false</code></pre>
+crabshell = "0.15"</code></pre>
         <p>
-          <code>crabshell run</code> builds with cargo's dev profile. The two
-          profile sections compile every dependency with full optimization and
-          without debug assertions or overflow checks, once, and your own crate
-          lightly, so an edit rebuilds in about a second while drawing runs at
-          release speed. <code>run</code>, <code>check</code>,
-          <code>preview</code> and <code>measure</code> give cargo these
-          settings themselves, with only line tables as the dependencies' debug
-          info, so a config without the sections builds the same way. They beat
-          the same keys in your <code>Cargo.toml</code>; to change one package,
-          name it in <code>[profile.dev.package.NAME]</code>. The sections keep
-          a plain <code>cargo build</code> the same.
+          It holds no profile. <code>run</code>, <code>check</code>,
+          <code>preview</code> and <code>measure</code> build with cargo's dev
+          profile and give cargo its settings themselves: every dependency once
+          with full optimization, without debug assertions or overflow checks
+          and with only line tables as debug info, and your own crate lightly,
+          so an edit rebuilds in about a second while drawing runs at release
+          speed. They beat the same keys in your <code>Cargo.toml</code>; to
+          change one package, name it in
+          <code>[profile.dev.package.NAME]</code>. A plain
+          <code>cargo build</code> of the config doesn't get them.
         </p>
         <p>
           The package name is yours, and so is anything under

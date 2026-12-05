@@ -106,7 +106,7 @@ A config is a normal Cargo project in `~/.config/crabshell/`, created from a tem
     └── main.rs
 ```
 
-The template's `Cargo.toml` compiles dependencies once with full optimization and without debug assertions or overflow checks, as release does, and the config itself at `opt-level = 1`, so edits rebuild fast and the shell still runs fast. `crabshell run`, `check`, `preview` and `measure` give cargo the same settings themselves, with only line tables as the dependencies' debug info, so a config without the profile builds the same way.
+The template's `Cargo.toml` holds no profile: `crabshell run`, `check`, `preview` and `measure` give cargo one themselves, compiling dependencies once with full optimization, without debug assertions or overflow checks and with only line tables as debug info, and the config itself at `opt-level = 1`, so edits rebuild fast and the shell still runs fast.
 
 ```toml
 [package]
@@ -116,14 +116,6 @@ edition = "2024"
 
 [dependencies]
 crabshell = "0.15"
-
-[profile.dev]
-opt-level = 1
-
-[profile.dev.package."*"]
-opt-level = 3
-debug-assertions = false
-overflow-checks = false
 ```
 
 The whole v0.1 bar as a user writes it, with an Alt+Tab window switcher:
@@ -2103,7 +2095,7 @@ Rules settled while building `crabshell-render` (0.16, goldens):
 - `cx.saved_state("crabshell::launches", …)` is the shell's own, so a config that kept something under that key gets the launch counts' type or a refusal.
 - `Style` has the new public field `rotate_layout`, so a struct literal without `..Style::new()` no longer builds, and the crate and its prelude export `Quarter`, which a glob import can collide with.
 - `Border` holds a `BorderSide` a side in `top`, `right`, `bottom` and `left` in place of `width` and `color`, so a struct literal of it or a read of `border.width` no longer builds: use `Border::all(BorderSide::new(width, color))` and `border.top.width`. The crate and its prelude export `BorderSide`, which a glob import can collide with.
-- `crabshell run`, `check`, `preview` and `measure` now set the dev profile's `opt-level` and the dependencies' `opt-level`, `debug-assertions`, `overflow-checks` and `debug` themselves, which beats the same keys in a config's `Cargo.toml`. A config that wants other values for one package names it in `[profile.dev.package.<name>]`. The first build after the upgrade builds every dependency again.
+- `crabshell run`, `check`, `preview` and `measure` now set the dev profile's `opt-level` and the dependencies' `opt-level`, `debug-assertions`, `overflow-checks` and `debug` themselves, which beats the same keys in a config's `Cargo.toml`. A config that wants other values for one package names it in `[profile.dev.package.<name>]`. The first build after the upgrade builds every dependency again. `crabshell init`'s templates no longer hold `[profile.dev]` and `[profile.dev.package."*"]`; a config made from an older one can drop both, since the CLI's settings win, but a plain `cargo build` of it then builds dependencies unoptimized.
 - After each build and check the build cache keeps only what the newest build and check use, so switching back to an older config or Crabshell version builds its dependencies again.
 - `CanvasOp` has a new variant, `Shadow`, so an exhaustive `match` over it needs an arm for it.
 - Struct literals of `IconPixels` need the new `pixel_art` field.
@@ -2117,7 +2109,7 @@ Rules settled while building `crabshell-render` (0.16, goldens):
 - A PNG, JPEG or WebP over 8192 pixels a side or 24 million pixels, such as an 8K wallpaper (7680×4320), is halved to about the size it is drawn at as it decodes instead of being refused. Files up to 16384 pixels a side load; a JPEG or WebP must still fit 96 MiB decoded whole, and a GIF keeps the old caps.
 - The build cache grew without end: cargo keeps every build's artifacts, so `~/.cache/crabshell/target` reached 58 GB over Crabshell upgrades, toolchain updates and configs switched in with `crabshell use`. Each build and check now removes what no current build uses.
 - `crabshell preview` needed Sway even where labwc was installed; it now runs labwc and wlr-randr without Sway.
-- A config without the template's profile built its dependencies without optimization, so the shell drew slower and used more memory: 29.9 MiB for the template's bar against 16.2 MiB. The CLI now gives cargo the profile itself.
+- A config without the old template's profile built its dependencies without optimization, so the shell drew slower and used more memory: 29.9 MiB for the template's bar against 16.2 MiB. The CLI now gives cargo the profile itself.
 - The GPU renderer reserved wgpu's memory in 128 MiB blocks; with NVIDIA's driver a 1080p wallpaper's draw peaked at 293 MiB and now at 181 MiB, with the same frame times. A config built with debug assertions on in its dependencies no longer turns on Vulkan validation.
 - Each layout used to give taffy the style of every widget, hidden ones and everything in them included, so a long hidden list slowed every animated resize in its window. Hidden widgets are now skipped.
 
