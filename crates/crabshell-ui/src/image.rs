@@ -465,6 +465,9 @@ impl Tree {
     self.bind_opt(id, props.wash, "wash", |tree, id, value| {
       tree.update_image(id, |image| repaint(&mut image.filters.wash, value));
     });
+    self.bind_opt(id, props.thumbnail, "thumbnail", |tree, id, value| {
+      tree.update_image(id, |image| repaint(&mut image.filters.thumbnail, value));
+    });
     self.bind_opt(id, props.playing, "playing", |tree, id, value| {
       tree.update_image(id, |image| repaint(&mut image.playing, value));
     });

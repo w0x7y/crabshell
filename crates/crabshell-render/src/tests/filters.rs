@@ -18,6 +18,7 @@ const NONE: ImageFilters = ImageFilters {
   dither: 0,
   decode_size: None,
   wash: None,
+  thumbnail: None,
 };
 
 /// One premultiplied pixel run through `filters`.

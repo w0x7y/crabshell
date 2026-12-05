@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crabshell_ui::{Fit, ImageFilters};
 use tiny_skia::{IntSize, Pixmap};
 
-use crate::images::{Encoded, filtered};
+use crate::images::Encoded;
 
 /// The most bytes the kept pictures take together; past it, the ones
 /// used longest ago go.
@@ -25,7 +25,7 @@ const MIN_PIXELS: u64 = 256 * 256;
 /// What a kept picture's file starts with, before its key.
 pub(crate) const MAGIC: &[u8] = b"crabshell picture 1\n";
 
-/// `source` made as [`filtered`] makes it, read from the pictures kept
+/// `source` made as [`crate::thumbnails::filtered`] makes it, read from the pictures kept
 /// under `home` when one was made for the same file, size and filters, or
 /// made and kept there. Without a `home`, or for bytes, a small picture
 /// or one with no filter, it is made each time.
@@ -37,7 +37,7 @@ pub(crate) fn kept_or_filtered(
   filters: &ImageFilters,
   scale: f32,
 ) -> Result<Pixmap, String> {
-  let make = || filtered(source, size, fit, filters, scale);
+  let make = || crate::thumbnails::filtered(home, source, size, fit, filters, scale);
   let Some((path, key)) = home.and_then(|home| entry(home, source, size, fit, filters, scale))
   else {
     return make();
@@ -70,6 +70,7 @@ fn entry(
   };
   let unfiltered = ImageFilters {
     decode_size: filters.decode_size,
+    thumbnail: filters.thumbnail,
     ..ImageFilters::default()
   };
   if *filters == unfiltered || u64::from(size.0) * u64::from(size.1) < MIN_PIXELS {

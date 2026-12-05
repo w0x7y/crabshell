@@ -320,6 +320,7 @@ struct FilterKey {
   stylized: [usize; 3],
   decode_size: Option<(u32, u32)>,
   wash: Option<Color>,
+  thumbnail: Option<(u32, u32)>,
 }
 
 impl FilterKey {
@@ -340,6 +341,7 @@ impl FilterKey {
       ],
       decode_size: filters.decode_size,
       wash: filters.wash,
+      thumbnail: filters.thumbnail,
     }
   }
 }

@@ -191,6 +191,7 @@ pub(crate) struct ImageProps {
   pub(crate) dither: Option<Prop<u32>>,
   pub(crate) decode_size: Option<Prop<Option<(u32, u32)>>>,
   pub(crate) wash: Option<Prop<Option<Color>>>,
+  pub(crate) thumbnail: Option<Prop<Option<(u32, u32)>>>,
   pub(crate) playing: Option<Prop<bool>>,
   pub(crate) transition: Option<Prop<ImageTransition>>,
   pub(crate) status: Option<Signal<crate::ImageStatus>>,
@@ -227,6 +228,9 @@ pub struct ImageFilters {
   pub decode_size: Option<(u32, u32)>,
   /// The color [`Image::wash`] lays over the picture at its alpha.
   pub wash: Option<Color>,
+  /// The box, in logical pixels, whose freedesktop thumbnail
+  /// [`Image::thumbnail`] reads the picture from.
+  pub thumbnail: Option<(u32, u32)>,
 }
 
 impl Default for ImageFilters {
@@ -242,6 +246,7 @@ impl Default for ImageFilters {
       dither: 0,
       decode_size: None,
       wash: None,
+      thumbnail: None,
     }
   }
 }
@@ -1130,6 +1135,7 @@ impl Image {
         dither: None,
         decode_size: None,
         wash: None,
+        thumbnail: None,
         playing: None,
         transition: None,
         status: None,
@@ -1290,6 +1296,22 @@ impl Image {
   /// is dithered in the washed colors. `None`, the default, is off.
   pub fn wash(mut self, color: impl IntoProp<Option<Color>>) -> Image {
     self.image.wash = Some(color.into_prop());
+    self
+  }
+
+  /// Reads the picture from the file's freedesktop thumbnail, the one
+  /// file managers share in `~/.cache/thumbnails`, made for a box of
+  /// `size` logical pixels: a picker of wallpaper thumbnails reads a few
+  /// kilobytes each instead of every full-size file. The thumbnail is the
+  /// smallest of the standard's 128, 256, 512 and 1024 pixels that holds
+  /// the longer side at the window's scale, then fits the box as the file
+  /// would, through the filters. One missing, or older than the file, is
+  /// made from the file and kept there. A size whose side passes 1024
+  /// pixels, a GIF, an SVG, bytes and pixels read the file as they are,
+  /// and so does every image in a shell not started by `crabshell::run`.
+  /// `None`, the default, reads the file.
+  pub fn thumbnail(mut self, size: impl IntoProp<Option<(u32, u32)>>) -> Image {
+    self.image.thumbnail = Some(size.into_prop());
     self
   }
 

@@ -75,6 +75,7 @@ mod gpu;
 mod icons;
 mod images;
 mod theme;
+mod thumbnails;
 mod worker;
 
 #[cfg(test)]

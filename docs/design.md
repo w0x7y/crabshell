@@ -570,7 +570,8 @@ API rules settled in 0.16:
 - The prelude adds `ActiveConnection`.
 - `Image::wash(color)` takes a value or a closure of `Option<Color>` and lays the color over the picture at the color's alpha, only where the picture is (source-atop on premultiplied pixels), keeping each pixel's alpha. It runs after the tint and the color filters and before the blur and the stylizing filters, so a dithered picture is dithered in the washed colors. `None`, the default, is off. `ImageFilters::wash` carries it to the renderer.
 - `Wallpaper` takes the filters `Image` does, each a value or a closure: `wash`, `brightness`, `contrast`, `saturation`, `blur`, `pixelate`, `halftone` and `dither`. `tint`, which paints the whole picture one color, isn't one.
-- A filtered picture of an image file, at least 256 by 256 pixels, is kept on disk in `$XDG_CACHE_HOME/crabshell/images` (`$HOME/.cache` when unset or relative) after it is first made, and read back exactly at the next start instead of decoding and filtering the file. Its key is the file's path, modification time and length, the picture's size, fit, filters and scale, and the Crabshell version. The kept pictures take at most 256 MiB; past that the ones used longest ago go. Bytes built into the config and pictures with no filter but `decode_size` aren't kept. `crabshell::run` turns it on; `Shell::new` and tests keep nothing on disk.
+- A filtered picture of an image file, at least 256 by 256 pixels, is kept on disk in `$XDG_CACHE_HOME/crabshell/images` (`$HOME/.cache` when unset or relative) after it is first made, and read back exactly at the next start instead of decoding and filtering the file. Its key is the file's path, modification time and length, the picture's size, fit, filters and scale, and the Crabshell version. The kept pictures take at most 256 MiB; past that the ones used longest ago go. Bytes built into the config and pictures with no filter but `decode_size` or `thumbnail` aren't kept. `crabshell::run` turns it on; `Shell::new` and tests keep nothing on disk.
+- `Image::thumbnail(size)` takes a value or a closure of `Option<(u32, u32)>` and reads a PNG, JPEG or WebP file's picture from its freedesktop thumbnail, as the Thumbnail Managing Standard lays them out in `$XDG_CACHE_HOME/thumbnails`, for a box of `size` logical pixels. The thumbnail is the smallest of `normal` (128), `large` (256), `x-large` (512) and `xx-large` (1024) that holds the longer side times the scale; the picture then fits the box and runs the filters as the file's would. A thumbnail whose `Thumb::URI`, `Thumb::MTime` or `Thumb::Size` doesn't match the file, that is broken or that is larger than its size is made from the file and kept, so file managers share it. A side past 1024 pixels at the scale, a GIF, an SVG, bytes and pixels read the file. `crabshell::run` turns it on with the disk cache; `Shell::new` and tests read the file. `None`, the default, reads the file. `ImageFilters::thumbnail` carries it to the renderer.
 
 ### Keybinds
 
@@ -1929,6 +1930,7 @@ Rules settled while building `crabshell-render` (0.16, images):
 
 - A PNG, JPEG or WebP is halved as it decodes as many times as scaling it to its box would halve it, so the picture kept is the one scaling halved whole would give, bit for bit; each halving holds one row waiting for the next. A PNG's rows come from the decoder one at a time; a JPEG decodes whole as RGB and a WebP whole as RGB or RGBA, then go through the same halving a row at a time. zune-jpeg 0.5.15 has no scaled DCT decode, so a JPEG can't shrink before its pixels are made. `cx.quantize_colors` halves the same way, while the longer side is past its size. A `Fit::Fill` that squashes one side alone isn't halved, as scaling doesn't halve it, so a very wide picture drawn that way may still be past the kept caps.
 - A kept filtered picture is a file named by a 64-bit hash of its key, holding a magic line, the whole key and the premultiplied pixels. One whose key differs, or that is cut short or longer, is made again and written over. It is written to a `.<pid>.part` file in a `0700` directory with mode `0600` and renamed into place, so another shell never reads half of one. Reading one sets its modification time, and after each write the files are removed oldest first, the new one never, until they take at most 256 MiB. Writing runs where the picture is made, on the decode worker for a large one; a failure is logged at debug and the picture still shows.
+- A thumbnail is named by the MD5 of its file's absolute path as a `file://` URI, escaped as GLib's `g_filename_to_uri` escapes it (everything but letters, digits and `!$&'()*+,-./:=@_~`), so it is the file file managers name; the path isn't resolved through symlinks, as theirs isn't. MD5 is RFC 1321 in-house, since no crate in the table has it. A thumbnail made is the file halved as it decodes, then shrunk to the size's longer side, never grown; it is written unpremultiplied as an RGBA PNG with `Thumb::URI`, `Thumb::MTime` (whole seconds), `Thumb::Size` and `Software`, to a `.<pid>.part` file with mode `0600` in a `0700` directory, then renamed. A thumbnail read is capped at 5 MiB and at its size's pixels a side, and only `tEXt` chunks before the image data count. No failure is written to `thumbnails/fail`: a file that won't decode fails again at each start, as without a thumbnail.
 
 Rules settled while building `crabshell-render` (0.16, goldens):
 
@@ -1970,19 +1972,16 @@ Rules settled while building `crabshell-render` (0.16, goldens):
 - `Style` has a new public field, `transitions`, so a struct literal without `..Style::new()` no longer builds, and the crate and its prelude export a new `Property` enum, which a glob import can collide with.
 - `Transition` has a new public field, `max_fps`, so a struct literal without `..Transition::new(ms)` no longer builds, and `Easing` has a new variant, `Steps(u32)`, so an exhaustive `match` on it needs an arm.
 - A second `.style()` call on a widget used to replace the first; it now lays its fields over it. A field an earlier call sets can no longer be cleared by a later one, so build that widget's style in one call or one closure.
-
-### Fixes in 0.16
-
-- A style fade, a `.displaced` slide, an image transition and a `cx.cycle` used to tick every frame through their delay; they now sleep until it ends, as `cx.animate` did.
 - `Units` has the new variant `MetricMs`, so an exhaustive `match` over it needs an arm for it.
 - Struct literals of `SystemStats` need the new `sampled` and `cpu_temp` fields, or `..SystemStats::default()`.
 - `SystemStats::gpus` is gone: `cx.gpu_stats(period)` gives the cards, so a config that shows no GPU reads none. Struct literals of `GpuStats` need the new `model` and `temperature` fields.
 - The prelude adds `HyprlandKeyboardLayouts` and `ActiveConnection`, so a config that also glob-imports a module with one of its own must import the one it means by name.
 - Struct literals of `SavedConnection` need the new `ssid` field.
-- Struct literals of `ImageFilters` need the new `wash` field.
+- Struct literals of `ImageFilters` need the new `wash` and `thumbnail` fields.
 
 ### Fixes in 0.16
 
+- A style fade, a `.displaced` slide, an image transition and a `cx.cycle` used to tick every frame through their delay; they now sleep until it ends, as `cx.animate` did.
 - A PNG, JPEG or WebP over 8192 pixels a side or 24 million pixels, such as an 8K wallpaper (7680×4320), is halved to about the size it is drawn at as it decodes instead of being refused. Files up to 16384 pixels a side load; a JPEG or WebP must still fit 96 MiB decoded whole, and a GIF keeps the old caps.
 
 ## Rules for AI agents

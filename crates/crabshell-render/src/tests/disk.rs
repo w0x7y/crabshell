@@ -43,6 +43,7 @@ const WASHED: ImageFilters = ImageFilters {
   dither: 4,
   decode_size: None,
   wash: Some(Color::rgba(0, 0, 255, 64)),
+  thumbnail: None,
 };
 
 fn make(home: &Path, source: &Encoded, filters: &ImageFilters) -> tiny_skia::Pixmap {

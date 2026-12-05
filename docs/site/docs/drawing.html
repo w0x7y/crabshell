@@ -341,11 +341,29 @@ Icon::new(IconSource::Bytes(include_bytes!("../assets/logo.svg")))  // an SVG or
         <p>
           A picture is made at its box's size, so a thumbnail keeps only a
           thumbnail's pixels, but the whole file is read the first time it
-          shows. A grid of many large pictures fills in slowly; small thumbnail
-          files load faster. The cache holds 32 MiB of pictures and reads the
-          rest again when they show.
+          shows. A grid of many large pictures fills in slowly, unless each
+          image reads its thumbnail instead. The cache holds 32 MiB of pictures
+          and reads the rest again when they show.
           <a href="performance.html#images">What costs memory and CPU</a> has
           more.
+        </p>
+        <h3 id="thumbnails">Thumbnails</h3>
+        <pre><code class="rs">// A wallpaper picker's cards read a few kilobytes each.
+Image::new(path)
+  .width(280)
+  .height(158)
+  .fit(Fit::Cover)
+  .thumbnail((280, 158))</code></pre>
+        <p>
+          <code>thumbnail((w, h))</code> reads the picture from the file's
+          thumbnail in <code>~/.cache/thumbnails</code>, the one file managers
+          make and share, for a box of that many logical pixels. It takes the
+          smallest of the standard sizes, 128, 256, 512 and 1024 pixels, that
+          holds the longer side at the output's scale, then fits the box and
+          runs the filters as the file would. A thumbnail missing, or older than
+          its file, is made from the file once and kept there for the next start
+          and for your file manager. Past 1024 pixels, and for GIFs and SVGs,
+          the file is read as usual.
         </p>
         <h3 id="filters">Filters</h3>
         <pre><code class="rs">// The same album art, blurred and darkened, behind the card.

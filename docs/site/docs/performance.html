@@ -176,7 +176,9 @@
           and thumbnails don't wait behind a wallpaper. Pictures past the
           cache's 32 MiB are dropped once no recent frame drew them, and read
           again when they show. <code>decode_size</code> saves time on filters,
-          not memory.
+          not memory. <code>thumbnail((w, h))</code> saves the read: the image
+          reads the file's freedesktop thumbnail, at most 1024 pixels a side,
+          and makes it once if it is missing.
         </p>
         <p>
           A filtered picture of a file, at least 256 by 256 pixels, is kept on

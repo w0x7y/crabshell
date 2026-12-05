@@ -465,6 +465,53 @@ fn a_decode_size_reaches_the_view_and_a_change_repaints_only_the_image() {
 }
 
 #[test]
+fn a_thumbnail_size_reaches_the_view_and_a_change_repaints_only_the_image() {
+  let mut h = Harness::new();
+  let size = h.cx.signal(None::<(u32, u32)>);
+  let fail = h.cx.signal(false);
+  let row = Row::new()
+    .child(
+      Image::new("a.png")
+        .width(20)
+        .height(20)
+        .thumbnail((128, 72)),
+    )
+    .child(
+      Image::new("a.png")
+        .width(20)
+        .height(20)
+        .thumbnail(move || size.get()),
+    )
+    .child(Image::new("a.png").thumbnail(move || {
+      assert!(!fail.get(), "thumbnail failure");
+      None
+    }));
+  let window = h.window(h.panel().child(row), 200.0, 30.0);
+  assert_eq!(image_at(&window, &[0, 0]).0.thumbnail, Some((128, 72)));
+  assert_eq!(image_at(&window, &[0, 1]).0.thumbnail, None);
+  let image = super::rect_at(&window, &[0, 1]);
+  window.take_damage();
+
+  size.set(Some((256, 256)));
+  h.runtime.flush();
+  assert!(!window.needs_layout());
+  assert_eq!(window.take_damage(), vec![image]);
+  assert_eq!(image_at(&window, &[0, 1]).0.thumbnail, Some((256, 256)));
+  size.set(Some((256, 256)));
+  h.frame(&window);
+  assert!(!window.has_damage(), "the same size again changes nothing");
+
+  let logs = capture_logs(|| {
+    fail.set(true);
+    h.frame(&window);
+  });
+  assert!(
+    logs.contains("effect PanelWindow[DP-1]/Row/Image[2].thumbnail panicked and is disabled"),
+    "{logs}"
+  );
+}
+
+#[test]
 fn a_wash_reaches_the_view_and_a_change_repaints_only_the_image() {
   let mut h = Harness::new();
   let wash = h.cx.signal(None::<Color>);

@@ -39,6 +39,7 @@ mod status;
 mod straight;
 mod synthetic_bold;
 mod theme;
+mod thumbnails;
 mod transform;
 mod transitions;
 

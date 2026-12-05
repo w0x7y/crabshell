@@ -506,6 +506,14 @@ Icon::new(move || IconSource::Name(if muted.get() { "audio-volume-muted" } else 
               </td>
             </tr>
             <tr>
+              <td><code>thumbnail((w, h))</code></td>
+              <td>
+                Reads the picture from the file's freedesktop thumbnail for a
+                box that size, making it once if it is missing. See
+                <a href="drawing.html#thumbnails">thumbnails</a>.
+              </td>
+            </tr>
+            <tr>
               <td><code>playing(bool)</code></td>
               <td>Whether an animated GIF plays.</td>
             </tr>
