@@ -425,6 +425,20 @@ impl PanelWindow {
     self
   }
 
+  /// Draws this window on the CPU or the GPU, in place of the shell's
+  /// default from `cx.set_renderer`; `CRABSHELL_RENDERER` beats both. A
+  /// change repaints only this window, whole. The GPU device opens when the
+  /// first window asking for it is drawn and closes once no shown window
+  /// asks for it, so a full-screen picker can draw on the GPU while the bar
+  /// stays on the CPU and the shell holds no device while the picker is
+  /// closed. [`RenderBackend::Gpu`] needs `crabshell`'s `gpu` feature and a
+  /// usable adapter; without either the window draws on the CPU, logged
+  /// once.
+  pub fn renderer(mut self, renderer: impl IntoProp<RenderBackend>) -> PanelWindow {
+    self.hints.renderer = Some(renderer.into_prop());
+    self
+  }
+
   /// Runs `handler` for each key the window gets that its focused button
   /// didn't use. It returns `true` when it used the key; otherwise Tab,
   /// Enter and Space do what they do by default. The window gets keys
@@ -496,10 +510,11 @@ impl PanelWindow {
 }
 
 /// What a window asks of the compositor besides its layer-shell, toplevel
-/// or popup settings. A popup sets only its mask, compositor opacity and
-/// visible mask.
+/// or popup settings, and the renderer it is drawn with. A popup sets only
+/// its mask, compositor opacity, visible mask and renderer.
 #[derive(Default)]
 pub(crate) struct Hints {
+  pub(crate) renderer: Option<Prop<RenderBackend>>,
   pub(crate) mask: Option<Prop<Option<Region>>>,
   pub(crate) compositor_opacity: Option<Prop<f32>>,
   pub(crate) visible_mask: Option<Prop<Option<Region>>>,
@@ -508,6 +523,20 @@ pub(crate) struct Hints {
   pub(crate) inhibit_shortcuts: Option<Prop<bool>>,
   pub(crate) shortcuts_inhibited: Option<Signal<bool>>,
   pub(crate) focus_grab: Option<Signal<bool>>,
+}
+
+/// What draws a window's pixels: see [`PanelWindow::renderer`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RenderBackend {
+  /// Draws on the CPU with `tiny-skia`: the default, with the lowest
+  /// memory and the fastest start.
+  #[default]
+  Cpu,
+  /// Draws on the GPU with `vello` on `wgpu`, given the `gpu` feature and
+  /// a usable adapter, or on the CPU otherwise. It holds far more memory
+  /// while any window drawn this way is shown: about 53 MiB on an AMD
+  /// integrated GPU and 350 to 490 MiB with NVIDIA's driver.
+  Gpu,
 }
 
 /// What the platform needs to set up the window's layer surface.
@@ -681,6 +710,12 @@ impl Window {
   /// behind, as its `blur` property says.
   pub fn blur(&self) -> Option<Region> {
     self.tree.borrow().surface.blur.clone()
+  }
+
+  /// The renderer the window asks for with its `renderer` property, or
+  /// `None` to take the shell's default.
+  pub fn renderer(&self) -> Option<RenderBackend> {
+    self.tree.borrow().surface.renderer
   }
 
   /// Whether a panel or floating window asks to keep the screen from

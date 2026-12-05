@@ -57,6 +57,7 @@ mod pressed;
 mod primary;
 mod property_fades;
 mod region;
+mod renderer;
 mod revision;
 mod rich;
 mod screen_corners;

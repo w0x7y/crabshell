@@ -445,6 +445,8 @@ pub(crate) struct Surface {
   pub(crate) shown: Option<Signal<bool>>,
   /// A panel's or floating window's blur region.
   pub(crate) blur: Option<Region>,
+  /// The renderer the window asks for; `None` takes the shell's.
+  pub(crate) renderer: Option<crate::RenderBackend>,
   /// Whether a panel or floating window keeps the screen from idling.
   pub(crate) inhibit_idle: bool,
   /// Whether it takes the compositor's shortcuts while it has the keys.
@@ -488,6 +490,7 @@ impl Default for Surface {
       mapped: true,
       shown: None,
       blur: None,
+      renderer: None,
       inhibit_idle: false,
       inhibit_shortcuts: false,
       shortcuts_inhibited: None,
@@ -976,9 +979,10 @@ impl Tree {
 
   /// Binds what a window asks of the compositor: its input mask, opacity,
   /// visible mask, blur region, whether it inhibits idle and shortcuts,
-  /// and the signals the platform writes.
+  /// and the signals the platform writes, and the renderer it asks for.
   pub(crate) fn bind_compositor_hints(&mut self, hints: Hints) {
     let Hints {
+      renderer,
       mask,
       compositor_opacity,
       visible_mask,
@@ -1028,6 +1032,19 @@ impl Tree {
     );
     self.surface.shortcuts_inhibited = shortcuts_inhibited;
     self.surface.focus_grab = focus_grab;
+    self.bind_renderer(renderer);
+  }
+
+  /// Binds the renderer a window asks for. The compositor hears nothing:
+  /// a change repaints the window whole, for the platform to draw it with
+  /// the other renderer.
+  pub(crate) fn bind_renderer(&mut self, renderer: Option<Prop<crate::RenderBackend>>) {
+    self.bind_opt(self.root, renderer, "renderer", |tree, id, value| {
+      if tree.surface.renderer != Some(value) {
+        tree.surface.renderer = Some(value);
+        tree.invalidate(id, Change::Paint);
+      }
+    });
   }
 
   /// Applies the root's style and adds its child, as a panel's or a

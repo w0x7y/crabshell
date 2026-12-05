@@ -237,6 +237,13 @@ impl FloatingWindow {
     self
   }
 
+  /// Draws the window on the CPU or the GPU, as
+  /// [`PanelWindow::renderer`](crate::PanelWindow::renderer) does.
+  pub fn renderer(mut self, renderer: impl IntoProp<crate::RenderBackend>) -> FloatingWindow {
+    self.hints.renderer = Some(renderer.into_prop());
+    self
+  }
+
   /// Runs `handler` for each key the window gets that its focused button
   /// didn't use, as [`PanelWindow::on_key`](crate::PanelWindow::on_key)
   /// does: it returns `true` when it used the key, and otherwise Tab,

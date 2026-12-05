@@ -159,6 +159,7 @@ value_props!(
   Layer,
   Margins,
   KeyboardFocus,
+  crate::RenderBackend,
   PathBuf,
   crate::canvas::Path,
   Fit,

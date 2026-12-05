@@ -17,8 +17,8 @@ use cosmic_text::{
 };
 use crabshell_ui::{
   Affine, CaptureView, Color, Content, IconView, ImageView, InputView, NodeView, Point, Projective,
-  Radii, Rect, Shadow, Size, Span, Style, SubpixelOrder, TextSystem, TextView, WindowView,
-  synthetic_bold,
+  Radii, Rect, RenderBackend, Shadow, Size, Span, Style, SubpixelOrder, TextSystem, TextView,
+  WindowView, synthetic_bold,
 };
 use swash::zeno::Format;
 use tiny_skia::{
@@ -105,21 +105,6 @@ pub struct Canvas<'a> {
   pub format: PixelFormat,
   /// The frame the buffer last held, updated by the draw.
   pub age: &'a mut BufferAge,
-}
-
-/// Which rendering engine draws a window's pixels.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RenderBackend {
-  /// Draws on the CPU with `tiny-skia`: lowest idle RSS (~20 MiB) and
-  /// fastest startup. The default.
-  #[default]
-  Cpu,
-  /// Draws on the GPU with `vello` on `wgpu` when built with the `gpu`
-  /// feature and a compatible adapter is available; falls back to
-  /// [`Cpu`](Self::Cpu) otherwise. It holds far more memory, even idle:
-  /// about 53 MiB on an AMD integrated GPU and 350 to 490 MiB with
-  /// NVIDIA's driver.
-  Gpu,
 }
 
 /// Draws windows. One serves every window; it holds the glyph and icon

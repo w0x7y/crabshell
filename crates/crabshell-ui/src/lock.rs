@@ -15,7 +15,7 @@ use crate::prop::{IntoProp, Prop, PropKind};
 use crate::style::Style;
 use crate::tree::{Tree, borrow};
 use crate::widgets::Widget;
-use crate::window::{Output, Window};
+use crate::window::{Output, RenderBackend, Window};
 
 /// A `surface` builder, as stored.
 type Build = Rc<dyn Fn(&Cx, &Output) -> Box<dyn Widget>>;
@@ -23,9 +23,10 @@ type Build = Rc<dyn Fn(&Cx, &Output) -> Box<dyn Widget>>;
 /// A key handler, shared by every surface before it is wrapped per surface.
 type OnKey = Rc<dyn Fn(&Cx, &KeyEvent) -> bool>;
 
-/// The style, builder and key handlers shared by every surface.
+/// The style, renderer, builder and key handlers shared by every surface.
 type Parts = (
   Option<Rc<dyn Fn() -> Style>>,
+  Option<Rc<dyn Fn() -> RenderBackend>>,
   Option<Build>,
   Option<OnKey>,
   Option<OnKey>,
@@ -48,6 +49,7 @@ type Parts = (
 pub struct SessionLock {
   locked: Option<Prop<bool>>,
   style: Option<Prop<Style>>,
+  renderer: Option<Prop<RenderBackend>>,
   surface: Option<Build>,
   on_key: Option<OnKey>,
   key_observer: Option<OnKey>,
@@ -83,6 +85,13 @@ impl SessionLock {
   /// own.
   pub fn style(mut self, style: impl IntoProp<Style>) -> SessionLock {
     crate::prop::add_style(&mut self.style, style.into_prop());
+    self
+  }
+
+  /// Draws every output's surface on the CPU or the GPU, as
+  /// [`PanelWindow::renderer`](crate::PanelWindow::renderer) does.
+  pub fn renderer(mut self, renderer: impl IntoProp<RenderBackend>) -> SessionLock {
+    self.renderer = Some(renderer.into_prop());
     self
   }
 
@@ -167,6 +176,7 @@ impl Lock {
       refused: lock.refused,
       parts: cx.signal((
         lock.style.map(Prop::shared),
+        lock.renderer.map(Prop::shared),
         lock.surface,
         lock.on_key,
         lock.key_observer,
@@ -209,7 +219,8 @@ impl Lock {
   /// that path, and the surface shows only the lock's style. `None` once
   /// the lock's owner is gone.
   pub fn surface(&self, output: &Output) -> Option<Window> {
-    let (style, build, on_key, key_observer) = untrack(|| self.parts.try_with(Clone::clone))?;
+    let (style, renderer, build, on_key, key_observer) =
+      untrack(|| self.parts.try_with(Clone::clone))?;
     let path: Rc<str> = format!("SessionLock[{}]", output.name()).into();
     let cx = self
       .cx
@@ -238,6 +249,7 @@ impl Lock {
       ))
     });
     let style = style.map(|style| (move || style()).into_prop());
+    let renderer = renderer.map(|renderer| (move || renderer()).into_prop());
     let mut mounted = borrow(&tree);
     // Each surface's own, so a panic disables it on that surface only.
     let isolated = |on_key: OnKey| {
@@ -248,6 +260,7 @@ impl Lock {
     mounted.keyboard.handler = on_key.map(isolated);
     mounted.keyboard.observer = key_observer.map(isolated);
     mounted.mount_root(style, child);
+    mounted.bind_renderer(renderer);
     drop(mounted);
     Some(Window { tree, owner })
   }

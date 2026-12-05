@@ -169,7 +169,8 @@ pub use widgets::{
   ImageFilters, Justify, Row, Spacer, Stack, Text, Trim, Widget,
 };
 pub use window::{
-  Anchors, Edge, KeyboardFocus, Layer, Margins, Output, PanelWindow, SurfaceConfig, Window,
+  Anchors, Edge, KeyboardFocus, Layer, Margins, Output, PanelWindow, RenderBackend, SurfaceConfig,
+  Window,
 };
 
 /// What a bar's code needs, in one `use`.

@@ -187,6 +187,14 @@ impl PopupWindow {
     self.hints.visible_mask = Some(region.into_prop());
     self
   }
+
+  /// Draws the popup on the CPU or the GPU, as
+  /// [`PanelWindow::renderer`](crate::PanelWindow::renderer) does. Unset,
+  /// it takes the shell's default, not its opener's.
+  pub fn renderer(mut self, renderer: impl IntoProp<crate::RenderBackend>) -> PopupWindow {
+    self.hints.renderer = Some(renderer.into_prop());
+    self
+  }
 }
 
 impl Cx {
