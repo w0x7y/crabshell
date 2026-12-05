@@ -39,6 +39,7 @@ fn switcher(cx: &Cx) {
     PanelWindow::new(output)
       .fit_content(true)
       .style(BAR)
+      .on_key(move |_cx, key| switcher.key(key))
       .child(Row::new().gap(4).padding(8, 8).children_keyed(
         move || switcher.windows().get(),
         |w| w.id,

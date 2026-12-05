@@ -566,30 +566,37 @@ let in_order = move || {
         </p>
         <pre><code class="rs">let switcher = cx.window_switcher();
 cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
-  PanelWindow::new(output).fit_content(true).child(Row::new().children_keyed(
-    move || switcher.windows().get(),
-    |window| window.id,
-    move |_cx, window| {
-      let id = window.get_untracked().id;
-      let picked = move || switcher.picked().get() == Some(id);
-      Button::new(Text::new(move || window.get().title))
-        .style(move || if picked() { PICKED } else { TILE })
-        .on_click(move |_| {
-          switcher.picked().set(Some(id));
-          switcher.accept();
-        })
-    },
-  ))
+  PanelWindow::new(output)
+    .fit_content(true)
+    .on_key(move |_cx, key| switcher.key(key))
+    .child(Row::new().children_keyed(
+      move || switcher.windows().get(),
+      |window| window.id,
+      move |_cx, window| {
+        let id = window.get_untracked().id;
+        let picked = move || switcher.picked().get() == Some(id);
+        Button::new(Text::new(move || window.get().title))
+          .style(move || if picked() { PICKED } else { TILE })
+          .on_click(move |_| {
+            switcher.picked().set(Some(id));
+            switcher.accept();
+          })
+      },
+    ))
 });</code></pre>
         <p>
           <code>step(1)</code> opens it on the window focused before the current
           one, and <code>step(-1)</code> on the oldest; open, they move the pick
           around the ends. <code>accept()</code> closes it and activates the
-          pick, and <code>cancel()</code> closes it. The first call registers
-          <code>crabshell ipc switcher next</code>, <code>prev</code>,
-          <code>toggle</code>, <code>accept</code> and <code>close</code>, so
-          bind Alt+Tab to <code>next</code> and Alt+Shift+Tab to
-          <code>prev</code>, as in
+          pick, and <code>cancel()</code> closes it. Give the window
+          <code>.on_key(move |_cx, key| switcher.key(key))</code> for the keys
+          inside it: Enter accepts, Escape cancels, Tab, Right and Down step on,
+          and Shift+Tab, Left and Up step back. <code>key</code> says whether it
+          used the key and uses none while the switcher is closed. The first
+          call registers <code>crabshell ipc switcher next</code>,
+          <code>prev</code>, <code>toggle</code>, <code>accept</code> and
+          <code>close</code>, so bind Alt+Tab to <code>next</code> and
+          Alt+Shift+Tab to <code>prev</code>, as in
           <a href="input.html#keybinds-ipc">Keybinds</a>. Letting go of Alt in
           any of the shell's windows accepts, so the switcher's window must hold
           the keyboard, as a popover's does. An Alt+Tab let go before the window

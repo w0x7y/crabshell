@@ -222,6 +222,54 @@ fn ipc_commands_and_alts_release_drive_it() {
   f.cx.owner().dispose();
 }
 
+fn press(key: Key, shift: bool) -> KeyEvent {
+  KeyEvent {
+    modifiers: Modifiers {
+      shift,
+      ..Modifiers::default()
+    },
+    ..release(key)
+  }
+}
+
+#[test]
+fn key_steps_accepts_and_cancels_only_while_open() {
+  let runtime = Runtime::current();
+  let f = fixture(&[1, 2, 3], &[1, 2, 3]);
+  let sw = f.switcher;
+  let key = |key: Key, shift: bool| sw.key(&press(key, shift));
+  assert!(!key(Key::Tab, false), "closed, it takes no key");
+  assert!(!key(Key::Escape, false));
+  assert!(!open(sw), "a key never opens it");
+  sw.step(1);
+  runtime.flush();
+  assert_eq!(picked(sw), Some(2));
+  assert!(key(Key::Tab, false));
+  assert_eq!(picked(sw), Some(3));
+  assert!(key(Key::Tab, true), "Shift+Tab steps back");
+  assert_eq!(picked(sw), Some(2));
+  for (arrow, to) in [
+    (Key::Right, 3),
+    (Key::Left, 2),
+    (Key::Down, 3),
+    (Key::Up, 2),
+  ] {
+    assert!(key(arrow.clone(), false));
+    assert_eq!(picked(sw), Some(to), "{arrow:?}");
+  }
+  assert!(!key(Key::Character('a'), false), "other keys go on");
+  assert!(!key(Key::Alt, false));
+  assert!(key(Key::Enter, false));
+  runtime.flush();
+  assert!(!open(sw), "Enter accepts");
+  sw.step(1);
+  runtime.flush();
+  assert!(key(Key::Escape, false));
+  runtime.flush();
+  assert!(!open(sw), "Escape cancels");
+  f.cx.owner().dispose();
+}
+
 #[test]
 fn its_nodes_go_with_its_context() {
   let runtime = Runtime::current();

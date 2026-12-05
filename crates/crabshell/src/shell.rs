@@ -1473,20 +1473,23 @@ pub trait ShellExt {
   /// crabshell::run(|cx| {
   ///     let switcher = cx.window_switcher();
   ///     cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
-  ///         PanelWindow::new(output).fit_content(true).child(Row::new().children_keyed(
-  ///             move || switcher.windows().get(),
-  ///             |window| window.id,
-  ///             move |_cx, window| {
-  ///                 let id = window.get_untracked().id;
-  ///                 let picked = move || switcher.picked().get() == Some(id);
-  ///                 Button::new(Text::new(move || window.get().title))
-  ///                     .style(move || if picked() { PICKED } else { TILE })
-  ///                     .on_click(move |_| {
-  ///                         switcher.picked().set(Some(id));
-  ///                         switcher.accept();
-  ///                     })
-  ///             },
-  ///         ))
+  ///         PanelWindow::new(output)
+  ///             .fit_content(true)
+  ///             .on_key(move |_cx, key| switcher.key(key))
+  ///             .child(Row::new().children_keyed(
+  ///                 move || switcher.windows().get(),
+  ///                 |window| window.id,
+  ///                 move |_cx, window| {
+  ///                     let id = window.get_untracked().id;
+  ///                     let picked = move || switcher.picked().get() == Some(id);
+  ///                     Button::new(Text::new(move || window.get().title))
+  ///                         .style(move || if picked() { PICKED } else { TILE })
+  ///                         .on_click(move |_| {
+  ///                             switcher.picked().set(Some(id));
+  ///                             switcher.accept();
+  ///                         })
+  ///                 },
+  ///             ))
   ///     });
   /// });
   /// ```

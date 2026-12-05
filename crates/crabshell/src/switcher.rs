@@ -129,6 +129,28 @@ impl WindowSwitcher {
     }
   }
 
+  /// Handles a key pressed in the switcher's window while it is open, for
+  /// its `on_key`: Enter accepts, Escape cancels, Tab and the Right and
+  /// Down arrows step to the next window, Shift+Tab and the Left and Up
+  /// arrows to the one before. Gives whether it used the key, so another
+  /// key goes on; closed, it uses none.
+  pub fn key(&self, event: &KeyEvent) -> bool {
+    if untrack(|| self.open.try_get()) != Some(true) {
+      return false;
+    }
+    match event.key {
+      Key::Enter => {
+        self.accept();
+      }
+      Key::Escape => self.cancel(),
+      Key::Tab if event.modifiers.shift => self.step(-1),
+      Key::Tab | Key::Right | Key::Down => self.step(1),
+      Key::Left | Key::Up => self.step(-1),
+      _ => return false,
+    }
+    true
+  }
+
   /// Runs `crabshell ipc switcher <function>`.
   pub(crate) fn command(&self, function: &str) -> Result<String, String> {
     match function {

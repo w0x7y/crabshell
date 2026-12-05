@@ -159,6 +159,7 @@ fn switcher(cx: &Cx) {
         PanelWindow::new(output)
             .fit_content(true)
             .style(BAR)
+            .on_key(move |_cx, key| switcher.key(key))
             .child(Row::new().gap(4).padding(8, 8).children_keyed(
                 move || switcher.windows().get(),
                 |w| w.id,
@@ -635,6 +636,7 @@ API rules settled in 0.16:
 - `cx.share_wallpaper(path)` takes a value or a closure and copies the picture into that folder as `wallpaper.<extension>`, mode 640, with its modification time, through a partial file renamed into place, then points the link `wallpaper` at it and removes older pictures. It runs as an effect named `cx.share_wallpaper (called at <file:line>)`: a change of path copies on a thread of its own, one at a time and only the newest, and the start copies only when the folder doesn't hold that picture by name, size and modification time; nothing runs in between. A link without an extension names its target's. A file that isn't regular, past 32 MiB or not a PNG, JPEG, WebP, GIF or SVG by its extension is logged and skipped, an empty path does nothing, and a missing folder is logged once with `sudo crabshell setup greeter`. A folder made while the shell runs is used from the next change or start.
 - `cx.shared_wallpaper()` gives the picture `wallpaper` names, as a path in the folder, for a greeter: `None` with a line naming `sudo crabshell setup greeter` when the folder is missing, with an info line when nothing was shared yet, and with a warning when it leads out of the folder or isn't a file of up to 32 MiB. The greeter example shows it under a translucent screen, and its plain background without it.
 - Hyprland 0.57.2 implements `ext-background-effect-v1`, so `blur` on a window needs no layer rule there. Hyprland still animates every layer window opening and closing over the shell's own animations, and no protocol turns that off, so `crabshell init --template hyprland` writes `hl.layer_rule({ name = "crabshell", match = { namespace = "^crabshell" }, no_anim = true })` in a comment and prints it with the binds.
+- `WindowSwitcher::key(event)` handles a key pressed in the switcher's window, for its `on_key`, while the switcher is open: Enter accepts, Escape cancels, Tab, Right and Down `step(1)`, and Shift+Tab, Left and Up `step(-1)`, whatever other modifiers are held. It gives whether it used the key; closed, it uses none and opens nothing, and it runs no user code.
 
 ### Keybinds
 
