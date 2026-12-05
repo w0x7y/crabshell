@@ -160,6 +160,42 @@ fn check_without_a_config_says_how_to_make_one() {
   assert!(text(&done.stderr).contains("create one with `crabshell init`"));
 }
 
+/// A config needs no profile of its own: `check`, like every build, asks
+/// cargo for optimized dependencies and a lightly optimized config.
+#[test]
+fn check_builds_dependencies_optimized_without_a_profile_in_the_config() {
+  let home = Home::new("check-profile");
+  std::fs::create_dir_all(home.config()).expect("a config");
+  std::fs::write(home.config().join("Cargo.toml"), "[package]\n").expect("written");
+  let cargo = home.0.join("cargo");
+  let said = home.0.join("said");
+  write_program(
+    &cargo,
+    &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", said.display()),
+  );
+  let config = home.0.join("config");
+  let done = home
+    .command(&["check"], config.to_str().expect("UTF-8"))
+    .env("CARGO", &cargo)
+    .output()
+    .expect("runs");
+  assert!(done.status.success(), "{}", text(&done.stderr));
+  let said = std::fs::read_to_string(&said).expect("cargo ran");
+  for setting in [
+    "profile.dev.opt-level=1",
+    "profile.dev.package.\"*\".opt-level=3",
+    "profile.dev.package.\"*\".debug-assertions=false",
+    "profile.dev.package.\"*\".overflow-checks=false",
+    "profile.dev.package.\"*\".debug=\"line-tables-only\"",
+  ] {
+    assert!(
+      said.contains(&format!("--config\n{setting}\n")),
+      "{setting} in {said}"
+    );
+  }
+  assert!(said.contains("check\n--manifest-path\n"), "{said}");
+}
+
 #[test]
 fn a_bad_command_line_shows_the_usage() {
   let home = Home::new("usage");

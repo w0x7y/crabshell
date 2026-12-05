@@ -449,13 +449,7 @@ fn set_up(what: &setup::Setup) -> Result<ExitCode, String> {
 /// The exit status is cargo's.
 fn check() -> Result<ExitCode, String> {
   let dir = config_with_manifest()?;
-  // From the config's directory, so another project's .cargo/config.toml
-  // or rust-toolchain.toml doesn't apply.
-  let status = std::process::Command::new(build::cargo())
-    .current_dir(&dir)
-    .args(["check", "--manifest-path"])
-    .arg(dir.join("Cargo.toml"))
-    .env("CARGO_TARGET_DIR", target_dir()?)
+  let status = build::cargo_in(&dir, &target_dir()?, "check")
     .status()
     .map_err(|error| format!("can't run cargo ({error}); is Rust installed?"))?;
   Ok(match status.code() {

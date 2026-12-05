@@ -106,7 +106,7 @@ A config is a normal Cargo project in `~/.config/crabshell/`, created from a tem
     └── main.rs
 ```
 
-The template's `Cargo.toml` compiles dependencies once with full optimization and without debug assertions or overflow checks, as release does, and the config itself at `opt-level = 1`, so edits rebuild fast and the shell still runs fast.
+The template's `Cargo.toml` compiles dependencies once with full optimization and without debug assertions or overflow checks, as release does, and the config itself at `opt-level = 1`, so edits rebuild fast and the shell still runs fast. `crabshell run`, `check` and `preview` give cargo the same settings themselves, with only line tables as the dependencies' debug info, so a config without the profile builds the same way.
 
 ```toml
 [package]
@@ -648,6 +648,7 @@ API rules settled in 0.16:
 - `Path::rounded_polygon(points, radius)` and `Path::rounded_polygon_corners(corners)`, a radius each, build the closed polygon with every corner rounded by a circular arc touching both its edges, as a design tool's corner radius does: one `arc` per corner, joined by the edges' straight lines. An arc takes at most half of each edge beside it, so a radius too large shrinks to fit. A corner where the edges run straight on or straight back, a point repeating the one before, and a radius not above 0 stay sharp; fewer than three points, or a number that isn't finite, give an empty path.
 - `Style::border_sides([top, right, bottom, left])` takes a `BorderSide` each side, clockwise from the top as CSS's `border-top` to `border-left`: `BorderSide::new(width, color)`, a `const fn`, and `.inner(color)`, which paints the side's inner half, rounded down to whole pixels, in a second color, so a Windows 95 bevel's two rings or an etched line are one border. `Style::border(width, color)` sets one side four times. `Border` has the public fields `top`, `right`, `bottom` and `left`, `Border::all(side)`, `sides()` and `widths()`, a width that isn't finite and above 0 counting as 0. Each side's width rounds down to whole pixels on its own, at least 1. Each corner goes whole to one side, never split along a diagonal: the top left to the top, the top right and bottom right to the right, the bottom left to the bottom, so a bevel lit from the top left draws as Windows 95 drew it; a side 0 wide gives its corners to the side it meets. The cuts between sides fall on whole pixels. A border whose sides match, with no inner color, draws as before, dashes too; a dash on uneven sides is ignored and they draw solid. A clip, an inset shadow, a scroll view's bar and a list's or grid's inside each keep inside every side's own width, and a clip's corner curve is the corner less the wider side there. A fade blends each side, and a side's inner color from its own color when only one end sets one. A titled group box is a bordered box with its title placed by `top` and `left`, negative to sit on the line, and the face color as its background.
 - `Style::rotate_layout(turn)` takes a `Quarter`, `Clockwise`, `Half` or `Counterclockwise`, and turns a widget in the layout as well as where it is drawn: turned a quarter, it takes its height across and its width down in its parent. Its own box, with its `width`, `height`, least and most sizes and padding, is laid out and measured unturned, as text measures its lines along its own width, and turned about its middle into the place taffy gives it, which is what `mapped` reports; `geometry` gives the own box. `translate`, `scale`, `rotate` and the 3D fields then work on the turned place. It is a layout property, so a change lays out again and repaints the old and new places. Only text, icons, images, canvases and screen captures turn; on a container it is logged once with the widget's path and the container lays out unturned, since its children would need a layout of their own on their side. Inside the turn nothing snaps, so at a fractional scale its edges fall between pixels as a `rotate`'s do.
+- `crabshell run`, `check` and `preview` give cargo `--config` settings for the dev profile: `opt-level = 1` for the config, and for every dependency `opt-level = 3`, no debug assertions or overflow checks, and `debug = "line-tables-only"`, which shrinks the template's program from 486 to 184 MiB and its build cache from 3.87 to 2.18 GiB against full debug info while a panic's backtrace still names lines. Cargo lets `--config` beat the same keys in the config's `Cargo.toml`; `[profile.dev.package.<name>]` there still sets one package, the config's own included.
 
 ### Keybinds
 
@@ -740,7 +741,7 @@ The CLI has seven commands; v0.1 had the first three:
 
 What `crabshell run` does:
 
-1. Sets `CARGO_TARGET_DIR=~/.cache/crabshell/target` and runs `cargo build` in the config directory.
+1. Sets `CARGO_TARGET_DIR=~/.cache/crabshell/target` and runs `cargo build` in the config directory, with the settings "Writing a config" names.
 2. Listens on a Unix socket in `$XDG_RUNTIME_DIR/crabshell/`, then starts the built binary with the socket's path in `CRABSHELL_CONTROL`. The shell connects and writes `ready` once every panel it shows has committed its first frame, or, with none shown, once its startup judgement passed. (A path rather than an inherited descriptor: adopting a raw descriptor number is `unsafe` in Rust, and the crates forbid `unsafe`.)
 3. Watches `src/` and `Cargo.toml` with the `inotify` crate, debounced by 300 ms. (`notify` is CC0-1.0, which the license policy doesn't allow.)
 4. On a change, runs `cargo build` again. If the build fails, the running shell stays up. The supervisor prints the full error and sends the first error line as a desktop notification over `org.freedesktop.Notifications`.
@@ -2086,6 +2087,7 @@ Rules settled while building `crabshell-render` (0.16, goldens):
 - `cx.saved_state("crabshell::launches", …)` is the shell's own, so a config that kept something under that key gets the launch counts' type or a refusal.
 - `Style` has the new public field `rotate_layout`, so a struct literal without `..Style::new()` no longer builds, and the crate and its prelude export `Quarter`, which a glob import can collide with.
 - `Border` holds a `BorderSide` a side in `top`, `right`, `bottom` and `left` in place of `width` and `color`, so a struct literal of it or a read of `border.width` no longer builds: use `Border::all(BorderSide::new(width, color))` and `border.top.width`. The crate and its prelude export `BorderSide`, which a glob import can collide with.
+- `crabshell run`, `check` and `preview` now set the dev profile's `opt-level` and the dependencies' `opt-level`, `debug-assertions`, `overflow-checks` and `debug` themselves, which beats the same keys in a config's `Cargo.toml`. A config that wants other values for one package names it in `[profile.dev.package.<name>]`. The first build after the upgrade builds every dependency again.
 
 ### Fixes in 0.16
 
@@ -2093,6 +2095,7 @@ Rules settled while building `crabshell-render` (0.16, goldens):
 - Disposing an owner used to take all its nodes out of the runtime before dropping any value, parents first, so a value's `Drop`, such as one that stops a Bluetooth discovery, found every signal of its context already gone. Children now go before their owner and siblings newest first, so a `Drop` reads what was made before it.
 - A style fade, a `.displaced` slide, an image transition and a `cx.cycle` used to tick every frame through their delay; they now sleep until it ends, as `cx.animate` did.
 - A PNG, JPEG or WebP over 8192 pixels a side or 24 million pixels, such as an 8K wallpaper (7680×4320), is halved to about the size it is drawn at as it decodes instead of being refused. Files up to 16384 pixels a side load; a JPEG or WebP must still fit 96 MiB decoded whole, and a GIF keeps the old caps.
+- A config without the template's profile built its dependencies without optimization, so the shell drew slower and used more memory: 29.9 MiB for the template's bar against 16.2 MiB. The CLI now gives cargo the profile itself.
 
 ## Rules for AI agents
 

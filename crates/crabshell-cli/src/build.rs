@@ -10,6 +10,39 @@ pub(crate) fn cargo() -> OsString {
   std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
+/// What every build and check adds to the config's own profile, so a
+/// config needs none: dependencies built once with full optimization,
+/// without debug assertions or overflow checks, as release builds them,
+/// and with only line tables for debug info, which shrinks the program
+/// and the cache while backtraces still name lines; and the config
+/// itself at `opt-level = 1`, so an edit rebuilds fast and the shell
+/// still runs fast. Cargo lets these beat the same keys in the config's
+/// `Cargo.toml`; a `[profile.dev.package.<name>]` there still wins for
+/// that package.
+pub(crate) const PROFILE: [&str; 5] = [
+  "profile.dev.opt-level=1",
+  "profile.dev.package.\"*\".opt-level=3",
+  "profile.dev.package.\"*\".debug-assertions=false",
+  "profile.dev.package.\"*\".overflow-checks=false",
+  "profile.dev.package.\"*\".debug=\"line-tables-only\"",
+];
+
+/// `cargo <subcommand>` on the config in `config`, built into `target`
+/// with [`PROFILE`]. It runs from the config's directory, so another
+/// project's `.cargo/config.toml` or `rust-toolchain.toml` doesn't apply.
+pub(crate) fn cargo_in(config: &Path, target: &Path, subcommand: &str) -> Command {
+  let mut command = Command::new(cargo());
+  command.current_dir(config);
+  for setting in PROFILE {
+    command.args(["--config", setting]);
+  }
+  command
+    .args([subcommand, "--manifest-path"])
+    .arg(config.join("Cargo.toml"))
+    .env("CARGO_TARGET_DIR", target);
+  command
+}
+
 /// The program a build made.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Built {
@@ -33,13 +66,8 @@ pub(crate) struct Report {
 /// stderr as it runs, the compiler's messages once it ends. An error is
 /// one line, short enough for a notification.
 pub(crate) fn build(config: &Path, target: &Path) -> Result<Built, String> {
-  // From the config's directory, so another project's cargo settings
-  // don't apply.
-  let output = Command::new(cargo())
-    .current_dir(config)
-    .args(["build", "--message-format=json", "--manifest-path"])
-    .arg(config.join("Cargo.toml"))
-    .env("CARGO_TARGET_DIR", target)
+  let output = cargo_in(config, target, "build")
+    .arg("--message-format=json")
     .stdin(Stdio::null())
     .stderr(Stdio::inherit())
     .output()
