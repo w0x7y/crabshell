@@ -780,6 +780,8 @@ impl Drop for Window {
       press.write(false);
     }
     drop(tree);
+    // Before the owner goes, so what the popup made is still there.
+    self.run_on_close();
     self.owner.dispose();
   }
 }

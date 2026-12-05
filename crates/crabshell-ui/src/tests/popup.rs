@@ -397,3 +397,96 @@ fn a_popup_the_compositor_shrinks_is_laid_out_at_that_size() {
   assert!(!window.needs_layout());
   assert_eq!(window.wanted_size(), window.size());
 }
+
+#[test]
+fn on_close_runs_once_however_the_popup_closes() {
+  let mut h = Harness::new();
+  let closed = Counter::default();
+  let hit = closed.clone();
+  let window = opener(&mut h, move |_| {
+    let hit = hit.clone();
+    PopupWindow::new()
+      .on_close(move || hit.hit())
+      .child(square())
+  });
+  let popup = open(&mut h, &window);
+  assert_eq!(closed.get(), 0);
+  // The platform drops a popup on close_popup, a click outside and its
+  // widget going alike.
+  drop(popup);
+  assert_eq!(closed.get(), 1);
+
+  let shown = h.cx.signal(true);
+  let hit = closed.clone();
+  let row = Row::new().children_keyed(
+    move || if shown.get() { vec![1] } else { Vec::new() },
+    |id| *id,
+    move |_cx, _id| {
+      let hit = hit.clone();
+      Button::new(square()).on_click(move |cx| {
+        let hit = hit.clone();
+        cx.open_popup(move |_| PopupWindow::new().on_close(move || hit.hit()))
+      })
+    },
+  );
+  let window = h.window(h.panel().child(row), 200.0, 30.0);
+  click_at(&window, Point::new(10.0, 10.0));
+  let popup = window.take_popups().remove(0);
+  shown.set(false);
+  h.frame(&window);
+  assert!(popup.wants_close());
+  assert_eq!(closed.get(), 1, "not before the platform drops it");
+  drop(popup);
+  assert_eq!(closed.get(), 2, "once its widget is gone too");
+}
+
+#[test]
+fn a_panicking_on_close_is_logged_with_its_path_and_the_bar_keeps_working() {
+  let mut h = Harness::new();
+  let window = opener(&mut h, |_| {
+    PopupWindow::new()
+      .on_close(|| panic!("close failure"))
+      .child(square())
+  });
+  let popup = open(&mut h, &window);
+  let logs = capture_logs(|| drop(popup));
+  assert!(
+    logs.contains("PanelWindow[DP-1]/Row/Button[0]/PopupWindow.on_close panicked: close failure"),
+    "{logs}"
+  );
+  open(&mut h, &window);
+}
+
+#[test]
+fn a_popup_hangs_from_the_rectangle_its_config_gives() {
+  let mut h = Harness::new();
+  let bar = h.cx.signal(30.0_f32);
+  let window = opener(&mut h, move |_| {
+    PopupWindow::new()
+      .anchor(move || Rect::new(10.0, 0.0, 20.0, bar.get()))
+      .child(square())
+  });
+  let popup = open(&mut h, &window);
+  assert_eq!(popup.anchor(), Some(Rect::new(10.0, 0.0, 20.0, 30.0)));
+  bar.set(40.0);
+  h.frame(&popup);
+  assert_eq!(popup.anchor(), Some(Rect::new(10.0, 0.0, 20.0, 40.0)));
+
+  let window = opener(&mut h, |_| {
+    PopupWindow::new()
+      .anchor(|| -> Rect { panic!("anchor failure") })
+      .child(square())
+  });
+  let logs = capture_logs(|| {
+    let popup = open(&mut h, &window);
+    assert_eq!(
+      popup.anchor(),
+      Some(Rect::new(10.0, 0.0, 20.0, 20.0)),
+      "the widget's rectangle"
+    );
+  });
+  assert!(
+    logs.contains("PanelWindow[DP-1]/Row/Button[0]/PopupWindow.anchor panicked"),
+    "{logs}"
+  );
+}

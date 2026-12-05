@@ -34,6 +34,8 @@ pub struct PopupWindow {
   edges: Option<Prop<Anchors>>,
   gravity: Option<Prop<Anchors>>,
   adjustment: Option<Prop<Adjust>>,
+  anchor: Option<Prop<Rect>>,
+  on_close: Option<Box<dyn FnOnce()>>,
   hints: Hints,
 }
 
@@ -138,6 +140,26 @@ impl PopupWindow {
     self
   }
 
+  /// Sets the rectangle the popup hangs from, in the logical pixels of
+  /// the window that opens it, as a widget's `geometry` gives them, in
+  /// place of the widget's own: a tray menu hangs from the bar's whole
+  /// height with `.anchor(move || Rect { y: 0.0, height: 30.0, ..button.get() })`.
+  /// Read when it opens, as `edges` is. The popup still belongs to the
+  /// widget.
+  pub fn anchor(mut self, rect: impl IntoProp<Rect>) -> PopupWindow {
+    self.anchor = Some(rect.into_prop());
+    self
+  }
+
+  /// Runs `handler` once when the popup closes, whatever closed it:
+  /// [`Cx::close_popup`], a click outside, or the widget that opened it
+  /// going. It gets no context, since by then the widget's may be gone. A
+  /// panic in it is logged as `<path>/PopupWindow.on_close`.
+  pub fn on_close(mut self, handler: impl FnOnce() + 'static) -> PopupWindow {
+    self.on_close = Some(Box::new(handler));
+    self
+  }
+
   /// Sets the part of the popup that takes pointer input, as
   /// [`PanelWindow::mask`](crate::PanelWindow::mask) does, and `None`, the
   /// default, is the whole popup. A popup a click opened holds the
@@ -210,10 +232,11 @@ impl Cx {
           popup.style,
           child,
           (popup.edges, popup.gravity, popup.adjustment, popup.hints),
+          (popup.anchor, popup.on_close),
         )
       })
     }));
-    let (style, child, placement) = match built {
+    let (style, child, placement, (rect, on_close)) = match built {
       Ok(built) => built,
       Err(payload) => {
         tracing::error!(
@@ -233,6 +256,8 @@ impl Cx {
         close: false,
         alive,
         placement: Placement::default(),
+        anchor: None,
+        on_close,
         wanted: Size::default(),
         limit: None,
       });
@@ -256,6 +281,11 @@ impl Cx {
       tree.bind_opt(root, adjustment, "adjustment", |tree, _, value| {
         if let Some(popup) = tree.popup.as_mut() {
           popup.placement.adjustment = Some(value);
+        }
+      });
+      tree.bind_opt(root, rect, "anchor", |tree, _, value| {
+        if let Some(popup) = tree.popup.as_mut() {
+          popup.anchor = Some(value);
         }
       });
       tree.bind_compositor_hints(hints);
@@ -302,15 +332,44 @@ impl Window {
     std::mem::take(&mut borrow(&self.tree).popups)
   }
 
-  /// For a popup, the rectangle of the widget that opened it, at its
-  /// window's last layout, in that window's logical pixels. The platform
-  /// places the popup next to it. `None` for a panel, once the widget is
-  /// gone, or before its first layout.
+  /// For a popup, the rectangle its config's `anchor` gives, or else that
+  /// of the widget that opened it at its window's last layout, in that
+  /// window's logical pixels. The platform places the popup next to it.
+  /// `None` for a panel, once the widget is gone, or before its first
+  /// layout without an `anchor`.
   pub fn anchor(&self) -> Option<Rect> {
-    let opener = Rc::clone(&self.tree.borrow().popup.as_ref()?.opener);
+    let (opener, given) = {
+      let tree = self.tree.borrow();
+      let popup = tree.popup.as_ref()?;
+      (Rc::clone(&popup.opener), popup.anchor)
+    };
     let (tree, node) = opener.get()?;
     let tree = tree.borrow();
-    tree.node(node)?.rect
+    let rect = tree.node(node)?.rect;
+    given.or(rect)
+  }
+
+  /// Runs a popup's `on_close`, isolated, once; the window is going.
+  pub(crate) fn run_on_close(&self) {
+    let (handler, path) = {
+      let mut tree = borrow(&self.tree);
+      let root = tree.root;
+      let path = tree.node(root).map(|node| Rc::clone(&node.path));
+      (
+        tree.popup.as_mut().and_then(|popup| popup.on_close.take()),
+        path,
+      )
+    };
+    let Some(handler) = handler else {
+      return;
+    };
+    if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(handler)) {
+      tracing::error!(
+        "{}.on_close panicked: {}",
+        path.as_deref().unwrap_or("PopupWindow"),
+        panic_message(payload.as_ref())
+      );
+    }
   }
 
   /// Where this popup goes, as its config set it; the defaults for a

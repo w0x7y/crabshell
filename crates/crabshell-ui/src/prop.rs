@@ -127,6 +127,7 @@ value_props!(
   Fit,
   (u32, u32),
   Adjust,
+  crate::Rect,
   IconSource,
   CaptureSource,
   Vec<MenuEntry>,

@@ -110,6 +110,10 @@ pub(crate) struct PopupState {
   pub(crate) alive: Signal<()>,
   /// Where it goes, as the config set it.
   pub(crate) placement: crate::popup::Placement,
+  /// The rectangle its config's `anchor` gives, in place of the widget's.
+  pub(crate) anchor: Option<Rect>,
+  /// Runs once as the popup's window goes.
+  pub(crate) on_close: Option<Box<dyn FnOnce()>>,
   /// The size its content wanted at the last layout.
   pub(crate) wanted: Size,
   /// The size the compositor shrank it to, which it is laid out within.

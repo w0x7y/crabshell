@@ -527,7 +527,7 @@ hl.window_rule({
           The popup closes when its widget goes, on a click outside, or on
           <code>cx.close_popup()</code>. By default it opens below its widget
           from a horizontal bar and beside it from a vertical one, and flips or
-          slides to stay on the monitor. Three methods change that, each read
+          slides to stay on the monitor. Four methods change that, each read
           when it opens.
         </p>
         <table>
@@ -538,6 +538,14 @@ hl.window_rule({
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td><code>anchor(rect)</code></td>
+              <td>
+                The rectangle it hangs from, in place of the widget's, in the
+                window's logical pixels as a widget's <code>geometry</code>
+                gives them. A value or a closure.
+              </td>
+            </tr>
             <tr>
               <td><code>edges(edges)</code></td>
               <td>The edge or corner of the widget the popup hangs from.</td>
@@ -561,8 +569,25 @@ hl.window_rule({
           </tbody>
         </table>
         <p>
-          A popup also takes <code>style</code>, <code>child</code> and
-          <code>mask</code>.
+          A tray menu that should hang from the bar's whole height, not from a
+          small icon, reads the icon's place and stretches it:
+        </p>
+        <pre><code class="rs">let icon = cx.signal(Rect::default());
+Button::new(Icon::new("network").size(18))
+  .geometry(icon)
+  .on_click(move |cx| {
+    cx.open_popup(move |_cx| {
+      PopupWindow::new()
+        .anchor(move || Rect { y: 0.0, height: 30.0, ..icon.get() })
+        .on_close(|| println!("menu closed"))
+        .child(Text::new("menu"))
+    })
+  })</code></pre>
+        <p>
+          <code>on_close</code> runs once when the popup closes, whatever closed
+          it. It gets no context, since the widget that opened the popup may be
+          gone by then. A popup also takes <code>style</code>,
+          <code>child</code> and <code>mask</code>.
         </p>
         <h3 id="menus">Menus</h3>
         <p>
