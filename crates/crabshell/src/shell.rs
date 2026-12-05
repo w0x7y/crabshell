@@ -285,9 +285,7 @@ impl Shell {
     renderer_override: Option<RenderBackend>,
     root: impl FnOnce(&Cx),
   ) -> Result<Shell, Error> {
-    if let Some(backend) = renderer_override {
-      event_loop.platform().set_renderer(backend);
-    }
+    event_loop.platform().force_renderer(renderer_override);
     crate::clipboard::sweep_orphans();
     let runtime = Runtime::current();
     let cx = Cx::new(runtime.new_owner().named("root"));
@@ -345,7 +343,6 @@ impl Shell {
       screen_locked: cx.signal(false),
       alone: Cell::new(!beside),
       until_alone: RefCell::default(),
-      renderer_override,
     });
     // Weak, so the services don't keep the shell's own service alive.
     let kept = Rc::downgrade(&service);
@@ -751,9 +748,6 @@ struct Service {
   /// What only one process can hold, waiting for that: Hyprland's global
   /// shortcuts.
   until_alone: RefCell<Vec<(&'static str, PlatformCall)>>,
-  /// Set from `CRABSHELL_RENDERER` when the environment forces one backend,
-  /// overriding `cx.set_renderer`.
-  renderer_override: Option<RenderBackend>,
 }
 
 impl Service {
@@ -1583,17 +1577,22 @@ pub trait ShellExt {
   /// `hicolor`. Every window is repainted.
   fn set_icon_theme(&self, theme: impl Into<String>);
 
-  /// Chooses the rendering backend for window draws. [`RenderBackend::Cpu`]
-  /// is the default; [`RenderBackend::Gpu`] draws through `vello` on `wgpu`
-  /// when `crabshell` is built with the `gpu` feature and a compatible GPU
-  /// adapter is present, falling back to CPU with a warning otherwise.
-  /// `CRABSHELL_RENDERER=cpu|gpu` in the environment overrides this call.
-  /// Every window is repainted when the active backend changes.
+  /// Sets what windows draw with unless they ask for their own with
+  /// `renderer`, as [`PanelWindow::renderer`](crabshell_ui::PanelWindow::renderer)
+  /// does. [`RenderBackend::Cpu`] is the default; [`RenderBackend::Gpu`]
+  /// draws through `vello` on `wgpu` when `crabshell` is built with the
+  /// `gpu` feature and a compatible GPU adapter is present, falling back to
+  /// CPU with a warning otherwise. `CRABSHELL_RENDERER=cpu|gpu` in the
+  /// environment beats this call and every window's own. Each window it
+  /// moves is repainted whole.
   ///
-  /// The GPU backend holds its memory while nothing moves: a shell used
-  /// about 53 MiB on an AMD integrated GPU and 350 to 490 MiB with
-  /// NVIDIA's driver, against about 20 MiB on the CPU. Keep the default
-  /// unless a full-screen mask region or a `WallPicker` drops frames.
+  /// The GPU device opens when the first window drawn on the GPU is drawn
+  /// and closes once no shown window is, so a GPU picker costs its memory
+  /// while open. With NVIDIA's driver an open device held about 260 MiB
+  /// for one config's picker and woke the shell about 4 times a second,
+  /// and the whole shell waits 0.2 to 1.5 s while it opens. Keep the default and give the
+  /// GPU only to a window whose frames are too slow on the CPU, such as a
+  /// full-screen `WallPicker`.
   fn set_renderer(&self, backend: RenderBackend);
 
   /// Sets the default text hinting mode for fonts that don't specify one.
@@ -2315,16 +2314,6 @@ impl ShellExt for Cx {
       );
       return;
     };
-    if let Some(forced) = service.renderer_override {
-      if forced != backend {
-        tracing::info!(
-          ?forced,
-          requested = ?backend,
-          "CRABSHELL_RENDERER forces {forced:?}; ignoring cx.set_renderer({backend:?})"
-        );
-      }
-      return;
-    }
     service.with_platform("set_renderer", move |platform| {
       platform.set_renderer(backend);
     });

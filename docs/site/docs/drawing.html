@@ -832,30 +832,41 @@ Image::new(move || picture.get())
           Crabshell draws on the CPU by default to keep memory near 20 MiB. For
           heavy full-screen masks or a slanted wallpaper picker at high refresh
           rates, enable the <code>gpu</code> feature in
-          <code>Cargo.toml</code> and call
-          <code>cx.set_renderer(RenderBackend::Gpu)</code> in the root closure.
+          <code>Cargo.toml</code> and give that window
+          <code>.renderer(RenderBackend::Gpu)</code>. Panels, floating windows,
+          popups and <code>SessionLock</code> all take it, as a value or a
+          closure, and the windows without it stay on the CPU.
         </p>
         <pre
           data-file="Cargo.toml"
         ><code class="toml">crabshell = { version = "0.15", features = ["gpu"] }</code></pre>
-        <pre><code class="rs">crabshell::run(|cx| {
-  cx.set_renderer(RenderBackend::Gpu);
-  cx.per_output(bar);
-});</code></pre>
+        <pre><code class="rs">WallPicker::new(output, images)
+  .open(move || open.get())
+  .window(cx)
+  .renderer(RenderBackend::Gpu)</code></pre>
         <p>
-          Without the <code>gpu</code> feature, or without a compatible GPU
-          adapter, Crabshell logs a warning and stays on the CPU.
-          <code>CRABSHELL_RENDERER=cpu</code> or <code>gpu</code> overrides the
-          backend at startup.
+          The GPU device opens when the first window drawn on the GPU is drawn
+          and closes once no shown window is, so a picker costs the GPU's memory
+          and wakeups only while it is open. Opening the device holds up the
+          whole shell, that window's first frame included: 1.5 s the first time
+          and 0.2 s after on an RTX 3080 Ti, longer while the machine is busy.
+          <code>cx.set_renderer(RenderBackend::Gpu)</code> moves every window
+          without a renderer of its own to the GPU. Without the
+          <code>gpu</code> feature, or without a compatible GPU adapter,
+          Crabshell logs a warning once and stays on the CPU.
+          <code>CRABSHELL_RENDERER=cpu</code> or <code>gpu</code> beats both,
+          for every window.
         </p>
         <div class="warn">
           <p>
-            The GPU renderer costs memory even when nothing moves. A shell used
-            about 53 MiB on an AMD integrated GPU, against about 20 MiB on the
-            CPU. With NVIDIA's driver a shell used 350 to 490 MiB before 0.16;
-            since 0.16 a 1080p wallpaper's draw peaks at 181 MiB, down from 293.
-            Keep the CPU renderer unless you have measured that you need the
-            GPU.
+            The GPU device costs memory and wakeups while it is open, even when
+            nothing moves. A shell used about 53 MiB on an AMD integrated GPU,
+            against about 20 MiB on the CPU. With NVIDIA's driver, a config with
+            every window on the GPU held 183.5 MiB and woke about 4 times a
+            second; with only its wallpaper picker on the GPU it held 17 MiB and
+            woke once a minute while the picker was closed. After the picker
+            closes, the shell keeps about 80 MiB more than before it opened: the
+            driver's libraries and some of its memory stay.
           </p>
         </div>
         <h2 id="shaders">Custom WGSL shaders</h2>

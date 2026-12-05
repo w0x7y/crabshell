@@ -153,9 +153,13 @@ Row::new()
           <strong>GPU rendering stayed on the CPU.</strong> Check that
           <code>Cargo.toml</code> enables <code>features = ["gpu"]</code> on
           <code>crabshell</code>, that <code>CRABSHELL_RENDERER=cpu</code> isn't
-          set, and that a Vulkan driver is available. If a GPU driver
-          misbehaves, start with <code>CRABSHELL_RENDERER=cpu</code> to stay on
-          the CPU without editing your config.
+          set, that the window asks for
+          <code>.renderer(RenderBackend::Gpu)</code> or
+          <code>cx.set_renderer</code> sets the GPU as the default, and that a
+          Vulkan driver is available. The warning comes when the first GPU
+          window is drawn, not at startup. If a GPU driver misbehaves, start
+          with <code>CRABSHELL_RENDERER=cpu</code> to stay on the CPU without
+          editing your config.
         </p>
         <h2 id="stopped">A widget stopped updating</h2>
         <p>

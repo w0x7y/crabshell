@@ -508,9 +508,11 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
             <tr>
               <td><code>CRABSHELL_RENDERER</code></td>
               <td>
-                <code>cpu</code> or <code>gpu</code>. Forces the rendering
-                backend at startup, overriding
-                <a href="system.html#renderer"><code>cx.set_renderer</code></a
+                <code>cpu</code> or <code>gpu</code>. Draws every window with
+                that renderer, overriding
+                <a href="system.html#renderer"><code>cx.set_renderer</code></a>
+                and each window's
+                <a href="drawing.html#gpu"><code>renderer</code></a
                 >. GPU requires building with <code>features = ["gpu"]</code>.
               </td>
             </tr>

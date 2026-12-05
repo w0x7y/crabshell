@@ -82,7 +82,7 @@ every widget property takes a value or a closure. a closure runs again when a si
 
 a still bar uses about 23 MiB and wakes once a minute for its clock. these cost far more, and [what costs memory and cpu](docs/site/docs/performance.html) has the rest
 
-~ the gpu renderer holds about 53 MiB on an amd integrated gpu and, with nvidia's driver, about 180 MiB drawing a 1080p wallpaper in a test (a whole shell held 350–490 MiB before 0.16), even idle, against about 20 MiB on the cpu. keep the cpu renderer unless you've measured dropped frames\
+~ the gpu renderer holds about 53 MiB on an amd integrated gpu and, with nvidia's driver, about 180 MiB drawing a 1080p wallpaper in a test (a whole shell held 350–490 MiB before 0.16), even idle, against about 20 MiB on the cpu, and nvidia's driver wakes the shell about 4 times a second. give it only the window that needs it, like `.renderer(RenderBackend::Gpu)` on a wallpaper picker: the device opens with that window, which waits 0.2–1.5 s for it, and closes with it, leaving about 80 MiB behind\
 ~ a full-screen animated shader at 20–30 fps took 7–18% of a core, on top of the gpu renderer's memory\
 ~ a 1080p video wallpaper at 24 fps took about 90% of a core, and its ffmpeg held 540 MiB. use still images for wallpapers\
 ~ a screen-sized canvas whose whole drawing changes every frame repaints the whole screen: nine wide strokes around a 1080p screen take 11 ms a frame at scale 1 and 33 ms at scale 2 on the cpu. one that changes in one place, like a drawer opening, repaints only there\

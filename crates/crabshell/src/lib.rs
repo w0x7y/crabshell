@@ -81,7 +81,8 @@ pub use crabshell_render::Turn;
 /// The type of an output's `mode`, from [`cx.outputs()`](ShellExt::outputs).
 /// Out of the prelude, since `Mode` is a common name.
 pub use crabshell_wayland::Mode;
-/// The rendering backend passed to [`ShellExt::set_renderer`].
+/// What a window draws with, passed to [`ShellExt::set_renderer`] and to
+/// each window builder's `renderer`.
 pub use crabshell_wayland::RenderBackend;
 /// The time library behind [`cx.clock()`](crabshell_services::ServicesExt::clock),
 /// so a config can name `jiff::Zoned` without its own copy.

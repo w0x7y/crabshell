@@ -6,7 +6,9 @@ use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crabshell_render::{BufferAge, Canvas, DamageHistory, PixelFormat, PixelRect, Renderer};
+use crabshell_render::{
+  BufferAge, Canvas, DamageHistory, PixelFormat, PixelRect, RenderBackend, Renderer,
+};
 use crabshell_ui::{
   Anchors, Edge, KeyboardFocus, Layer, Region, Size, SurfaceConfig, TextSystem, Window,
 };
@@ -128,6 +130,9 @@ pub(crate) struct Frames {
   pub(crate) history: DamageHistory,
   pub(crate) pacing: Pacing,
   pub(crate) scale: Scale,
+  /// The renderer the window asked for at its last pass, `None` before
+  /// its first.
+  pub(crate) renderer: Option<RenderBackend>,
 }
 
 impl Frames {
@@ -136,6 +141,15 @@ impl Frames {
       history: DamageHistory::new(),
       pacing: Pacing::default(),
       scale,
+      renderer: None,
+    }
+  }
+
+  /// The window asks for `renderer`. Another renderer draws other pixels,
+  /// so a change repaints the whole buffer, at once.
+  pub(crate) fn set_renderer(&mut self, renderer: RenderBackend) {
+    if self.renderer.replace(renderer) != Some(renderer) {
+      self.repaint_whole();
     }
   }
 

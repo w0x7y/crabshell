@@ -266,6 +266,10 @@ pub struct WindowInfo {
   /// For a popup, where the compositor placed it, relative to the window
   /// that opened it, from the last configure. `None` for a panel.
   pub position: Option<(i32, i32)>,
+  /// The renderer it asked for at its last pass: the forced one, else its
+  /// own, else the default. `None` before then. It draws on the CPU when
+  /// the GPU can't be used.
+  pub renderer: Option<RenderBackend>,
 }
 
 /// A window drawn whole into memory, as the compositor should show it.
@@ -424,6 +428,10 @@ pub struct Platform {
   /// `load_waiting_images`, so check again once it configures.
   deferred_image_loads: bool,
   pub(crate) renderer: Renderer,
+  /// What windows without a renderer of their own are drawn with.
+  default_renderer: RenderBackend,
+  /// What every window is drawn with, whatever it asks.
+  forced_renderer: Option<RenderBackend>,
   /// The icon theme set, for snapshots' renderers.
   icon_theme: Option<String>,
   /// Configured subpixel antialiasing mode (`Auto` resolves per output).
@@ -561,6 +569,8 @@ impl Platform {
       decodes: None,
       deferred_image_loads: false,
       renderer: Renderer::new(),
+      default_renderer: RenderBackend::Cpu,
+      forced_renderer: None,
       icon_theme: None,
       subpixel: crabshell_ui::SubpixelOrder::None,
       text: TextSystem::new(),
@@ -893,6 +903,7 @@ impl Platform {
       position: surface
         .and_then(Surface::popup)
         .and_then(|popup| popup.position),
+      renderer: surface.and_then(|surface| surface.frames.renderer),
     })
   }
 
@@ -961,29 +972,34 @@ impl Platform {
     self.renderer.set_cache_home(home);
   }
 
-  /// Sets the rendering engine used for window draws, returning the backend
-  /// in use (which stays [`RenderBackend::Cpu`] when GPU rendering isn't
-  /// compiled in or no compatible GPU adapter is available). If the active
-  /// backend changes, every window is repainted whole.
-  pub fn set_renderer(&mut self, backend: RenderBackend) -> RenderBackend {
-    let before = self.renderer.backend();
-    let active = self.renderer.set_backend(backend);
-    if active != before {
-      for surface in self
-        .windows
-        .entries
-        .iter_mut()
-        .filter_map(|entry| entry.surface.as_mut())
-      {
-        surface.frames.repaint_whole();
-      }
-    }
-    active
+  /// Sets what windows without a renderer of their own are drawn with,
+  /// [`RenderBackend::Cpu`] until then. Each window it moves is repainted
+  /// whole at its next pass.
+  pub fn set_renderer(&mut self, backend: RenderBackend) {
+    self.default_renderer = backend;
   }
 
-  /// The rendering engine currently in use.
-  pub fn renderer_backend(&self) -> RenderBackend {
-    self.renderer.backend()
+  /// Draws every window with `backend`, whatever it or the default asks,
+  /// until `None`, as `CRABSHELL_RENDERER` does.
+  pub fn force_renderer(&mut self, backend: Option<RenderBackend>) {
+    self.forced_renderer = backend;
+  }
+
+  /// Whether a shown window asked for the GPU at its last pass, which
+  /// keeps the GPU device open.
+  pub fn gpu_wanted(&self) -> bool {
+    self.windows.entries.iter().any(|entry| {
+      entry
+        .surface
+        .as_ref()
+        .is_some_and(|surface| surface.frames.renderer == Some(RenderBackend::Gpu))
+    })
+  }
+
+  /// Whether the GPU device is open: only with the `gpu` feature and an
+  /// adapter, while [`gpu_wanted`](Self::gpu_wanted).
+  pub fn gpu_open(&self) -> bool {
+    self.renderer.gpu_open()
   }
 
   /// Sets the default text hinting mode for fonts that don't override it.
@@ -1100,6 +1116,10 @@ impl Platform {
     self.arm_holds();
     self.commit_windowsets();
     self.send_activation();
+    // The windows that went this turn may have been the last on the GPU.
+    if !self.gpu_wanted() {
+      self.renderer.close_gpu();
+    }
     // After every destroy this iteration sent.
     self.sync_gone();
     if let Err(error) = self.connection.flush() {
@@ -1127,6 +1147,8 @@ impl Platform {
       windows,
       pointers,
       renderer,
+      default_renderer,
+      forced_renderer,
       subpixel,
       known,
       text,
@@ -1219,8 +1241,13 @@ impl Platform {
       if surface.hyprland_outdated() {
         surface.send_hyprland(hyprland_surfaces, registry, compositor, &entry.window, qh);
       }
+      let asked = forced_renderer
+        .or(entry.window.renderer())
+        .unwrap_or(*default_renderer);
+      surface.frames.set_renderer(asked);
       if surface.frames.pacing.should_draw(entry.window.has_damage()) {
         let started = Instant::now();
+        renderer.set_backend(asked);
         renderer.set_subpixel_order(resolve_subpixel(*subpixel, entry.output.as_ref(), known));
         if surface.draw(&entry.window, renderer, text, shm, qh) {
           stats.commits += 1;

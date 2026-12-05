@@ -70,16 +70,23 @@
         </p>
         <h2 id="gpu">The GPU renderer</h2>
         <p>
-          The <a href="drawing.html#gpu"><code>gpu</code> feature</a> holds its
-          memory while nothing moves. A shell used about 53 MiB on an AMD
-          integrated GPU, against about 20 MiB on the CPU. With NVIDIA's driver
-          a shell used 350 to 490 MiB before 0.16; since 0.16 a 1080p
-          wallpaper's draw peaks at 181 MiB, down from 293. It pays off only for
-          full-screen effects: a 1080p
-          <a href="windows.html#wall-picker"><code>WallPicker</code></a> slide
-          repaints the whole window in about 28 ms on the CPU and 4.9 ms on the
-          AMD GPU. Keep the CPU renderer unless you have measured dropped
-          frames.
+          The <a href="drawing.html#gpu"><code>gpu</code> feature</a>'s device
+          holds its memory while any window drawn on the GPU is shown, even when
+          nothing moves. A shell used about 53 MiB on an AMD integrated GPU,
+          against about 20 MiB on the CPU. With NVIDIA's driver on an RTX 3080
+          Ti, a config with every window on the GPU held 183.5 MiB and woke 267
+          times a minute, from the driver's <code>[vkps] Update</code>
+          thread; the same config with only its
+          <a href="windows.html#wall-picker"><code>WallPicker</code></a> on the
+          GPU held 17 MiB and woke once a minute while the picker was closed.
+          The picker open held about 260 MiB, and the shell kept about 80 MiB
+          more after it closed. Opening the device stops the whole shell for 1.5
+          s the first time and 0.2 s after, seconds more on a busy machine, each
+          time the picker opens. It pays off only for full-screen effects: a
+          1080p <code>WallPicker</code> slide repaints the whole window in about
+          28 ms on the CPU and 4.9 ms on the AMD GPU. Give the GPU only to the
+          window that drops frames, with
+          <code>.renderer(RenderBackend::Gpu)</code>.
         </p>
         <h2 id="shaders">Shaders</h2>
         <p>

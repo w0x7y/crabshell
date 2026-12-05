@@ -226,6 +226,19 @@
             copied from the GPU each frame.
           </li>
           <li>
+            The renderer is chosen per window, not per widget: a
+            <a href="drawing.html#gpu"><code>ShaderEffect</code></a> in a bar
+            needs the whole bar on the GPU.
+          </li>
+          <li>
+            The GPU device opens on the shell's one thread, when the first
+            window drawn on the GPU is drawn, and every window waits for it: 1.5
+            s the first time and 0.2 s after on an RTX 3080 Ti, longer on a busy
+            machine. It closes with the last such window, so a picker that opens
+            and closes pays this each time, and the shell keeps about 80 MiB
+            more after the first close than before the first open.
+          </li>
+          <li>
             <a href="drawing.html#video"><code>Video</code></a> needs
             <code>ffmpeg</code> installed. There is no in-process video player.
           </li>

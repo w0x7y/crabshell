@@ -8465,11 +8465,7 @@ fn the_gpu_renderer_draws_a_bar_matches_cpu_pixels_and_sleeps_when_idle() {
     shown_on(platform, "HEADLESS-1").is_some()
   });
   settle(&mut shell);
-  assert_eq!(
-    shell.platform().renderer_backend(),
-    RenderBackend::Gpu,
-    "GPU backend activated"
-  );
+  assert!(shell.platform().gpu_open(), "GPU backend activated");
 
   let id = shown_on(shell.platform(), "HEADLESS-1").expect("bar shown");
   let cpu = shell

@@ -1645,70 +1645,173 @@ fn a_status_told_on_the_last_pass_draws_affected_windows_in_the_same_turn() {
   cx.owner().dispose();
 }
 
-/// Switching the renderer backend repaints every shown surface whole, while
-/// selecting the backend already in use (or asking for GPU without the
-/// `gpu` feature) leaves surfaces untouched and keeps CPU active.
-#[test]
-fn switching_the_renderer_repaints_whole_only_when_the_backend_changes() {
-  let (_fake, mut event_loop) = connect(Globals::default());
-  let cx = Cx::new(Runtime::current().new_owner());
-  let bar = PanelWindow::new(&Output::new("FAKE-1"))
+/// A 200 by 30 bar on the fake output, at the top-left, drawn with
+/// `renderer` when given.
+fn drawn_bar(
+  cx: &Cx,
+  renderer: Option<Box<dyn Fn() -> RenderBackend>>,
+  visible: Option<crabshell_reactive::Signal<bool>>,
+) -> Window {
+  let mut bar = PanelWindow::new(&Output::new("FAKE-1"))
     .anchors(Edge::Top | Edge::Left)
     .width(200)
     .height(30)
     .style(Style::new().background(Color::rgb(30, 80, 180)));
-  let id = event_loop.platform().add_window(Window::new(&cx, bar));
-  frames(&mut event_loop, id, 1);
+  if let Some(renderer) = renderer {
+    bar = bar.renderer(renderer);
+  }
+  if let Some(visible) = visible {
+    bar = bar.visible(move || visible.get());
+  }
+  Window::new(cx, bar)
+}
+
+/// Dispatches until windows `ids` have each committed a frame.
+fn drawn(event_loop: &mut EventLoop, ids: &[WindowId]) {
+  wait(event_loop, "the first frames", |event_loop| {
+    ids.iter().all(|&id| drawn_with(event_loop, id).1 > 0)
+  });
+}
+
+/// What window `id` asked to be drawn with, and the frames it committed.
+fn drawn_with(event_loop: &mut EventLoop, id: WindowId) -> (Option<RenderBackend>, u64) {
+  let info = event_loop.platform().window_info(id).expect("the window");
+  (info.renderer, info.commits)
+}
+
+/// Dispatches until window `id` commits a frame, and asserts it repainted
+/// the whole 200 by 30 bar.
+fn repainted_whole(event_loop: &mut EventLoop, id: WindowId) {
+  frames(event_loop, id, 1);
+  let info = event_loop.platform().window_info(id).expect("the window");
+  let whole: Vec<(u32, u32)> = info
+    .last_damage
+    .iter()
+    .map(|rect| (rect.width, rect.height))
+    .collect();
+  assert_eq!(whole, [(200, 30)], "the whole bar");
+}
+
+#[test]
+fn a_windows_own_renderer_beats_the_default_and_a_change_repaints_only_it() {
+  let (_fake, mut event_loop) = connect(Globals::default());
+  let cx = Cx::new(Runtime::current().new_owner());
+  let gpu = cx.signal(false);
+  let pick = move || {
+    if gpu.get() {
+      RenderBackend::Gpu
+    } else {
+      RenderBackend::Cpu
+    }
+  };
+  let picker = drawn_bar(&cx, Some(Box::new(pick)), None);
+  let picker = event_loop.platform().add_window(picker);
+  let bar = event_loop.platform().add_window(drawn_bar(&cx, None, None));
+  drawn(&mut event_loop, &[picker, bar]);
   run_for(&mut event_loop, Duration::from_millis(20));
+  assert_eq!(drawn_with(&mut event_loop, bar).0, Some(RenderBackend::Cpu));
 
-  assert_eq!(event_loop.platform().renderer_backend(), RenderBackend::Cpu);
-
-  // Selecting the backend already in use does not trigger a commit.
-  let before = event_loop.platform().window_info(id).expect("bar").commits;
+  gpu.set(true);
+  let (_, bar_commits) = drawn_with(&mut event_loop, bar);
+  repainted_whole(&mut event_loop, picker);
+  run_for(&mut event_loop, Duration::from_millis(30));
   assert_eq!(
-    event_loop.platform().set_renderer(RenderBackend::Cpu),
-    RenderBackend::Cpu
+    drawn_with(&mut event_loop, picker).0,
+    Some(RenderBackend::Gpu)
+  );
+  assert_eq!(
+    drawn_with(&mut event_loop, bar),
+    (Some(RenderBackend::Cpu), bar_commits),
+    "the bar keeps the default and draws nothing"
+  );
+
+  // The default moves only the windows without their own.
+  event_loop.platform().set_renderer(RenderBackend::Gpu);
+  let (_, picker_commits) = drawn_with(&mut event_loop, picker);
+  repainted_whole(&mut event_loop, bar);
+  run_for(&mut event_loop, Duration::from_millis(30));
+  assert_eq!(drawn_with(&mut event_loop, bar).0, Some(RenderBackend::Gpu));
+  assert_eq!(
+    drawn_with(&mut event_loop, picker).1,
+    picker_commits,
+    "the picker asked for the GPU already"
+  );
+
+  // The default it has already changes nothing.
+  event_loop.platform().set_renderer(RenderBackend::Gpu);
+  let before = (
+    drawn_with(&mut event_loop, bar),
+    drawn_with(&mut event_loop, picker),
   );
   run_for(&mut event_loop, Duration::from_millis(30));
   assert_eq!(
-    event_loop.platform().window_info(id).expect("bar").commits,
-    before,
-    "re-selecting CPU commits nothing"
+    (
+      drawn_with(&mut event_loop, bar),
+      drawn_with(&mut event_loop, picker),
+    ),
+    before
   );
+  cx.owner().dispose();
+}
 
-  let active = event_loop.platform().set_renderer(RenderBackend::Gpu);
-  assert_eq!(event_loop.platform().renderer_backend(), active);
+#[test]
+fn a_forced_renderer_beats_every_windows_own() {
+  let (_fake, mut event_loop) = connect(Globals::default());
+  let cx = Cx::new(Runtime::current().new_owner());
+  let picker = drawn_bar(&cx, Some(Box::new(|| RenderBackend::Gpu)), None);
+  let picker = event_loop.platform().add_window(picker);
+  event_loop
+    .platform()
+    .force_renderer(Some(RenderBackend::Cpu));
+  frames(&mut event_loop, picker, 1);
+  assert_eq!(
+    drawn_with(&mut event_loop, picker).0,
+    Some(RenderBackend::Cpu)
+  );
+  assert!(!event_loop.platform().gpu_wanted());
 
-  #[cfg(feature = "gpu")]
-  if active == RenderBackend::Gpu {
-    frames(&mut event_loop, id, 1);
-    let info = event_loop.platform().window_info(id).expect("bar");
-    assert_eq!(info.last_damage.len(), 1, "whole-surface damage");
-    assert_eq!(
-      (info.last_damage[0].width, info.last_damage[0].height),
-      (200, 30)
-    );
-    // Switching back to CPU also repaints whole.
-    run_for(&mut event_loop, Duration::from_millis(20));
-    assert_eq!(
-      event_loop.platform().set_renderer(RenderBackend::Cpu),
-      RenderBackend::Cpu
-    );
-    assert_eq!(event_loop.platform().renderer_backend(), RenderBackend::Cpu);
-    frames(&mut event_loop, id, 1);
-  }
+  event_loop.platform().force_renderer(None);
+  repainted_whole(&mut event_loop, picker);
+  assert_eq!(
+    drawn_with(&mut event_loop, picker).0,
+    Some(RenderBackend::Gpu)
+  );
+  cx.owner().dispose();
+}
 
-  #[cfg(not(feature = "gpu"))]
-  {
-    assert_eq!(active, RenderBackend::Cpu);
-    run_for(&mut event_loop, Duration::from_millis(30));
-    assert_eq!(
-      event_loop.platform().window_info(id).expect("bar").commits,
-      before,
-      "GPU request without the feature stays CPU and commits nothing"
-    );
-  }
+#[test]
+fn the_gpu_device_closes_once_no_shown_window_draws_on_it() {
+  let (_fake, mut event_loop) = connect(Globals::default());
+  let cx = Cx::new(Runtime::current().new_owner());
+  let open = cx.signal(true);
+  let picker = drawn_bar(&cx, Some(Box::new(|| RenderBackend::Gpu)), Some(open));
+  let picker = event_loop.platform().add_window(picker);
+  let bar = event_loop.platform().add_window(drawn_bar(&cx, None, None));
+  drawn(&mut event_loop, &[picker, bar]);
+  assert!(event_loop.platform().gpu_wanted());
+  // With the `gpu` feature and an adapter, the device is open now.
+  let usable = event_loop.platform().gpu_open();
+  assert!(cfg!(feature = "gpu") || !usable);
 
+  open.set(false);
+  wait(&mut event_loop, "the picker to hide", |event_loop| {
+    !event_loop
+      .platform()
+      .window_info(picker)
+      .expect("the picker")
+      .shown
+  });
+  assert!(
+    !event_loop.platform().gpu_wanted(),
+    "the bar draws on the CPU"
+  );
+  assert!(!event_loop.platform().gpu_open(), "no device is held");
+
+  // Shown again, it opens a new one.
+  open.set(true);
+  frames(&mut event_loop, picker, 1);
+  assert!(event_loop.platform().gpu_wanted());
+  assert_eq!(event_loop.platform().gpu_open(), usable);
   cx.owner().dispose();
 }
 

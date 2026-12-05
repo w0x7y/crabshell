@@ -1,10 +1,11 @@
-//! `CRABSHELL_RENDERER` and `cx.set_renderer`: backend selection, override
-//! precedence, and graceful handling outside a running shell.
+//! `CRABSHELL_RENDERER`, `cx.set_renderer` and each window's own
+//! renderer: which wins, the fallback without a GPU, and a call outside a
+//! running shell.
 
 use std::time::Duration;
 
 use crabshell_reactive::Runtime;
-use crabshell_ui::Cx;
+use crabshell_ui::{Cx, Edge, Output, PanelWindow};
 use crabshell_wayland::EventLoop;
 use smithay_client_toolkit::reexports::client::Connection;
 
@@ -45,65 +46,134 @@ fn set_renderer_outside_shell_logs_an_error() {
   cx.owner().dispose();
 }
 
-#[test]
-fn renderer_override_ignores_config_set_renderer() {
-  let (_fake, stream) = Fake::start(Globals::default());
+/// A shell on a fake compositor running `root`, forced to `forced` as
+/// `CRABSHELL_RENDERER` would, after its first turns.
+fn shell(forced: Option<RenderBackend>, root: impl FnOnce(&Cx)) -> (Fake, Shell) {
+  let (fake, stream) = Fake::start(Globals::default());
   let connection = Connection::from_socket(stream).expect("a connection");
   let event_loop = EventLoop::with_connection(connection).expect("the platform starts");
-  let mut shell = None;
-  let logs = super::capture_logs(|| {
-    let built = Shell::build(
-      event_loop,
-      serde_json::Map::new(),
-      None,
-      None,
-      false,
-      Some(RenderBackend::Cpu),
-      |cx| {
-        cx.set_renderer(RenderBackend::Gpu);
-      },
-    )
-    .expect("root runs");
-    shell = Some(built);
-  });
-  let mut shell = shell.expect("the shell");
-  shell
-    .dispatch(Some(Duration::from_millis(10)))
-    .expect("the connection works");
-  assert!(
-    logs.contains("CRABSHELL_RENDERER forces Cpu; ignoring cx.set_renderer(Gpu)"),
-    "{logs}"
-  );
-  assert_eq!(shell.platform().renderer_backend(), RenderBackend::Cpu);
+  let mut shell = Shell::build(
+    event_loop,
+    serde_json::Map::new(),
+    None,
+    None,
+    false,
+    forced,
+    root,
+  )
+  .expect("root runs");
+  let deadline = std::time::Instant::now() + Duration::from_secs(5);
+  loop {
+    let platform = shell.platform();
+    let ids: Vec<_> = platform.windows().map(|(id, _)| id).collect();
+    let drawn = ids.iter().all(|&id| {
+      platform
+        .window_info(id)
+        .is_some_and(|info| info.commits > 0)
+    });
+    if !ids.is_empty() && drawn {
+      break;
+    }
+    assert!(std::time::Instant::now() < deadline, "first frames");
+    shell
+      .dispatch(Some(Duration::from_millis(5)))
+      .expect("the connection works");
+  }
+  (fake, shell)
+}
+
+/// What each window asked to be drawn with, by namespace.
+fn renderers(shell: &mut Shell) -> Vec<(String, Option<RenderBackend>)> {
+  let platform = shell.platform();
+  let mut all: Vec<_> = platform
+    .windows()
+    .map(|(id, window)| {
+      let info = platform.window_info(id).expect("the window");
+      (window.surface().namespace, info.renderer)
+    })
+    .collect();
+  all.sort_by(|a, b| a.0.cmp(&b.0));
+  all
+}
+
+/// A bar named `name`, drawn with `renderer` when given.
+fn bar(output: &Output, name: &str, renderer: Option<RenderBackend>) -> PanelWindow {
+  let bar = PanelWindow::new(output)
+    .anchors(Edge::Top | Edge::Left)
+    .width(100)
+    .height(20)
+    .namespace(name);
+  match renderer {
+    Some(renderer) => bar.renderer(renderer),
+    None => bar,
+  }
 }
 
 #[test]
-fn set_renderer_reaches_the_platform() {
-  let (_fake, stream) = Fake::start(Globals::default());
-  let connection = Connection::from_socket(stream).expect("a connection");
-  let event_loop = EventLoop::with_connection(connection).expect("the platform starts");
-  let mut shell = Shell::new(event_loop, |cx| {
+fn windows_without_a_renderer_take_the_default_and_the_others_keep_theirs() {
+  let (_fake, mut shell) = shell(None, |cx| {
     cx.set_renderer(RenderBackend::Gpu);
-  })
-  .expect("root runs");
-  let logs = super::capture_logs(|| {
-    shell
-      .dispatch(Some(Duration::from_millis(10)))
-      .expect("the connection works");
+    cx.per_output(|_cx, output| {
+      vec![
+        bar(output, "bar", None),
+        bar(output, "picker", Some(RenderBackend::Cpu)),
+      ]
+    });
   });
-  #[cfg(not(feature = "gpu"))]
-  {
-    assert_eq!(shell.platform().renderer_backend(), RenderBackend::Cpu);
-    assert!(logs.contains("gpu"), "fallback warning logged: {logs}");
-  }
-  #[cfg(feature = "gpu")]
-  {
-    let active = shell.platform().renderer_backend();
-    assert!(
-      active == RenderBackend::Gpu || logs.contains("falling back to CPU"),
-      "either GPU activated or fallback was logged: {active:?}, {logs}"
+  assert_eq!(
+    renderers(&mut shell),
+    [
+      ("bar".into(), Some(RenderBackend::Gpu)),
+      ("picker".into(), Some(RenderBackend::Cpu)),
+    ]
+  );
+}
+
+#[test]
+fn crabshell_renderer_beats_the_default_and_every_windows_own() {
+  let (_fake, mut shell) = shell(Some(RenderBackend::Cpu), |cx| {
+    cx.set_renderer(RenderBackend::Gpu);
+    cx.per_output(|_cx, output| {
+      vec![
+        bar(output, "bar", None),
+        bar(output, "picker", Some(RenderBackend::Gpu)),
+      ]
+    });
+  });
+  assert_eq!(
+    renderers(&mut shell),
+    [
+      ("bar".into(), Some(RenderBackend::Cpu)),
+      ("picker".into(), Some(RenderBackend::Cpu)),
+    ]
+  );
+  assert!(!shell.platform().gpu_open());
+}
+
+#[test]
+fn a_gpu_window_without_the_feature_or_an_adapter_falls_back_with_one_warning() {
+  let mut logs = String::new();
+  let mut built = None;
+  logs.push_str(&super::capture_logs(|| {
+    built = Some(shell(None, |cx| {
+      cx.per_output(|_cx, output| {
+        vec![
+          bar(output, "one", Some(RenderBackend::Gpu)),
+          bar(output, "two", Some(RenderBackend::Gpu)),
+        ]
+      });
+    }));
+  }));
+  let (_fake, mut shell) = built.expect("the shell");
+  if !shell.platform().gpu_open() {
+    assert_eq!(
+      logs.matches("falling back to CPU").count(),
+      1,
+      "logged once for every window: {logs}"
     );
   }
+  #[cfg(not(feature = "gpu"))]
+  assert!(logs.contains("without the `gpu` feature"), "{logs}");
 }
 
 #[test]
