@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use calloop::timer::TimeoutAction;
 use calloop::{Interest, RegistrationToken};
-use crabshell_reactive::{Owner, ReadSignal, Signal};
+use crabshell_reactive::{Memo, Owner, ReadSignal, Signal};
 use crabshell_ui::Cx;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
@@ -77,6 +77,35 @@ pub struct HyprlandWorkspace {
   pub active: bool,
   /// Whether a window on it asks for attention.
   pub urgent: bool,
+}
+
+impl HyprlandWorkspace {
+  /// Its number, such as 2 for workspace `2`: its id while above zero.
+  /// Named and special workspaces have none, as Hyprland before 0.57
+  /// numbers them below zero and later ones not at all.
+  pub fn number(&self) -> Option<i64> {
+    self.id.filter(|id| *id > 0)
+  }
+
+  /// Whether it is a special workspace, a scratchpad named
+  /// `special:<name>`.
+  pub fn is_special(&self) -> bool {
+    self.name.starts_with("special:")
+  }
+}
+
+/// The main keyboard's layouts, from `j/devices`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HyprlandKeyboardLayouts {
+  /// The keyboard's name, such as `at-translated-set-2-keyboard`.
+  pub keyboard: String,
+  /// Each layout's XKB code, such as `us` or `il`, in the config's order.
+  pub layouts: Vec<String>,
+  /// Which of `layouts` is in use. `None` on a Hyprland that doesn't say,
+  /// as before about 0.51; `current_name` names it there too.
+  pub current_idx: Option<u32>,
+  /// The layout in use, as XKB names it, such as `English (US)`.
+  pub current_name: String,
 }
 
 /// One of Hyprland's monitors, as `j/monitors` describes it.
@@ -176,6 +205,7 @@ pub struct Hyprland {
   monitors: ReadSignal<Vec<HyprlandMonitor>>,
   toplevels: ReadSignal<Vec<HyprlandToplevel>>,
   submap: ReadSignal<Option<String>>,
+  keyboard_layouts: ReadSignal<Option<HyprlandKeyboardLayouts>>,
 }
 
 impl Hyprland {
@@ -189,6 +219,15 @@ impl Hyprland {
   /// character is logged and not sent. Hyprland's refusal is logged.
   pub fn focus_workspace(&self, target: &str) {
     self.typed(Typed::Focus(target.to_owned()));
+  }
+
+  /// Switches to the open workspace `delta` places on by number, on any
+  /// monitor, as Hyprland's `e+1` and `e-1` do: 1 is the next, -1 the one
+  /// before. 0 does nothing.
+  pub fn focus_relative_workspace(&self, delta: i32) {
+    if delta != 0 {
+      self.typed(Typed::Focus(format!("e{delta:+}")));
+    }
   }
 
   /// Runs `command` through Hyprland's `exec`, which hands it to a shell,
@@ -315,6 +354,58 @@ impl Hyprland {
     self.workspaces
   }
 
+  /// The workspaces on the monitor `monitor`, such as `DP-1`, special ones
+  /// included, in [`workspaces`](Self::workspaces)' order, for a bar on
+  /// that output. It lives as long as the context `cx.hyprland()` was
+  /// called on.
+  pub fn workspaces_on(&self, monitor: &str) -> Memo<Vec<HyprlandWorkspace>> {
+    let (workspaces, monitor) = (self.workspaces, monitor.to_owned());
+    self.owner.memo(move || {
+      let all = workspaces.get();
+      all
+        .into_iter()
+        .filter(|workspace| workspace.monitor == monitor)
+        .collect()
+    })
+  }
+
+  /// The main keyboard's layouts, read from `j/devices` on the first call
+  /// and again on each `activelayout` and `configreloaded` event. `None`
+  /// until Hyprland answers, and with no keyboard.
+  pub fn keyboard_layouts(&self) -> ReadSignal<Option<HyprlandKeyboardLayouts>> {
+    if let Some(service) = &self.service {
+      let mut state = service.state.borrow_mut();
+      if let Some(state) = state.as_mut()
+        && state.devices_version.is_none()
+      {
+        state.devices_version = Some(0);
+        service.read_devices(state);
+      }
+    }
+    self.keyboard_layouts
+  }
+
+  /// Switches the main keyboard to its next layout, after the last to the
+  /// first, as `hyprctl switchxkblayout current next` does. Hyprland's
+  /// refusal is logged.
+  pub fn next_keyboard_layout(&self) {
+    self.request(String::from("switchxkblayout current next"));
+  }
+
+  /// Switches the main keyboard to the layout at `index` in
+  /// [`HyprlandKeyboardLayouts::layouts`]. Hyprland refuses one out of
+  /// range, and that is logged.
+  pub fn set_keyboard_layout(&self, index: u32) {
+    self.request(format!("switchxkblayout current {index}"));
+  }
+
+  fn request(&self, request: String) {
+    match &self.service {
+      Some(service) => service.command(request),
+      None => tracing::warn!(request, "no Hyprland to send it to"),
+    }
+  }
+
   /// Every monitor, in Hyprland's order.
   pub fn monitors(&self) -> ReadSignal<Vec<HyprlandMonitor>> {
     self.monitors
@@ -355,10 +446,11 @@ pub(crate) fn hyprland(cx: &Cx) -> Hyprland {
       monitors: cx.signal(Vec::new()).read_only(),
       toplevels: cx.signal(Vec::new()).read_only(),
       submap: cx.signal(None).read_only(),
+      keyboard_layouts: cx.signal(None).read_only(),
     };
   };
   service.start();
-  let (workspaces, monitors, toplevels, submap) = {
+  let (workspaces, monitors, toplevels, submap, keyboard_layouts) = {
     let state = service.state.borrow();
     let state = state.as_ref().expect("invariant: started above");
     (
@@ -366,6 +458,7 @@ pub(crate) fn hyprland(cx: &Cx) -> Hyprland {
       state.monitors,
       state.toplevels,
       state.submap,
+      state.keyboard_layouts,
     )
   };
   Hyprland {
@@ -375,6 +468,7 @@ pub(crate) fn hyprland(cx: &Cx) -> Hyprland {
     monitors: monitors.read_only(),
     toplevels: toplevels.read_only(),
     submap: submap.read_only(),
+    keyboard_layouts: keyboard_layouts.read_only(),
   }
 }
 
@@ -450,6 +544,10 @@ struct State {
   submap: Signal<Option<String>>,
   /// Starts with the first watch. An event invalidates earlier replies.
   submap_version: Option<u64>,
+  keyboard_layouts: Signal<Option<HyprlandKeyboardLayouts>>,
+  /// Starts with the first `keyboard_layouts()`; each read takes the next,
+  /// so only the latest read's reply shows.
+  devices_version: Option<u64>,
   /// The event socket, while it is open.
   events: Option<Events>,
   /// By [`Query`].
@@ -527,6 +625,7 @@ enum Sent {
 enum Asked {
   List(Query),
   Submap(u64),
+  Devices(u64),
   Status,
   Dispatch,
 }
@@ -593,6 +692,8 @@ impl Service {
         toplevels: root.signal(Vec::new()),
         submap: root.signal(None),
         submap_version: None,
+        keyboard_layouts: root.signal(None),
+        devices_version: None,
         events: None,
         reading: [Reading::Idle; 4],
         burst_of: [None; 4],
@@ -664,7 +765,23 @@ impl Service {
       self.read(state, query, burst);
     }
     self.read_submap(state);
+    self.read_devices(state);
     true
+  }
+
+  /// Reads `j/devices` again for the keyboard layouts, once watched,
+  /// dropping a read of it still queued.
+  fn read_devices(self: &Rc<Self>, state: &mut State) {
+    if let Some(version) = &mut state.devices_version
+      && state.events.is_some()
+    {
+      *version += 1;
+      let asked = Asked::Devices(*version);
+      state
+        .queued
+        .retain(|(asked, _)| !matches!(asked, Asked::Devices(_)));
+      self.request(state, "j/devices", asked);
+    }
   }
 
   fn read_submap(self: &Rc<Self>, state: &mut State) {
@@ -704,9 +821,15 @@ impl Service {
   }
 
   fn dispatch(self: &Rc<Self>, command: &str) {
-    let request = format!("dispatch {command}");
+    self.command(format!("dispatch {command}"));
+  }
+
+  /// Sends `request`, such as `dispatch exit`, sharing the queue of
+  /// [`MAX_DISPATCHES`], and logs any reply but `ok`.
+  fn command(self: &Rc<Self>, request: String) {
+    let command = request.as_str();
     if request.len() > MAX_REQUEST {
-      return tracing::warn!("a dispatch over 8 KiB is too long to send");
+      return tracing::warn!("a request over 8 KiB is too long to send");
     }
     let mut state = self.state.borrow_mut();
     let state = state.as_mut().expect("invariant: started by cx.hyprland()");
@@ -786,7 +909,7 @@ impl Service {
             state.status_asked = false;
             state.waiting.clear();
           }
-          Asked::Dispatch | Asked::Submap(_) => {}
+          Asked::Dispatch | Asked::Submap(_) | Asked::Devices(_) => {}
         },
       }
     }
@@ -915,6 +1038,9 @@ impl Service {
       };
       for &query in Query::after(name) {
         stale[query as usize] = true;
+      }
+      if matches!(name, "activelayout" | "configreloaded") {
+        self.read_devices(state);
       }
       if name == "submap" {
         if data.chars().any(char::is_control) {
@@ -1053,11 +1179,21 @@ impl Service {
         }
         return;
       }
+      Asked::Devices(version) => {
+        if state.devices_version != Some(version) {
+          return;
+        }
+        match failed.map_or_else(|| keyboard_layouts(&request.reply), Err) {
+          Ok(layouts) => set_changed(state.keyboard_layouts, layouts),
+          Err(why) => tracing::warn!(why, "Hyprland's keyboard list was dropped"),
+        }
+        return;
+      }
       Asked::Dispatch => {
         let reply = String::from_utf8_lossy(&request.reply);
         if failed.is_some() || reply.trim() != "ok" {
           let reply = cut(reply.into_owned());
-          tracing::warn!(reply, failed, "Hyprland refused a dispatch");
+          tracing::warn!(reply, failed, "Hyprland refused a command");
         }
         return;
       }
@@ -1151,6 +1287,7 @@ impl Service {
     state.urgent.clear();
     state.show();
     set_changed(state.submap, None);
+    set_changed(state.keyboard_layouts, None);
   }
 
   /// Closes every connection for good, once the lists are gone.
@@ -1497,6 +1634,64 @@ fn stable_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String
   let id = Option::<String>::deserialize(deserializer)?;
   Ok(id.filter(|id| {
     !id.is_empty() && id.len() <= MAX_TEXT && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+  }))
+}
+
+/// `j/devices`' keyboards; only what the layouts need.
+#[derive(Deserialize)]
+struct Devices {
+  #[serde(default)]
+  keyboards: Vec<RawKeyboard>,
+}
+
+#[derive(Deserialize)]
+struct RawKeyboard {
+  #[serde(deserialize_with = "text")]
+  name: String,
+  #[serde(deserialize_with = "text")]
+  layout: String,
+  #[serde(default)]
+  active_layout_index: Option<i64>,
+  #[serde(deserialize_with = "text")]
+  active_keymap: String,
+  #[serde(default)]
+  main: bool,
+}
+
+/// The most layouts kept; XKB itself has 4 groups.
+const MAX_LAYOUTS: usize = 32;
+
+/// The main keyboard's layouts in a `j/devices` reply, or the first
+/// keyboard's on a Hyprland that marks none main.
+fn keyboard_layouts(reply: &[u8]) -> Result<Option<HyprlandKeyboardLayouts>, String> {
+  // Hyprland writes a keyboard without a keymap's index as a bare `none`.
+  let reply = String::from_utf8_lossy(reply).replace(
+    r#""active_layout_index": none"#,
+    r#""active_layout_index": null"#,
+  );
+  let devices: Devices = serde_json::from_str(&reply).map_err(|error| error.to_string())?;
+  let mut keyboards = devices.keyboards;
+  let main = keyboards.iter().position(|keyboard| keyboard.main);
+  let Some(keyboard) = main.or((!keyboards.is_empty()).then_some(0)) else {
+    return Ok(None);
+  };
+  let keyboard = keyboards.swap_remove(keyboard);
+  let layouts: Vec<String> = keyboard
+    .layout
+    .split(',')
+    .filter(|_| !keyboard.layout.is_empty())
+    .take(MAX_LAYOUTS)
+    .map(|layout| layout.trim().to_owned())
+    .collect();
+  let current_idx = keyboard
+    .active_layout_index
+    .and_then(|index| u32::try_from(index).ok())
+    .filter(|index| (*index as usize) < layouts.len());
+  Ok(Some(HyprlandKeyboardLayouts {
+    keyboard: keyboard.name,
+    layouts,
+    current_idx,
+    current_name: keyboard.active_keymap,
   }))
 }
 

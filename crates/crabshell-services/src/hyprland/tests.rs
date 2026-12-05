@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use crabshell_reactive::Runtime;
 
 use super::{
-  Hyprland, HyprlandEvent, HyprlandMonitor, HyprlandToplevel, HyprlandWorkspace, MAX_LIST,
-  MAX_REPLY, MAX_REQUEST, MAX_TEXT,
+  Hyprland, HyprlandEvent, HyprlandKeyboardLayouts, HyprlandMonitor, HyprlandToplevel,
+  HyprlandWorkspace, MAX_LIST, MAX_REPLY, MAX_REQUEST, MAX_TEXT,
 };
 use crate::testing::{Harness, TempDir, capture_logs, offline};
 use crate::{Config, ServicesExt};
@@ -1646,4 +1646,165 @@ fn a_full_backlog_queues_a_request_until_one_ends_or_another_is_made() {
   assert_eq!(fake.answer(&[]), ["dispatch workspace 1"]);
   run(&mut shell);
   assert_eq!(fake.answer(&[]), ["dispatch workspace 2"]);
+}
+
+#[test]
+fn a_workspace_says_its_number_and_whether_it_is_special() {
+  let mut numbered = workspace(3, "DP-1", 0, false, false);
+  assert_eq!(numbered.number(), Some(3));
+  assert!(!numbered.is_special());
+  // Hyprland before 0.57 numbers named and special workspaces below zero.
+  numbered.id = Some(-1337);
+  assert_eq!(numbered.number(), None);
+  numbered.id = None;
+  assert_eq!(numbered.number(), None);
+  let special = HyprlandWorkspace {
+    id: Some(-98),
+    name: "special:magic".to_owned(),
+    ..workspace(1, "DP-1", 0, false, false)
+  };
+  assert!(special.is_special());
+  assert_eq!(special.number(), None);
+}
+
+#[test]
+fn workspaces_on_lists_one_monitors_workspaces_and_follows_them() {
+  let fake = FakeHyprland::new();
+  let (mut shell, hyprland, mut events) = connect(&fake);
+  let on_dp1 = hyprland.workspaces_on("DP-1");
+  let ids = || -> Vec<_> {
+    let list = on_dp1.get_untracked();
+    list.iter().map(|workspace| workspace.id).collect()
+  };
+  assert_eq!(ids(), [Some(1), Some(3)]);
+  events
+    .write_all(b"moveworkspacev2>>2,2,DP-1\n")
+    .expect("an event");
+  run(&mut shell);
+  let moved = WORKSPACES.replacen(r#""monitor":"HDMI-A-1""#, r#""monitor":"DP-1""#, 1);
+  fake.answer(&[("j/workspaces", &moved), ("j/monitors", MONITORS)]);
+  run(&mut shell);
+  assert_eq!(ids(), [Some(1), Some(2), Some(3)]);
+}
+
+#[test]
+fn a_relative_focus_steps_through_open_workspaces_in_either_syntax() {
+  for (status, expected) in [
+    (
+      STATUS_LUA,
+      [
+        r#"dispatch hl.dsp.focus({ workspace = "e+1" })"#,
+        r#"dispatch hl.dsp.focus({ workspace = "e-2" })"#,
+      ],
+    ),
+    (
+      STATUS_HYPRLANG,
+      ["dispatch workspace e+1", "dispatch workspace e-2"],
+    ),
+  ] {
+    let fake = FakeHyprland::new();
+    let (mut shell, hyprland, _events) = connect(&fake);
+    hyprland.focus_relative_workspace(1);
+    hyprland.focus_relative_workspace(0);
+    hyprland.focus_relative_workspace(-2);
+    fake.answer(&[("j/status", status)]);
+    run(&mut shell);
+    assert_eq!(fake.answer(&[]), expected, "after {status}");
+  }
+}
+
+/// `j/devices` as Hyprland 0.56 writes it: a keyboard that isn't the main
+/// one, then the main one on its first layout.
+const DEVICES: &str = r#"{"mice":[{"address":"0x1","name":"mouse","defaultSpeed":0.0}],"keyboards":[
+  {"address":"0x2","name":"power-button","rules":"","model":"","layout":"us","variant":"","options":"","active_layout_index": 0,"active_keymap":"English (US)","capsLock":false,"numLock":false,"main":false},
+  {"address":"0x3","name":"at-translated-set-2-keyboard","rules":"","model":"","layout":"us,il","variant":",","options":"grp:alt_shift_toggle","active_layout_index": 0,"active_keymap":"English (US)","capsLock":false,"numLock":true,"main":true}
+],"tablets":[],"touch":[],"switches":[]}"#;
+
+fn layouts(current_idx: Option<u32>, current_name: &str) -> Option<HyprlandKeyboardLayouts> {
+  Some(HyprlandKeyboardLayouts {
+    keyboard: "at-translated-set-2-keyboard".to_owned(),
+    layouts: vec!["us".to_owned(), "il".to_owned()],
+    current_idx,
+    current_name: current_name.to_owned(),
+  })
+}
+
+#[test]
+fn keyboard_layouts_are_read_on_first_ask_then_on_each_layout_event() {
+  let fake = FakeHyprland::new();
+  let (mut shell, hyprland, mut events) = connect(&fake);
+  // Nothing is read for a config that never asks.
+  events
+    .write_all(b"activelayout>>at-translated-set-2-keyboard,Hebrew\n")
+    .expect("an event");
+  run(&mut shell);
+  assert!(fake.requests().is_empty());
+
+  let keyboard = hyprland.keyboard_layouts();
+  assert_eq!(keyboard.get_untracked(), None);
+  assert_eq!(hyprland.keyboard_layouts(), keyboard);
+  assert_eq!(fake.answer(&[("j/devices", DEVICES)]), ["j/devices"]);
+  run(&mut shell);
+  assert_eq!(keyboard.get_untracked(), layouts(Some(0), "English (US)"));
+
+  events
+    .write_all(b"activelayout>>at-translated-set-2-keyboard,Hebrew\n")
+    .expect("an event");
+  run(&mut shell);
+  let hebrew = DEVICES.replacen(
+    r#""active_layout_index": 0,"active_keymap":"English (US)","capsLock":false,"numLock":true"#,
+    r#""active_layout_index": 1,"active_keymap":"Hebrew","capsLock":false,"numLock":true"#,
+    1,
+  );
+  assert_eq!(fake.answer(&[("j/devices", &hebrew)]), ["j/devices"]);
+  run(&mut shell);
+  assert_eq!(keyboard.get_untracked(), layouts(Some(1), "Hebrew"));
+  let wakeups = shell.run_until(Instant::now() + Duration::from_millis(500));
+  assert_eq!(wakeups, 1, "idle, only the run's own deadline");
+}
+
+#[test]
+fn a_hyprland_that_gives_no_layout_index_still_names_the_layout() {
+  let fake = FakeHyprland::new();
+  let (mut shell, hyprland, mut events) = connect(&fake);
+  let keyboard = hyprland.keyboard_layouts();
+  // Before about 0.51 there is no index, and a keyboard without a keymap
+  // gets a bare `none`, which isn't JSON.
+  let old = DEVICES
+    .replace(r#""active_layout_index": 0,"#, "")
+    .replacen(
+      r#""layout":"us","#,
+      r#""layout":"us","active_layout_index": none,"#,
+      1,
+    );
+  fake.answer(&[("j/devices", &old)]);
+  run(&mut shell);
+  assert_eq!(keyboard.get_untracked(), layouts(None, "English (US)"));
+
+  // A reply that isn't JSON is logged and what was shown kept.
+  events.write_all(b"activelayout>>x,y\n").expect("an event");
+  run(&mut shell);
+  let logs = capture_logs(|| {
+    fake.answer(&[("j/devices", "not json")]);
+    run(&mut shell);
+  });
+  assert!(logs.contains("keyboard"), "{logs}");
+  assert_eq!(keyboard.get_untracked(), layouts(None, "English (US)"));
+}
+
+#[test]
+fn layout_switches_go_to_the_main_keyboard_and_refusals_are_logged() {
+  let fake = FakeHyprland::new();
+  let (mut shell, hyprland, _events) = connect(&fake);
+  hyprland.next_keyboard_layout();
+  hyprland.set_keyboard_layout(1);
+  let logs = capture_logs(|| {
+    let asked = fake.answer(&[("switchxkblayout current 1", "layout idx out of range of 1")]);
+    assert_eq!(
+      asked,
+      ["switchxkblayout current next", "switchxkblayout current 1"]
+    );
+    run(&mut shell);
+  });
+  assert!(logs.contains("layout idx out of range"), "{logs}");
 }

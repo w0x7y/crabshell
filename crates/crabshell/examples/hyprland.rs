@@ -20,9 +20,8 @@ fn main() {
 /// The bar for one output.
 pub fn bar(cx: &Cx, output: &Output) -> PanelWindow {
   let hyprland = cx.hyprland();
-  let workspaces = hyprland.workspaces();
+  let workspaces = hyprland.workspaces_on(&output.name());
   let toplevels = hyprland.toplevels();
-  let monitor = output.name();
 
   PanelWindow::new(output)
     .anchors(Edge::Top | Edge::Left | Edge::Right)
@@ -36,9 +35,8 @@ pub fn bar(cx: &Cx, output: &Output) -> PanelWindow {
         .child(Row::new().gap(4).children_keyed(
           move || {
             // A special workspace is toggled, not switched to.
-            let on =
-              |w: &HyprlandWorkspace| w.monitor == monitor && !w.name.starts_with("special:");
-            workspaces.with(|all| all.iter().filter(|w| on(w)).cloned().collect::<Vec<_>>())
+            let shown = |w: &&HyprlandWorkspace| !w.is_special();
+            workspaces.with(|all| all.iter().filter(shown).cloned().collect::<Vec<_>>())
           },
           |w| w.name.clone(),
           |cx, ws| {
@@ -51,11 +49,9 @@ pub fn bar(cx: &Cx, output: &Output) -> PanelWindow {
               })
               .on_click(move |_| {
                 let ws = ws.get();
-                // A named workspace has no number, or before Hyprland 0.57
-                // a negative one, which would read as a relative move.
-                let target = match ws.id {
-                  Some(id) if id > 0 => id.to_string(),
-                  _ => format!("name:{}", ws.name),
+                let target = match ws.number() {
+                  Some(number) => number.to_string(),
+                  None => format!("name:{}", ws.name),
                 };
                 hyprland.focus_workspace(&target);
               })

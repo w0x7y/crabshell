@@ -226,6 +226,15 @@ let toplevels = hyprland.toplevels();</code></pre>
                 <code>id</code>, <code>name</code>, <code>monitor</code>,
                 <code>windows</code>, <code>focused</code>,
                 <code>active</code> and <code>urgent</code>.
+                <code>number()</code> gives its number, or <code>None</code> for
+                a named or special one, and <code>is_special()</code> says
+                whether it is a special workspace.
+              </td>
+            </tr>
+            <tr>
+              <td><code>workspaces_on(monitor)</code></td>
+              <td>
+                A memo of one monitor's workspaces, for a bar on that output.
               </td>
             </tr>
             <tr>
@@ -264,10 +273,36 @@ let toplevels = hyprland.toplevels();</code></pre>
               </td>
             </tr>
             <tr>
+              <td><code>keyboard_layouts()</code></td>
+              <td>
+                The main keyboard's <code>HyprlandKeyboardLayouts</code>:
+                <code>layouts</code>, the XKB codes such as <code>us</code>,
+                <code>current_idx</code> and <code>current_name</code>, such as
+                <code>English (US)</code>. It is read on the first call and
+                again on each layout change. Hyprland before about 0.51 gives no
+                index, so <code>current_idx</code> is <code>None</code>
+                there.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <code>next_keyboard_layout()</code>,
+                <code>set_keyboard_layout(index)</code>
+              </td>
+              <td>Switches the main keyboard's layout.</td>
+            </tr>
+            <tr>
               <td><code>focus_workspace(target)</code></td>
               <td>
                 Switches to a workspace, named as <code>2</code> or
                 <code>name:web</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>focus_relative_workspace(delta)</code></td>
+              <td>
+                Steps through the open workspaces: 1 is the next, -1 the one
+                before, as Hyprland's <code>e+1</code> and <code>e-1</code>.
               </td>
             </tr>
             <tr>
@@ -313,16 +348,17 @@ let toplevels = hyprland.toplevels();</code></pre>
           </tbody>
         </table>
         <p>
-          A named workspace has an <code>id</code> of <code>None</code>. Special
-          workspaces have names that start with <code>special:</code>. The
+          A named workspace has an <code>id</code> of <code>None</code>, or a
+          negative one before Hyprland 0.57, so switch by
+          <code>number()</code> when there is one. The
           <a href="examples.html#hyprland">hyprland example</a> is a complete
           bar.
         </p>
         <pre><code class="rs">.on_click(move |_| {
   let ws = ws.get();
-  let target = match ws.id {
-    Some(id) if id &gt; 0 =&gt; id.to_string(),
-    _ =&gt; format!("name:{}", ws.name),
+  let target = match ws.number() {
+    Some(number) =&gt; number.to_string(),
+    None =&gt; format!("name:{}", ws.name),
   };
   hyprland.focus_workspace(&amp;target);
 })</code></pre>

@@ -85,7 +85,10 @@ pub use file::{FileError, FileErrorKind, FileView};
 pub use folder::{FolderEntry, FolderView};
 pub use greetd::{GreetMessage, GreetState, Greetd};
 pub use http::{Http, HttpError, HttpErrorKind};
-pub use hyprland::{Hyprland, HyprlandEvent, HyprlandMonitor, HyprlandToplevel, HyprlandWorkspace};
+pub use hyprland::{
+  Hyprland, HyprlandEvent, HyprlandKeyboardLayouts, HyprlandMonitor, HyprlandToplevel,
+  HyprlandWorkspace,
+};
 pub use locale::Locale;
 pub use logind::Logind;
 pub use mpris::{LoopStatus, Mpris, PlaybackStatus, Player};

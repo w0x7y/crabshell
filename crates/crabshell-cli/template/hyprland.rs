@@ -17,9 +17,8 @@ fn main() {
 
 fn bar(cx: &Cx, output: &Output) -> PanelWindow {
   let clock = cx.clock(Precision::Minute);
-  let workspaces = cx.hyprland().workspaces();
+  let workspaces = cx.hyprland().workspaces_on(&output.name());
   let sink = cx.audio().default_sink();
-  let monitor = output.name();
 
   PanelWindow::new(output)
     .anchors(Edge::Top | Edge::Left | Edge::Right)
@@ -32,13 +31,8 @@ fn bar(cx: &Cx, output: &Output) -> PanelWindow {
         .padding(4, 8)
         .child(Row::new().gap(4).children_keyed(
           move || {
-            workspaces.with(|all| {
-              all
-                .iter()
-                .filter(|w| w.monitor == monitor && !w.name.starts_with("special:"))
-                .cloned()
-                .collect::<Vec<_>>()
-            })
+            let shown = |w: &&HyprlandWorkspace| !w.is_special();
+            workspaces.with(|all| all.iter().filter(shown).cloned().collect::<Vec<_>>())
           },
           |w| w.name.clone(),
           |_cx, ws| {
@@ -50,9 +44,9 @@ fn bar(cx: &Cx, output: &Output) -> PanelWindow {
               })
               .on_click(move |cx| {
                 let ws = ws.get();
-                let target = match ws.id {
-                  Some(id) if id > 0 => id.to_string(),
-                  _ => format!("name:{}", ws.name),
+                let target = match ws.number() {
+                  Some(number) => number.to_string(),
+                  None => format!("name:{}", ws.name),
                 };
                 cx.hyprland().focus_workspace(&target);
               })
