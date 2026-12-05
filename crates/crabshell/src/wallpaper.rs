@@ -31,9 +31,9 @@ use crate::ShellExt;
 /// Setting `wall` from anywhere, such as a [`WallPicker`](crabshell_ui::WallPicker)'s
 /// `on_apply`, crossfades every output to the new picture.
 ///
-/// A picture over 24 million pixels or 8192 pixels a side, such as an 8K
-/// (7680×4320) file, is refused like any [`Image`]'s, and the output
-/// keeps the picture it had. Scale such a file down to 4K first.
+/// An 8K (7680×4320) file shows, halved to the output's size as it
+/// decodes. A file past an [`Image`]'s limits is refused, and the output
+/// keeps the picture it had.
 pub struct Wallpaper(Image);
 
 impl Wallpaper {

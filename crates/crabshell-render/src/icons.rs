@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
@@ -1689,13 +1689,10 @@ fn describe(source: &IconSource) -> String {
 pub(crate) fn rasterize(source: &Encoded, side: u32) -> Result<Pixmap, String> {
   match source.format() {
     Ok(Format::Svg) => rasterize_svg(&source.read(MAX_SVG_BYTES)?, side),
-    Ok(Format::Png) => {
-      let max_pixels = u64::from(MAX_PNG_SIDE) * u64::from(MAX_PNG_SIDE);
-      fit(
-        &decode_png(&source.read(MAX_PNG_BYTES)?, MAX_PNG_SIDE, max_pixels)?,
-        side,
-      )
-    }
+    Ok(Format::Png) => fit(
+      &crate::images::decode_png(&source.read(MAX_PNG_BYTES)?, MAX_PNG_SIDE, |_, _| 0)?,
+      side,
+    ),
     _ => Err(String::from("only .svg and .png files can be icons")),
   }
 }
@@ -1763,58 +1760,6 @@ pub(crate) fn svg_tree(data: &[u8]) -> Result<usvg::Tree, String> {
     return Err(String::from("the SVG uses a filter, which icons may not"));
   }
   Ok(tree)
-}
-
-/// Decodes a PNG of at most `max_side` pixels a side and `max_pixels` in
-/// all into a premultiplied pixmap of its own size.
-pub(crate) fn decode_png(data: &[u8], max_side: u32, max_pixels: u64) -> Result<Pixmap, String> {
-  // Every row is checked against these too, so a lying header can't make
-  // the decoder allocate more.
-  let limits = png::Limits {
-    bytes: max_pixels.saturating_mul(8).min(usize::MAX as u64) as usize,
-  };
-  let mut decoder = png::Decoder::new_with_limits(Cursor::new(data), limits);
-  decoder.set_transformations(png::Transformations::normalize_to_color8());
-  let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
-  let (width, height) = (reader.info().width, reader.info().height);
-  if width > max_side || height > max_side || u64::from(width) * u64::from(height) > max_pixels {
-    return Err(format!(
-      "a {width}x{height} PNG is larger than {max_side} pixels a side or {max_pixels} pixels"
-    ));
-  }
-  let size = reader
-    .output_buffer_size()
-    .ok_or("the PNG is too large to decode")?;
-  let mut buffer = vec![0; size];
-  let info = reader
-    .next_frame(&mut buffer)
-    .map_err(|error| error.to_string())?;
-  let rows = buffer
-    .chunks_exact(info.line_size)
-    .take(info.height as usize);
-  let mut rgba = Vec::with_capacity(info.width as usize * info.height as usize * 4);
-  for row in rows {
-    match info.color_type {
-      png::ColorType::Rgba => rgba.extend_from_slice(&row[..info.width as usize * 4]),
-      png::ColorType::Rgb => {
-        for pixel in row.as_chunks::<3>().0.iter().take(info.width as usize) {
-          rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
-        }
-      }
-      png::ColorType::GrayscaleAlpha => {
-        for pixel in row.as_chunks::<2>().0.iter().take(info.width as usize) {
-          rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]);
-        }
-      }
-      png::ColorType::Grayscale => {
-        for &gray in row.iter().take(info.width as usize) {
-          rgba.extend_from_slice(&[gray, gray, gray, 255]);
-        }
-      }
-      png::ColorType::Indexed => return Err(String::from("unexpanded palette PNG")),
-    }
-  }
-  premultiplied(rgba, info.width, info.height)
 }
 
 /// Raw tray pixels, ARGB in network byte order, as a pixmap.

@@ -152,9 +152,11 @@
         <h2 id="drawing">Images and drawing</h2>
         <ul>
           <li>
-            <a href="drawing.html#images">Images</a> over 32 MiB, 8192 pixels a
-            side or 24 million pixels are refused, so an 8K wallpaper
-            (7680×4320) doesn't show. Scale it to 4K.
+            <a href="drawing.html#images">Images</a> over 32 MiB or 16384 pixels
+            a side are refused. A JPEG or WebP is decoded whole before it
+            shrinks, so one past 96 MiB decoded is refused too: a JPEG past
+            about 33 million pixels, which an 8K one (7680×4320) is just under.
+            A GIF keeps 8192 pixels a side and 24 million pixels.
           </li>
           <li>
             <a href="drawing.html#icons">Icons</a> refuse SVGs with filters or

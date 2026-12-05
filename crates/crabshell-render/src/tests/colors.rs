@@ -145,12 +145,16 @@ fn an_svg_is_drawn_at_its_own_size_or_smaller() {
 fn a_missing_file_or_an_image_past_the_caps_is_an_error() {
   let error = quantize_colors(&fixture("missing.png"), 1, 0).expect_err("missing");
   assert!(error.contains("No such file"), "{error}");
+  // Kept at their own size, they are past the caps; halved to 64 pixels
+  // as they decode, they aren't.
   for name in ["too-wide.png", "too-wide.jpg"] {
-    let error = quantize_colors(&fixture(name), 1, 64).expect_err(name);
+    let error = quantize_colors(&fixture(name), 1, 0).expect_err(name);
     assert!(error.contains("9000"), "{name}: {error}");
+    assert!(quantize_colors(&fixture(name), 1, 64).is_ok(), "{name}");
   }
-  let error = quantize_colors(&fixture("too-many.webp"), 1, 64).expect_err("too many");
+  let error = quantize_colors(&fixture("too-many.webp"), 1, 0).expect_err("too many");
   assert!(error.contains("5000x5000"), "{error}");
+  assert!(quantize_colors(&fixture("too-many.webp"), 1, 64).is_ok());
   // An SVG drawn at its own size is held to the same caps.
   let wide = svg(
     "wide",

@@ -1071,10 +1071,14 @@ impl Icon {
 /// So a full-screen wallpaper takes its output's size from `OutputInfo`,
 /// as in `.width(move || size.get().0).height(move || size.get().1)`.
 ///
-/// A file over 32 MiB, 8192 pixels a side or 24 million pixels is refused
-/// and logged once, and the image keeps what it had. An 8K wallpaper
-/// (7680×4320, 33 million pixels) is over that, so scale such a file down
-/// to 4K before using it.
+/// A PNG, JPEG or WebP larger than its box is halved as it decodes, down
+/// to about the size drawn, so an 8K wallpaper (7680×4320) shows. A file
+/// over 32 MiB or 16384 pixels a side is refused and logged once, and the
+/// image keeps what it had. A JPEG or WebP is decoded whole before it is
+/// halved, so one taking over 96 MiB decoded, at 3 bytes a pixel (4 for a
+/// WebP with alpha), is refused too, as is a GIF over 8192 pixels a side
+/// or 24 million pixels, and a picture that would still be past those
+/// after halving, such as a very wide one squashed by [`Fit::Fill`].
 ///
 /// A GIF of more than one frame plays while it is drawn, at its own
 /// delays, looping as the file says, and repaints its box on each frame.

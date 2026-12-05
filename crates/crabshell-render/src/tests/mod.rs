@@ -27,6 +27,7 @@ mod gpu;
 mod icons;
 mod images;
 mod kept;
+mod large;
 mod mask_regions;
 mod patched;
 mod pixel_images;

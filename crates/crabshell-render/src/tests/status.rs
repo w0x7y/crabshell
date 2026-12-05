@@ -62,7 +62,7 @@ fn a_draw_says_ready_or_failed_and_a_new_source_waits_for_the_next() {
     assert!(!window.has_damage());
 
     capture_logs(|| {
-      for bad in ["/nonexistent/picture.png", "too-wide.png", "too-many.png"] {
+      for bad in ["/nonexistent/picture.png", "too-wide.gif", "too-many.gif"] {
         source.set(fixture(bad));
         scene.frame(&window);
         assert_eq!(status.get(), ImageStatus::Loading, "{bad}");
@@ -258,7 +258,7 @@ fn an_image_shown_only_once_it_is_ready_still_loads() {
   for (name, shown) in ways {
     for (file, expected) in [
       ("stripes.png", ImageStatus::Ready),
-      ("too-wide.png", ImageStatus::Failed),
+      ("too-wide.gif", ImageStatus::Failed),
     ] {
       let mut scene = Scene::new();
       let status = scene.cx.signal(ImageStatus::Empty);

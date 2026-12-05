@@ -13,7 +13,7 @@ const STRIPES_JPG: &[u8] = include_bytes!("../../tests/fixtures/stripes.jpg");
 const STRIPES_GIF: &[u8] = include_bytes!("../../tests/fixtures/stripes.gif");
 const STRIPES_WEBP: &[u8] = include_bytes!("../../tests/fixtures/stripes.webp");
 const SHAPES_SVG: &[u8] = include_bytes!("../../tests/fixtures/shapes.svg");
-const TOO_WIDE_PNG: &[u8] = include_bytes!("../../tests/fixtures/too-wide.png");
+const TOO_WIDE_GIF: &[u8] = include_bytes!("../../tests/fixtures/too-wide.gif");
 
 /// A window of one `width` by `height` image built by `image`.
 fn window(scene: &mut Scene, image: Image, (width, height): (u32, u32)) -> Window {
@@ -77,7 +77,7 @@ fn bad_or_oversized_bytes_show_nothing_and_are_logged_once() {
   let cases: [(&'static [u8], &str); 4] = [
     (b"not an image", "PNG, JPEG, GIF, WebP or SVG"),
     (&STRIPES_PNG[..40], "40 bytes"),
-    (TOO_WIDE_PNG, "9000"),
+    (TOO_WIDE_GIF, "9000"),
     (oversized, "more than 33554432"),
   ];
   for (bytes, expected) in cases {

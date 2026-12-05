@@ -16,7 +16,7 @@ use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
-use crate::icons::{decode_png, halve, premultiplied, read_capped, svg_tree};
+use crate::icons::{halve, read_capped, svg_tree};
 
 /// The largest image file read, in bytes.
 pub(crate) const MAX_BYTES: u64 = 32 * 1024 * 1024;
@@ -24,11 +24,21 @@ pub(crate) const MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// The largest SVG image read, in bytes.
 const MAX_SVG_BYTES: u64 = 4 * 1024 * 1024;
 
-/// The widest and tallest image decoded, in pixels.
+/// The widest and tallest picture kept, and GIF canvas decoded, in pixels.
 pub(crate) const MAX_SIDE: u32 = 8192;
 
-/// The most pixels an image may have: a 6K picture, 96 MiB decoded.
+/// The most pixels a picture kept, or a GIF canvas, may have: a 6K
+/// picture, 96 MiB.
 pub(crate) const MAX_PIXELS: u64 = 24_000_000;
+
+/// The widest and tallest PNG, JPEG or WebP file decoded, in pixels. A
+/// larger file shrinks as it decodes, down to the size it is drawn at.
+pub(crate) const MAX_FILE_SIDE: u32 = 16384;
+
+/// The most bytes a JPEG, WebP or interlaced PNG may take decoded whole,
+/// before it shrinks: as much as a picture kept at the caps, so an 8K
+/// JPEG fits as RGB. Other PNGs decode a row at a time.
+pub(crate) const MAX_DECODED: u64 = 96 * 1024 * 1024;
 
 /// `source` as a `width` by `height` pixmap, scaled as `fit` says,
 /// through `filters` at `scale` buffer pixels a logical pixel.
@@ -42,7 +52,22 @@ pub(crate) fn filtered(
   if width == 0 || height == 0 {
     return Err(String::from("an image with no pixels"));
   }
-  finish(&decode(source)?, (width, height), fit, filters, scale)
+  let picture = decode(source, |w, h| halvings((w, h), (width, height), fit))?;
+  finish(&picture, (width, height), fit, filters, scale)
+}
+
+/// How many times scaling a `source` sized picture to `target` as `fit`
+/// says halves it first: while both sides would still shrink past half.
+pub(crate) fn halvings(mut source: (u32, u32), target: (u32, u32), fit: Fit) -> u32 {
+  let mut times = 0;
+  loop {
+    let (x, y) = factors((source.0 as f32, source.1 as f32), target, fit);
+    if x >= 0.5 || y >= 0.5 || source == (1, 1) {
+      return times;
+    }
+    source = (source.0.div_ceil(2), source.1.div_ceil(2));
+    times += 1;
+  }
 }
 
 /// `picture` scaled to `width` by `height` as `fit` says, through
@@ -256,20 +281,201 @@ impl Encoded {
   }
 }
 
-/// Reads and decodes `source` under the caps.
-pub(crate) fn decode(source: &Encoded) -> Result<Picture, String> {
+/// Reads and decodes `source` under the caps. A PNG, JPEG or WebP is
+/// halved as many times as `halvings` says for its width and height as it
+/// decodes, as [`halve`](crate::icons::halve) would halve it whole.
+pub(crate) fn decode(
+  source: &Encoded,
+  halvings: impl Fn(u32, u32) -> u32,
+) -> Result<Picture, String> {
   let format = source.format()?;
   let image = match format {
     Format::Svg => {
       let tree = svg_tree(&source.read(MAX_SVG_BYTES)?)?;
       return Ok(Picture::Svg(Box::new(tree)));
     }
-    Format::Png => decode_png(&source.read(MAX_BYTES)?, MAX_SIDE, MAX_PIXELS)?,
-    Format::Jpeg => jpeg(&source.read(MAX_BYTES)?)?,
+    Format::Png => decode_png(&source.read(MAX_BYTES)?, MAX_FILE_SIDE, halvings)?,
+    Format::Jpeg => jpeg(&source.read(MAX_BYTES)?, halvings)?,
     Format::Gif => gif(&source.read(MAX_BYTES)?)?,
-    Format::Webp => webp(&source.read(MAX_BYTES)?)?,
+    Format::Webp => webp(&source.read(MAX_BYTES)?, halvings)?,
   };
   Ok(Picture::Pixels(image))
+}
+
+/// Refuses a `width` by `height` `what` past `side` pixels a side.
+fn within(width: u32, height: u32, side: u32, what: &str) -> Result<(), String> {
+  if width > side || height > side {
+    return Err(format!(
+      "a {width}x{height} {what} is larger than {side} pixels a side"
+    ));
+  }
+  Ok(())
+}
+
+/// Refuses a `width` by `height` `what` of `channels` bytes a pixel whose
+/// whole decoded picture is past [`MAX_DECODED`].
+fn whole(width: u32, height: u32, channels: u64, what: &str) -> Result<(), String> {
+  let bytes = u64::from(width) * u64::from(height) * channels;
+  if bytes > MAX_DECODED {
+    return Err(format!(
+      "a {width}x{height} {what} takes {bytes} bytes to decode, more than {MAX_DECODED}"
+    ));
+  }
+  Ok(())
+}
+
+/// Halves rows as they come, as [`halve`](crate::icons::halve) halves a
+/// whole picture, holding one row a halving, so a large picture is never
+/// held whole.
+struct Shrink {
+  /// Each halving's width and the row waiting for the one below it.
+  levels: Vec<(u32, Option<Vec<u8>>)>,
+  pixels: Vec<u8>,
+  size: (u32, u32),
+}
+
+impl Shrink {
+  /// Shrinks a `size` picture `halvings` times, refusing a result past
+  /// the caps.
+  fn new(mut size: (u32, u32), halvings: u32) -> Result<Shrink, String> {
+    let mut levels = Vec::new();
+    // Halving a single pixel leaves it as it is.
+    for _ in 0..halvings {
+      if size.0 <= 1 && size.1 <= 1 {
+        break;
+      }
+      levels.push((size.0, None));
+      size = (size.0.div_ceil(2), size.1.div_ceil(2));
+    }
+    check(size.0, size.1)?;
+    let pixels = Vec::with_capacity(size.0 as usize * size.1 as usize * 4);
+    Ok(Shrink {
+      levels,
+      pixels,
+      size,
+    })
+  }
+
+  /// Takes the next row, premultiplied RGBA.
+  fn push(&mut self, row: Vec<u8>) {
+    self.push_at(0, row);
+  }
+
+  fn push_at(&mut self, level: usize, row: Vec<u8>) {
+    let Some((width, waiting)) = self.levels.get_mut(level) else {
+      self.pixels.extend_from_slice(&row);
+      return;
+    };
+    match waiting.take() {
+      None => *waiting = Some(row),
+      Some(above) => {
+        let half = halve_rows(&above, &row, *width);
+        self.push_at(level + 1, half);
+      }
+    }
+  }
+
+  /// The picture: a row left without a pair is halved with itself, as
+  /// at an odd bottom edge.
+  fn finish(mut self) -> Result<Pixmap, String> {
+    for level in 0..self.levels.len() {
+      let (width, waiting) = &mut self.levels[level];
+      if let Some(row) = waiting.take() {
+        let half = halve_rows(&row, &row, *width);
+        self.push_at(level + 1, half);
+      }
+    }
+    let size =
+      tiny_skia::IntSize::from_wh(self.size.0, self.size.1).ok_or("an image with no pixels")?;
+    Pixmap::from_vec(self.pixels, size).ok_or_else(|| String::from("an image cut short"))
+  }
+}
+
+/// Two rows `width` pixels wide as one half as wide, rounded up, each
+/// pixel the average of the 2 by 2 block it covers; past an odd right
+/// edge, the last pixel stands in for the missing one.
+fn halve_rows(above: &[u8], below: &[u8], width: u32) -> Vec<u8> {
+  let width = width as usize;
+  let mut half = Vec::with_capacity(width.div_ceil(2) * 4);
+  for x in 0..width.div_ceil(2) {
+    let (left, right) = (x * 2 * 4, (x * 2 + 1).min(width - 1) * 4);
+    for channel in 0..4 {
+      let sum = u32::from(above[left + channel])
+        + u32::from(above[right + channel])
+        + u32::from(below[left + channel])
+        + u32::from(below[right + channel]);
+      half.push(((sum + 2) / 4) as u8);
+    }
+  }
+  half
+}
+
+/// `width` pixels of `row`, `channels` samples each (gray, gray and
+/// alpha, RGB or RGBA), as premultiplied RGBA.
+fn rgba_row(row: &[u8], channels: usize, width: u32) -> Vec<u8> {
+  let mut rgba = Vec::with_capacity(width as usize * 4);
+  for pixel in row.chunks_exact(channels).take(width as usize) {
+    let alpha = if channels.is_multiple_of(2) {
+      pixel[channels - 1]
+    } else {
+      255
+    };
+    let color = if channels >= 3 {
+      [pixel[0], pixel[1], pixel[2]]
+    } else {
+      [pixel[0]; 3]
+    };
+    let alpha16 = u16::from(alpha);
+    for channel in color {
+      rgba.push(((u16::from(channel) * alpha16 + 127) / 255) as u8);
+    }
+    rgba.push(alpha);
+  }
+  rgba
+}
+
+/// Decodes a PNG of at most `max_side` pixels a side, halved as many
+/// times as `halvings` says for its size. Rows are read and halved one at
+/// a time; an interlaced PNG, whose rows come in passes, is decoded whole
+/// first, within [`MAX_DECODED`].
+pub(crate) fn decode_png(
+  data: &[u8],
+  max_side: u32,
+  halvings: impl Fn(u32, u32) -> u32,
+) -> Result<Pixmap, String> {
+  // Every row is checked against these too, so a lying header can't make
+  // the decoder allocate more.
+  let side = u64::from(max_side);
+  let limits = png::Limits {
+    bytes: (side * side * 8).min(MAX_DECODED) as usize,
+  };
+  let mut decoder = png::Decoder::new_with_limits(Cursor::new(data), limits);
+  decoder.set_transformations(png::Transformations::normalize_to_color8());
+  let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
+  let (width, height) = (reader.info().width, reader.info().height);
+  within(width, height, max_side, "PNG")?;
+  let channels = reader.output_color_type().0.samples();
+  if reader.info().interlaced {
+    whole(width, height, channels as u64, "interlaced PNG")?;
+  }
+  let mut shrink = Shrink::new((width, height), halvings(width, height))?;
+  if reader.info().interlaced {
+    let size = reader
+      .output_buffer_size()
+      .ok_or("the PNG is too large to decode")?;
+    let mut buffer = vec![0; size];
+    let info = reader
+      .next_frame(&mut buffer)
+      .map_err(|error| error.to_string())?;
+    for row in buffer.chunks_exact(info.line_size).take(height as usize) {
+      shrink.push(rgba_row(row, channels, width));
+    }
+  } else {
+    while let Some(row) = reader.next_row().map_err(|error| error.to_string())? {
+      shrink.push(rgba_row(row.data(), channels, width));
+    }
+  }
+  shrink.finish()
 }
 
 /// Refuses a `width` by `height` image past the caps.
@@ -285,20 +491,25 @@ pub(crate) fn check(width: u32, height: u32) -> Result<(), String> {
   Ok(())
 }
 
-fn jpeg(data: &[u8]) -> Result<Pixmap, String> {
+fn jpeg(data: &[u8], halvings: impl Fn(u32, u32) -> u32) -> Result<Pixmap, String> {
   let options = DecoderOptions::default()
-    .set_max_width(MAX_SIDE as usize)
-    .set_max_height(MAX_SIDE as usize)
-    .jpeg_set_out_colorspace(ColorSpace::RGBA);
+    .set_max_width(MAX_FILE_SIDE as usize)
+    .set_max_height(MAX_FILE_SIDE as usize)
+    .jpeg_set_out_colorspace(ColorSpace::RGB);
   let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
   decoder
     .decode_headers()
     .map_err(|error| error.to_string())?;
   let info = decoder.info().ok_or("a JPEG without a size")?;
   let (width, height) = (u32::from(info.width), u32::from(info.height));
-  check(width, height)?;
-  let rgba = decoder.decode().map_err(|error| error.to_string())?;
-  premultiplied(rgba, width, height)
+  within(width, height, MAX_FILE_SIDE, "JPEG")?;
+  whole(width, height, 3, "JPEG")?;
+  let mut shrink = Shrink::new((width, height), halvings(width, height))?;
+  let rgb = decoder.decode().map_err(|error| error.to_string())?;
+  for row in rgb.chunks_exact(width as usize * 3) {
+    shrink.push(rgba_row(row, 3, width));
+  }
+  shrink.finish()
 }
 
 /// The first frame of a GIF, on its whole canvas.
@@ -313,12 +524,15 @@ pub(crate) fn gif(data: &[u8]) -> Result<Pixmap, String> {
 // shortcut: image-webp sizes a lossy frame from its own header, up to
 // 16383 a side, before checking it against the canvas size checked here;
 // cap it in image-webp or parse the VP8 header if that matters.
-fn webp(data: &[u8]) -> Result<Pixmap, String> {
+fn webp(data: &[u8], halvings: impl Fn(u32, u32) -> u32) -> Result<Pixmap, String> {
   let mut decoder =
     image_webp::WebPDecoder::new(Cursor::new(data)).map_err(|error| error.to_string())?;
   let (width, height) = decoder.dimensions();
-  check(width, height)?;
-  decoder.set_memory_limit((MAX_PIXELS * 4) as usize);
+  within(width, height, MAX_FILE_SIDE, "WebP")?;
+  let channels = if decoder.has_alpha() { 4 } else { 3 };
+  whole(width, height, channels as u64, "WebP")?;
+  let mut shrink = Shrink::new((width, height), halvings(width, height))?;
+  decoder.set_memory_limit(MAX_DECODED as usize);
   let size = decoder
     .output_buffer_size()
     .ok_or("the WebP is too large to decode")?;
@@ -326,17 +540,10 @@ fn webp(data: &[u8]) -> Result<Pixmap, String> {
   decoder
     .read_image(&mut buffer)
     .map_err(|error| error.to_string())?;
-  let rgba = if decoder.has_alpha() {
-    buffer
-  } else {
-    buffer
-      .as_chunks::<3>()
-      .0
-      .iter()
-      .flat_map(|&[r, g, b]| [r, g, b, 255])
-      .collect()
-  };
-  premultiplied(rgba, width, height)
+  for row in buffer.chunks_exact(width as usize * channels) {
+    shrink.push(rgba_row(row, channels, width));
+  }
+  shrink.finish()
 }
 
 pub(crate) fn svg(tree: &usvg::Tree, width: u32, height: u32, fit: Fit) -> Result<Pixmap, String> {

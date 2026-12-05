@@ -105,25 +105,13 @@ fn an_svg_is_drawn_at_the_size_asked() {
 
 #[test]
 fn oversized_missing_and_unknown_files_are_refused() {
-  for name in [
-    "too-wide.png",
-    "too-wide.jpg",
-    "too-wide.gif",
-    "too-wide.webp",
-  ] {
-    let error = rasterize(&fixture(name), 10, 10, Fit::Fill).expect_err(name);
-    assert!(error.contains("9000"), "{name}: {error}");
-  }
+  // A GIF's canvas is decoded whole, so it keeps the caps; the other
+  // formats shrink as they decode (see `large`).
+  let error = rasterize(&fixture("too-wide.gif"), 10, 10, Fit::Fill).expect_err("wide");
+  assert!(error.contains("9000"), "{error}");
   // 5000 by 5000: each side fits, but 25M pixels is past the cap.
-  for name in [
-    "too-many.png",
-    "too-many.jpg",
-    "too-many.gif",
-    "too-many.webp",
-  ] {
-    let error = rasterize(&fixture(name), 10, 10, Fit::Fill).expect_err(name);
-    assert!(error.contains("5000x5000"), "{name}: {error}");
-  }
+  let error = rasterize(&fixture("too-many.gif"), 10, 10, Fit::Fill).expect_err("many");
+  assert!(error.contains("5000x5000"), "{error}");
   assert!(rasterize(&fixture("missing.png"), 10, 10, Fit::Fill).is_err());
   let error = rasterize(&fixture("shapes.bmp"), 10, 10, Fit::Fill).expect_err("bmp");
   assert!(error.contains(".png, .jpg"), "{error}");

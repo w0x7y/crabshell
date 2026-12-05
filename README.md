@@ -87,7 +87,7 @@ a still bar uses about 23 MiB and wakes once a minute for its clock. these cost 
 ~ a 1080p video wallpaper at 24 fps took about 90% of a core, and its ffmpeg held 540 MiB. use still images for wallpapers\
 ~ a screen-sized canvas that changes every frame repaints every tile it covers: nine wide strokes around a 1080p screen take 19 ms a frame on the cpu. split it into small canvases\
 ~ while anything animates, the shell draws once per frame of the fastest monitor, 144 times a second at 144 hz\
-~ images over 32 MiB, 8192 pixels a side or 24 million pixels are refused, so an 8K wallpaper (7680×4320) won't show: scale it to 4K first
+~ an 8K wallpaper (7680×4320) shows, halved as it decodes, but a png, jpeg or webp over 16384 pixels a side or a file over 32 MiB is refused, and a jpeg past about 33 million pixels too: it is decoded whole first. gifs keep 8192 pixels a side and 24 million pixels
 
 some things it can't do, from [known limits](docs/site/docs/limits.html)
 

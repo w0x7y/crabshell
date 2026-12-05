@@ -7,7 +7,6 @@ use std::path::Path;
 
 use crabshell_ui::{Color, Fit};
 
-use crate::icons::halve;
 use crate::images::{self, Picture};
 
 /// The deepest cut: 2^8 boxes, 256 colors.
@@ -33,13 +32,17 @@ const MAX_DEPTH: u8 = 8;
 /// If the file is missing or isn't a regular file, isn't a PNG, JPEG,
 /// GIF, WebP or SVG, is past the caps, or doesn't decode.
 pub fn quantize_colors(path: &Path, depth: u8, size: u32) -> Result<Vec<Color>, String> {
-  let image = match images::decode(&images::Encoded::File(path.to_owned()))? {
-    Picture::Pixels(mut image) => {
-      while size > 0 && image.width().max(image.height()) > size {
-        image = halve(image.as_ref())?;
-      }
-      image
+  // Halved while the longer side is past `size`, as the picture decodes.
+  let halvings = |mut width: u32, mut height: u32| {
+    let mut times = 0;
+    while size > 0 && width.max(height) > size {
+      (width, height) = (width.div_ceil(2), height.div_ceil(2));
+      times += 1;
     }
+    times
+  };
+  let image = match images::decode(&images::Encoded::File(path.to_owned()), halvings)? {
+    Picture::Pixels(image) => image,
     Picture::Svg(tree) => {
       let (width, height) = (tree.size().width(), tree.size().height());
       let shrink = match size {

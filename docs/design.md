@@ -1105,7 +1105,7 @@ Rules settled while building `crabshell-render` (Phase 2, step 2):
 Rules settled while building `crabshell-render` (Phase 7):
 
 - A clip draws the children into a layer blended in through a mask of the inside of the border, filled in the tile's own pixels on the fixed grid, so a repaint cuts every edge as a full draw does. A text field draws its selection, text and caret the same way, through its content box.
-- Limits on image files: 32 MiB, 8192 pixels a side and 24 million pixels, told to each decoder before it allocates; SVG images up to 4 MiB. A GIF frame with no pixels is refused. Cached pictures past 32 MiB, like icons past 128, are dropped once no recent draw used them. The cache key holds the file's modification time, so a file rewritten in place, or one that appears after a failure, is read again. An 8K wallpaper (7680×4320, 33 million pixels) is over that and is refused; the README, the site and the `Image` and `Wallpaper` docs warn to scale it to 4K.
+- Limits on image files: 32 MiB and 16384 pixels a side for a PNG, JPEG or WebP, told to each decoder before it allocates; SVG images up to 4 MiB. A JPEG, a WebP and an interlaced PNG are decoded whole before they are halved, within 96 MiB at their own bytes a pixel (3 for a JPEG, 3 or 4 for a WebP); other PNGs decode a row at a time. A GIF's canvas, and every picture kept after halving, stay within 8192 pixels a side and 24 million pixels. A GIF frame with no pixels is refused. Cached pictures past 32 MiB, like icons past 128, are dropped once no recent draw used them. The cache key holds the file's modification time, so a file rewritten in place, or one that appears after a failure, is read again. An 8K wallpaper (7680×4320) shows: an 8K JPEG takes 95 MiB as RGB on the decoding thread, an 8K PNG only its rows.
 - An image is placed and sized apart, so one past the window's edge is cut there instead of squeezed.
 
 Rules settled while building `crabshell-render` (Phase 10):
@@ -1922,6 +1922,10 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 - `crabshell preview --ipc` passes the words after the function, up to the next `--` option, as the call's arguments, as `crabshell ipc` does.
 - `crabshell use` copies only what a config builds from, not a showcase's videos and screenshots, and names what it left out. A backup, by `--restore` or by its path under the backups directory, is put back whole.
 
+Rules settled while building `crabshell-render` (0.16, images):
+
+- A PNG, JPEG or WebP is halved as it decodes as many times as scaling it to its box would halve it, so the picture kept is the one scaling halved whole would give, bit for bit; each halving holds one row waiting for the next. A PNG's rows come from the decoder one at a time; a JPEG decodes whole as RGB and a WebP whole as RGB or RGBA, then go through the same halving a row at a time. zune-jpeg 0.5.15 has no scaled DCT decode, so a JPEG can't shrink before its pixels are made. `cx.quantize_colors` halves the same way, while the longer side is past its size. A `Fit::Fill` that squashes one side alone isn't halved, as scaling doesn't halve it, so a very wide picture drawn that way may still be past the kept caps.
+
 ### Breaking changes in 0.15
 
 - The prelude adds `ScreenCorners`, so a config that also glob-imports a module with a `ScreenCorners` of its own must import the one it means by name.
@@ -1967,6 +1971,9 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 - `SystemStats::gpus` is gone: `cx.gpu_stats(period)` gives the cards, so a config that shows no GPU reads none. Struct literals of `GpuStats` need the new `model` and `temperature` fields.
 - The prelude adds `HyprlandKeyboardLayouts` and `ActiveConnection`, so a config that also glob-imports a module with one of its own must import the one it means by name.
 - Struct literals of `SavedConnection` need the new `ssid` field.
+### Fixes in 0.16
+
+- A PNG, JPEG or WebP over 8192 pixels a side or 24 million pixels, such as an 8K wallpaper (7680×4320), is halved to about the size it is drawn at as it decodes instead of being refused. Files up to 16384 pixels a side load; a JPEG or WebP must still fit 96 MiB decoded whole, and a GIF keeps the old caps.
 
 ## Rules for AI agents
 

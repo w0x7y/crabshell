@@ -321,18 +321,14 @@ Icon::new(IconSource::Bytes(include_bytes!("../assets/logo.svg")))  // an SVG or
           rewritten in place is read again.
         </p>
         <p>
-          The limits are 32 MiB per file, 8192 pixels a side and 24 million
-          pixels in all. A file that can't be loaded is logged once, and the
-          image keeps what it had.
+          The limits are 32 MiB per file and 16384 pixels a side. A large
+          picture is halved as it decodes, down to about the size it is drawn
+          at, so an 8K wallpaper (7680×4320) shows. A JPEG or WebP is decoded
+          whole before that, within 96 MiB: a JPEG takes 3 bytes a pixel, so one
+          past about 33 million pixels is refused. A GIF keeps 8192 pixels a
+          side and 24 million pixels. A file that can't be loaded is logged
+          once, and the image keeps what it had.
         </p>
-        <div class="warn">
-          <p>
-            An 8K wallpaper (7680×4320) is 33 million pixels, over the limit, so
-            it is refused and the old picture stays. Scale it to 4K first, for
-            example with
-            <code>magick wall.png -resize 3840x2160 wall-4k.png</code>.
-          </p>
-        </div>
         <p>
           Files past 64 KiB, pictures drawn larger than 256 by 256 pixels and
           blurred ones are decoded on a worker thread, so a wallpaper never
@@ -555,14 +551,11 @@ cx.per_output(move |cx, output| Wallpaper::new(move || wall.get()).window(cx, ou
           once. A source of <code>None</code> plays the transition backward on
           the old picture, so a crossfade fades it out.
         </p>
-        <div class="warn">
-          <p>
-            A wallpaper file over 24 million pixels or 8192 pixels a side, such
-            as an 8K picture, is refused like any
-            <a href="#images">image</a>: the monitor keeps its old wallpaper and
-            the log says why. Use a 4K copy.
-          </p>
-        </div>
+        <p>
+          An 8K wallpaper shows, halved to the monitor's size as it decodes. A
+          file past an <a href="#images">image's limits</a> is refused: the
+          monitor keeps its old wallpaper and the log says why.
+        </p>
         <p>
           A plain <code>Image</code> draws at its <code>width</code> and
           <code>height</code>, 64 by 64 unless set, not at its box, so an image

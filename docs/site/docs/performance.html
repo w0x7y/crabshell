@@ -159,10 +159,14 @@
         </ul>
         <h2 id="images">Images and thumbnails</h2>
         <p>
-          A file over 32 MiB, 8192 pixels a side or 24 million pixels is refused
-          and logged, and the image keeps what it had. SVG images stop at 4 MiB.
-          An 8K wallpaper (7680×4320) is 33 million pixels, so it is refused:
-          scale it to 4K first.
+          A file over 32 MiB or 16384 pixels a side is refused and logged, and
+          the image keeps what it had. SVG images stop at 4 MiB. A PNG is halved
+          a row at a time as it decodes, down to about the size it is drawn at,
+          so an 8K PNG wallpaper (7680×4320) never sits whole in memory. A JPEG
+          or WebP is decoded whole first, at 3 bytes a pixel (4 for a WebP with
+          alpha), then halved: an 8K JPEG briefly takes 95 MiB on the decoding
+          thread, and one past 96 MiB is refused. A GIF keeps 8192 pixels a side
+          and 24 million pixels.
         </p>
         <p>
           Each picture is made at the size of its box, so a 200-pixel thumbnail
