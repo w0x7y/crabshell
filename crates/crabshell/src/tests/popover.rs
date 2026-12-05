@@ -7,7 +7,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crabshell_reactive::{Runtime, Signal};
-use crabshell_ui::{Cx, Edge, IntoProp, Output, PanelWindow, Reveal, Transition, fire_timers};
+use crabshell_ui::{
+  Cx, Edge, IntoProp, Output, PanelWindow, Reveal, Spring, Transition, fire_timers,
+};
 
 use super::capture_logs;
 use crate::popover::{Popover, group, show};
@@ -88,6 +90,27 @@ fn an_instant_exit_frees_at_once() {
   runtime.flush();
   assert!(!shown.get_untracked());
   assert_eq!(closed.get(), 1);
+  cx.owner().dispose();
+}
+
+#[test]
+fn a_spring_exit_keeps_the_panels_until_the_spring_settles() {
+  let runtime = Runtime::current();
+  let cx = Cx::new(runtime.new_owner());
+  let open = cx.signal(true);
+  let exit = Transition::spring(Spring::default());
+  let shown = popover(&cx, open, Reveal::pop().exit(exit)).shown();
+  runtime.flush();
+  open.set(false);
+  runtime.flush();
+  let settles = exit.duration();
+  assert!(settles > Duration::from_millis(200), "{settles:?}");
+  fire_timers(Instant::now() + settles - Duration::from_millis(50));
+  runtime.flush();
+  assert!(shown.get_untracked(), "still moving out");
+  fire_timers(Instant::now() + settles + Duration::from_millis(50));
+  runtime.flush();
+  assert!(!shown.get_untracked());
   cx.owner().dispose();
 }
 

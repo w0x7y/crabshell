@@ -334,9 +334,20 @@ impl Transition {
     }
   }
 
-  /// How long it moves for: `ms`, or the time its spring takes to settle
-  /// from rest on a target 1 away.
-  pub(crate) fn length(self) -> Duration {
+  /// How long it moves, its delay not counted: `ms`, or the time its
+  /// spring takes to settle from rest on a target 1 away, which is what
+  /// everything that moves by progress gives it, a popover's exit
+  /// included. 0 for a spring that isn't valid.
+  ///
+  /// ```
+  /// use std::time::Duration;
+  ///
+  /// use crabshell_ui::{Spring, Transition};
+  ///
+  /// assert_eq!(Transition::new(200).duration(), Duration::from_millis(200));
+  /// assert!(Transition::spring(Spring::default()).duration() > Duration::ZERO);
+  /// ```
+  pub fn duration(self) -> Duration {
     match self.spring {
       Some(spring) => spring.settle_time(),
       None => Duration::from_millis(self.ms.into()),
@@ -347,7 +358,7 @@ impl Transition {
   /// its spring has taken a still value toward a target 1 away.
   pub(crate) fn ease(self, t: f32) -> f32 {
     match self.spring {
-      Some(spring) => spring.step(self.length().as_secs_f64() * f64::from(t)) as f32,
+      Some(spring) => spring.step(self.duration().as_secs_f64() * f64::from(t)) as f32,
       None => self.easing.value_at(t),
     }
   }
@@ -385,7 +396,7 @@ impl Transition {
 
   /// Whether it takes no time at all, so the new value shows at once.
   pub(crate) fn is_instant(self) -> bool {
-    self.length().is_zero() && self.delay == 0
+    self.duration().is_zero() && self.delay == 0
   }
 
   /// Whether an animation that started at `start` is still waiting out
@@ -402,7 +413,7 @@ impl Transition {
     if now < moves {
       return Some(moves);
     }
-    let length = self.length().max(Duration::from_millis(1));
+    let length = self.duration().max(Duration::from_millis(1));
     let t = now.saturating_duration_since(moves).as_secs_f32() / length.as_secs_f32();
     self.rest_for(t, true).map(|rest| now + rest)
   }
@@ -434,7 +445,7 @@ impl Transition {
     else {
       return (0.0, false);
     };
-    let length = self.length();
+    let length = self.duration();
     if length.is_zero() {
       return (1.0, true);
     }
@@ -746,7 +757,7 @@ impl<T> Step<T> {
   /// begins. A hold never moves, so both are its end.
   fn times(&self) -> (u64, u64) {
     let moves = u64::from(self.transition.delay) * 1000;
-    let length = u64::try_from(self.transition.length().as_micros()).unwrap_or(u64::MAX);
+    let length = u64::try_from(self.transition.duration().as_micros()).unwrap_or(u64::MAX);
     (moves, moves.saturating_add(length))
   }
 }
@@ -1562,7 +1573,7 @@ impl AnimationController {
     set_changed(self.progress, from);
     set_changed(self.value, transition.ease(from));
 
-    if transition.length().is_zero() && delay_ms == 0 {
+    if transition.duration().is_zero() && delay_ms == 0 {
       set_changed(self.progress, target);
       set_changed(self.value, transition.ease(target));
       set_changed(self.running, false);
@@ -1579,7 +1590,7 @@ impl AnimationController {
     let progress = self.progress;
     let value = self.value;
     let running = self.running;
-    let duration_ms = transition.length().as_secs_f64() * 1000.0 * f64::from(remaining);
+    let duration_ms = transition.duration().as_secs_f64() * 1000.0 * f64::from(remaining);
     let mut started = start_time();
     let tag = (Rc::clone(&generation), current);
     start_tagged(
@@ -1973,12 +1984,12 @@ impl Cx {
           false
         });
       wanted.set(on);
-      if !on || ticking.get() || transition.length().is_zero() {
+      if !on || ticking.get() || transition.duration().is_zero() {
         return;
       }
       ticking.set(true);
       let (wanted, ticking) = (Rc::clone(&wanted), Rc::clone(&ticking));
-      let leg = transition.length().as_secs_f64() * 1000.0;
+      let leg = transition.duration().as_secs_f64() * 1000.0;
       let period = if transition.alternate { 2.0 * leg } else { leg };
       let mut started = start_time();
       // Round 0 is the delay, then 1, 2 and on.

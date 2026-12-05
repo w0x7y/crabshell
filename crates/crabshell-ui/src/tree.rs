@@ -2014,7 +2014,10 @@ impl Tree {
     // On a spring it moves where it is drawn toward its place, so a slide
     // it is still in carries its speed on.
     let before = node.glide.take();
-    if let Some(spring) = transition.spring.filter(|_| !transition.length().is_zero()) {
+    if let Some(spring) = transition
+      .spring
+      .filter(|_| !transition.duration().is_zero())
+    {
       let from = [location.x + by.x, location.y + by.y];
       let delay = std::time::Duration::from_millis(transition.delay.into());
       let goal = [location.x, location.y];

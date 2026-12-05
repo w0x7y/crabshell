@@ -1198,7 +1198,8 @@ pub trait ShellExt {
   /// as [popovers](crabshell_ui::PanelWindow::popover) that move in and
   /// out as `reveal` says, and frees them, with everything `build` made,
   /// once they have moved out after `open` turns false: after the exit
-  /// transition's time and delay, or at once for `Transition::new(0)`.
+  /// transition's [`duration`](crabshell_ui::Transition::duration) and
+  /// delay, or at once for `Transition::new(0)`.
   /// Nothing of them exists while closed, so a closed popover costs
   /// nothing. Escape closes it, and so does a click elsewhere where the
   /// compositor has `hyprland-focus-grab-v1`, through the popover's own

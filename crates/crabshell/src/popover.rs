@@ -61,7 +61,7 @@ pub(crate) fn show<W: IntoPanels>(
     move || open.get(),
     move || {
       let exit = reveal().exit;
-      Duration::from_millis(u64::from(exit.ms) + u64::from(exit.delay))
+      exit.duration() + Duration::from_millis(exit.delay.into())
     },
   );
   let on_close = cx.signal(None::<CloseHandler>);
