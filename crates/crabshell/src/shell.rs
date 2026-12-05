@@ -792,8 +792,13 @@ impl Toplevels {
     self.list
   }
 
-  /// Asks the compositor to focus window `id`. Here and below, an id
-  /// that isn't listed is ignored.
+  /// Asks the compositor to focus window `id`, switching to its
+  /// workspace: the way a window switcher focuses its pick on Sway,
+  /// Hyprland (whatever `misc:focus_on_activate` says) and niri. It goes
+  /// at the end of the turn, once none of the shell's windows holds the
+  /// keyboard exclusively, since Hyprland refuses the focus while one
+  /// does; so a switcher calls it and closes itself in the same handler.
+  /// Here and below, an id that isn't listed is ignored.
   pub fn activate(&self, id: u64) {
     self.send("toplevels.activate", move |platform| {
       platform.activate_toplevel(id);

@@ -277,7 +277,10 @@ let toplevels = hyprland.toplevels();</code></pre>
                 refuses anything else. It works on Hyprland only: on niri use
                 niri's own <code>focus_window(id)</code>, and on Sway
                 <a href="#toplevels"><code>cx.toplevels()</code></a> and its
-                <code>activate(id)</code>.
+                <code>activate(id)</code>. A window switcher that holds the
+                keyboard uses <code>activate(id)</code> on Hyprland too:
+                <code>focus_window</code> can arrive before the switcher lets go
+                of the keyboard, and Hyprland refuses it then.
               </td>
             </tr>
             <tr>
@@ -451,6 +454,14 @@ Row::new().children_keyed(
           <code>close</code>, <code>set_maximized(id, bool)</code>,
           <code>set_minimized(id, bool)</code> and
           <code>set_fullscreen(id, bool)</code>.
+        </p>
+        <p>
+          <code>activate</code> focuses the window and switches to its workspace
+          on Sway, Hyprland and niri, so a window switcher uses it everywhere.
+          Hyprland refuses the focus while a layer surface holds the keyboard
+          exclusively, so the request waits until none of the shell's windows
+          does: a switcher calls <code>activate</code> and closes itself in the
+          same handler, with no timer.
         </p>
         <p>
           For a window's icon, look its <code>app_id</code> up in the

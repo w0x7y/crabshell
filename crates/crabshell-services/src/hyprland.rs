@@ -234,6 +234,13 @@ impl Hyprland {
   /// Hyprland alone; [`Niri::focus_window`](crate::Niri::focus_window)
   /// takes niri's ids, and elsewhere, Sway included, a config focuses a
   /// window from `cx.toplevels()` with its `activate(id)`.
+  ///
+  /// Hyprland refuses the focus while a layer surface holds the keyboard
+  /// exclusively and gives it back to the old window once that surface
+  /// lets go. This goes over Hyprland's socket, which can be read before
+  /// the shell's Wayland requests, so a switcher holding the keyboard
+  /// focuses its pick with `cx.toplevels().activate(id)` instead, which
+  /// waits for the switcher to let go.
   pub fn focus_window(&self, address: &str) {
     let hex = address.strip_prefix("0x").unwrap_or_default();
     if !(1..=16).contains(&hex.len()) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {

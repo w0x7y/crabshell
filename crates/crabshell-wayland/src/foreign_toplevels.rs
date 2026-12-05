@@ -5,6 +5,8 @@
 
 use std::panic::{self, AssertUnwindSafe};
 
+use crabshell_ui::KeyboardFocus;
+
 use smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput;
 use smithay_client_toolkit::reexports::client::{
   Connection, Dispatch, Proxy, QueueHandle, event_created_child,
@@ -61,6 +63,8 @@ pub(crate) struct Foreign {
   /// Whether toplevels past the cap were logged.
   warned: bool,
   on_change: Option<Watch>,
+  /// The toplevel last asked to be activated, until it is sent.
+  activating: Option<u64>,
 }
 
 /// What [`Platform::watch_toplevels`] calls.
@@ -148,9 +152,33 @@ impl Platform {
     }
   }
 
-  /// Asks the compositor to focus toplevel `id` on the first seat. An
-  /// unknown id is ignored.
+  /// Asks the compositor to focus toplevel `id` on the first seat, at
+  /// the end of a turn in which none of the shell's windows holds the
+  /// keyboard exclusively. Hyprland refuses a window the focus while
+  /// such a layer surface holds it, so the request goes after the commit
+  /// or destroy that lets go, on the same connection. Only the last
+  /// request waits. An unknown id is ignored.
   pub fn activate_toplevel(&mut self, id: u64) {
+    self.foreign.activating = Some(id);
+  }
+
+  /// Sends the activation waiting, once no window holds the keyboard
+  /// exclusively. After the turn's commits, before the flush.
+  pub(crate) fn send_activation(&mut self) {
+    let Some(id) = self.foreign.activating else {
+      return;
+    };
+    let held = self.windows.entries.iter().any(|entry| {
+      let sent = entry
+        .surface
+        .as_ref()
+        .and_then(|surface| surface.layer_sent.as_ref());
+      sent.is_some_and(|sent| sent.keyboard_focus == KeyboardFocus::Exclusive)
+    });
+    if held {
+      return;
+    }
+    self.foreign.activating = None;
     let (Some(handle), Some(seat)) = (self.foreign.handle(id), self.seats.seats().next()) else {
       return;
     };

@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use crabshell_reactive::Runtime;
 use crabshell_ui::{
-  Button, Color, Cx, DragContent, DragPhase, Edge, Icon, Image, ImageStatus, Lock, Output,
-  PanelWindow, PopupWindow, Rect, Region, Row, ScrollView, SessionLock, Stack, Style, Text,
+  Button, Color, Cx, DragContent, DragPhase, Edge, Icon, Image, ImageStatus, KeyboardFocus, Lock,
+  Output, PanelWindow, PopupWindow, Rect, Region, Row, ScrollView, SessionLock, Stack, Style, Text,
   TextInput, Window,
 };
 use crabshell_wayland::{EventLoop, RenderBackend, WindowId, Windowset};
@@ -603,6 +603,106 @@ fn deactivate_and_remove_go_out_with_a_commit_only_where_the_compositor_takes_th
     fake.log().last().map(String::as_str) == Some("commit")
   });
   assert_eq!(fake.log(), ["activate two", "commit"]);
+}
+
+/// A loop on a fake listing one other window, `editor`, with a panel
+/// that holds the keyboard exclusively while `open`, and the editor's id.
+fn switcher() -> (
+  Fake,
+  EventLoop,
+  crabshell_reactive::Signal<bool>,
+  WindowId,
+  u64,
+) {
+  let (fake, mut event_loop) = connect(Globals {
+    toplevels: true,
+    pointer: true,
+    ..Globals::default()
+  });
+  let heard: Rc<RefCell<Vec<u64>>> = Rc::default();
+  let log = Rc::clone(&heard);
+  event_loop.platform().watch_toplevels(move |list| {
+    *log.borrow_mut() = list.iter().map(|toplevel| toplevel.id).collect();
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let open = cx.signal(true);
+  let panel = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Top | Edge::Left | Edge::Right)
+    .height(30)
+    .keyboard_focus(move || match open.get() {
+      true => KeyboardFocus::Exclusive,
+      false => KeyboardFocus::None,
+    });
+  let panel = event_loop.platform().add_window(Window::new(&cx, panel));
+  frames(&mut event_loop, panel, 1);
+  wait(&mut event_loop, "the editor", |_| heard.borrow().len() == 1);
+  let editor = heard.borrow()[0];
+  (fake, event_loop, open, panel, editor)
+}
+
+/// The lines about the panel letting go of the keyboard and the editor's
+/// activation, in the order they came.
+fn letting_go(fake: &Fake) -> Vec<String> {
+  let log = fake.log();
+  let from = log
+    .iter()
+    .position(|line| line.contains("None") || line == "layer destroyed");
+  let mut lines: Vec<String> = log[from.unwrap_or(log.len())..].to_vec();
+  // The commit that applies the keyboard change, and no later frame's.
+  if let Some(commit) = lines.iter().position(|line| line == "layer commit") {
+    let rest = lines.split_off(commit + 1);
+    lines.extend(rest.into_iter().filter(|line| line != "layer commit"));
+  }
+  lines
+}
+
+/// Hyprland refuses to focus a window while a layer surface holds the
+/// keyboard exclusively, and gives the focus back to the window that had
+/// it once the surface lets go. So a switcher that
+/// lets go and activates its pick in one turn has the activation sent
+/// after the commit that lets go.
+#[test]
+fn an_activation_goes_after_the_commit_that_lets_go_of_the_keyboard() {
+  let (fake, mut event_loop, open, _, editor) = switcher();
+  fake.clear();
+  event_loop.platform().activate_toplevel(editor);
+  open.set(false);
+  wait(&mut event_loop, "the activation", |_| {
+    let log = fake.log();
+    log.iter().any(|line| line == "activate editor") && log.iter().any(|line| line.contains("None"))
+  });
+  assert_eq!(
+    letting_go(&fake),
+    ["keyboard Value(None)", "layer commit", "activate editor"]
+  );
+}
+
+/// A window that holds the keyboard exclusively and is dropped a turn
+/// later, as a `per_output` window is once its context goes, holds the
+/// activation until it is destroyed; without such a window it goes at
+/// once.
+#[test]
+fn an_activation_waits_while_a_window_holds_the_keyboard_exclusively() {
+  let (fake, mut event_loop, _, panel, editor) = switcher();
+  fake.clear();
+  event_loop.platform().activate_toplevel(editor);
+  run_for(&mut event_loop, Duration::from_millis(100));
+  assert!(
+    !fake.log().iter().any(|line| line == "activate editor"),
+    "sent while held: {:?}",
+    fake.log()
+  );
+  event_loop.platform().remove_window(panel);
+  wait(&mut event_loop, "the activation", |_| {
+    fake.log().iter().any(|line| line == "activate editor")
+  });
+  assert_eq!(letting_go(&fake), ["layer destroyed", "activate editor"]);
+
+  fake.clear();
+  event_loop.platform().activate_toplevel(editor);
+  wait(&mut event_loop, "the activation", |_| {
+    fake.log() == ["activate editor"]
+  });
 }
 
 /// What a test logs, as text.

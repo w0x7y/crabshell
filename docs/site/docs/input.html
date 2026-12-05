@@ -343,18 +343,25 @@ Button::new(Text::new("Drop here"))
           the keyboard, Alt and the other modifiers included, even a key pressed
           before the window took the keyboard. That is what an Alt+Tab switcher
           needs: the compositor's Alt+Tab bind opens it, and letting go of Alt
-          focuses the window it shows picked.
+          focuses the window it shows picked, a
+          <a href="compositors.html#toplevels"><code>Toplevel</code></a> id.
         </p>
         <pre><code class="rs">PanelWindow::new(output)
   .keyboard_focus(KeyboardFocus::Exclusive)
   .on_key_release(move |cx, event| {
     if event.key == Key::Alt {
-      if let Some(window) = picked.get_untracked() {
-        cx.hyprland().focus_window(&amp;window);
+      if let Some(id) = picked.get_untracked() {
+        cx.toplevels().activate(id);
       }
       open.set(false);
     }
   })</code></pre>
+        <p>
+          The activation waits until the switcher lets go of the keyboard, since
+          Hyprland refuses the focus while it holds it, so it needs no timer.
+          Hyprland's <code>focus_window</code> goes over another socket and can
+          arrive first, when Hyprland refuses it.
+        </p>
         <p>
           A release types no text and is never a repeat. Its
           <code>modifiers</code> may still hold the key let go, so match on

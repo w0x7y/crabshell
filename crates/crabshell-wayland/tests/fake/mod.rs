@@ -6,7 +6,7 @@
 //! one output, `FAKE-1`, at the scale it is started with, and each extra
 //! global a test asks for: a second output described a read later, a seat
 //! with touch or a pointer, the background effect manager, workspaces,
-//! or activation
+//! another program's window, or activation
 //! tokens. Each layer surface is configured at its first
 //! commit, at the size it asked for or the output's, and each frame
 //! callback is answered at the next commit, so windows draw freely, or
@@ -99,6 +99,10 @@ pub struct Globals {
   pub activation: bool,
   /// `wl_data_device_manager` 3, for drags.
   pub data_device: bool,
+  /// `zwlr_foreign_toplevel_manager_v1` 3 listing one window, `editor`,
+  /// which logs `activate editor`. The layer surfaces then log
+  /// `keyboard <interactivity>`, `layer commit` and `layer destroyed`.
+  pub toplevels: bool,
   /// Answers frame callbacks only at vblanks this far apart, as a screen
   /// does, instead of at the next commit.
   pub vblank: Option<Duration>,
@@ -217,6 +221,9 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   }
   if state.globals.capture_toplevels {
     capture::globals(&handle);
+  }
+  if state.globals.toplevels {
+    foreign::globals(&handle);
   }
   handle
     .insert_client(stream, Arc::new(Gone))
@@ -531,6 +538,7 @@ plain_global!(
 );
 
 mod capture;
+mod foreign;
 
 impl GlobalDispatch<WlShm, ()> for State {
   fn bind(
@@ -687,6 +695,9 @@ impl Dispatch<WlSurface, Mutex<Surface>> for State {
         ours.callbacks.push(callback);
       }
       wl_surface::Request::Commit => {
+        if state.globals.toplevels && ours.layer.is_some() {
+          state.log(String::from("layer commit"));
+        }
         if let Some(layer) = ours.layer.clone()
           && !std::mem::replace(&mut ours.configured, true)
         {
@@ -744,7 +755,7 @@ impl Dispatch<ZwlrLayerShellV1, ()> for State {
 
 impl Dispatch<ZwlrLayerSurfaceV1, Mutex<(u32, u32)>> for State {
   fn request(
-    _: &mut State,
+    state: &mut State,
     _: &Client,
     _: &ZwlrLayerSurfaceV1,
     request: zwlr_layer_surface_v1::Request,
@@ -752,8 +763,19 @@ impl Dispatch<ZwlrLayerSurfaceV1, Mutex<(u32, u32)>> for State {
     _: &DisplayHandle,
     _: &mut DataInit<'_, State>,
   ) {
-    if let zwlr_layer_surface_v1::Request::SetSize { width, height } = request {
-      *size.lock().expect("a size") = (width, height);
+    match request {
+      zwlr_layer_surface_v1::Request::SetSize { width, height } => {
+        *size.lock().expect("a size") = (width, height);
+      }
+      zwlr_layer_surface_v1::Request::SetKeyboardInteractivity {
+        keyboard_interactivity,
+      } if state.globals.toplevels => {
+        state.log(format!("keyboard {keyboard_interactivity:?}"));
+      }
+      zwlr_layer_surface_v1::Request::Destroy if state.globals.toplevels => {
+        state.log(String::from("layer destroyed"));
+      }
+      _ => {}
     }
   }
 }

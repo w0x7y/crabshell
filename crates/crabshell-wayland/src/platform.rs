@@ -1017,7 +1017,8 @@ impl Platform {
   /// The work after the sources are dispatched: report the toplevels and
   /// windowsets, flush, take new popups and close the ones that asked, set
   /// up new surfaces, apply changed settings, lay out, draw, start and end
-  /// captures, commit windowset requests, flush the connection.
+  /// captures, commit windowset requests, send a waiting activation,
+  /// flush the connection.
   pub(crate) fn after_dispatch(&mut self) {
     self.stats.iterations += 1;
     self.report_toplevels();
@@ -1071,6 +1072,7 @@ impl Platform {
     self.arm_decodes();
     self.arm_holds();
     self.commit_windowsets();
+    self.send_activation();
     if let Err(error) = self.connection.flush() {
       tracing::warn!(%error, "couldn't flush the Wayland connection");
     }

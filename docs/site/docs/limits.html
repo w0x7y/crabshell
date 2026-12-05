@@ -62,6 +62,15 @@
             <code>activate(id)</code>.
           </li>
           <li>
+            Hyprland refuses a window the focus while a layer surface holds the
+            keyboard exclusively. <code>cx.toplevels().activate(id)</code>
+            waits for the shell's windows to let go, but
+            <code>cx.hyprland().focus_window</code> goes over Hyprland's socket
+            and can arrive first, so a switcher that holds the keyboard uses
+            <code>activate(id)</code>. An activation asked while such a window
+            stays open waits until it closes.
+          </li>
+          <li>
             Wayland doesn't tell a program where its own windows are on an
             output.
           </li>
