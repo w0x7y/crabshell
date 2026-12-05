@@ -85,6 +85,7 @@ pub use crabshell_wayland::RenderBackend;
 /// so a config can name `jiff::Zoned` without its own copy.
 pub use jiff;
 pub use per_output::IntoPanels;
+pub use popover::Popover;
 /// The JSON library behind [`Niri::action`](crabshell_services::Niri::action)
 /// and `on_event`, so a config can write `serde_json::json!` without its
 /// own copy.
@@ -98,7 +99,8 @@ pub use wallpaper::Wallpaper;
 pub mod prelude {
   pub use crate::Wallpaper;
   pub use crate::{
-    Clipboard, ClipboardContent, ClipboardEntry, IntoPanels, ShellExt, Toplevels, WindowManager,
+    Clipboard, ClipboardContent, ClipboardEntry, IntoPanels, Popover, ShellExt, Toplevels,
+    WindowManager,
   };
   pub use crabshell_reactive::{Effect, Memo, ReadSignal, Signal, untrack};
   pub use crabshell_services::Locale;

@@ -549,6 +549,8 @@ API rules settled in 0.16:
 - `PopupWindow::anchor(rect)` sets the rectangle a popup hangs from, in the opening window's logical pixels as `geometry` gives them, in place of its widget's; a value or a closure, read when it opens, as `edges` is. The popup still belongs to the widget and closes when it goes. A panic in the closure is logged as `<path>/PopupWindow.anchor` and the widget's rectangle is used.
 - `PopupWindow::on_close(handler)` runs `handler`, an `FnOnce()`, once when the popup's window goes, whatever closed it: `cx.close_popup()`, a click outside, the compositor, or its widget or output going. It runs before the popup's owner is disposed, so what `build` made is still there, but it gets no context, since the widget's owner may already be gone. A panic in it is logged as `<path>/PopupWindow.on_close panicked` and the shell runs on.
 - `Reveal` is a `Copy` struct made with `Reveal::slide(edge)` or `Reveal::pop()`, with public `enter` and `exit` transitions, `Reveal::TRANSITION` (200 ms easing out) unless `const fn enter`, `exit` or `transition` (both) set another; `Transition::new(0)` shows or hides a popover at once. A panel animates in over `enter` and out over `exit`, read as each move starts, and a panic in a `reveal` closure is logged as `PanelWindow[<output>].reveal` and the panel pops.
+- `cx.popover(open, reveal, build)` gives a `Popover`, a `Copy` handle. `shown()` is a `Memo<bool>`, `true` while `open` is or the panels still move out, and `false` once they are freed: after the exit transition's `ms` plus `delay`, or in the same flush for an exit of 0. `on_close(handler)` takes an `Fn(&Cx)` that runs with `cx.popover`'s context each time the panels are freed after a close, whatever closed it; a popover opened again while moving out never closed. A panic in it is logged as `cx.popover at <call site>: on_close panicked and is disabled` and the popover runs on. Closing lets go of the keyboard, the focus grab and every click by itself, as before.
+- `cx.popover_group(names)` takes an array of names and gives `[Signal<bool>; N]`, one `open` signal per name, each registered as `cx.ipc_toggle(name, open)` does. Setting a member `true` sets every other member `false`, in the same flush, so it closes as it would on Escape; two opened in one turn leave one open. Members stay separate popovers with their own layer surfaces rather than one full-screen overlay: the input region is then each open panel's own, the closed ones' windows are gone or take no clicks while moving out, focus and `hyprland-focus-grab-v1` work per window as for any popover on Sway and Hyprland, and no full-screen buffer is kept. While one member moves out and the next moves in, both show.
 
 ### Keybinds
 
@@ -1010,7 +1012,7 @@ Rules settled while building `crabshell-ui` (0.14):
 
 - `HotEdge` is a `PanelWindow` whose own pointer presence, written to a crate-private signal on `wl_pointer` motion and leave, an effect watches; reading it off a widget let a child the config gave the window replace the detector. A dwell arms a `cx.after` in a child context made at each touch and disposed when the pointer leaves, so nothing waits and nothing wakes while the pointer is elsewhere.
 - A dragged panel follows the pointer's relative motion, which the platform hands to `Window::move_by`, and not the pointer's place on the panel: that place shifts as the compositor moves the panel, and events sent before and after a move can't be told apart. The drag keeps fractions of a pixel, so slow motion adds up, and only the margins round. Motion past an edge is dropped, so the panel follows at once when the pointer turns back.
-- A popover's motion is a style on its `Stack`, worked out each frame from one `cx.animate`, with a transition of 0 of its own so the style's fade doesn't lag it. The animation waits for the body's first `geometry`, as `WallPicker`'s bloom does. `cx.popover` keeps the panels for `Reveal::TRANSITION` after `open` turns false with one stopped `cx.after`, restarted at each close and stopped at each open, so nothing runs while it is shut.
+- A popover's motion is a style on its `Stack`, worked out each frame from one `cx.animate`, with a transition of 0 of its own so the style's fade doesn't lag it. The animation waits for the body's first `geometry`, as `WallPicker`'s bloom does. `cx.popover` keeps the panels for the exit transition's time and delay after `open` turns false with a `cx.after` in a scope of its own, made at each close and disposed at each open and when the panels are freed, so nothing runs or stays while it is shut. Since 0.16 the animation reads `enter` or `exit` as each move starts, from a memo of `reveal` named `<path>.reveal`.
 
 Rules settled while building `crabshell-ui` (0.15):
 
@@ -1901,7 +1903,9 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 ### Breaking changes in 0.16
 
 - `Reveal` is a struct: `Reveal::Slide(edge)` is now `Reveal::slide(edge)` and `Reveal::Pop` is `Reveal::pop()`, and a `match` over it no longer compiles.
+- `cx.popover` returns a `Popover` instead of `()`, so a closure that ended with `cx.popover(...)` as its value needs a `;`.
 - A panic in a popover's `reveal` closure is logged as `PanelWindow[<output>].reveal` instead of `PanelWindow[<output>]/Stack.style`.
+- The prelude adds `Popover`, so a config that also glob-imports a module with a `Popover` of its own must import the one it means by name.
 
 ### Breaking changes in 0.15
 

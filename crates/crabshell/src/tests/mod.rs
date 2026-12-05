@@ -16,6 +16,7 @@ mod logging;
 mod per_output;
 mod persist;
 mod placement;
+mod popover;
 mod prelude;
 mod renderer;
 mod startup;

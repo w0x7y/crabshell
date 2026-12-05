@@ -931,9 +931,29 @@ cx.per_output(move |cx, output| {
         <p>
           <code>Reveal::slide(edge)</code> slides the panel's content and style
           in from that edge of the panel; <code>Reveal::pop()</code> fades it in
-          while it grows from 90%. Both take 200 ms. While closed there is no
-          window, binding or timer at all, so build what the popover shows
-          inside <code>build</code> and it costs nothing until it opens.
+          while it grows from 90%. Both take 200 ms each way unless
+          <code>enter</code>, <code>exit</code> or <code>transition</code> (both
+          ways) give another <code>Transition</code>;
+          <code>Transition::new(0)</code> shows or hides it at once. While
+          closed there is no window, binding or timer at all, so build what the
+          popover shows inside <code>build</code> and it costs nothing until it
+          opens.
+        </p>
+        <pre><code class="rs">const DRAWER: Reveal = Reveal::slide(Edge::Left)
+  .enter(Transition::new(300).easing(Easing::OutBack))
+  .exit(Transition::new(0));
+
+let query = cx.signal(String::new());
+let launcher = cx
+  .popover(open, DRAWER, move |cx, output| launcher(cx, output, query))
+  .on_close(move |_| query.set(String::new()));
+let moving = launcher.shown(); // true until it has moved out</code></pre>
+        <p>
+          <code>cx.popover</code> gives a <code>Popover</code>.
+          <code>shown()</code> stays true while it is open or still moving out,
+          and <code>on_close</code> runs each time it has moved out and its
+          windows are gone, however it was closed. Closing lets go of the
+          keyboard, the grab and every click by itself.
         </p>
         <p>
           A click outside closes it on Hyprland, through
@@ -942,6 +962,25 @@ cx.per_output(move |cx, output| {
           popover's own grab is enough, and the bar with the button needs none:
           on Hyprland 0.57, giving the bar <code>.focus_grab(open)</code> too
           closed the popover the instant it opened.
+        </p>
+        <h3 id="popover-groups">One drawer at a time</h3>
+        <p>
+          <code>cx.popover_group(names)</code> gives one
+          <code>open</code> signal per name, of which at most one is true:
+          opening one closes the others, from a button, the command line or
+          code. Each name is registered as <code>cx.ipc_toggle</code> does.
+        </p>
+        <pre><code class="rs">let [dashboard, launcher, session] =
+  cx.popover_group(["dashboard", "launcher", "session"]);
+cx.popover(dashboard, Reveal::slide(Edge::Top), dashboard_panel);
+cx.popover(launcher, Reveal::pop(), launcher_panel);
+cx.popover(session, Reveal::pop(), session_panel);
+// crabshell ipc launcher open closes the dashboard</code></pre>
+        <p>
+          Each member keeps its own windows, so only the open drawer takes
+          clicks and nothing needs a hand-made input region. While one drawer
+          slides out and the next slides in, both are on screen, and only the
+          new one takes the keyboard and clicks.
         </p>
         <h2 id="wall-picker">Wallpaper picker</h2>
         <p>

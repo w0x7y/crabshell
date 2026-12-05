@@ -33,6 +33,7 @@ use crate::ipc::Ipc;
 use crate::per_output::{self, Host, IntoPanels, PerOutput};
 use crate::persist::{self, Persisted, Stored};
 use crate::placement::Placement;
+use crate::popover::Popover;
 use crate::switch_log::SwitchLog;
 
 /// The exit status when the config is broken: the root closure panicked,
@@ -1103,30 +1104,39 @@ pub trait ShellExt {
   fn floating(&self, window: FloatingWindow);
 
   /// Shows the panels `build` gives for each output while `open` is true,
-  /// as [popovers](crabshell_ui::PanelWindow::popover) that move in as
-  /// `reveal` says, and frees them, with everything `build` made, once
-  /// they have moved out after `open` turns false. Nothing of them exists
-  /// while closed, so a closed popover costs nothing. Escape closes it,
-  /// and so does a click elsewhere where the compositor has
-  /// `hyprland-focus-grab-v1`, through the popover's own grab. A button on
-  /// a bar toggles it without a grab on the bar; on Hyprland 0.57 a bar
-  /// given `.focus_grab(open)` closed the popover as it opened. A panic in
-  /// `build` is logged as
+  /// as [popovers](crabshell_ui::PanelWindow::popover) that move in and
+  /// out as `reveal` says, and frees them, with everything `build` made,
+  /// once they have moved out after `open` turns false: after the exit
+  /// transition's time and delay, or at once for `Transition::new(0)`.
+  /// Nothing of them exists while closed, so a closed popover costs
+  /// nothing. Escape closes it, and so does a click elsewhere where the
+  /// compositor has `hyprland-focus-grab-v1`, through the popover's own
+  /// grab; closing, it lets go of the keyboard, the grab and every click
+  /// by itself. A button on a bar toggles it without a grab on the bar; on
+  /// Hyprland 0.57 a bar given `.focus_grab(open)` closed the popover as it
+  /// opened. A panic in `build` is logged as
   /// [`per_output`](Self::per_output)'s are.
+  ///
+  /// The [`Popover`] it gives says whether the panels are there, for
+  /// content that must stay until they have moved out, and takes an
+  /// `on_close` that runs once they are freed.
   ///
   /// ```no_run
   /// use crabshell::prelude::*;
   ///
   /// crabshell::run(|cx| {
   ///     let open = cx.signal(false);
+  ///     let query = cx.signal(String::new());
   ///     cx.ipc_toggle("dashboard", open);
-  ///     cx.popover(open, Reveal::slide(Edge::Top), |_cx, output| {
+  ///     let reveal = Reveal::slide(Edge::Top).exit(Transition::new(0));
+  ///     cx.popover(open, reveal, |_cx, output| {
   ///         PanelWindow::new(output)
   ///             .anchors(Edge::Top)
   ///             .width(400)
   ///             .height(300)
   ///             .child(Text::new("dashboard"))
-  ///     });
+  ///     })
+  ///     .on_close(move |_| query.set(String::new()));
   ///     cx.per_output(move |_cx, output| {
   ///         let toggle = move |_: &Cx| open.update(|open| *open = !*open);
   ///         PanelWindow::new(output)
@@ -1142,7 +1152,31 @@ pub trait ShellExt {
     open: Signal<bool>,
     reveal: impl IntoProp<Reveal>,
     build: impl Fn(&Cx, &Output) -> W + 'static,
-  );
+  ) -> Popover;
+
+  /// One `open` signal per name, for popovers of which at most one is
+  /// open: setting one `true` sets the others `false`, so each closes as
+  /// it would on Escape. Each is registered as
+  /// [`ipc_toggle`](Self::ipc_toggle) does under its name, so
+  /// `crabshell ipc launcher open` closes the dashboard. Each member is a
+  /// popover of its own, with its own windows, so the part of the screen
+  /// that takes clicks is the open member's panels and nothing else.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// crabshell::run(|cx| {
+  ///     let [dashboard, launcher] = cx.popover_group(["dashboard", "launcher"]);
+  ///     cx.popover(dashboard, Reveal::slide(Edge::Top), |_cx, output| {
+  ///         PanelWindow::new(output).anchors(Edge::Top).width(400).height(300)
+  ///     });
+  ///     cx.popover(launcher, Reveal::pop(), |_cx, output| {
+  ///         PanelWindow::new(output).width(600).height(400)
+  ///     });
+  /// });
+  /// ```
+  #[track_caller]
+  fn popover_group<const N: usize>(&self, names: [&str; N]) -> [Signal<bool>; N];
 
   /// Lets `crabshell ipc <target> toggle`, `open` and `close` set `open`,
   /// as a popover's. Each sets it only when that changes it.
@@ -1597,8 +1631,13 @@ impl ShellExt for Cx {
     open: Signal<bool>,
     reveal: impl IntoProp<Reveal>,
     build: impl Fn(&Cx, &Output) -> W + 'static,
-  ) {
-    crate::popover::show(self, open, reveal.into_prop(), build, Location::caller());
+  ) -> Popover {
+    crate::popover::show(self, open, reveal.into_prop(), build, Location::caller())
+  }
+
+  #[track_caller]
+  fn popover_group<const N: usize>(&self, names: [&str; N]) -> [Signal<bool>; N] {
+    crate::popover::group(self, names, Location::caller())
   }
 
   #[track_caller]

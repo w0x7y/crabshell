@@ -1292,6 +1292,97 @@ fn ipc_toggle_opens_and_closes_a_popover_from_the_command_line() {
 
 #[test]
 #[ignore = "needs headless Sway"]
+fn a_popover_group_keeps_one_member_open_from_the_command_line() {
+  run_as_child();
+  let sway = Sway::start();
+  let shell = ExampleBar::spawn(
+    &sway,
+    this_as_shell("a_popover_group_keeps_one_member_open_from_the_command_line"),
+    &[(CHILD, "popover group")],
+  );
+  shell.wait_for("open are false false");
+  ipc_call(&sway, "a", "open");
+  shell.wait_for("open are true false");
+  ipc_call(&sway, "b", "toggle");
+  shell.wait_for("open are false true");
+  ipc_call(&sway, "a", "toggle");
+  shell.wait_for("open are true false");
+  ipc_call(&sway, "a", "close");
+  shell.wait_for("open are false false");
+}
+
+/// Two popovers of a group, with a slow exit, so both show as they switch.
+fn start_group(sway: &Sway) -> (Shell, [Signal<bool>; 2]) {
+  let held: Rc<Cell<Option<[Signal<bool>; 2]>>> = Rc::default();
+  let hold = Rc::clone(&held);
+  let shell = Shell::new(sway.connect(), move |cx| {
+    let members = cx.popover_group(["left", "right"]);
+    hold.set(Some(members));
+    for (open, edge) in members.into_iter().zip([Edge::Left, Edge::Right]) {
+      let reveal = Reveal::slide(edge).exit(Transition::new(300));
+      cx.popover(open, reveal, move |_cx, output| {
+        PanelWindow::new(output)
+          .anchors(edge)
+          .width(200)
+          .height(200)
+          .style(Style::new().background(Color::rgb(0x20, 0x20, 0x20)))
+      });
+    }
+  })
+  .expect("the root closure runs");
+  (shell, held.get().expect("the root ran"))
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn opening_a_group_member_closes_the_other_and_only_the_open_one_takes_input() {
+  let sway = Sway::start();
+  let runtime = Runtime::current();
+  let (mut shell, [left, right]) = start_group(&sway);
+  settle(&mut shell);
+  runtime.flush();
+  let nodes = runtime.node_count();
+  left.set(true);
+  run_until(&mut shell, "the left drawer", |platform| {
+    drawn(platform) == 1
+  });
+  settle(&mut shell);
+  let first = shown_on(shell.platform(), "HEADLESS-1").expect("shown");
+  right.set(true);
+  run_until(&mut shell, "both while the left moves out", |platform| {
+    drawn(platform) == 2
+  });
+  assert!(!left.get_untracked(), "the group closed it");
+  let (_, window) = shell
+    .platform()
+    .windows()
+    .find(|(id, _)| *id == first)
+    .expect("still moving out");
+  assert_eq!(
+    window.surface().mask,
+    Some(Region::empty()),
+    "it takes no clicks"
+  );
+  assert_eq!(window.surface().keyboard_focus, KeyboardFocus::None);
+  assert_eq!(
+    window.focus_grab().map(|grab| grab.get_untracked()),
+    Some(false)
+  );
+  run_until(&mut shell, "the left drawer to go", |platform| {
+    platform.windows().count() == 1
+  });
+  right.set(false);
+  run_until(&mut shell, "both gone", |platform| {
+    platform.windows().count() == 0
+  });
+  settle(&mut shell);
+  runtime.flush();
+  assert_eq!(runtime.node_count(), nodes, "freed");
+  wakes_nothing(&mut shell, "closed");
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
 fn a_panicking_popover_build_is_logged_with_its_call_site_and_the_shell_runs_on() {
   let sway = Sway::start();
   let logs = Logs::default();
@@ -2583,6 +2674,17 @@ fn run_as_child() {
       cx.popover(open, Reveal::pop(), |_cx, output| {
         PanelWindow::new(output).width(100).height(100)
       });
+    }),
+    Ok("popover group") => crabshell::run(|cx| {
+      let [a, b] = cx.popover_group(["a", "b"]);
+      cx.effect(move || eprintln!("open are {} {}", a.get(), b.get()));
+      for open in [a, b] {
+        let instant = Reveal::pop().transition(Transition::new(0));
+        let popover = cx.popover(open, instant, |_cx, output| {
+          PanelWindow::new(output).width(100).height(100)
+        });
+        cx.effect(move || eprintln!("shown is {}", popover.shown().get()));
+      }
     }),
     Ok("ipc") => crabshell::run(|cx| {
       let count = cx.signal(0_i64);
