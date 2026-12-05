@@ -493,7 +493,8 @@ pub trait ServicesExt {
   /// thread, while this context lives. A sleeping card's sysfs readings
   /// are left unread. With NVIDIA's driver, the readings come from one
   /// `nvidia-smi` the shell runs while any `gpu_stats` lives, which can
-  /// keep the card awake.
+  /// keep the card awake. Its first reading shows as soon as it prints
+  /// one; later ones wait for each sample.
   fn gpu_stats(&self, period: Duration) -> ReadSignal<Vec<GpuStats>>;
 
   /// What a fetch-style card shows about the machine: the OS, kernel,

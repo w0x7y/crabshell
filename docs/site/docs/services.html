@@ -1023,10 +1023,11 @@ Text::new(move || {
           for a sleeping GPU, which is never woken, or a driver that doesn't
           publish it in sysfs. On NVIDIA's driver, the shell runs one
           <code>nvidia-smi</code> while any <code>cx.gpu_stats</code> lives and
-          reads load, VRAM and temperature from it; it can keep the card awake,
-          so ask for GPU stats only in the context that shows them. The model
-          comes from NVIDIA's driver, amdgpu's <code>product_name</code>, or
-          else the PCI id database, which names the chip, such as
+          reads load, VRAM and temperature from it, the first as soon as it
+          prints one rather than a period later; it can keep the card awake, so
+          ask for GPU stats only in the context that shows them. The model comes
+          from NVIDIA's driver, amdgpu's <code>product_name</code>, or else the
+          PCI id database, which names the chip, such as
           <code>Navi 21 [Radeon RX 6800/6800 XT / 6900 XT]</code>.
         </p>
         <p>

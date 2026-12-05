@@ -796,6 +796,31 @@ fn nvidia_smi_lines_wake_nothing_between_samples() {
 }
 
 #[test]
+fn the_first_nvidia_reading_shows_once_nvidia_smi_prints_it() {
+  let dir = TempDir::new();
+  nvidia_card(&dir);
+  let line = "00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, 7, 1234, 12288, 45";
+  let config = Config {
+    nvidia_smi: fake_nvidia_smi(&dir, line),
+    ..fake(&dir)
+  };
+  let mut shell = Harness::new(config);
+  // Far longer than `retry_until` waits, so only nvidia-smi's line can bring it.
+  let gpus = shell.cx.gpu_stats(Duration::from_secs(60));
+  let read = || {
+    gpus
+      .get_untracked()
+      .first()
+      .and_then(|gpu| gpu.load)
+      .is_some()
+  };
+  shell.retry_until("the first reading", read, |_| {});
+  let asked = requests(&shell);
+  assert_eq!(run(&mut shell, 500), 1, "later lines wait for the period");
+  assert_eq!(requests(&shell), asked);
+}
+
+#[test]
 fn nvidia_smi_lines_are_read_whole_and_bad_ones_skipped() {
   use std::io::Write;
 

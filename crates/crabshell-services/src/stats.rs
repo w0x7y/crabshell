@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::io::{ErrorKind, PipeReader, Read};
+use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -19,8 +20,8 @@ use std::sync::{Arc, Mutex, Once, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use calloop::RegistrationToken;
 use calloop::timer::TimeoutAction;
+use calloop::{Interest, RegistrationToken};
 use crabshell_reactive::{ReadSignal, Signal};
 use crabshell_ui::Cx;
 use rustix::process::{Pid, Signal as Kill, kill_process_group};
@@ -293,7 +294,7 @@ impl Service {
   /// The output of the shell's one `nvidia-smi`, started at `period` when
   /// none runs and NVIDIA's driver is loaded. `None` without the driver, or
   /// when it can't start, which is logged once.
-  fn nvidia(&self, period: Duration) -> Option<Arc<Mutex<NvidiaSmi>>> {
+  fn nvidia(self: &Rc<Self>, period: Duration) -> Option<Arc<Mutex<NvidiaSmi>>> {
     if let Some(nvidia) = &*self.nvidia.borrow() {
       return Some(Arc::clone(&nvidia.smi));
     }
@@ -331,6 +332,18 @@ impl Service {
         return None;
       }
     };
+    let weak = Rc::downgrade(self);
+    let first = out.as_fd().try_clone_to_owned().ok().and_then(|fd| {
+      let ready = Box::new(move || {
+        if let Some(service) = weak.upgrade() {
+          service.first_nvidia_line();
+        }
+      });
+      self
+        .shared
+        .event_loop()?
+        .insert_fd(fd, Interest::READ, ready)
+    });
     let smi = Arc::new(Mutex::new(NvidiaSmi {
       out,
       partial: Vec::new(),
@@ -339,14 +352,41 @@ impl Service {
     let nvidia = Nvidia {
       child,
       smi: Arc::clone(&smi),
+      first,
     };
     self.nvidia.replace(Some(nvidia));
     Some(smi)
   }
 
+  /// Samples the GPUs as soon as `nvidia-smi` prints its first line, not a
+  /// period after they start. Later lines wait for the period.
+  fn first_nvidia_line(self: &Rc<Self>) {
+    let first = self
+      .nvidia
+      .borrow_mut()
+      .as_mut()
+      .and_then(|nvidia| nvidia.first.take());
+    if let (Some(first), Some(event_loop)) = (first, self.shared.event_loop()) {
+      event_loop.remove(first);
+    }
+    let gpus: Vec<u64> = self
+      .live
+      .borrow()
+      .iter()
+      .filter(|(_, live)| matches!(live.stats, Target::Gpus(_)))
+      .map(|(id, _)| *id)
+      .collect();
+    for id in gpus {
+      self.request(id);
+    }
+  }
+
   /// Ends `nvidia-smi`, and its process group, once no GPU stats live.
   fn stop_nvidia(&self) {
-    if let Some(Nvidia { child, .. }) = self.nvidia.take() {
+    if let Some(Nvidia { child, first, .. }) = self.nvidia.take() {
+      if let (Some(first), Some(event_loop)) = (first, self.shared.event_loop()) {
+        event_loop.remove(first);
+      }
       let _ = kill_process_group(Pid::from_child(&child), Kill::TERM);
       spawn::reap(&self.shared, child, String::from("nvidia-smi"));
     }
@@ -1222,6 +1262,8 @@ const MAX_NVIDIA_PENDING: usize = 64 * 1024;
 struct Nvidia {
   child: Child,
   smi: Arc<Mutex<NvidiaSmi>>,
+  /// Watches for its first line until it comes.
+  first: Option<RegistrationToken>,
 }
 
 /// `nvidia-smi`'s output, which GPU samplers read on the stats' thread.
