@@ -383,12 +383,16 @@ const RING: Gradient = Gradient::sweep(0.0, GREEN, PEACH).stop(0.5, YELLOW);</co
         <pre><code class="rs">// A title readable over any album art.
 const TITLE: Style = Style::new().shadow(Shadow::new(0.0, 1.0, 4.0, Color::rgba(0, 0, 0, 0xc0)).follow_content());
 // A pressed key, sunk into the bar.
-const PRESSED: Style = KEY.shadow(Shadow::new(0.0, 2.0, 4.0, Color::rgba(0, 0, 0, 0x80)).inset());</code></pre>
+const PRESSED: Style = KEY.shadow(Shadow::new(0.0, 2.0, 4.0, Color::rgba(0, 0, 0, 0x80)).inset());
+// Grayed-out text embossed as Windows 95 drew it: a hard white copy a pixel out.
+const DISABLED: Style = Style::new().color(Color::hex("#808080")).shadow(Shadow::new(1.0, 1.0, 0.0, Color::hex("#ffffff")).follow_content());</code></pre>
         <p>
           A shadow draws outside its widget, so leave room for it. A window ends
           at its edge. A style has one shadow; wrap the widget in a box for a
           second. A content shadow costs a blur each time the content repaints,
-          and one that would reach more than 64 pixels isn't drawn.
+          and one that would reach more than 64 pixels isn't drawn. With a blur
+          of 0 it is a hard copy of the glyphs, for embossed text and hard drop
+          shadows; give the text no background of its own, or the box casts it.
         </p>
         <h2 id="masks">Opacity, clips and masks</h2>
         <p>

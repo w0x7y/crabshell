@@ -40,6 +40,7 @@ const WASHED: ImageFilters = ImageFilters {
   blur: 0.0,
   pixelate: 0.0,
   halftone: 0.0,
+  min_dot: 0.0,
   dither: 4,
   decode_size: None,
   wash: Some(Color::rgba(0, 0, 255, 64)),

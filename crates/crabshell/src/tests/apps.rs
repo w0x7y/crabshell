@@ -8,7 +8,12 @@ use crate::apps::notification_toplevel;
 
 /// `cx.app_icon` for an app whose desktop entry's icon is `entry`.
 fn app_icon(name: &str, entry: Option<&str>, in_theme: fn(&str) -> bool) -> Option<IconSource> {
-  crate::apps::app_icon(name, |_| entry.map(str::to_owned), in_theme)
+  crate::apps::app_icon(
+    name,
+    |_| entry.map(str::to_owned),
+    in_theme,
+    |path| path.is_file() && !path.ends_with("refused.svg"),
+  )
 }
 
 fn window(id: u64, app_id: &str, title: &str) -> Toplevel {
@@ -100,6 +105,12 @@ fn an_app_icon_may_be_a_file() {
     app_icon("/nonexistent/x.png", None, theme),
     None::<IconSource>
   );
+  // A file an `Icon` would refuse counts as missing, as a theme's does.
+  let refused = dir.join("refused.svg");
+  std::fs::write(&refused, b"svg").expect("a temporary file");
+  let refused = refused.to_str().expect("a UTF-8 path");
+  assert_eq!(app_icon(refused, None, |_| true), None);
+  assert_eq!(app_icon("firefox", Some(refused), theme), name("firefox"));
   std::fs::remove_dir_all(&dir).expect("removing the temporary directory");
 }
 

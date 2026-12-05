@@ -102,6 +102,7 @@ pub(crate) fn finish(
         decode_size: None,
         pixelate: 0.0,
         halftone: 0.0,
+        min_dot: 0.0,
         dither: 0,
         ..*filters
       };

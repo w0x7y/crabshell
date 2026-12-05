@@ -319,7 +319,7 @@ enum Key {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct FilterKey {
   tint: Option<Color>,
-  numbers: [u32; 4],
+  numbers: [u32; 5],
   stylized: [usize; 3],
   decode_size: Option<(u32, u32)>,
   wash: Option<Color>,
@@ -335,6 +335,7 @@ impl FilterKey {
         filters.contrast,
         filters.saturation,
         filters.blur * scale,
+        filters.min_dot * scale,
       ]
       .map(f32::to_bits),
       stylized: [

@@ -68,6 +68,7 @@ const THUMBNAIL: ImageFilters = ImageFilters {
   blur: 0.0,
   pixelate: 0.0,
   halftone: 0.0,
+  min_dot: 0.0,
   dither: 0,
   decode_size: None,
   wash: None,

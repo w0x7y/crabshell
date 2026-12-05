@@ -189,6 +189,7 @@ pub(crate) struct ImageProps {
   pub(crate) blur: Option<Prop<f32>>,
   pub(crate) pixelate: Option<Prop<f32>>,
   pub(crate) halftone: Option<Prop<f32>>,
+  pub(crate) min_dot: Option<Prop<f32>>,
   pub(crate) dither: Option<Prop<u32>>,
   pub(crate) decode_size: Option<Prop<Option<(u32, u32)>>>,
   pub(crate) wash: Option<Prop<Option<Color>>>,
@@ -221,6 +222,9 @@ pub struct ImageFilters {
   /// How far apart [`Image::halftone`]'s dots are, in logical pixels; 0
   /// is off.
   pub halftone: f32,
+  /// The least diameter of a halftone dot whose cell the picture shows
+  /// in, from [`Image::min_dot`], in logical pixels; 0 is none.
+  pub min_dot: f32,
   /// The levels per channel [`Image::dither`] leaves, 2 to 255; 0 is
   /// off.
   pub dither: u32,
@@ -245,6 +249,7 @@ impl Default for ImageFilters {
       blur: 0.0,
       pixelate: 0.0,
       halftone: 0.0,
+      min_dot: 0.0,
       dither: 0,
       decode_size: None,
       wash: None,
@@ -1146,6 +1151,7 @@ impl Image {
         blur: None,
         pixelate: None,
         halftone: None,
+        min_dot: None,
         dither: None,
         decode_size: None,
         wash: None,
@@ -1268,6 +1274,16 @@ impl Image {
   /// finite or is at most 0 counts as off.
   pub fn halftone(mut self, cell: impl IntoProp<f32>) -> Image {
     self.image.halftone = Some(cell.into_prop());
+    self
+  }
+
+  /// Gives every [`halftone`](Image::halftone) dot whose cell the
+  /// picture shows in at least `diameter` logical pixels, so dark parts
+  /// and thin strokes keep a dot instead of dropping out; 0, the default,
+  /// is none. A dot is still cut to its cell. A number that isn't finite
+  /// or is at most 0 counts as none.
+  pub fn min_dot(mut self, diameter: impl IntoProp<f32>) -> Image {
+    self.image.min_dot = Some(diameter.into_prop());
     self
   }
 

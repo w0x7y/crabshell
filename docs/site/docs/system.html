@@ -589,7 +589,8 @@ Row::new().style(move || Style::new().background(accent.get()))</code></pre>
           is refused, such as an SVG with a filter.
           <code>cx.icon_path(name, size)</code> gives the file a name resolves
           to, or <code>None</code> when the theme lacks it or the file is
-          refused.
+          refused. An absolute path or a <code>file://</code> URI is checked the
+          same way, so a launcher can test any <code>Icon</code> key.
         </p>
         <h2 id="app-icons">App icons</h2>
         <p>
@@ -610,7 +611,7 @@ Icon::new(move || {
         <ol>
           <li>
             A path or a <code>file://</code> URI gives that file, or
-            <code>None</code> when it isn't there.
+            <code>None</code> when it isn't there or is refused.
           </li>
           <li>
             The icon of the <a href="#desktop-entries">desktop entry</a>
@@ -623,13 +624,13 @@ Icon::new(move || {
           <li>Each of those names with <code>-symbolic</code> added.</li>
         </ol>
         <p>
-          Theme names are checked as <code>cx.icon_path</code> checks them, so a
-          refused file counts as missing. In a binding,
-          <code>cx.app_icon</code> runs again when the desktop entries change,
-          so an icon found from the app id alone before the entries load, a
-          moment after the first frame, turns into the entry's once they do. As
-          with <code>cx.icon_path</code>, read the theme's name in the binding
-          if the config changes themes.
+          Every file is checked as <code>cx.icon_path</code> checks it, so a
+          refused file counts as missing, a path's as much as a theme's. In a
+          binding, <code>cx.app_icon</code> runs again when the desktop entries
+          change, so an icon found from the app id alone before the entries
+          load, a moment after the first frame, turns into the entry's once they
+          do. As with <code>cx.icon_path</code>, read the theme's name in the
+          binding if the config changes themes.
         </p>
         <h2 id="renderer">The renderer</h2>
         <p>

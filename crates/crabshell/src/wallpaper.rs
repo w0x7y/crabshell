@@ -111,6 +111,11 @@ impl Wallpaper {
     Wallpaper(self.0.halftone(cell))
   }
 
+  /// Keeps each halftone dot at least `diameter` wide, as [`Image::min_dot`] does.
+  pub fn min_dot(self, diameter: impl IntoProp<f32>) -> Wallpaper {
+    Wallpaper(self.0.min_dot(diameter))
+  }
+
   /// Dithers each channel to `levels` values, as [`Image::dither`] does.
   pub fn dither(self, levels: impl IntoProp<u32>) -> Wallpaper {
     Wallpaper(self.0.dither(levels))

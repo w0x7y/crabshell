@@ -22,6 +22,8 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crabshell_ui::IconSource;
+
 use crate::icons::read_capped;
 use crate::images::Encoded;
 
@@ -59,10 +61,14 @@ impl IconLookup {
 
   /// The file the current theme resolves icon `name` to at `size`
   /// logical pixels and scale 1, through the themes it inherits and
-  /// `hicolor`, as an `Icon` finds it. `None` too when that file can't be
-  /// drawn: an SVG with a filter, a file over the size caps or one that
-  /// doesn't decode. Each file is decoded once, and a refusal logged once.
+  /// `hicolor`, as an `Icon` finds it, or the file an absolute path or a
+  /// local `file://` URI names. `None` too when that file can't be drawn:
+  /// an SVG with a filter, a file over the size caps or one that doesn't
+  /// decode. Each file is decoded once, and a refusal logged once.
   pub fn find(&self, name: &str, size: u32) -> Option<PathBuf> {
+    if let Some(IconSource::File(path)) = IconSource::parse(name) {
+      return self.file(&path);
+    }
     let mut lookup = self.borrow();
     let Lookup {
       theme,
@@ -70,17 +76,17 @@ impl IconLookup {
       drawable,
     } = &mut *lookup;
     let path = themes.find(theme, name, size, 1)?;
-    if drawable.len() >= REMEMBERED {
-      drawable.clear();
+    checked(drawable, path)
+  }
+
+  /// `path` if it is a file an `Icon` can draw, checked as
+  /// [`find`](Self::find) checks a theme's file. A missing file is common
+  /// and no refusal, so it isn't logged.
+  pub fn file(&self, path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+      return None;
     }
-    let ok = *drawable.entry(path.clone()).or_insert_with(|| {
-      let drawn = crate::icons::rasterize(&Encoded::File(path.clone()), 1);
-      if let Err(error) = &drawn {
-        tracing::warn!(path = %path.display(), %error, "the icon theme's file can't be drawn");
-      }
-      drawn.is_ok()
-    });
-    ok.then_some(path)
+    checked(&mut self.borrow().drawable, path.to_owned())
   }
 
   /// Looks icon names up in `theme` from now on.
@@ -92,6 +98,22 @@ impl IconLookup {
   pub(crate) fn borrow(&self) -> RefMut<'_, Lookup> {
     self.0.borrow_mut()
   }
+}
+
+/// `path` if it decodes as an icon, remembered in `drawable` with any
+/// refusal logged once.
+fn checked(drawable: &mut HashMap<PathBuf, bool>, path: PathBuf) -> Option<PathBuf> {
+  if drawable.len() >= REMEMBERED {
+    drawable.clear();
+  }
+  let ok = *drawable.entry(path.clone()).or_insert_with(|| {
+    let drawn = crate::icons::rasterize(&Encoded::File(path.clone()), 1);
+    if let Err(error) = &drawn {
+      tracing::warn!(path = %path.display(), %error, "the icon file can't be drawn");
+    }
+    drawn.is_ok()
+  });
+  ok.then_some(path)
 }
 
 /// Icon themes and the icons found in them, cached.

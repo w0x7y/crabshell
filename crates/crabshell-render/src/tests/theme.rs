@@ -744,3 +744,37 @@ fn the_icon_lookup_skips_a_file_the_renderer_refuses() {
   std::fs::copy(fixture("shapes.svg"), fixed).expect("replace the SVG");
   assert_eq!(lookup.find("filtered", 16), None);
 }
+
+#[test]
+fn the_icon_lookup_checks_an_absolute_path_as_a_theme_file() {
+  let tree = refusing_tree("lookup-paths");
+  let mut renderer = Renderer::with_icon_dirs(tree.bases());
+  renderer.set_icon_theme("fake");
+  let lookup = renderer.icon_lookup();
+  let apps = tree.root.join("data/icons/fake/scalable/apps");
+  let path = |file: &str| apps.join(file).to_str().expect("a UTF-8 path").to_owned();
+  let logs = capture_logs(|| {
+    assert_eq!(
+      lookup.find(&path("shapes.svg"), 16),
+      Some(apps.join("shapes.svg"))
+    );
+    let uri = format!("file://{}", path("shapes.svg"));
+    assert_eq!(lookup.find(&uri, 16), Some(apps.join("shapes.svg")));
+    for refused in ["filtered.svg", "huge.png", "broken.png"] {
+      assert_eq!(lookup.find(&path(refused), 16), None, "{refused}");
+    }
+    assert_eq!(lookup.find(&path("missing.svg"), 16), None);
+    assert_eq!(
+      lookup.find(&apps.to_string_lossy(), 16),
+      None,
+      "a directory"
+    );
+  });
+  for refused in ["filtered.svg", "huge.png", "broken.png"] {
+    assert_eq!(logs.matches(refused).count(), 1, "{refused}: {logs}");
+  }
+  assert!(
+    !logs.contains("missing.svg"),
+    "a missing file isn't logged: {logs}"
+  );
+}

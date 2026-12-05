@@ -29,6 +29,7 @@ mod icons;
 mod images;
 mod kept;
 mod large;
+mod looks;
 mod mask_regions;
 mod patched;
 mod pixel_images;

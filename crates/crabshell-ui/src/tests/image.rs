@@ -582,3 +582,40 @@ fn an_icon_string_names_a_file_or_a_theme_icon() {
     assert_eq!(IconSource::parse(nothing), None, "{nothing}");
   }
 }
+
+#[test]
+fn a_least_halftone_dot_reaches_the_view_and_silly_values_count_as_none() {
+  let mut h = Harness::new();
+  let least = h.cx.signal(2.0_f32);
+  let fail = h.cx.signal(false);
+  let row = Row::new()
+    .child(Image::new("a.png").halftone(3.0).min_dot(1.5))
+    .child(Image::new("a.png").halftone(3.0).min_dot(f32::NAN))
+    .child(Image::new("a.png").halftone(3.0).min_dot(-1.0))
+    .child(Image::new("a.png").halftone(3.0).min_dot(move || {
+      assert!(!fail.get(), "min_dot failure");
+      least.get()
+    }));
+  let window = h.window(h.panel().child(row), 400.0, 64.0);
+  let least_at = |index| image_at(&window, &[0, index]).0.min_dot;
+  assert_eq!(least_at(0), 1.5);
+  assert_eq!(least_at(1), 0.0, "not finite is none");
+  assert_eq!(least_at(2), 0.0, "below 0 is none");
+  // A change repaints the image without a layout.
+  let rect = super::rect_at(&window, &[0, 3]);
+  window.take_damage();
+  least.set(3.0);
+  h.runtime.flush();
+  assert!(!window.needs_layout());
+  assert_eq!(window.take_damage(), vec![rect]);
+  assert_eq!(least_at(3), 3.0);
+  let logs = capture_logs(|| {
+    fail.set(true);
+    h.frame(&window);
+  });
+  assert!(
+    logs.contains("effect PanelWindow[DP-1]/Row/Image[3].min_dot panicked and is disabled"),
+    "{logs}"
+  );
+  assert_eq!(least_at(3), 3.0, "the last value stays");
+}

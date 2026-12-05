@@ -15,6 +15,7 @@ const NONE: ImageFilters = ImageFilters {
   blur: 0.0,
   pixelate: 0.0,
   halftone: 0.0,
+  min_dot: 0.0,
   dither: 0,
   decode_size: None,
   wash: None,
@@ -674,4 +675,40 @@ fn repainting_part_of_a_stylized_image_matches_drawing_everything() {
       );
     }
   }
+}
+
+#[test]
+fn a_least_dot_keeps_dark_cells_dotted_and_clear_ones_clear() {
+  let dots = |pixel: [u8; 4], min_dot: f32, scale: f32| {
+    let mut picture = pixmap(8, 8, |_, _| pixel);
+    let filters = ImageFilters {
+      halftone: 8.0 / scale,
+      min_dot,
+      ..NONE
+    };
+    apply(&mut picture, &filters, scale);
+    picture
+  };
+  let ink = |picture: &tiny_skia::Pixmap| {
+    picture
+      .data()
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .map(|p| f32::from(p[3]) / 255.0)
+      .sum::<f32>()
+  };
+  // Black has no dot of its own; the least one is 4 pixels across, about
+  // 12.6 pixels of ink, in black.
+  let black = dots([0, 0, 0, 255], 4.0, 1.0);
+  assert!((11.0..14.5).contains(&ink(&black)), "{}", ink(&black));
+  assert_eq!(at(&black, 4, 4), [0, 0, 0, 255]);
+  assert_eq!(at(&black, 0, 0), [0; 4], "the corner stays clear");
+  // At scale 2 the same logical dot is twice as wide.
+  let doubled = dots([0, 0, 0, 255], 2.0, 2.0);
+  assert!((11.0..14.5).contains(&ink(&doubled)), "{}", ink(&doubled));
+  // A clear cell gets no dot, and a dot larger than the least keeps its size.
+  assert_eq!(ink(&dots([0; 4], 4.0, 1.0)), 0.0);
+  let white = dots([255; 4], 4.0, 1.0);
+  assert_eq!(ink(&white), ink(&dots([255; 4], 0.0, 1.0)));
 }

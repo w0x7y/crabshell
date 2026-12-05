@@ -500,6 +500,10 @@ impl Tree {
       let value = filter_value(value, 0.0);
       tree.update_image(id, |image| repaint(&mut image.filters.halftone, value));
     });
+    self.bind_opt(id, props.min_dot, "min_dot", |tree, id, value| {
+      let value = filter_value(value, 0.0);
+      tree.update_image(id, |image| repaint(&mut image.filters.min_dot, value));
+    });
     self.bind_opt(id, props.dither, "dither", |tree, id, value| {
       // One level, or 256 and up, leaves nothing to dither.
       let value = if (2..=255).contains(&value) { value } else { 0 };

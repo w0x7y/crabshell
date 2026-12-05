@@ -45,7 +45,7 @@ pub(crate) fn stylize(pixmap: &mut Pixmap, filters: &ImageFilters, scale: f32) {
   }
   let cell = pixels(filters.halftone, scale).min(longest);
   if cell > 0 {
-    halftone(data, width, height, cell);
+    halftone(data, width, height, cell, filters.min_dot * scale / 2.0);
   }
   if filters.dither > 1 {
     // The pattern's step is a block, or a logical pixel.
@@ -85,8 +85,9 @@ pub(crate) fn block_middle(at: usize, block: usize, end: usize) -> usize {
 
 /// Redraws each `cell` pixel square, laid from the corner, as a round dot
 /// in its average color whose area is the cell's luminance times the
-/// cell's, centered in the whole cell and cut to it.
-fn halftone(data: &mut [u8], width: usize, height: usize, cell: usize) {
+/// cell's, but at least `least` pixels in radius where the cell isn't
+/// clear, centered in the whole cell and cut to it.
+fn halftone(data: &mut [u8], width: usize, height: usize, cell: usize, least: f32) {
   for top in (0..height).step_by(cell) {
     for left in (0..width).step_by(cell) {
       let (right, bottom) = ((left + cell).min(width), (top + cell).min(height));
@@ -106,7 +107,10 @@ fn halftone(data: &mut [u8], width: usize, height: usize, cell: usize) {
       } else {
         0.0
       };
-      let radius = cell as f32 * (luminance / std::f32::consts::PI).sqrt();
+      let mut radius = cell as f32 * (luminance / std::f32::consts::PI).sqrt();
+      if average[3] > 0.0 {
+        radius = radius.max(least);
+      }
       let middle = (
         left as f32 + cell as f32 / 2.0,
         top as f32 + cell as f32 / 2.0,

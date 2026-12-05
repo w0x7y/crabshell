@@ -453,6 +453,14 @@ Image::new(picture)
               </td>
             </tr>
             <tr>
+              <td><code>min_dot(px)</code></td>
+              <td>
+                Keeps every halftone dot where the picture shows at least this
+                many logical pixels across, so dark parts and thin strokes keep
+                a dot instead of dropping out.
+              </td>
+            </tr>
+            <tr>
               <td><code>dither(levels)</code></td>
               <td>
                 Cuts each color channel to this many levels with an ordered (8x8

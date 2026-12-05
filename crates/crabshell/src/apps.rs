@@ -1,6 +1,8 @@
 //! Other programs' apps as a config shows them: the icon an app id, icon
 //! name or file gives, and the window a notification came from.
 
+use std::path::Path;
+
 use crabshell_ui::IconSource;
 use crabshell_wayland::Toplevel;
 
@@ -9,17 +11,18 @@ use crabshell_wayland::Toplevel;
 const SHORTEST_TITLE_NAME: usize = 3;
 
 /// `cx.app_icon(name, size)`, given the icon of the desktop entry a name
-/// names, if one does, asked only for an icon name, and whether the icon
-/// theme has a name.
+/// names, if one does, asked only for an icon name, whether the icon
+/// theme has a name, and whether a file is one an `Icon` draws.
 pub(crate) fn app_icon(
   name: &str,
   entry_icon: impl FnOnce(&str) -> Option<String>,
   in_theme: impl Fn(&str) -> bool,
+  drawable: impl Fn(&Path) -> bool,
 ) -> Option<IconSource> {
   let name = name.trim();
   match IconSource::parse(name) {
     // A path or a `file://` URI is a file or nothing.
-    Some(IconSource::File(path)) => return path.is_file().then_some(IconSource::File(path)),
+    Some(IconSource::File(path)) => return drawable(&path).then_some(IconSource::File(path)),
     Some(IconSource::Name(_)) => {}
     _ => return None,
   }
@@ -29,7 +32,7 @@ pub(crate) fn app_icon(
     .map(str::trim)
     .filter(|icon| !icon.is_empty());
   if let Some(IconSource::File(path)) = entry.and_then(IconSource::parse)
-    && path.is_file()
+    && drawable(&path)
   {
     return Some(IconSource::File(path));
   }

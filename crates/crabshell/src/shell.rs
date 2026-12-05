@@ -1583,8 +1583,9 @@ pub trait ShellExt {
 
   /// The file the icon theme resolves `name` to at `size` logical pixels,
   /// through the themes it inherits and `hicolor`, as an [`Icon`](crabshell_ui::Icon) finds
-  /// it; `.is_some()` says the theme has the icon. A file `Icon` would
-  /// refuse, such as an SVG with a filter, gives `None`. It sees a
+  /// it; `.is_some()` says the theme has the icon. An absolute path or a
+  /// local `file://` URI gives that file if it is one. A file `Icon` would
+  /// refuse, such as an SVG with a filter, gives `None` either way. It sees a
   /// [`set_icon_theme`](ShellExt::set_icon_theme) at once, but isn't
   /// reactive itself: keep the theme's name in a signal, call
   /// `set_icon_theme` before setting it, and read it in the binding that
@@ -1606,9 +1607,9 @@ pub trait ShellExt {
   ///
   /// `None` otherwise, so a config picks its own fallback:
   /// `.unwrap_or(IconSource::Name("application-x-executable".into()))`.
-  /// The theme is asked as [`icon_path`](Self::icon_path) asks, so a
-  /// refused theme file counts as missing; a path or an entry's file is
-  /// only checked to be a file. A call in a binding runs again when the
+  /// Every file is checked as [`icon_path`](Self::icon_path) checks it,
+  /// so a file an `Icon` would refuse counts as missing, a path or an
+  /// entry's file as much as a theme's. A call in a binding runs again when the
   /// desktop entries change, so an icon found from the app id alone
   /// before the entries finish loading, a moment after the first frame,
   /// turns into the entry's once they do. The theme isn't followed:
@@ -2225,9 +2226,17 @@ impl ShellExt for Cx {
 
   fn app_icon(&self, name: &str, size: u32) -> Option<IconSource> {
     let entry_icon = |name: &str| self.desktop_entries().lookup(name).map(|entry| entry.icon);
-    apps::app_icon(name, entry_icon, |name| {
-      self.icon_path(name, size).is_some()
-    })
+    let lookup = self.service::<IconLookup>();
+    apps::app_icon(
+      name,
+      entry_icon,
+      |name| self.icon_path(name, size).is_some(),
+      |path| {
+        lookup
+          .as_ref()
+          .is_some_and(|lookup| lookup.file(path).is_some())
+      },
+    )
   }
 
   fn set_icon_theme(&self, theme: impl Into<String>) {
