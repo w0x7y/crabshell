@@ -107,7 +107,7 @@ some things it can't do, from [known limits](docs/site/docs/limits.html)
 
 ### numbers
 
-on headless sway with one 1920×1080 output, the counter example uses 20.0 MiB and draws its first frame in 12.5 ms, and the v0.1 bar uses 22.7 MiB. neither wakes while idle, except the bar's clock once a minute. on a 1280×720 output, a reload rebuilds a one-line edit in 1.0 s and never leaves the screen without a bar. quickshell drawing the [phase 0 test bar](spike/RESULTS.md) used 125 MiB and took 219 ms to its first frame. the [design doc](docs/design.md#performance-targets) has the latest numbers
+on headless sway with one 1920×1080 output, the counter example uses 20.0 MiB and draws its first frame in 12.6 ms, and the v0.1 bar uses 22.8 MiB. neither wakes while idle, except the bar's clock once a minute. on a 1280×720 output, a reload rebuilds a one-line edit in 1.0 s and never leaves the screen without a bar. quickshell drawing the [phase 0 test bar](spike/RESULTS.md) used 125 MiB and took 219 ms to its first frame. the [design doc](docs/design.md#performance-targets) has the latest numbers
 
 ### crates
 
