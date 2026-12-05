@@ -146,3 +146,29 @@ fn opening_one_member_of_a_group_closes_the_others() {
   assert_eq!(open, 1);
   cx.owner().dispose();
 }
+
+#[test]
+fn a_panicking_reveal_is_logged_with_its_call_site_and_the_popover_pops() {
+  let runtime = Runtime::current();
+  let cx = Cx::new(runtime.new_owner());
+  let open = cx.signal(true);
+  let reveal = (|| -> Reveal { panic!("reveal failure") }).into_prop();
+  let builds = |_cx: &Cx, output: &Output| PanelWindow::new(output);
+  let logs = capture_logs(|| {
+    let shown = show(&cx, open, reveal, builds, Location::caller()).shown();
+    runtime.flush();
+    open.set(false);
+    runtime.flush();
+    // `Reveal::pop()`'s 200 ms exit.
+    assert!(shown.get_untracked());
+    fire_timers(Instant::now() + Duration::from_millis(250));
+    runtime.flush();
+    assert!(!shown.get_untracked());
+  });
+  assert!(
+    logs.contains("memo cx.popover at crates/crabshell/src/tests/popover.rs:")
+      && logs.contains(": reveal panicked and is disabled: reveal failure"),
+    "{logs}"
+  );
+  cx.owner().dispose();
+}
