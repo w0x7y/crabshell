@@ -38,6 +38,8 @@ I'm new to Rust and review every change through agents, so make your work review
 
 Breaking changes are free until I say otherwise: Crabshell has no users to protect yet. When an API, a name or a saved format changes, change it outright in the same commit, update every example, test, template, doc and site page that used it, and list the break under the release's "Breaking changes" in `docs/design.md`. The old form is gone: no deprecated alias, compatibility shim, migration reader or fallback kept for old configs or old files.
 
+Configs show what Crabshell is missing. When you write or change a config (an example, a template, a showcase or my own) and it needs a workaround a person writing their own config wouldn't think of or would give up on, stop and ask me before going further. That covers dozens of lines for a simple effect, a timer that dodges an ordering problem, parsing another program's output, assets prepared by hand, or copying the same helper into several configs. Propose the Crabshell option or component that would replace it: the API, what it removes and the rough size. Build it only after I approve; until then, keep the workaround and mark it with a `shortcut:` comment.
+
 Treat this file as good defaults. What I say in the conversation overrides it.
 
 ## A small glossary
