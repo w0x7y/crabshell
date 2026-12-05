@@ -1120,7 +1120,7 @@ pub trait ShellExt {
   /// crabshell::run(|cx| {
   ///     let open = cx.signal(false);
   ///     cx.ipc_toggle("dashboard", open);
-  ///     cx.popover(open, Reveal::Slide(Edge::Top), |_cx, output| {
+  ///     cx.popover(open, Reveal::slide(Edge::Top), |_cx, output| {
   ///         PanelWindow::new(output)
   ///             .anchors(Edge::Top)
   ///             .width(400)

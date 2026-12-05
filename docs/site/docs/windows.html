@@ -913,7 +913,7 @@ HotEdge::new(output, Edge::Top)
         </p>
         <pre><code class="rs">let open = cx.signal(false);
 cx.ipc_toggle("dashboard", open); // crabshell ipc dashboard toggle
-cx.popover(open, Reveal::Slide(Edge::Top), |cx, output| {
+cx.popover(open, Reveal::slide(Edge::Top), |cx, output| {
   PanelWindow::new(output)
     .anchors(Edge::Top)
     .margins(Margins::new(36, 0, 0, 0))
@@ -929,8 +929,8 @@ cx.per_output(move |cx, output| {
     .child(Button::new(Text::new("menu")).on_click(move |_| open.update(|open| *open = !*open)))
 });</code></pre>
         <p>
-          <code>Reveal::Slide(edge)</code> slides the panel's content and style
-          in from that edge of the panel; <code>Reveal::Pop</code> fades it in
+          <code>Reveal::slide(edge)</code> slides the panel's content and style
+          in from that edge of the panel; <code>Reveal::pop()</code> fades it in
           while it grows from 90%. Both take 200 ms. While closed there is no
           window, binding or timer at all, so build what the popover shows
           inside <code>build</code> and it costs nothing until it opens.

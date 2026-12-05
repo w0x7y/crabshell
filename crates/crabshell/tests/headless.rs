@@ -1187,7 +1187,7 @@ fn start_popover(sway: &Sway) -> (Shell, Signal<bool>) {
   let shell = Shell::new(sway.connect(), move |cx| {
     let open = cx.signal(false);
     hold.set(Some(open));
-    cx.popover(open, Reveal::Slide(Edge::Top), |_cx, output| {
+    cx.popover(open, Reveal::slide(Edge::Top), |_cx, output| {
       PanelWindow::new(output)
         .anchors(Edge::Top)
         .width(300)
@@ -1301,7 +1301,7 @@ fn a_panicking_popover_build_is_logged_with_its_call_site_and_the_shell_runs_on(
   let mut shell = Shell::new(sway.connect(), move |cx| {
     let open = cx.signal(false);
     hold.set(Some(open));
-    cx.popover(open, Reveal::Pop, |_cx, _output| -> PanelWindow {
+    cx.popover(open, Reveal::pop(), |_cx, _output| -> PanelWindow {
       panic!("no popover")
     });
     cx.per_output(counter::bar);
@@ -2580,7 +2580,7 @@ fn run_as_child() {
       let open = cx.signal(false);
       cx.effect(move || eprintln!("open is {}", open.get()));
       cx.ipc_toggle("popover", open);
-      cx.popover(open, Reveal::Pop, |_cx, output| {
+      cx.popover(open, Reveal::pop(), |_cx, output| {
         PanelWindow::new(output).width(100).height(100)
       });
     }),
