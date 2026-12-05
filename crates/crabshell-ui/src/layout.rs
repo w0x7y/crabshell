@@ -571,7 +571,7 @@ impl Tree {
         input.place(content);
       }
       NodeKind::Icon(icon) => painted = painted.union(icon_rect(content, icon.size)),
-      NodeKind::Image(image) => {
+      NodeKind::Image(image) if !image.preload => {
         painted = painted.union(centered(content, image.width, image.height));
       }
       _ => {}
@@ -873,6 +873,11 @@ fn measure(
         height: line.height,
       }
     }
+    // A preload image takes no room.
+    Some(NodeKind::Image(image)) if image.preload => taffy::Size {
+      width: known.width.unwrap_or(0.0),
+      height: known.height.unwrap_or(0.0),
+    },
     Some(NodeKind::Image(image)) => taffy::Size {
       width: known.width.unwrap_or(image.width as f32),
       height: known.height.unwrap_or(image.height as f32),

@@ -192,6 +192,7 @@ pub(crate) struct ImageProps {
   pub(crate) decode_size: Option<Prop<Option<(u32, u32)>>>,
   pub(crate) wash: Option<Prop<Option<Color>>>,
   pub(crate) thumbnail: Option<Prop<Option<(u32, u32)>>>,
+  pub(crate) preload: Option<Prop<bool>>,
   pub(crate) playing: Option<Prop<bool>>,
   pub(crate) transition: Option<Prop<ImageTransition>>,
   pub(crate) status: Option<Signal<crate::ImageStatus>>,
@@ -1136,6 +1137,7 @@ impl Image {
         decode_size: None,
         wash: None,
         thumbnail: None,
+        preload: None,
         playing: None,
         transition: None,
         status: None,
@@ -1312,6 +1314,19 @@ impl Image {
   /// `None`, the default, reads the file.
   pub fn thumbnail(mut self, size: impl IntoProp<Option<(u32, u32)>>) -> Image {
     self.image.thumbnail = Some(size.into_prop());
+    self
+  }
+
+  /// Makes the image only load its picture: it takes no room, draws
+  /// nothing, and loads the picture at its [`width`](Image::width) and
+  /// [`height`](Image::height) at the window's scale as soon as its
+  /// source is set, with the filters it has, keeping it cached while it
+  /// stays. Another image showing the same source at that size and with
+  /// those filters then draws it at once, as a wallpaper picker's next
+  /// card does. Its [`status`](Image::status) says when the picture is
+  /// in. False, the default, draws the image.
+  pub fn preload(mut self, preload: impl IntoProp<bool>) -> Image {
+    self.image.preload = Some(preload.into_prop());
     self
   }
 

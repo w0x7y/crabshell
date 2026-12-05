@@ -122,8 +122,8 @@ pub use geometry::{Affine, Matrix4, Point, Projective, Rect, Size};
 pub use grid_view::GridView;
 pub use hot_edge::HotEdge;
 pub use image::{
-  ImageStatus, ImageTransition, dropped_images, image_source_decoding, image_source_failed,
-  image_sources_changed, image_status, image_status_changed,
+  ImageStatus, ImageTransition, dropped_images, image_preloads, image_source_decoding,
+  image_source_failed, image_sources_changed, image_status, image_status_changed,
 };
 pub use input::{
   CursorShape, Drag, DragPhase, Pinch, PinchPhase, PointerButton, ScrollSource, Wheel, WheelAxis,

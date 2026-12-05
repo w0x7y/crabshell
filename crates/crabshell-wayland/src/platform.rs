@@ -1208,9 +1208,10 @@ impl Platform {
     }
   }
 
-  /// Once an image with a `status` signal got a new source, loads every
-  /// configured window's waiting images, drawn or not: one shown only once
-  /// Ready has nothing to draw until it is. Unconfigured windows wait for
+  /// Once an image with a `status` signal got a new source, or a preload
+  /// image has a picture to load, loads every configured window's waiting
+  /// and preload images, drawn or not: one shown only once Ready has
+  /// nothing to draw until it is. Unconfigured windows wait for
   /// their first configure so a new popup doesn't decode a large picture at
   /// one pixel before its real size and scale are known.
   fn load_waiting_images(&mut self) {

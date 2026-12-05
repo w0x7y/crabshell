@@ -3,6 +3,7 @@
 //! image: a repaint of one GIF's box when its next frame is due.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,9 +39,11 @@ thread_local! {
   /// A report changed a status signal since [`image_status_changed`]
   /// last ran.
   static STATUS_CHANGED: Cell<bool> = const { Cell::new(false) };
-  /// A watched image went back to Loading since
-  /// [`image_sources_changed`] last ran.
+  /// A watched image went back to Loading, or a preload image has a
+  /// picture to load, since [`image_sources_changed`] last ran.
   static SOURCES_CHANGED: Cell<bool> = const { Cell::new(false) };
+  /// The ids of the images with `preload` on.
+  static PRELOADING: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
 }
 
 /// Where an [`Image`](crate::Image)'s picture is, as Qt's `Image.status`,
@@ -91,8 +94,28 @@ pub fn image_status_changed() -> bool {
   STATUS_CHANGED.with(|changed| changed.replace(false))
 }
 
-/// Whether an image with a `status` signal got a new source since the
-/// last call, so its picture waits to load. The platform then has the
+/// Whether image `id` has [`Image::preload`](crate::Image::preload) on,
+/// so a renderer keeps the picture it loaded for it cached.
+pub fn image_preloads(id: u64) -> bool {
+  PRELOADING
+    .try_with(|preloading| preloading.borrow().contains(&id))
+    .unwrap_or(false)
+}
+
+/// Asks the platform to load `image`'s picture if it preloads one.
+fn ask_to_preload(image: &ImageNode) {
+  if image.preload
+    && image
+      .source
+      .as_ref()
+      .is_some_and(|source| !is_empty(source))
+  {
+    SOURCES_CHANGED.with(|changed| changed.set(true));
+  }
+}
+
+/// Whether an image with a `status` signal, or a preload image, got a new
+/// source since the last call, so its picture waits to load. The platform then has the
 /// renderer load each window's waiting images, drawn or not, as
 /// `Renderer::load_images` does, since a hidden image may be shown only
 /// once it is Ready.
@@ -252,6 +275,7 @@ impl Drop for ImageNode {
     let _ = FAILED.try_with(|failed| failed.borrow_mut().retain(|(id, _)| *id != self.id));
     decoded(self.id);
     let _ = WATCHED.try_with(|watched| watched.borrow_mut().retain(|(id, ..)| *id != self.id));
+    let _ = PRELOADING.try_with(|preloading| preloading.borrow_mut().remove(&self.id));
   }
 }
 
@@ -268,6 +292,7 @@ impl ImageNode {
       transition: ImageTransition::None,
       leaving: None,
       transitions: 0,
+      preload: false,
     }
   }
 }
@@ -391,6 +416,7 @@ impl Tree {
         }
         watch_source(image.id, &value);
         let old = image.source.replace(value);
+        ask_to_preload(image);
         let transition = image
           .transition
           .transition()
@@ -418,11 +444,31 @@ impl Tree {
         tree.start_image_transition(id, generation, transition);
       }
     });
+    // A preload image's new size is a new picture to load.
     self.bind_opt(id, props.width, "width", |tree, id, value| {
-      tree.update_image(id, |image| replace(&mut image.width, value));
+      tree.update_image(id, |image| {
+        let change = replace(&mut image.width, value);
+        ask_to_preload(image);
+        change
+      });
     });
     self.bind_opt(id, props.height, "height", |tree, id, value| {
-      tree.update_image(id, |image| replace(&mut image.height, value));
+      tree.update_image(id, |image| {
+        let change = replace(&mut image.height, value);
+        ask_to_preload(image);
+        change
+      });
+    });
+    self.bind_opt(id, props.preload, "preload", |tree, id, value| {
+      tree.update_image(id, |image| {
+        let change = replace(&mut image.preload, value);
+        PRELOADING.with(|preloading| match value {
+          true => preloading.borrow_mut().insert(image.id),
+          false => preloading.borrow_mut().remove(&image.id),
+        });
+        ask_to_preload(image);
+        change
+      });
     });
     self.bind_opt(id, props.fit, "fit", |tree, id, value| {
       tree.update_image(id, |image| repaint(&mut image.fit, value));

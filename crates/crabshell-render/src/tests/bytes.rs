@@ -154,6 +154,7 @@ fn bytes_are_cached_by_their_address() {
       playing: true,
       transition: ImageTransition::None,
       leaving: None,
+      preload: false,
     };
     assert!(icons.picture(&view, (40, 20), 1.0).is_some());
   }

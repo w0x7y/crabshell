@@ -339,6 +339,7 @@ fn view(id: u64, path: &Path, playing: bool) -> ImageView<'_> {
     playing,
     transition: crabshell_ui::ImageTransition::None,
     leaving: None,
+    preload: false,
   }
 }
 

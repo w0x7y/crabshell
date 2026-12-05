@@ -220,6 +220,7 @@ fn a_transition_leaves_one_set_of_pixels_for_another() {
     playing: true,
     transition: crabshell_ui::ImageTransition::crossfade(crabshell_ui::Transition::new(100)),
     leaving,
+    preload: false,
   };
   icons.image(&view(None), (4, 4), 1.0);
   icons.end_frame();

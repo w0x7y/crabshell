@@ -365,6 +365,22 @@ Image::new(path)
           and for your file manager. Past 1024 pixels, and for GIFs and SVGs,
           the file is read as usual.
         </p>
+        <h3 id="preload">Preloading</h3>
+        <pre><code class="rs">// The next card's picture, ready before the picker steps to it.
+Image::new(move || next.get())
+  .width(280)
+  .height(158)
+  .fit(Fit::Cover)
+  .thumbnail((280, 158))
+  .preload(true)</code></pre>
+        <p>
+          <code>preload(true)</code> makes an image that takes no room and draws
+          nothing. It only loads its picture at its width and height, with its
+          fit and filters, as soon as its source is set, and keeps it cached for
+          as long as it preloads. An image showing the same source at that size,
+          fit and filters then draws at once instead of waiting for the decode.
+          Its <code>status</code> says when the picture is in.
+        </p>
         <h3 id="filters">Filters</h3>
         <pre><code class="rs">// The same album art, blurred and darkened, behind the card.
 Image::new(picture)

@@ -47,7 +47,8 @@ impl<'w> WindowView<'w> {
   }
 
   /// The window's images whose `status` signal still says Loading, hidden
-  /// ones too, at the box they were last laid out in. The platform has the
+  /// ones too, at the box they were last laid out in, and its preload
+  /// images, at their own size. The platform has the
   /// renderer load them when
   /// [`image_sources_changed`](crate::image_sources_changed) says so,
   /// drawn or not, since one may be shown only once it is Ready.
@@ -56,9 +57,10 @@ impl<'w> WindowView<'w> {
       .tree
       .images
       .iter()
-      .filter_map(|&id| match NodeView::new(&self.tree, id)?.content() {
-        Content::Image(image) if crate::image::awaits_status(image.id) => Some(image),
-        _ => None,
+      .filter_map(|&id| {
+        NodeView::new(&self.tree, id)?
+          .image()
+          .filter(|image| image.preload || crate::image::awaits_status(image.id))
       })
       .collect()
   }
@@ -251,22 +253,10 @@ impl<'a> NodeView<'a> {
           underline: &input.underline,
         })
       }
-      NodeKind::Image(image) => match &image.source {
-        Some(source) => Content::Image(ImageView {
-          id: image.id,
-          source,
-          rect: centered(self.node.content, image.width, image.height),
-          fit: image.fit,
-          filters: image.filters,
-          playing: image.playing,
-          transition: image.transition,
-          leaving: image
-            .leaving
-            .as_ref()
-            .map(|leaving| (&leaving.source, leaving.t)),
-        }),
-        None => Content::None,
-      },
+      // A preload image only loads its picture.
+      NodeKind::Image(image) if !image.preload => {
+        self.image().map_or(Content::None, Content::Image)
+      }
       NodeKind::Capture(capture) => capture
         .view(self.node.content)
         .map_or(Content::None, Content::Capture),
@@ -293,6 +283,27 @@ impl<'a> NodeView<'a> {
       }),
       _ => Content::None,
     }
+  }
+
+  /// The picture an image node shows, drawn or preloaded.
+  fn image(&self) -> Option<ImageView<'a>> {
+    let NodeKind::Image(image) = &self.node.kind else {
+      return None;
+    };
+    Some(ImageView {
+      id: image.id,
+      source: image.source.as_ref()?,
+      rect: centered(self.node.content, image.width, image.height),
+      fit: image.fit,
+      filters: image.filters,
+      playing: image.playing,
+      transition: image.transition,
+      leaving: image
+        .leaving
+        .as_ref()
+        .map(|leaving| (&leaving.source, leaving.t)),
+      preload: image.preload,
+    })
   }
 
   /// The color of the nearest node, starting with this one, whose style
@@ -534,6 +545,10 @@ pub struct ImageView<'a> {
   /// eased, from 0 (all old) to 1 (all new); an easing that overshoots
   /// may stray past either end.
   pub leaving: Option<(&'a IconSource, f32)>,
+  /// Whether the image only loads its picture, at this rect's size,
+  /// taking no room and drawing nothing, from
+  /// [`Image::preload`](crate::Image::preload).
+  pub preload: bool,
 }
 
 /// A screencopy view's or shader input's frame, ready to draw.

@@ -184,6 +184,7 @@ fn view(path: &std::path::Path, fit: Fit, filters: ImageFilters) -> ImageView<'_
     playing: true,
     transition: crabshell_ui::ImageTransition::None,
     leaving: None,
+    preload: false,
   }
 }
 

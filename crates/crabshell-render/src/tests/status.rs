@@ -350,3 +350,78 @@ fn a_scaled_image_waiting_on_the_worker_is_decoded_once() {
     "the draw's own job was kept, so Ready means it can draw"
   );
 }
+
+/// One pixel of `seed` red-green, as an icon's pixels.
+fn pixel(seed: u8) -> crabshell_ui::IconSource {
+  crabshell_ui::IconSource::Pixels(crabshell_ui::IconPixels {
+    width: 1,
+    height: 1,
+    data: std::rc::Rc::from(&[255, seed, 0, 0][..]),
+  })
+}
+
+#[test]
+fn a_preload_image_loads_at_its_size_draws_nothing_and_stays_cached() {
+  let mut scene = Scene::new();
+  let status = scene.cx.signal(ImageStatus::Empty);
+  let shown = scene.cx.signal(false);
+  let icons = scene.cx.signal((0..=200).collect::<Vec<u8>>());
+  let keep = scene.cx.signal(true);
+  // Held here too, so the cache keeps them until no recent draw used them.
+  let held: Vec<_> = (0..=200).map(pixel).collect();
+  let striped = || Image::new(fixture("stripes.png")).width(40).height(20);
+  let row = Row::new()
+    .align(Align::Start)
+    .child(Row::new().children_keyed(
+      move || if keep.get() { vec![()] } else { Vec::new() },
+      |_| (),
+      move |_, _| striped().preload(true).status(status),
+    ))
+    .child(Row::new().children_keyed(
+      move || icons.get(),
+      |seed| *seed,
+      move |_, seed| {
+        crabshell_ui::Icon::new(held[usize::from(seed.get_untracked())].clone()).size(1)
+      },
+    ))
+    .child(striped().visible(move || shown.get()));
+  let window = scene.window(scene.panel().child(row), 300.0, 20.0);
+  assert!(image_sources_changed());
+  scene.renderer.load_images(&window.view(), 1.0);
+  assert_eq!(status.get(), ImageStatus::Ready, "loaded undrawn");
+  let drawn = scene.full(&window, 1.0);
+  assert_eq!(drawn.pixel(20, 10)[3], 0, "it draws nothing");
+
+  // Past the cache's capacity, what no recent draw used goes, but not
+  // the preloaded picture.
+  icons.set(vec![3]);
+  scene.frame(&window);
+  for _ in 0..16 {
+    scene.full(&window, 1.0);
+  }
+  assert_eq!(scene.renderer.cached_icons(), 2);
+  // The image showing it, past the one icon, draws it from the cache.
+  let decoded = scene.renderer.rasterized_icons();
+  shown.set(true);
+  scene.frame(&window);
+  let drawn = scene.full(&window, 1.0);
+  assert_eq!(
+    scene.renderer.rasterized_icons(),
+    decoded,
+    "nothing decoded"
+  );
+  assert_ne!(drawn.pixel(1 + 20, 10)[3], 0);
+
+  // Once the preload image and the one showing it are gone, it goes too.
+  keep.set(false);
+  shown.set(false);
+  icons.set((0..=200).collect());
+  scene.frame(&window);
+  scene.full(&window, 1.0);
+  icons.set(vec![3]);
+  scene.frame(&window);
+  for _ in 0..16 {
+    scene.full(&window, 1.0);
+  }
+  assert_eq!(scene.renderer.cached_icons(), 1);
+}

@@ -210,6 +210,7 @@ fn view(fit: Fit, filters: ImageFilters) -> ImageView<'static> {
     playing: true,
     transition: crabshell_ui::ImageTransition::None,
     leaving: None,
+    preload: false,
   }
 }
 

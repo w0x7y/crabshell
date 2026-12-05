@@ -514,6 +514,14 @@ Icon::new(move || IconSource::Name(if muted.get() { "audio-volume-muted" } else 
               </td>
             </tr>
             <tr>
+              <td><code>preload(bool)</code></td>
+              <td>
+                Takes no room and draws nothing; only loads the picture at its
+                width and height and keeps it cached. See
+                <a href="drawing.html#preload">preloading</a>.
+              </td>
+            </tr>
+            <tr>
               <td><code>playing(bool)</code></td>
               <td>Whether an animated GIF plays.</td>
             </tr>

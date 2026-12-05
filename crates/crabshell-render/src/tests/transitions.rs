@@ -390,6 +390,7 @@ fn view<'a>(path: &'a Path, leaving: Option<(&'a Path, f32)>) -> ImageView<'a> {
     playing: true,
     transition: ImageTransition::crossfade(LINEAR),
     leaving: leaving.map(|(path, t)| (super::file_source(path), t)),
+    preload: false,
   }
 }
 

@@ -572,6 +572,7 @@ API rules settled in 0.16:
 - `Wallpaper` takes the filters `Image` does, each a value or a closure: `wash`, `brightness`, `contrast`, `saturation`, `blur`, `pixelate`, `halftone` and `dither`. `tint`, which paints the whole picture one color, isn't one.
 - A filtered picture of an image file, at least 256 by 256 pixels, is kept on disk in `$XDG_CACHE_HOME/crabshell/images` (`$HOME/.cache` when unset or relative) after it is first made, and read back exactly at the next start instead of decoding and filtering the file. Its key is the file's path, modification time and length, the picture's size, fit, filters and scale, and the Crabshell version. The kept pictures take at most 256 MiB; past that the ones used longest ago go. Bytes built into the config and pictures with no filter but `decode_size` or `thumbnail` aren't kept. `crabshell::run` turns it on; `Shell::new` and tests keep nothing on disk.
 - `Image::thumbnail(size)` takes a value or a closure of `Option<(u32, u32)>` and reads a PNG, JPEG or WebP file's picture from its freedesktop thumbnail, as the Thumbnail Managing Standard lays them out in `$XDG_CACHE_HOME/thumbnails`, for a box of `size` logical pixels. The thumbnail is the smallest of `normal` (128), `large` (256), `x-large` (512) and `xx-large` (1024) that holds the longer side times the scale; the picture then fits the box and runs the filters as the file's would. A thumbnail whose `Thumb::URI`, `Thumb::MTime` or `Thumb::Size` doesn't match the file, that is broken or that is larger than its size is made from the file and kept, so file managers share it. A side past 1024 pixels at the scale, a GIF, an SVG, bytes and pixels read the file. `crabshell::run` turns it on with the disk cache; `Shell::new` and tests read the file. `None`, the default, reads the file. `ImageFilters::thumbnail` carries it to the renderer.
+- `Image::preload(on)` takes a value or a closure of `bool`. On, the image takes no room (it measures 0 by 0 unless its style sets a size, and a row's or column's stretch still applies across), paints nothing and repaints nothing, and its picture is loaded at its `width` and `height` at the window's scale, with its fit and filters, in the loop turn that sets its source, size or `preload`, as a waiting `status` image's is, and tells its `status`. The renderer keeps that picture cached while the image preloads, so another image of the same source, size, fit and filters draws it at once. `image_preloads(id)` says which images preload, and `ImageView::preload` marks them in `WindowView::loading_images`. False, the default, draws the image.
 
 ### Keybinds
 
@@ -1977,7 +1978,7 @@ Rules settled while building `crabshell-render` (0.16, goldens):
 - `SystemStats::gpus` is gone: `cx.gpu_stats(period)` gives the cards, so a config that shows no GPU reads none. Struct literals of `GpuStats` need the new `model` and `temperature` fields.
 - The prelude adds `HyprlandKeyboardLayouts` and `ActiveConnection`, so a config that also glob-imports a module with one of its own must import the one it means by name.
 - Struct literals of `SavedConnection` need the new `ssid` field.
-- Struct literals of `ImageFilters` need the new `wash` and `thumbnail` fields.
+- Struct literals of `ImageFilters` need the new `wash` and `thumbnail` fields, and those of `ImageView` the new `preload` field.
 
 ### Fixes in 0.16
 

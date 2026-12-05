@@ -114,6 +114,9 @@ pub(crate) struct Icons {
   looked: HashMap<String, bool>,
   /// Whether the window drawn has images to look for.
   images: bool,
+  /// The picture each preload image loaded, kept cached while it
+  /// preloads.
+  preloads: HashMap<u64, Key>,
   /// The cache home filtered pictures are kept under, or `None` to keep
   /// none on disk.
   home: Option<PathBuf>,
@@ -437,6 +440,7 @@ impl Icons {
       skipped: HashSet::new(),
       looked: HashMap::new(),
       images: false,
+      preloads: HashMap::new(),
       home: None,
     }
   }
@@ -806,15 +810,20 @@ impl Icons {
     })
   }
 
-  /// Loads each of `images`, whose status waits, at its box's size at
-  /// `scale` or one pixel, as [`unseen`](Self::unseen) does. A hidden or
-  /// transparent image would never load otherwise, and a config may show
-  /// it only once it is Ready.
+  /// Loads each of `images`, whose status waits or that preloads, at its
+  /// box's size at `scale` or one pixel, as [`unseen`](Self::unseen)
+  /// does. A hidden or transparent image would never load otherwise, and
+  /// a config may show it only once it is Ready. A preload image's
+  /// picture stays cached while it preloads.
   pub(crate) fn load_unseen(&mut self, images: &[ImageView<'_>], scale: f32) {
     for image in images {
       // `as` saturates, and NaN is 0.
       let pixels = |length: f32| ((length * scale).round() as u32).max(1);
       let size = (pixels(image.rect.width), pixels(image.rect.height));
+      if image.preload {
+        let (key, _) = self.key(image.source, image, size, scale);
+        self.preloads.insert(image.id, key);
+      }
       self.unseen(image, size, scale);
     }
   }
@@ -900,6 +909,7 @@ impl Icons {
       playing: false,
       transition: ImageTransition::None,
       leaving: None,
+      preload: false,
     };
     let log = !self.failed_masks.contains(path);
     let key = self.load(&source, &image, size, scale, log, None);
@@ -1616,6 +1626,14 @@ impl Icons {
     self.drop_unreachable_pixels();
     let recent = self.frame.saturating_sub(RECENT - 1);
     self.captures.retain(|_, kept| kept.used >= recent);
+    self
+      .preloads
+      .retain(|id, _| crabshell_ui::image_preloads(*id));
+    for key in self.preloads.values() {
+      if let Some(entry) = self.cache.get_mut(key) {
+        entry.used = self.frame;
+      }
+    }
     for playback in self.playbacks.values() {
       if playback.due.is_some()
         && let Some(entry) = self.cache.get_mut(&playback.key)

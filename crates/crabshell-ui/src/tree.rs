@@ -352,6 +352,8 @@ pub(crate) struct ImageNode {
   pub(crate) leaving: Option<Leaving>,
   /// How many transitions it has started, to tell the running one.
   pub(crate) transitions: u64,
+  /// Whether it only loads its picture, from `Image::preload`.
+  pub(crate) preload: bool,
 }
 
 pub(crate) struct IconNode {

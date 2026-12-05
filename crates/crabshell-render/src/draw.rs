@@ -394,8 +394,10 @@ impl Renderer {
   }
 
   /// Loads the images of `view` whose status still waits, drawn or not,
-  /// at their laid-out size at `scale`, or one pixel without one, and
-  /// tells each status: at once, or when the worker is done with it. The
+  /// at their laid-out size at `scale`, or one pixel without one, and its
+  /// preload images at their own size, and tells each status: at once, or
+  /// when the worker is done with it. A preload image's picture stays
+  /// cached while it preloads. The
   /// platform calls it for every window, drawn or not, whenever
   /// [`image_sources_changed`](crabshell_ui::image_sources_changed) says
   /// a source changed.
