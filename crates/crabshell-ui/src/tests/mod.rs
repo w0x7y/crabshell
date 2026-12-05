@@ -45,6 +45,7 @@ mod popover;
 mod popup;
 mod pressed;
 mod primary;
+mod property_fades;
 mod region;
 mod revision;
 mod rich;
@@ -273,4 +274,9 @@ impl tracing::Subscriber for Undecided {
   fn enter(&self, _: &tracing::span::Id) {}
 
   fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// Every property `t` of the way, for `Style::lerp`.
+fn all(t: f32) -> [f32; crate::style::Property::COUNT] {
+  [t; crate::style::Property::COUNT]
 }

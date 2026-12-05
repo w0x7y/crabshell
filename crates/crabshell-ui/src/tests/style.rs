@@ -1,5 +1,6 @@
 //! Colors, fonts and styles.
 
+use super::all;
 use crate::{
   Border, Color, Font, Gradient, GradientShape, Mask, Padding, Point, Radii, Rect, Shadow, Style,
 };
@@ -130,7 +131,7 @@ fn a_style_blends_its_paint_fields_and_takes_the_rest_from_the_end() {
     .border(4.0, Color::rgb(200, 0, 0))
     .opacity(0.0)
     .font(Font::new("b", 12.0));
-  let half = from.lerp(&to, 0.5);
+  let half = from.lerp(&to, all(0.5));
   // A background only one side sets fades to its transparent self.
   assert_eq!(half.background, Some(Color::rgba(0, 0, 0, 128)));
   let border = half.border.expect("a border on the way");
@@ -146,7 +147,7 @@ fn a_style_blends_its_paint_fields_and_takes_the_rest_from_the_end() {
     "the rest is the end's"
   );
   assert_eq!(
-    from.lerp(&to, 1.0).background,
+    from.lerp(&to, all(1.0)).background,
     Some(Color::rgba(0, 0, 0, 0))
   );
 }
@@ -229,13 +230,13 @@ fn a_center_and_a_radius_blend_or_switch_at_once() {
   let black = Color::rgb(0, 0, 0);
   let from = Style::new().gradient(Gradient::radial(black, black).center(0.0, 0.0).radius(10.0));
   let to = Style::new().gradient(Gradient::radial(black, black).center(1.0, 0.5).radius(30.0));
-  let half = from.lerp(&to, 0.5).gradient.expect("both set one");
+  let half = from.lerp(&to, all(0.5)).gradient.expect("both set one");
   assert_eq!(half.center, Point::new(0.5, 0.25));
   assert_eq!(half.radius, Some(20.0));
   // A radius only one side sets has nothing to blend from.
   let reaching = Style::new().gradient(Gradient::radial(black, black));
-  assert_eq!(from.lerp(&reaching, 0.5).gradient, reaching.gradient);
-  assert_eq!(reaching.lerp(&from, 0.5).gradient, from.gradient);
+  assert_eq!(from.lerp(&reaching, all(0.5)).gradient, reaching.gradient);
+  assert_eq!(reaching.lerp(&from, all(0.5)).gradient, from.gradient);
 }
 
 #[test]
@@ -244,17 +245,20 @@ fn gradients_blend_when_they_have_the_same_shape_and_colors() {
   let white = Color::rgb(200, 200, 200);
   let from = Style::new().gradient(Gradient::linear(0.0, black, black));
   let to = Style::new().gradient(Gradient::linear(90.0, white, black));
-  let half = from.lerp(&to, 0.5).gradient.expect("both set one");
+  let half = from.lerp(&to, all(0.5)).gradient.expect("both set one");
   assert_eq!(half.shape, GradientShape::Linear(45.0));
   assert_eq!(half.stops()[0], (0.0, Color::rgb(100, 100, 100)));
   // One that appears fades in from transparent.
-  let appearing = Style::new().lerp(&to, 0.5).gradient.expect("on its way");
+  let appearing = Style::new()
+    .lerp(&to, all(0.5))
+    .gradient
+    .expect("on its way");
   assert_eq!(appearing.stops()[0].1, Color::rgba(200, 200, 200, 128));
   // Different shapes, or a different number of colors, switch at once.
   let radial = Style::new().gradient(Gradient::radial(black, white));
-  assert_eq!(from.lerp(&radial, 0.5).gradient, radial.gradient);
+  assert_eq!(from.lerp(&radial, all(0.5)).gradient, radial.gradient);
   let three = Style::new().gradient(Gradient::linear(0.0, black, white).stop(0.5, black));
-  assert_eq!(from.lerp(&three, 0.5).gradient, three.gradient);
+  assert_eq!(from.lerp(&three, all(0.5)).gradient, three.gradient);
 }
 
 #[test]
@@ -303,7 +307,7 @@ fn an_inset_shadow_stays_inside_its_box_and_is_cast_by_it() {
   assert!(!shadow.casts_from_content());
   // A fade turns it inset at once, as it does cut out.
   let outer = Shadow::new(0.0, 2.0, 6.0, Color::rgba(0, 0, 0, 128));
-  let half = Style::new().shadow(outer).lerp(&PRESSED, 0.5);
+  let half = Style::new().shadow(outer).lerp(&PRESSED, all(0.5));
   assert!(half.shadow.expect("both set").inset);
 }
 
@@ -312,14 +316,17 @@ fn shadows_blend_and_fade_in_from_clear() {
   let gray = Color::rgba(0, 0, 0, 200);
   let from = Style::new().shadow(Shadow::new(0.0, 0.0, 2.0, gray));
   let to = Style::new().shadow(Shadow::new(0.0, 4.0, 10.0, gray).spread(2.0));
-  let half = from.lerp(&to, 0.5).shadow.expect("both set one");
+  let half = from.lerp(&to, all(0.5)).shadow.expect("both set one");
   assert_eq!((half.y, half.blur, half.spread), (2.0, 6.0, 1.0));
-  let appearing = Style::new().lerp(&to, 0.5).shadow.expect("on its way");
+  let appearing = Style::new().lerp(&to, all(0.5)).shadow.expect("on its way");
   assert_eq!(
     (appearing.y, appearing.color),
     (4.0, Color::rgba(0, 0, 0, 100))
   );
-  let going = to.lerp(&Style::new(), 0.75).shadow.expect("on its way out");
+  let going = to
+    .lerp(&Style::new(), all(0.75))
+    .shadow
+    .expect("on its way out");
   assert_eq!(going.color, Color::rgba(0, 0, 0, 50));
 }
 
@@ -520,7 +527,7 @@ fn radii_are_fitted_by_one_factor_over_the_four_sides_as_css_does() {
 fn a_fade_moves_each_corner_from_where_it_was() {
   let round = Style::new().radius(4.0);
   let tab = Style::new().radii(0.0, 8.0, 16.0, 4.0);
-  let half = round.lerp(&tab, 0.5).radius.expect("both set corners");
+  let half = round.lerp(&tab, all(0.5)).radius.expect("both set corners");
   assert_eq!(
     [
       half.top_left,
@@ -531,14 +538,17 @@ fn a_fade_moves_each_corner_from_where_it_was() {
     [2.0, 6.0, 10.0, 4.0]
   );
   // Corners only one side sets fade from or to square ones.
-  let appearing = Style::new().lerp(&tab, 0.25).radius.expect("on its way");
+  let appearing = Style::new()
+    .lerp(&tab, all(0.25))
+    .radius
+    .expect("on its way");
   assert_eq!(
     appearing,
     Radii::all(0.0).lerp(&tab.radius.expect("set"), 0.25)
   );
   assert_eq!(appearing.bottom_right, 4.0);
   let going = tab
-    .lerp(&Style::new(), 0.75)
+    .lerp(&Style::new(), all(0.75))
     .radius
     .expect("on its way out");
   assert_eq!(going.bottom_right, 4.0);
@@ -553,12 +563,12 @@ fn a_sweep_gradient_blends_with_another_sweep_only() {
   assert_eq!(RING.stops(), [(0.0, RED), (0.5, RED), (1.0, BLUE)]);
   let from = Style::new().gradient(Gradient::sweep(0.0, RED, BLUE));
   let to = Style::new().gradient(Gradient::sweep(90.0, BLUE, BLUE));
-  let half = from.lerp(&to, 0.5).gradient.expect("both set one");
+  let half = from.lerp(&to, all(0.5)).gradient.expect("both set one");
   assert_eq!(half.shape, GradientShape::Sweep(45.0));
   assert_eq!(half.stops()[0], (0.0, Color::rgb(128, 0, 128)));
   let linear = Style::new().gradient(Gradient::linear(0.0, RED, BLUE));
-  assert_eq!(from.lerp(&linear, 0.5).gradient, linear.gradient);
-  assert_eq!(linear.lerp(&from, 0.5).gradient, from.gradient);
+  assert_eq!(from.lerp(&linear, all(0.5)).gradient, linear.gradient);
+  assert_eq!(linear.lerp(&from, all(0.5)).gradient, from.gradient);
 }
 
 #[test]
@@ -599,15 +609,17 @@ fn a_hover_style_can_dash_a_border_another_style_sets() {
 fn a_fading_border_takes_its_dash_from_the_end() {
   let solid = Style::new().border(2.0, Color::rgb(0, 0, 0));
   let dashed = solid.border(4.0, Color::rgb(0, 0, 0)).border_dash(6.0, 4.0);
-  let half = solid.lerp(&dashed, 0.5);
+  let half = solid.lerp(&dashed, all(0.5));
   assert_eq!(half.border.map(|b| b.width), Some(3.0));
   assert_eq!(half.border_dash, Some((6.0, 4.0)));
-  let back = dashed.lerp(&solid, 0.5);
+  let back = dashed.lerp(&solid, all(0.5));
   assert_eq!(back.border.map(|b| b.width), Some(3.0));
   assert_eq!(back.border_dash, None);
   // Only the dash changing is no fade: it is the end's at once.
   assert_eq!(
-    solid.lerp(&solid.border_dash(1.0, 1.0), 0.1).border_dash,
+    solid
+      .lerp(&solid.border_dash(1.0, 1.0), all(0.1))
+      .border_dash,
     Some((1.0, 1.0))
   );
 }
@@ -626,9 +638,9 @@ fn a_mask_is_a_const_paint_field_that_merges_and_changes_at_once() {
   assert!(ROUND.same_layout(&Style::new()), "a paint property");
   // A fade takes the end style's mask from its start.
   for t in [0.0, 0.5] {
-    assert_eq!(ROUND.lerp(&STAR, t).mask, STAR.mask);
-    assert_eq!(ROUND.lerp(&Style::new(), t).mask, None);
-    assert_eq!(Style::new().lerp(&ROUND, t).mask, ROUND.mask);
+    assert_eq!(ROUND.lerp(&STAR, all(t)).mask, STAR.mask);
+    assert_eq!(ROUND.lerp(&Style::new(), all(t)).mask, None);
+    assert_eq!(Style::new().lerp(&ROUND, all(t)).mask, ROUND.mask);
   }
 }
 
@@ -641,9 +653,9 @@ fn a_content_shadow_blends_as_a_box_shadow_and_switches_kind_at_once() {
   assert!(LIFTED.cut_out().follow_content, "the two go together");
   let from = Style::new().shadow(Shadow::new(0.0, 0.0, 2.0, gray));
   let to = Style::new().shadow(Shadow::new(0.0, 4.0, 10.0, gray).follow_content());
-  let half = from.lerp(&to, 0.5).shadow.expect("both set one");
+  let half = from.lerp(&to, all(0.5)).shadow.expect("both set one");
   assert_eq!((half.y, half.blur, half.follow_content), (2.0, 6.0, true));
-  let back = to.lerp(&from, 0.5).shadow.expect("both set one");
+  let back = to.lerp(&from, all(0.5)).shadow.expect("both set one");
   assert!(!back.follow_content);
   // It reaches past what casts it as far as a box shadow does.
   let rect = Rect::new(10.0, 10.0, 20.0, 10.0);

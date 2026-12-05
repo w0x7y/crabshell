@@ -12,6 +12,7 @@
 
 use std::cell::{Cell, RefCell, RefMut};
 use std::rc::{Rc, Weak};
+use std::time::Instant;
 
 use crabshell_reactive::Signal;
 use taffy::TaffyTree;
@@ -30,7 +31,7 @@ use crate::prop::{IntoProp, Prop, PropKind};
 use crate::region::Region;
 use crate::screencopy::CaptureNode;
 use crate::scrolling::Motion;
-use crate::style::{Color, Padding, Style};
+use crate::style::{Color, Padding, Property, Style};
 use crate::text::TextNode;
 use crate::text_input::InputNode;
 use crate::timer::Timer;
@@ -467,11 +468,28 @@ impl Default for Surface {
   }
 }
 
-/// A style change fading in from `from`, `t` of the way.
+/// A style change fading in from `from`, each [`Property`] on its own
+/// run, by its position in the list; one at rest has none.
 pub(crate) struct Fade {
   pub(crate) from: Style,
-  pub(crate) t: f32,
+  pub(crate) runs: [Option<Run>; Property::COUNT],
   pub(crate) generation: u64,
+}
+
+/// One property's fade: when it began, unset until the clock's first
+/// tick, over what, and how far it has gone, eased.
+#[derive(Clone, Copy)]
+pub(crate) struct Run {
+  start: Option<Instant>,
+  transition: Transition,
+  t: f32,
+}
+
+impl Fade {
+  /// How far each property has gone; 1 for one at rest.
+  fn progress(&self) -> [f32; Property::COUNT] {
+    self.runs.map(|run| run.map_or(1.0, |run| run.t))
+  }
 }
 
 /// What a property change invalidates.
@@ -557,7 +575,17 @@ impl Node {
   /// change fades in.
   pub(crate) fn shown_style(&self) -> Style {
     match &self.fade {
-      Some(fade) => fade.from.lerp(&self.effective_style(), fade.t),
+      Some(fade) => {
+        let effective = self.effective_style();
+        let mut shown = fade.from.lerp(&effective, fade.progress());
+        // A group at rest shows its style exactly, not a rounding away.
+        for property in Property::ALL {
+          if fade.runs[property as usize].is_none() {
+            property.copy(&mut shown, &effective);
+          }
+        }
+        shown
+      }
       None => self.effective_style(),
     }
   }
@@ -1610,7 +1638,7 @@ impl Tree {
   /// Runs `f` on node `id` and works out from the style in effect before
   /// and after whether the change needs a layout or only a repaint.
   pub(crate) fn update_style(&mut self, id: NodeId, f: impl FnOnce(&mut Node)) -> Change {
-    let mut fade = None;
+    let mut restarted = None;
     let change = self.update_shown(id, |node| {
       let shown = node.shown_style();
       let before = node.effective_style();
@@ -1622,26 +1650,45 @@ impl Tree {
       if before == after {
         return Change::None;
       }
-      node.fade = None;
       if !before.same_layout(&after) {
+        node.fade = None;
         return Change::Layout;
       }
-      // A node not yet drawn shows its style at once.
-      let transition = if back {
-        after.transition_out.or(after.transition)
-      } else {
-        after.transition
-      };
-      if let Some(transition) = transition.filter(|transition| !transition.is_instant())
-        && node.rect.is_some()
-      {
-        node.fades += 1;
-        node.fade = Some(Fade {
-          from: shown,
+      // Each group whose target changed fades again from what showed; the
+      // others keep their fade. A node not yet drawn shows its style at once.
+      let drawn = node.rect.is_some();
+      let mut fade = node.fade.take().unwrap_or(Fade {
+        from: shown,
+        runs: [None; Property::COUNT],
+        generation: 0,
+      });
+      let mut started = false;
+      for property in Property::ALL {
+        let transition = after
+          .transition_of(property, back)
+          .filter(|transition| drawn && !transition.is_instant());
+        if property.same(&before, &after) {
+          // A style that no longer fades this group cuts its fade short.
+          if transition.is_none() {
+            fade.runs[property as usize] = None;
+          }
+          continue;
+        }
+        property.copy(&mut fade.from, &shown);
+        fade.runs[property as usize] = transition.map(|transition| Run {
+          start: animation::start_time(),
+          transition,
           t: 0.0,
-          generation: node.fades,
         });
-        fade = Some((node.fades, transition));
+        started |= transition.is_some();
+      }
+      if started {
+        node.fades += 1;
+        fade.generation = node.fades;
+        restarted = Some(node.fades);
+      }
+      if fade.runs.iter().any(Option::is_some) {
+        node.fade = Some(fade);
       }
       // A shadow reaches past the box, so the area painted is worked
       // out again, to cover a fade's start as well as its end.
@@ -1654,17 +1701,17 @@ impl Tree {
         Change::Paint
       }
     });
-    if let Some((generation, transition)) = fade {
-      self.start_fade(id, generation, transition);
+    if let Some(generation) = restarted {
+      self.start_fade(id, generation);
     }
     change
   }
 
   /// Advances node `id`'s fade number `generation` with the animation
-  /// clock, repainting it each tick, until it ends or another replaces it.
-  fn start_fade(&self, id: NodeId, generation: u64, transition: Transition) {
+  /// clock, each property on its own run, repainting it each tick
+  /// something moves, until every run ends or another fade replaces it.
+  fn start_fade(&self, id: NodeId, generation: u64) {
     let tree = self.this.clone();
-    let mut started = animation::start_time();
     let label = self.node(id).map_or_else(
       || Rc::from("a fade"),
       |node| format!("{}.transition", node.path).into(),
@@ -1680,36 +1727,54 @@ impl Tree {
         let Ok(mut tree) = tree.try_borrow_mut() else {
           return true;
         };
-        let begun = *started.get_or_insert(now);
-        let waiting = transition.waiting(begun, now);
-        let (t, ended) = transition.progress(begun, now);
         let mut mine = false;
+        let mut ended = true;
+        // When the next tick is needed: `None` for next frame.
+        let mut rest = Some(None::<Instant>);
         tree.update_shown(id, |node| {
-          if node
+          let effective = node.effective_style();
+          let Some(fade) = node
             .fade
-            .as_ref()
-            .is_none_or(|fade| fade.generation != generation)
-          {
+            .as_mut()
+            .filter(|fade| fade.generation == generation)
+          else {
             return Change::None;
-          }
+          };
           mine = true;
           // A fading transform moves through areas neither end covers.
-          let moves = node
-            .fade
-            .as_ref()
-            .is_some_and(|fade| !fade.from.same_transform(&node.effective_style()));
+          let moves = !fade.from.same_transform(&effective);
+          let mut changed = false;
+          for slot in &mut fade.runs {
+            let Some(run) = slot else {
+              continue;
+            };
+            let begun = *run.start.get_or_insert(now);
+            let (t, done) = run.transition.progress(begun, now);
+            changed |= done || t != run.t;
+            if done {
+              *slot = None;
+              continue;
+            }
+            run.t = t;
+            ended = false;
+            rest = match (rest, run.transition.rest_until(begun, now)) {
+              (Some(Some(a)), Some(b)) => Some(Some(a.min(b))),
+              (Some(None), Some(b)) => Some(Some(b)),
+              _ => None,
+            };
+          }
           if ended {
             node.fade = None;
-          } else if waiting {
-            // Nothing on screen changes until the delay is over.
-            return Change::None;
-          } else if let Some(fade) = &mut node.fade {
-            fade.t = t;
           }
-          if moves { Change::Place } else { Change::Paint }
+          // Nothing on screen changes while every run waits out its delay.
+          match (changed, moves) {
+            (false, _) => Change::None,
+            (true, true) => Change::Place,
+            (true, false) => Change::Paint,
+          }
         });
         if mine && !ended {
-          animation::rest(transition.rest_until(begun, now), now, None, None);
+          animation::rest(rest.flatten(), now, None, None);
         }
         mine && !ended
       }),

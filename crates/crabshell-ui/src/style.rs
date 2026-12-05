@@ -1145,6 +1145,84 @@ pub struct Padding {
   pub left: u32,
 }
 
+/// A group of style fields a fade moves together, which
+/// [`Style::transition_for`] gives its own transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Property {
+  /// `background`.
+  Background,
+  /// `gradient`.
+  Gradient,
+  /// `shadow`.
+  Shadow,
+  /// `color`, the text color.
+  Color,
+  /// `border`, its width and color.
+  Border,
+  /// `radius`.
+  Radius,
+  /// `opacity`.
+  Opacity,
+  /// Where the widget is drawn: `translate`, `scale`, `rotate`, `origin`,
+  /// `perspective`, `rotate_x`, `rotate_y`, `translate_z` and
+  /// `transform_3d`.
+  Transform,
+}
+
+impl Property {
+  /// How many there are.
+  pub(crate) const COUNT: usize = 8;
+  /// Every one, in order.
+  pub(crate) const ALL: [Property; Property::COUNT] = [
+    Property::Background,
+    Property::Gradient,
+    Property::Shadow,
+    Property::Color,
+    Property::Border,
+    Property::Radius,
+    Property::Opacity,
+    Property::Transform,
+  ];
+
+  /// Whether `a` and `b` set this group alike.
+  pub(crate) fn same(self, a: &Style, b: &Style) -> bool {
+    match self {
+      Property::Background => a.background == b.background,
+      Property::Gradient => a.gradient == b.gradient,
+      Property::Shadow => a.shadow == b.shadow,
+      Property::Color => a.color == b.color,
+      Property::Border => a.border == b.border,
+      Property::Radius => a.radius == b.radius,
+      Property::Opacity => a.opacity == b.opacity,
+      Property::Transform => a.same_transform(b),
+    }
+  }
+
+  /// Sets this group of `into` to `from`'s.
+  pub(crate) fn copy(self, into: &mut Style, from: &Style) {
+    match self {
+      Property::Background => into.background = from.background,
+      Property::Gradient => into.gradient = from.gradient,
+      Property::Shadow => into.shadow = from.shadow,
+      Property::Color => into.color = from.color,
+      Property::Border => into.border = from.border,
+      Property::Radius => into.radius = from.radius,
+      Property::Opacity => into.opacity = from.opacity,
+      Property::Transform => {
+        into.translate = from.translate;
+        into.scale = from.scale;
+        into.rotate = from.rotate;
+        into.origin = from.origin;
+        into.perspective = from.perspective;
+        into.rotate_x = from.rotate_x;
+        into.rotate_y = from.rotate_y;
+        into.translate_z = from.translate_z;
+        into.transform_3d = from.transform_3d;
+      }
+    }
+  }
+}
+
 /// How a widget looks. Every field is optional, and an unset field falls back
 /// to the widget's default: no background, black text in
 /// [`Font::DEFAULT`], no padding, square corners, no border, fully opaque.
@@ -1301,6 +1379,11 @@ pub struct Style {
   /// the button's own style only, so [`merge`](Self::merge) keeps this
   /// style's.
   pub transition_out: Option<Transition>,
+  /// The transitions set for one [`Property`] each, by its position in
+  /// [`Property`]'s list, which win over `transition` and
+  /// `transition_out` for that group. See
+  /// [`transition_for`](Self::transition_for).
+  pub transitions: [Option<Transition>; Property::COUNT],
 }
 
 impl Style {
@@ -1352,6 +1435,7 @@ impl Style {
       transform_3d: None,
       transition: None,
       transition_out: None,
+      transitions: [None; Property::COUNT],
     }
   }
 
@@ -1897,6 +1981,42 @@ impl Style {
     }
   }
 
+  /// Sets how `property` fades, in place of `transition` and
+  /// `transition_out`, so each part of a style can move at its own pace:
+  /// a hover's background can fade over 150 ms while a pressed scale a
+  /// spring drives changes at once, with `Transition::new(0)`. Each
+  /// group fades on its own clock, so a change to one leaves another's
+  /// fade under way. The style being changed to says how, as for
+  /// `transition`.
+  ///
+  /// ```
+  /// use crabshell_ui::{Color, Property, Style, Transition};
+  ///
+  /// const CARD: Style = Style::new()
+  ///     .background(Color::rgb(0x31, 0x32, 0x44))
+  ///     .transition(Transition::new(150))
+  ///     .transition_for(Property::Transform, Transition::new(0));
+  /// ```
+  pub const fn transition_for(self, property: Property, transition: Transition) -> Style {
+    let mut transitions = self.transitions;
+    transitions[property as usize] = Some(transition);
+    Style {
+      transitions,
+      ..self
+    }
+  }
+
+  /// The transition a change to `property` fades over, toward this style,
+  /// or back to it from a state style when `back`.
+  pub(crate) fn transition_of(&self, property: Property, back: bool) -> Option<Transition> {
+    let base = if back {
+      self.transition_out.or(self.transition)
+    } else {
+      self.transition
+    };
+    self.transitions[property as usize].or(base)
+  }
+
   /// This style with every field that `over` sets replaced by its value,
   /// except `transition_out`, which stays this style's.
   /// Buttons use it to lay their hover and pressed styles over the normal
@@ -1949,6 +2069,15 @@ impl Style {
       transition: or(over.transition, self.transition),
       // Read only from a button's own style, so a state style's is dropped.
       transition_out: self.transition_out,
+      transitions: {
+        let mut transitions = self.transitions;
+        let mut i = 0;
+        while i < Property::COUNT {
+          transitions[i] = or(over.transitions[i], transitions[i]);
+          i += 1;
+        }
+        transitions
+      },
     }
   }
 
@@ -2164,20 +2293,24 @@ const fn or<T: Copy>(first: Option<T>, second: Option<T>) -> Option<T> {
 }
 
 impl Style {
-  /// The paint fields `t` of the way from `self` to `to`; every other
-  /// field is `to`'s. A field only one side sets fades from or to nothing:
-  /// a color from or to its transparent self, a border from or to 0 wide.
-  /// A text color only one sets changes at once, as the other comes
-  /// from an ancestor. Gradients of different shapes or numbers of colors,
-  /// or where only one sets a radius, change at once. An unset translate is 0, scale 1, rotate 0 and
-  /// origin the middle.
-  pub(crate) fn lerp(&self, to: &Style, t: f32) -> Style {
-    let color = |from: Option<Color>, to: Option<Color>| match (from, to) {
+  /// The paint fields partway from `self` to `to`, each group as far as
+  /// its own entry in `ts` says, by its position in [`Property`]'s list;
+  /// every other field is `to`'s. A
+  /// field only one side sets fades from or to nothing: a color from or to
+  /// its transparent self, a border from or to 0 wide. A text color only
+  /// one sets changes at once, as the other comes from an ancestor.
+  /// Gradients of different shapes or numbers of colors, or where only one
+  /// sets a radius, change at once. An unset translate is 0, scale 1,
+  /// rotate 0 and origin the middle.
+  pub(crate) fn lerp(&self, to: &Style, ts: [f32; Property::COUNT]) -> Style {
+    let at = |property: Property| ts[property as usize];
+    let color = |from: Option<Color>, to: Option<Color>, t: f32| match (from, to) {
       (Some(from), Some(to)) => Some(from.lerp(&to, t)),
       (None, Some(to)) => Some(Color::rgba(to.r, to.g, to.b, 0).lerp(&to, t)),
       (Some(from), None) => Some(from.lerp(&Color::rgba(from.r, from.g, from.b, 0), t)),
       (None, None) => None,
     };
+    let edge = at(Property::Border);
     let border = match (self.border, to.border) {
       (None, None) => None,
       (from, to) => {
@@ -2191,65 +2324,71 @@ impl Style {
         }));
         match (from, to) {
           (Some(from), Some(to)) => Some(Border {
-            width: from.width.lerp(&to.width, t),
-            color: from.color.lerp(&to.color, t),
+            width: from.width.lerp(&to.width, edge),
+            color: from.color.lerp(&to.color, edge),
           }),
-
           _ => None,
         }
       }
     };
-    let number = |from: Option<f32>, to: Option<f32>, none: f32| match (from, to) {
+    let moved = at(Property::Transform);
+    let number = |from: Option<f32>, to: Option<f32>, none: f32, t: f32| match (from, to) {
       (None, None) => None,
       (from, to) => Some(from.unwrap_or(none).lerp(&to.unwrap_or(none), t)),
     };
     let point = |from: Option<Point>, to: Option<Point>, none: Point| match (from, to) {
       (None, None) => None,
-      (from, to) => Some(from.unwrap_or(none).lerp(&to.unwrap_or(none), t)),
+      (from, to) => Some(from.unwrap_or(none).lerp(&to.unwrap_or(none), moved)),
     };
+    let blend = at(Property::Gradient);
     let gradient = match (self.gradient, to.gradient) {
-      (Some(from), Some(end)) => from.lerp(&end, t).or(to.gradient),
-      (None, Some(end)) => end.clear().lerp(&end, t),
-      (Some(from), None) => from.lerp(&from.clear(), t),
+      (Some(from), Some(end)) => from.lerp(&end, blend).or(to.gradient),
+      (None, Some(end)) => end.clear().lerp(&end, blend),
+      (Some(from), None) => from.lerp(&from.clear(), blend),
       (None, None) => None,
     };
+    let cast = at(Property::Shadow);
     let shadow = match (self.shadow, to.shadow) {
-      (Some(from), Some(end)) => Some(from.lerp(&end, t)),
-      (None, Some(end)) => Some(end.clear().lerp(&end, t)),
-      (Some(from), None) => Some(from.lerp(&from.clear(), t)),
+      (Some(from), Some(end)) => Some(from.lerp(&end, cast)),
+      (None, Some(end)) => Some(end.clear().lerp(&end, cast)),
+      (Some(from), None) => Some(from.lerp(&from.clear(), cast)),
       (None, None) => None,
     };
     Style {
-      background: color(self.background, to.background),
+      background: color(self.background, to.background, at(Property::Background)),
       gradient,
       shadow,
       color: match (self.color, to.color) {
-        (Some(from), Some(to)) => Some(from.lerp(&to, t)),
+        (Some(from), Some(to)) => Some(from.lerp(&to, at(Property::Color))),
         _ => to.color,
       },
       border,
       radius: match (self.radius, to.radius) {
         (None, None) => None,
-        (from, to) => Some(from.unwrap_or_default().lerp(&to.unwrap_or_default(), t)),
+        (from, to) => Some(
+          from
+            .unwrap_or_default()
+            .lerp(&to.unwrap_or_default(), at(Property::Radius)),
+        ),
       },
-      opacity: number(self.opacity, to.opacity, 1.0),
+      opacity: number(self.opacity, to.opacity, 1.0, at(Property::Opacity)),
       translate: point(self.translate, to.translate, Point::default()),
-      scale: number(self.scale, to.scale, 1.0),
-      rotate: number(self.rotate, to.rotate, 0.0),
+      scale: number(self.scale, to.scale, 1.0, moved),
+      rotate: number(self.rotate, to.rotate, 0.0, moved),
       origin: point(self.origin, to.origin, Point::new(0.5, 0.5)),
       perspective: match (self.perspective, to.perspective) {
-        (Some(from), Some(to)) => Some(from.lerp(&to, t)),
+        (Some(from), Some(to)) => Some(from.lerp(&to, moved)),
         _ => to.perspective,
       },
-      rotate_x: number(self.rotate_x, to.rotate_x, 0.0),
-      rotate_y: number(self.rotate_y, to.rotate_y, 0.0),
-      translate_z: number(self.translate_z, to.translate_z, 0.0),
+      rotate_x: number(self.rotate_x, to.rotate_x, 0.0, moved),
+      rotate_y: number(self.rotate_y, to.rotate_y, 0.0, moved),
+      translate_z: number(self.translate_z, to.translate_z, 0.0, moved),
       transform_3d: match (self.transform_3d, to.transform_3d) {
         (None, None) => None,
         (from, to) => Some(
           from
             .unwrap_or(Matrix4::IDENTITY)
-            .lerp(&to.unwrap_or(Matrix4::IDENTITY), t),
+            .lerp(&to.unwrap_or(Matrix4::IDENTITY), moved),
         ),
       },
       ..*to

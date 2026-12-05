@@ -69,7 +69,7 @@ fn transforms_blend_from_what_an_unset_field_means() {
     .scale(2.0)
     .rotate(90.0)
     .origin(0.0, 1.0);
-  let half = Style::new().lerp(&to, 0.5);
+  let half = Style::new().lerp(&to, super::all(0.5));
   assert_eq!(half.translate, Some(Point::new(5.0, 10.0)));
   assert_eq!(half.scale, Some(1.5), "unset scale is 1");
   assert_eq!(half.rotate, Some(45.0));
@@ -78,8 +78,11 @@ fn transforms_blend_from_what_an_unset_field_means() {
     Some(Point::new(0.25, 0.75)),
     "unset is the middle"
   );
-  assert_eq!(to.lerp(&Style::new(), 0.5).scale, Some(1.5));
-  assert_eq!(Style::new().lerp(&Style::new(), 0.5).scale, None);
+  assert_eq!(to.lerp(&Style::new(), super::all(0.5)).scale, Some(1.5));
+  assert_eq!(
+    Style::new().lerp(&Style::new(), super::all(0.5)).scale,
+    None
+  );
 }
 
 #[test]
@@ -563,7 +566,7 @@ fn perspective_3d_fields_are_const_paint_only_and_hit_test_inverse_homography() 
   );
 
   // Blending interpolates 3D fields smoothly.
-  let half = Style::new().lerp(&TILTED, 0.5);
+  let half = Style::new().lerp(&TILTED, super::all(0.5));
   assert_eq!(half.rotate_y, Some(22.5));
   assert_eq!(half.translate_z, Some(10.0));
 

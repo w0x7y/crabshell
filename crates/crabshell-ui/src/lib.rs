@@ -145,7 +145,7 @@ pub use shader::ShaderEffect;
 pub use slider::Slider;
 pub use style::{
   Border, Color, ColorParseError, Font, FontAxis, FontFeature, Gradient, GradientShape, Mask,
-  Padding, Radii, Shadow, Style, SubpixelOrder, TextAlign, TextHinting,
+  Padding, Property, Radii, Shadow, Style, SubpixelOrder, TextAlign, TextHinting,
 };
 #[doc(hidden)]
 pub use text::synthetic_bold;

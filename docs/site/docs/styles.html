@@ -186,6 +186,13 @@ Button::new(label).style(CHIP).hover_style(HOVER)</code></pre>
                 How a change to this style <a href="#transitions">fades in</a>.
               </td>
             </tr>
+            <tr>
+              <td><code>transition_for(property, transition)</code></td>
+              <td>
+                How one <code>Property</code> fades, in place of
+                <code>transition</code>.
+              </td>
+            </tr>
           </tbody>
         </table>
         <p>
@@ -438,6 +445,26 @@ Button::new(label).style(TAB).hover_style(TAB_HOVER)</code></pre>
           <a href="motion.html#transitions">Timers and motion</a> lists the
           curves.
         </p>
+        <p>
+          <code>transition_for(property, transition)</code> gives one group of
+          fields its own transition, which wins over <code>transition</code> and
+          <code>transition_out</code>. <code>Property</code> is
+          <code>Background</code>, <code>Gradient</code>, <code>Shadow</code>,
+          <code>Color</code>, <code>Border</code>, <code>Radius</code>,
+          <code>Opacity</code> or <code>Transform</code>, which covers
+          translate, scale, rotate, origin and the 3D fields. Each group fades
+          on its own clock, so a change to one leaves another's fade under way.
+          Here a card fades its hover background while a press spring drives its
+          scale with no fade in between:
+        </p>
+        <pre><code class="rs">const CARD: Style = Style::new()
+  .transition(Transition::new(150))
+  .transition_for(Property::Transform, Transition::new(0));
+
+let press = cx.spring(move || if pressed.get() { 0.95 } else { 1.0 }, Spring::default());
+Button::new(label)
+  .style(move || CARD.scale(press.value().get()))
+  .hover_style(CARD_HOVER)</code></pre>
         <h2 id="theme">Keeping a theme tidy</h2>
         <p>
           Styles are ordinary constants, so a module of colors and styles is

@@ -242,7 +242,7 @@ API rules settled in Phase 8, animation and effects:
 
 - `cx.animate(target, transition)` returns a `ReadSignal` that follows the closure `target`, moving to each new value over the transition instead of jumping. It starts at the first value. `f32`, `Point` and `Color` implement `Animate`.
 - `Transition` is a `const` value, and its default easing is `OutCubic`. A gradient takes up to six stops between its ends.
-- A style change fades in over the new style's `transition`: background, gradient, shadow, color, border, radius and opacity. Other fields change at once.
+- A style change fades in over the new style's `transition`: background, gradient, shadow, color, border, radius and opacity. Other fields change at once. `Style::transition_for(Property, Transition)` gives one group its own transition; `Property` is `Background`, `Gradient`, `Shadow`, `Color`, `Border`, `Radius`, `Opacity` or `Transform`.
 - `Shadow::inset()` draws the shadow inside the box, as CSS's `box-shadow: inset` does: over the background and under the border and content, everywhere inside the border except a hole of the box's shape, moved by `x` and `y`, shrunk by `spread` and blurred. It never reaches past the box, and `follow_content` and `cut_out` do nothing to it. A style has one shadow; a second comes from a box wrapped around the widget.
 - `PanelWindow::blur` and `FloatingWindow::blur` name the region the compositor blurs behind the window.
 - The prelude adds `Animate`, `Easing`, `Transition`, `Gradient`, `GradientShape` and `Shadow`.
@@ -811,7 +811,7 @@ v0.1 shipped ten widgets, Phase 7 added five, Phase 10 one, Phase 15 three, Phas
 
 ### Styles
 
-- `Style` has `background`, `gradient`, `shadow` (outside the box, or inside it with `inset`), `color`, `font` (family, size, weight, italic, letter spacing and OpenType features), `text_align`, `line_height`, `underline`, `strikethrough`, `padding`, `radius` (each corner's, through `radii`), `border` (width, color), `border_dash`, `opacity`, `mask`, `clip`, `width`, `height`, `min_width`, `min_height`, `max_width`, `max_height`, `grow`, `shrink`, `basis`, `align_self`, `justify_self`, `left`, `top`, `right`, `bottom`, `span`, `z`, `translate`, `scale`, `rotate`, `origin` and `transition`. Every field is optional, and an unset field falls back to the widget's default. `clip`, the sizes, the flex and grid fields, the insets, `text_align` and `line_height` are layout properties; `z`, `underline` and `strikethrough` are paint properties.
+- `Style` has `background`, `gradient`, `shadow` (outside the box, or inside it with `inset`), `color`, `font` (family, size, weight, italic, letter spacing and OpenType features), `text_align`, `line_height`, `underline`, `strikethrough`, `padding`, `radius` (each corner's, through `radii`), `border` (width, color), `border_dash`, `opacity`, `mask`, `clip`, `width`, `height`, `min_width`, `min_height`, `max_width`, `max_height`, `grow`, `shrink`, `basis`, `align_self`, `justify_self`, `left`, `top`, `right`, `bottom`, `span`, `z`, `translate`, `scale`, `rotate`, `origin`, `transition` and `transitions`, set by `transition_for`. Every field is optional, and an unset field falls back to the widget's default. `clip`, the sizes, the flex and grid fields, the insets, `text_align` and `line_height` are layout properties; `z`, `underline` and `strikethrough` are paint properties.
 - `Text` inherits `color`, `font`, `text_align`, `line_height`, `underline` and `strikethrough` from the nearest ancestor that sets each. Nothing else inherits, and there are no selectors or classes.
 - Colors are sRGB with alpha. `Color::rgb`, `Color::rgba` and `Color::hex` are all `const fn`.
 
@@ -1947,8 +1947,11 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 
 - A jump is a counter signal on the `Animation` that its effect reads, so it takes effect in the next flush whichever side of the target change it was called on, and a jump with no change lands the move under way. A target whose new value equals where the value already is starts nothing on the clock.
 
+- A style fade runs each `Property` group on its own clock. A change restarts only the groups whose target changed, from what showed, over that group's transition: its `transition_for`, else `transition_out` on the way back to a button's own style, else `transition`. The other groups keep their fades unless the new style gives them no fade, which lands them; a group at rest shows its style exactly, and a fade whose groups all rest ends. The clock step sleeps until the soonest group next needs a tick. `merge` keeps each group's transition from the top style that sets one.
+
 ### Breaking changes in 0.16
 
+- `Style` has a new public field, `transitions`, so a struct literal without `..Style::new()` no longer builds, and the crate exports a new `Property` enum, which a glob import can collide with.
 - `Transition` has a new public field, `max_fps`, so a struct literal without `..Transition::new(ms)` no longer builds, and `Easing` has a new variant, `Steps(u32)`, so an exhaustive `match` on it needs an arm.
 
 ### Fixes in 0.16

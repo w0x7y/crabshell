@@ -73,7 +73,7 @@ fn a_fade_takes_the_end_styles_text_fields_at_once() {
     .line_height(3.0)
     .underline(true)
     .text_align(TextAlign::Justify);
-  let halfway = from.lerp(&to, 0.5);
+  let halfway = from.lerp(&to, super::all(0.5));
   assert_eq!(halfway.line_height, Some(3.0));
   assert_eq!(halfway.underline, Some(true));
   assert_eq!(halfway.text_align, Some(TextAlign::Justify));
