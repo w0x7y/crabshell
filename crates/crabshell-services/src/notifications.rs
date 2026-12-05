@@ -529,7 +529,7 @@ impl Kept {
     let image = match self.image {
       Some(Image::Name(name)) => Some(IconSource::Name(name)),
       Some(Image::File(path)) => Some(IconSource::File(path)),
-      None => server::icon(&self.app_icon),
+      None => IconSource::parse(&self.app_icon),
     };
     Notification {
       id: self.id,
@@ -1341,7 +1341,7 @@ fn keep_pixels_within(history: &mut [Notification], budget: usize) {
         id = kept.id,
         "past the pictures' budget; showing the app icon"
       );
-      kept.image = server::icon(&kept.app_icon);
+      kept.image = IconSource::parse(&kept.app_icon);
     }
   }
 }

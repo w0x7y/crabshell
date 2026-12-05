@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::future::poll_fn;
-use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
@@ -12,7 +11,7 @@ use zbus::export::futures_core::Stream;
 use zbus::message::Type as Kind;
 use zbus::{Connection, MessageStream, Structure, Variant};
 
-use super::server::{RawImage, cut_markup, icon, image_pixels};
+use super::server::{RawImage, cut_markup, image_pixels};
 use super::{
   CloseReason, MAX_KEPT, NOTIFICATIONS, NOTIFICATIONS_PATH, Notification, Notifications, Service,
   Timeout, Urgency, keep_pixels_within,
@@ -658,28 +657,6 @@ fn pictures_convert_to_argb_and_bad_ones_are_refused() {
   ];
   for raw in refused {
     assert_eq!(image_pixels(&raw), None, "{:?}", (raw.0, raw.1, raw.2));
-  }
-}
-
-#[test]
-fn icons_and_paths_name_files_or_theme_icons() {
-  assert_eq!(
-    icon("mail-unread"),
-    Some(IconSource::Name("mail-unread".into()))
-  );
-  assert_eq!(icon("/a/b.png"), Some(IconSource::File("/a/b.png".into())));
-  assert_eq!(
-    icon("file:///tmp/a%20b%C3%A9.png"),
-    Some(IconSource::File(PathBuf::from("/tmp/a bé.png")))
-  );
-  for nothing in [
-    "",
-    "icons/x.png",
-    "http://example.com/x.png",
-    "file://host/x",
-    "file:///a%2",
-  ] {
-    assert_eq!(icon(nothing), None, "{nothing}");
   }
 }
 

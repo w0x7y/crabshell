@@ -326,6 +326,46 @@ pub enum IconSource {
   Bytes(&'static [u8]),
 }
 
+impl IconSource {
+  /// What an icon string from another program names, as a desktop entry's
+  /// `Icon` key or a notification's icon writes it: a file for an
+  /// absolute path or a local `file://` URI, its `%xx` escapes undone, a
+  /// theme icon for a plain name, and `None` for an empty string, a
+  /// relative path, another URI or a malformed escape.
+  pub fn parse(text: &str) -> Option<IconSource> {
+    if text.starts_with('/') {
+      return Some(IconSource::File(text.into()));
+    }
+    if text.starts_with("file://") {
+      return file_path(text).map(IconSource::File);
+    }
+    let named = !text.is_empty() && !text.contains('/');
+    named.then(|| IconSource::Name(text.to_owned()))
+  }
+}
+
+/// The path a local `file://` URI names, with its `%xx` escapes undone.
+fn file_path(uri: &str) -> Option<PathBuf> {
+  use std::os::unix::ffi::OsStringExt;
+  let path = uri.strip_prefix("file://")?;
+  if !path.starts_with('/') {
+    return None;
+  }
+  let mut bytes = Vec::with_capacity(path.len());
+  let mut rest = path.bytes();
+  while let Some(byte) = rest.next() {
+    if byte != b'%' {
+      bytes.push(byte);
+      continue;
+    }
+    let mut digit = || char::from(rest.next()?).to_digit(16);
+    let (high, low) = (digit()?, digit()?);
+    // Two hex digits, so at most 255.
+    bytes.push((high * 16 + low) as u8);
+  }
+  Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+}
+
 impl PartialEq for IconSource {
   fn eq(&self, other: &IconSource) -> bool {
     match (self, other) {

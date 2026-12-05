@@ -472,3 +472,28 @@ fn bytes_compare_by_address_and_print_their_length() {
   assert_ne!(IconSource::Bytes(&BYTES), IconSource::Bytes(copy));
   assert_eq!(format!("{:?}", IconSource::Bytes(&BYTES)), "Bytes(3 bytes)");
 }
+
+#[test]
+fn an_icon_string_names_a_file_or_a_theme_icon() {
+  assert_eq!(
+    IconSource::parse("mail-unread"),
+    Some(IconSource::Name("mail-unread".into()))
+  );
+  assert_eq!(
+    IconSource::parse("/a/b.png"),
+    Some(IconSource::File("/a/b.png".into()))
+  );
+  assert_eq!(
+    IconSource::parse("file:///tmp/a%20b%C3%A9.png"),
+    Some(IconSource::File(std::path::PathBuf::from("/tmp/a bé.png")))
+  );
+  for nothing in [
+    "",
+    "icons/x.png",
+    "http://example.com/x.png",
+    "file://host/x",
+    "file:///a%2",
+  ] {
+    assert_eq!(IconSource::parse(nothing), None, "{nothing}");
+  }
+}

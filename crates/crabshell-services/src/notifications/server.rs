@@ -3,8 +3,6 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::os::unix::ffi::OsStringExt;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
@@ -163,7 +161,7 @@ fn notification(args: NotifyArgs<'_>, markup: bool) -> (u32, Notification) {
     _ => None,
   };
   let file = |key: &str| match hints.get(key) {
-    Some(Hint::Text(path)) => icon(path),
+    Some(Hint::Text(path)) => IconSource::parse(path),
     _ => None,
   };
   let app_icon = cut(app_icon, MAX_TEXT);
@@ -172,7 +170,7 @@ fn notification(args: NotifyArgs<'_>, markup: bool) -> (u32, Notification) {
     .or_else(|| pixels("image_data"))
     .or_else(|| file("image-path"))
     .or_else(|| file("image_path"))
-    .or_else(|| icon(&app_icon))
+    .or_else(|| IconSource::parse(&app_icon))
     .or_else(|| pixels("icon_data"));
   let notification = Notification {
     id: 0,
@@ -296,41 +294,6 @@ fn entity(name: &str) -> Option<char> {
 /// `text`'s first `max` bytes at most, cut at a char boundary.
 pub(super) fn cut(text: &str, max: usize) -> String {
   text[..text.floor_char_boundary(max)].to_owned()
-}
-
-/// What an icon name or image path names: a file for an absolute path or
-/// a `file://` URI, a themed icon for a plain name, and `None` for
-/// nothing, another URI, or a relative path.
-pub(super) fn icon(name: &str) -> Option<IconSource> {
-  if name.starts_with('/') {
-    return Some(IconSource::File(name.into()));
-  }
-  if name.starts_with("file://") {
-    return file_path(name).map(IconSource::File);
-  }
-  let named = !name.is_empty() && !name.contains('/');
-  named.then(|| IconSource::Name(name.to_owned()))
-}
-
-/// The path a local `file://` URI names, with its `%xx` escapes undone.
-fn file_path(uri: &str) -> Option<PathBuf> {
-  let path = uri.strip_prefix("file://")?;
-  if !path.starts_with('/') {
-    return None;
-  }
-  let mut bytes = Vec::with_capacity(path.len());
-  let mut rest = path.bytes();
-  while let Some(byte) = rest.next() {
-    if byte != b'%' {
-      bytes.push(byte);
-      continue;
-    }
-    let mut digit = || char::from(rest.next()?).to_digit(16);
-    let (high, low) = (digit()?, digit()?);
-    // Two hex digits, so at most 255.
-    bytes.push((high * 16 + low) as u8);
-  }
-  Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
 }
 
 /// A picture in the spec's `(iiibiiay)`: width, height, row stride,
