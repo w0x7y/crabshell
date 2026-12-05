@@ -258,7 +258,7 @@ fn a_region_repaints_like_drawing_everything_at_every_scale() {
 }
 
 /// How long a full draw of a 1920 by 1080 image takes at scales 1 and 2:
-/// masked by a rect minus two rounded rects, as one frame of a bloom is,
+/// masked by a rect minus two rounded rects, as a mask cut around windows is,
 /// by the whole box, and unmasked. Run it in a release build:
 /// `cargo test --release -p crabshell-render --lib time_mask_regions -- --ignored --nocapture`.
 #[test]

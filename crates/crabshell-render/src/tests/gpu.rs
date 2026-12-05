@@ -315,7 +315,7 @@ mod accelerated {
                 )
                 .mask_region(Some(quad.clone())),
             )
-            // Subtracted hole mask region (like workspace bloom).
+            // Subtracted hole mask region.
             .child(
               Row::new()
                 .style(

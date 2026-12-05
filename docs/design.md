@@ -308,6 +308,7 @@ API rules settled in Phase 12, more compositors:
 - While a `focus_grab` signal is true, the windows given it, with their popups, hold the keyboard and pointer, and a click elsewhere has the compositor clear the grab and write `false`. Writing `false` ends it.
 - `cx.hyprland()` gives `Hyprland`, a cheap clone, whose lists name each other by name, as `Workspace::output` does. `focus_workspace(target)` switches in the syntax Hyprland reads: Lua, with the name quoted as a Lua string, whenever its config is Lua, as it can be from 0.55 and always is from 0.57; otherwise `workspace X`, where a name with whitespace or a control character is logged and not sent. Whenever Hyprland's config is Lua, `dispatch(command)` runs a Lua expression inside the compositor, so never put window titles, classes or workspace names into it. `on_event(handler)` gets every raw event until the asking context goes.
 - `on_event` on a Hyprland, niri or Sway handle whose context went logs that and does nothing.
+- The compositor animates a workspace switch, as in Quickshell, and Crabshell draws none. On Hyprland that is `animation = workspaces, 1, 6, default, slide`, or under a Lua config `hl.animation({ leaf = "workspaces", enabled = true, speed = 6, bezier = "default", style = "slide" })`.
 - The prelude adds `Sway`, `SwayOutput`, `SwayEvent`, `SwayEventKind`, `WindowManager`, `Windowset`, `WindowsetProjection`, `Hyprland`, `HyprlandWorkspace`, `HyprlandMonitor`, `HyprlandToplevel` and `HyprlandEvent`.
 
 API rules settled in Phase 13, parity:
@@ -1115,7 +1116,7 @@ Rules settled while building `crabshell-ui` (0.9 gap fixes):
 - A play's leading steps of 0 ms and no delay land in the flush that starts it, so that turn's layout and draw already show them. A play of no time ends in that flush and never starts the clock. A 0 ms transition with no delay on `cx.animate` lands the same way.
 - Every node has a `revision` (`NodeView::revision`) that changes whenever anything it or its subtree draws changes, including text reshaped for an inherited style or added font, while its own opacity and transform leave it unchanged.
 
-Rules settled while building `crabshell-ui` (0.9.7, the workspace switch):
+Rules settled while building `crabshell-ui` (0.9.7):
 
 - Every easing returns exactly 0 at 0 and exactly 1 at 1, as a formula or a Bézier's search misses its ends by a hair, so a value eased to its end lands on it.
 
@@ -1300,15 +1301,15 @@ Rules settled while building `crabshell-render` (0.9 gap fixes):
 - A kept transformed layer is drawn whole, and it is kept only while its transform moves. A node drawn without a layer whose style sets a translate, scale or rotate that leaves it where it is counts as seen with no transform, so a move from rest is kept from its first moving frame.
 - A blurred outer shadow whose box is at least twice its largest corner plus its blur's reach, plus two, on each side, is drawn from a patch of that size, within 1/255.
 
-Rules settled while building `crabshell-render` (0.9.5, the workspace bloom):
+Rules settled while building `crabshell-render` (0.9.5):
 
 - Where a shape's edges lie on whole pixels and no corner's curve reaches the pixmap, tiny-skia fills it as 255 inside and 0 outside, so a clip blits its children's layer within that rectangle, a cut-out shadow skips the rectangle without a mask, and a mask region's rectangle is written into its mask without a path. In a pixmap a corner reaches, the rows between the corners' rows are handled the same way and only the corners' rows go through the mask. A cut-out shadow checks against its box's own corners, not the shadow's spread ones.
 - A cut-out shadow skips, row by row, the columns its box covers whole, so a layer holding a whole box works out only the shadow around it.
 - `composite`, a glyph or shadow mask and a scaled layer blend over what is there on whole 32-bit words, two channels a multiply, to the bit of the per-channel blend. A layer's clear rows are skipped.
-- Large layers and masks, 1 MiB or more, that a draw lets go of are kept for its next large one, up to 16 MiB a draw, each charged to the 32 MiB that kept layers and shadow patches share and let go before a kept layer or patch would be refused it. A reused one is cut to the size asked for, and every spare is dropped as the draw ends, so an idle window holds none. Fresh memory page-faults every 4 KiB as it is first written, since the shell fixes glibc's mmap threshold at 128 KiB: about 3,750 faults for one 1080p piece of the rime bloom.
+- Large layers and masks, 1 MiB or more, that a draw lets go of are kept for its next large one, up to 16 MiB a draw, each charged to the 32 MiB that kept layers and shadow patches share and let go before a kept layer or patch would be refused it. A reused one is cut to the size asked for, and every spare is dropped as the draw ends, so an idle window holds none. Fresh memory page-faults every 4 KiB as it is first written, since the shell fixes glibc's mmap threshold at 128 KiB: about 2,000 faults for one 1080p layer.
 - A crop already at its box's size is kept as cut, not copied a second time.
 
-Rules settled while building `crabshell-render` (0.9.7, the workspace switch):
+Rules settled while building `crabshell-render` (0.9.7):
 
 - A crop within a pixel of its box, as rounding leaves one at the frame's own scale, is cut at the box's size and kept in the frame, not scaled whole for that pixel.
 - An image whose picture loads while it isn't drawn counts that picture as shown, so a reveal at another size, as after a new scale, draws it stretched while the new size decodes.
@@ -1593,7 +1594,7 @@ Rules settled while building `crabshell-wayland` (0.9 gap fixes):
 - A lock's `refused` signal turns `true` when the compositor sends `finished` (refused, or ended while `locked` is true) or lacks ext-session-lock-v1, only while the config still wants it locked. It turns `false` once `locked` turns false. A lock that takes never writes it.
 - `Platform::session_locked()` is `true` while any lock is `Asked` or `Locked` or has an `unlock_and_destroy` `wl_display.sync` still in flight, so the shell never claims unlocked before the compositor processes the unlock.
 
-Rules settled while building `crabshell-wayland` (0.9.7, the workspace switch):
+Rules settled while building `crabshell-wayland` (0.9.7):
 
 - Animations advance at frame callbacks: a dispatch that brought one moves the animation clock to that moment before the flush, so each frame draws the time the compositor asked for it. The animation timer is put off to a frame and a half after each such step and fires only when no callback comes, as for an animation that draws nothing; it leaves the loop when the animations end. This replaces Phase 8's timer that fired once a frame, which drifted against vblank and repeated a frame at each wrap.
 

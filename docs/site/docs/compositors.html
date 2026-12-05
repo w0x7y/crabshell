@@ -380,6 +380,16 @@ let toplevels = hyprland.toplevels();</code></pre>
           <code>$HYPRLAND_INSTANCE_SIGNATURE</code>. Without it the lists stay
           empty, which is logged once.
         </p>
+        <p>
+          The compositor animates a workspace switch, as with Quickshell, and
+          Crabshell draws none. On Hyprland that is
+          <code>animation = workspaces, 1, 6, default, slide</code>, or under a
+          Lua config
+          <code
+            >hl.animation({ leaf = "workspaces", enabled = true, speed = 6,
+            bezier = "default", style = "slide" })</code
+          >.
+        </p>
         <h2 id="niri">niri</h2>
         <pre><code class="rs">let niri = cx.niri();
 let workspaces = niri.workspaces();
