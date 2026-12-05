@@ -133,22 +133,20 @@ fn a_folder_view_follows_its_folder_made_later_removed_and_replaced() {
   std::fs::create_dir(dir.path().join("later")).unwrap();
   run(&mut shell, 80);
   std::fs::create_dir(&path).unwrap();
-  run(&mut shell, 80);
-  assert_eq!(kind(view), None);
+  shell.wait_until("the folder", || kind(view).is_none());
   touch(&path.join("one"));
-  run(&mut shell, 100);
-  assert_eq!(names(view), ["one"]);
+  shell.wait_until("one", || names(view) == ["one"]);
   assert_eq!(kind(view), None);
 
   std::fs::remove_dir_all(dir.path().join("later")).unwrap();
-  run(&mut shell, 100);
+  shell.wait_until("the removal", || {
+    kind(view) == Some(FileErrorKind::NotFound)
+  });
   assert_eq!(names(view), Vec::<String>::new());
-  assert_eq!(kind(view), Some(FileErrorKind::NotFound));
 
   std::fs::create_dir_all(&path).unwrap();
   touch(&path.join("two"));
-  run(&mut shell, 100);
-  assert_eq!(names(view), ["two"]);
+  shell.wait_until("two", || names(view) == ["two"]);
 
   // Another folder renamed over it is listed and then followed.
   let other = dir.path().join("later/other");
@@ -156,17 +154,16 @@ fn a_folder_view_follows_its_folder_made_later_removed_and_replaced() {
   touch(&other.join("three"));
   std::fs::remove_dir_all(&path).unwrap();
   std::fs::rename(&other, &path).unwrap();
-  run(&mut shell, 100);
-  assert_eq!(names(view), ["three"]);
+  shell.wait_until("three", || names(view) == ["three"]);
   touch(&path.join("four"));
-  run(&mut shell, 100);
-  assert_eq!(names(view), ["four", "three"]);
+  shell.wait_until("four", || names(view) == ["four", "three"]);
 
   // A file in its place isn't a folder.
   std::fs::remove_dir_all(&path).unwrap();
   touch(&path);
-  run(&mut shell, 100);
-  assert_eq!(kind(view), Some(FileErrorKind::NotAFile));
+  shell.wait_until("not a folder", || {
+    kind(view) == Some(FileErrorKind::NotAFile)
+  });
 }
 
 #[test]

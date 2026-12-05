@@ -12,7 +12,7 @@ use super::{
   Hyprland, HyprlandEvent, HyprlandKeyboardLayouts, HyprlandMonitor, HyprlandToplevel,
   HyprlandWorkspace, MAX_LIST, MAX_REPLY, MAX_REQUEST, MAX_TEXT,
 };
-use crate::testing::{Harness, TempDir, capture_logs, offline};
+use crate::testing::{GIVE_UP, Harness, TempDir, capture_logs, offline, watch_logs};
 use crate::{Config, ServicesExt};
 
 /// A stand-in for Hyprland: its two sockets in a short temporary
@@ -84,6 +84,20 @@ impl FakeHyprland {
       request.command = String::from_utf8(bytes[..read].to_vec()).expect("UTF-8");
       requests.push(request);
     }
+  }
+
+  /// The requests the shell sent, once there are at least `count`, the
+  /// shell running meanwhile. Gives up after [`GIVE_UP`].
+  fn take(&self, shell: &mut Harness, count: usize) -> Vec<Request> {
+    let give_up = Instant::now() + GIVE_UP;
+    let mut requests = Vec::new();
+    while requests.len() < count {
+      let had = requests.len();
+      assert!(Instant::now() < give_up, "{had} of {count} requests");
+      run(shell);
+      requests.extend(self.requests());
+    }
+    requests
   }
 
   /// The commands of every waiting request, each answered from
@@ -552,10 +566,11 @@ fn the_event_socket_closing_is_logged_and_empties_the_lists() {
   // Hyprland is gone, and its socket with it.
   std::fs::remove_file(fake.dir.join(".socket2.sock")).expect("the socket file");
   drop(events);
-  let logs = capture_logs(|| {
+  let logs = watch_logs(|logs| {
+    let closed = || logs().contains("Hyprland closed its event socket");
+    shell.wait_until("the close logged", closed);
     run(&mut shell);
   });
-  assert!(logs.contains("Hyprland closed its event socket"), "{logs}");
   assert!(!logs.contains("connecting again"), "{logs}");
   assert!(hyprland.workspaces().get_untracked().is_empty());
   assert!(hyprland.monitors().get_untracked().is_empty());
@@ -1247,9 +1262,8 @@ fn the_lists_show_once_no_read_is_under_way() {
   events
     .write_all(b"workspacev2>>4,4\ndestroyworkspacev2>>1,1\n")
     .expect("events");
-  run(&mut shell);
   let (workspaces, monitors): (Vec<_>, Vec<_>) = fake
-    .requests()
+    .take(&mut shell, 2)
     .into_iter()
     .partition(|request| request.command == "j/workspaces");
   let list = WORKSPACES.replacen(
@@ -1270,10 +1284,11 @@ fn the_lists_show_once_no_read_is_under_way() {
   for request in monitors {
     request.answer(&switched);
   }
-  run(&mut shell);
-  let shown = hyprland.workspaces().get_untracked();
-  let focused = shown.iter().find(|workspace| workspace.focused);
-  assert_eq!(focused.map(|workspace| workspace.id), Some(Some(4)));
+  shell.wait_until("4 focused", || {
+    let shown = hyprland.workspaces().get_untracked();
+    let focused = shown.iter().find(|workspace| workspace.focused);
+    focused.map(|workspace| workspace.id) == Some(Some(4))
+  });
 }
 
 #[test]
@@ -1368,11 +1383,9 @@ fn a_list_that_keeps_reading_holds_no_other_off_the_screen() {
   let fake = FakeHyprland::new();
   let (mut shell, hyprland, mut events) = connect(&fake);
   events.write_all(b"workspacev2>>3,3\n").expect("events");
-  run(&mut shell);
-  let held = fake.requests();
+  let held = fake.take(&mut shell, 2);
   events.write_all(b"windowtitlev2>>5a1,a\n").expect("events");
-  run(&mut shell);
-  let mut clients = fake.requests();
+  let mut clients = fake.take(&mut shell, 1);
   assert_eq!(clients.len(), 1);
   let monitors = MONITORS.replacen(r#"{"id":1,"name":"1"}"#, r#"{"id":3,"name":"3"}"#, 1);
   for request in held {
@@ -1383,25 +1396,22 @@ fn a_list_that_keeps_reading_holds_no_other_off_the_screen() {
     };
     request.answer(&reply);
   }
-  run(&mut shell);
-  assert!(
-    hyprland.workspaces().get_untracked()[2].focused,
-    "the switch shows while the windows are read for a later event"
-  );
+  // The switch shows while the windows are read for a later event.
+  shell.wait_until("the switch", || {
+    hyprland.workspaces().get_untracked()[2].focused
+  });
   for round in 0..20 {
     events.write_all(b"windowtitlev2>>5a1,b\n").expect("events");
     run(&mut shell);
     let request = clients.pop().expect("a read of the windows");
     let title = format!("title {round}");
     request.answer(&CLIENTS.replacen("vim", &title, 1));
-    run(&mut shell);
-    clients = fake.requests();
+    clients = fake.take(&mut shell, 1);
     assert_eq!(clients.len(), 1, "round {round}");
-    let toplevels = hyprland.toplevels().get_untracked();
-    assert_eq!(
-      toplevels[0].title, title,
-      "round {round}: each answer shows"
-    );
+    // Each answer shows.
+    shell.wait_until(&format!("round {round}'s title"), || {
+      hyprland.toplevels().get_untracked()[0].title == title
+    });
   }
 }
 

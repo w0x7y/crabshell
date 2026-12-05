@@ -7,7 +7,7 @@ use jiff::Zoned;
 use jiff::civil::Weekday;
 
 use super::Locale;
-use crate::testing::capture_logs;
+use crate::testing::{GIVE_UP, capture_logs, watch_logs};
 
 /// 2026-03-02, a Monday, at 14:05 UTC.
 fn monday_afternoon() -> Zoned {
@@ -135,9 +135,9 @@ fn a_format_jiff_cant_write_is_logged_and_empty() {
 }
 
 /// Reads locale `name` as the service does, into a signal holding a blank
-/// month, running the loop until the signal changes or `wait` passes.
-/// The signal's value then, the logs, and how many times the loop woke in
-/// the second after.
+/// month, running the loop until the signal changes, the failure is
+/// logged or `wait` passes. The signal's value then, the logs, and how many
+/// times the loop woke in the 300 ms after.
 fn read(name: &str, wait: Duration) -> (Locale, String, usize) {
   let mut event_loop: EventLoop<()> = EventLoop::try_new().expect("an event loop");
   let cx = Cx::new(Runtime::current().new_owner());
@@ -146,10 +146,11 @@ fn read(name: &str, wait: Duration) -> (Locale, String, usize) {
   let mut blank = Locale::default();
   blank.months[0].clear();
   let signal = cx.signal(blank.clone());
-  let logs = capture_logs(|| {
+  let logs = watch_logs(|logs| {
     super::read(&processes.shared, name.to_owned(), signal);
     let deadline = Instant::now() + wait;
-    while signal.get_untracked() == blank && Instant::now() < deadline {
+    let waiting = || signal.get_untracked() == blank && !logs().contains("dates are in English");
+    while waiting() && Instant::now() < deadline {
       event_loop
         .dispatch(Some(Duration::from_millis(50)), &mut ())
         .expect("the loop runs");
@@ -182,7 +183,7 @@ fn an_installed_locale_is_read_from_glibc() {
     eprintln!("skipped: de_DE.UTF-8 isn't installed here");
     return;
   }
-  let (locale, _, _) = read("de_DE.UTF-8", Duration::from_secs(5));
+  let (locale, _, _) = read("de_DE.UTF-8", GIVE_UP);
   assert_eq!(locale, Locale::parse(GERMAN));
 }
 
@@ -192,7 +193,7 @@ fn us_english_is_read_from_glibc() {
     eprintln!("skipped: en_US.UTF-8 isn't installed here");
     return;
   }
-  let (locale, logs, woke) = read("en_US.UTF-8", Duration::from_secs(5));
+  let (locale, logs, woke) = read("en_US.UTF-8", GIVE_UP);
   assert_eq!(locale, Locale::default(), "{logs}");
   // Once read, nothing wakes the loop: one wakeup, the one that ends it.
   assert_eq!(woke, 1);
@@ -200,7 +201,7 @@ fn us_english_is_read_from_glibc() {
 
 #[test]
 fn a_locale_that_isnt_installed_stays_english_and_is_logged() {
-  let (locale, logs, woke) = read("xx_YY.UTF-8", Duration::from_secs(1));
+  let (locale, logs, woke) = read("xx_YY.UTF-8", GIVE_UP);
   assert_eq!(woke, 1);
   assert_eq!(locale.months[0], "", "never set");
   assert!(logs.contains("dates are in English"), "{logs}");

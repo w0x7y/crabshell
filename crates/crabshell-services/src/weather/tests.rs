@@ -227,16 +227,13 @@ fn a_place_is_looked_up_once_and_its_forecast_fetched_while_shown() {
   );
 
   // With one context left it still fetches; with none it stops.
+  let fetched = weather.get_untracked().fetched;
   first.owner().dispose();
   Runtime::current().flush();
-  let before = calls(&dir).len();
-  shell.retry_until(
-    "a fetch for the second",
-    || calls(&dir).len() > before,
-    |_| {},
-  );
   // Its curl ends first, so only the timer is left to stop.
-  shell.settle();
+  shell.wait_until("a fetch for the second", || {
+    weather.get_untracked().fetched != fetched
+  });
   second.owner().dispose();
   Runtime::current().flush();
   assert_eq!(Runtime::current().node_count(), nodes);

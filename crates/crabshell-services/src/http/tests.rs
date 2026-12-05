@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crabshell_reactive::Runtime;
 
 use super::{Http, HttpErrorKind};
-use crate::testing::{Harness, TempDir, capture_logs, offline, write_program};
+use crate::testing::{Harness, TempDir, capture_logs, offline, watch_logs, write_program};
 use crate::{Config, ServicesExt};
 
 /// The first bytes of a PNG, all `cx.cover_art` looks at.
@@ -104,16 +104,6 @@ fn curl_installed() -> bool {
   found
 }
 
-/// Runs the loop until `done`, for at most 5 s.
-fn run_until(shell: &mut Harness, what: &str, done: impl Fn() -> bool) {
-  let give_up = Instant::now() + Duration::from_secs(5);
-  Runtime::current().flush();
-  while !done() {
-    assert!(Instant::now() < give_up, "no {what} after 5 s");
-    shell.run_until(Instant::now() + Duration::from_millis(10));
-  }
-}
-
 /// The pids the fake curls wrote to `path`, one per line. The file is
 /// there before its first line is.
 fn pids(path: &Path) -> Vec<String> {
@@ -122,7 +112,7 @@ fn pids(path: &Path) -> Vec<String> {
 }
 
 fn finish(shell: &mut Harness, http: Http) {
-  run_until(shell, "end", move || !http.loading().get_untracked());
+  shell.wait_until("end", move || !http.loading().get_untracked());
 }
 
 fn kind(http: Http) -> Option<HttpErrorKind> {
@@ -166,9 +156,7 @@ fn a_redirect_is_followed() {
   let server = Server::start();
   let mut shell = Harness::new(offline());
   let http = shell.cx.http_get(server.url("/redirect"));
-  run_until(&mut shell, "body", move || {
-    http.body().get_untracked().is_some()
-  });
+  shell.wait_until("body", move || http.body().get_untracked().is_some());
   assert_eq!(http.body().get_untracked().as_deref(), Some("hello"));
 }
 
@@ -182,21 +170,17 @@ fn a_new_url_fetches_again_and_a_failure_keeps_the_body() {
   let path = shell.cx.signal("/body");
   let url = server.url("");
   let http = shell.cx.http_get(move || format!("{url}{}", path.get()));
-  run_until(&mut shell, "body", move || {
-    http.body().get_untracked().is_some()
-  });
+  shell.wait_until("body", move || http.body().get_untracked().is_some());
 
   path.set("/404");
-  run_until(&mut shell, "error", move || {
-    http.error().get_untracked().is_some()
-  });
+  shell.wait_until("error", move || http.error().get_untracked().is_some());
   let error = http.error().get_untracked().unwrap();
   assert_eq!(error.kind, HttpErrorKind::Status(404));
   assert!(error.message.contains("404"), "{}", error.message);
   assert_eq!(http.body().get_untracked().as_deref(), Some("hello"));
 
   path.set("/body");
-  run_until(&mut shell, "a fetch that works", move || {
+  shell.wait_until("a fetch that works", move || {
     http.error().get_untracked().is_none()
   });
   assert_eq!(server.hits("/body"), 2);
@@ -218,9 +202,7 @@ fn each_failure_has_its_kind() {
   let to_file = shell.cx.http_get(server.url("/to-file"));
   let closed = shell.cx.http_get("http://127.0.0.1:1/");
   for http in [slow, big, bytes, to_file, closed] {
-    run_until(&mut shell, "error", move || {
-      http.error().get_untracked().is_some()
-    });
+    shell.wait_until("error", move || http.error().get_untracked().is_some());
   }
   assert_eq!(kind(slow), Some(HttpErrorKind::TimedOut));
   assert_eq!(kind(big), Some(HttpErrorKind::TooLarge));
@@ -269,7 +251,7 @@ fn a_body_over_the_cap_stops_curl_even_if_curl_wont() {
   assert_eq!(kind(http), Some(HttpErrorKind::TooLarge));
   let pid = std::fs::read_to_string(&pid).expect("its pid");
   let proc = PathBuf::from(format!("/proc/{}", pid.trim()));
-  run_until(&mut shell, "curl reaped", move || !proc.exists());
+  shell.wait_until("curl reaped", move || !proc.exists());
 }
 
 #[test]
@@ -283,11 +265,11 @@ fn the_context_going_stops_curl() {
   let mut shell = Harness::new(config);
   let child = shell.cx.child();
   let http = child.http_get("https://example.com/");
-  run_until(&mut shell, "curl", || pids(&pid).len() == 1);
+  shell.wait_until("curl", || pids(&pid).len() == 1);
   assert!(http.loading().get_untracked());
   let proc = PathBuf::from(format!("/proc/{}", pids(&pid)[0]));
   child.owner().dispose();
-  run_until(&mut shell, "curl reaped", move || !proc.exists());
+  shell.wait_until("curl reaped", move || !proc.exists());
 }
 
 #[test]
@@ -304,9 +286,7 @@ fn refresh_fetches_again_and_stopped_waits_for_it() {
   assert!(!http.loading().get_untracked());
 
   http.refresh();
-  run_until(&mut shell, "body", move || {
-    http.body().get_untracked().is_some()
-  });
+  shell.wait_until("body", move || http.body().get_untracked().is_some());
   http.refresh();
   Runtime::current().flush();
   finish(&mut shell, http);
@@ -320,11 +300,11 @@ fn a_refresh_stops_the_fetch_still_running() {
   let script = format!("echo $$ >> '{}'; exec sleep 30", written.display());
   let mut shell = Harness::new(fake_curl(&dir, &script));
   let http = shell.cx.http_get("https://example.com/");
-  run_until(&mut shell, "curl", || pids(&written).len() == 1);
+  shell.wait_until("curl", || pids(&written).len() == 1);
   http.refresh();
-  run_until(&mut shell, "another curl", || pids(&written).len() == 2);
+  shell.wait_until("another curl", || pids(&written).len() == 2);
   let proc = PathBuf::from(format!("/proc/{}", pids(&written)[0]));
-  run_until(&mut shell, "the first curl reaped", move || !proc.exists());
+  shell.wait_until("the first curl reaped", move || !proc.exists());
   assert!(http.loading().get_untracked(), "the second still runs");
 }
 
@@ -375,7 +355,7 @@ fn remote_art_is_downloaded_once_and_reused() {
   let art = shell.cx.cover_art(server.url("/art.png"));
   Runtime::current().flush();
   assert_eq!(art.get_untracked(), None, "nothing while it downloads");
-  run_until(&mut shell, "art", move || art.get_untracked().is_some());
+  shell.wait_until("art", move || art.get_untracked().is_some());
   let path = art.get_untracked().unwrap();
   let cache = dir.path().join("cache/art");
   assert_eq!(path.parent(), Some(cache.as_path()));
@@ -404,10 +384,9 @@ fn art_that_isnt_a_picture_is_refused_and_not_kept() {
   let dir = TempDir::new();
   let mut shell = art_shell(&dir);
   let url = server.url("/text-art");
-  let logs = capture_logs(|| {
+  let logs = watch_logs(|logs| {
     shell.cx.cover_art(url.as_str());
-    run_until(&mut shell, "the download", || server.hits("/text-art") == 1);
-    shell.run_until(Instant::now() + Duration::from_millis(300));
+    shell.wait_until("the refusal", || logs().contains("not a PNG"));
   });
   assert!(logs.contains("not a PNG"), "{logs}");
   assert!(art_files(&dir.path().join("cache/art")).is_empty());
@@ -425,12 +404,10 @@ fn a_new_url_stops_the_download_before() {
   let base = server.url("");
   let art = shell.cx.cover_art(move || format!("{base}{}", path.get()));
   let cache = dir.path().join("cache/art");
-  run_until(&mut shell, "the slow download", || {
-    server.hits("/slow.png") == 1
-  });
+  shell.wait_until("the slow download", || server.hits("/slow.png") == 1);
   assert_eq!(art_files(&cache).len(), 1, "its part");
   path.set("/other.png");
-  run_until(&mut shell, "art", move || art.get_untracked().is_some());
+  shell.wait_until("art", move || art.get_untracked().is_some());
   let names = art_files(&cache);
   assert_eq!(names.len(), 1, "{names:?}");
   assert!(names[0].ends_with(".png") && !names[0].starts_with('.'));
@@ -545,10 +522,10 @@ fn stop_programs_stops_curl_before_the_shell_exits() {
   );
   let mut shell = Harness::new(config);
   let _http = shell.cx.http_get("https://example.com/");
-  run_until(&mut shell, "curl", || pids(&pid).len() == 1);
+  shell.wait_until("curl", || pids(&pid).len() == 1);
   let proc = PathBuf::from(format!("/proc/{}", pids(&pid)[0]));
   crate::stop_programs(&shell.cx);
-  run_until(&mut shell, "curl reaped", move || !proc.exists());
+  shell.wait_until("curl reaped", move || !proc.exists());
 }
 
 #[test]
@@ -564,7 +541,7 @@ fn a_wide_art_cache_is_tightened_to_the_user_alone() {
   std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o755)).unwrap();
   let mut shell = art_shell(&dir);
   let art = shell.cx.cover_art(server.url("/art.png"));
-  run_until(&mut shell, "art", move || art.get_untracked().is_some());
+  shell.wait_until("art", move || art.get_untracked().is_some());
   let mode = std::fs::metadata(&cache).unwrap().permissions().mode();
   assert_eq!(mode & 0o777, 0o700);
 }

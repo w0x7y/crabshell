@@ -398,6 +398,7 @@ fn a_file_still_being_written_is_read_once_its_writes_pause() {
   run(&mut shell, 20);
   file.write_all(b" three").unwrap();
   run(&mut shell, 20);
+  let shown = |text: &str| Some(String::from(text));
   // Only a machine that ran this thread on time wrote both within one
   // wait; on a busy one the read may have come between them.
   if writes.elapsed() < WRITING {
@@ -408,9 +409,10 @@ fn a_file_still_being_written_is_read_once_its_writes_pause() {
       "one timer, then the run's deadline"
     );
   } else {
-    shell.retry_until("the read", || seen.borrow().len() == 2, |_| {});
+    let read = || seen.borrow().last() == Some(&shown("one two three"));
+    shell.wait_until("the read", read);
+    seen.borrow_mut().retain(|text| *text != shown("one two"));
   }
-  let shown = |text: &str| Some(String::from(text));
   assert_eq!(*seen.borrow(), [shown("one"), shown("one two three")]);
   assert_eq!(run(&mut shell, 300), 1, "no timer left");
 

@@ -17,6 +17,11 @@ use crabshell_ui::Cx;
 
 use crate::{Config, PamError, PamMessage, PamResult};
 
+/// How long a test waits for what it started before it gives up: long
+/// enough for a machine at load 200, where a program can wait seconds to
+/// run, as each wait ends at its event.
+pub(crate) const GIVE_UP: Duration = Duration::from_secs(60);
+
 /// What a shell gives the services, with no compositor: a loop and a root
 /// context.
 pub(crate) struct Harness {
@@ -72,43 +77,59 @@ impl Harness {
   }
 
   /// Runs `future` to its end on the loop, which runs everything else
-  /// meanwhile. Gives up after 5 s.
+  /// meanwhile. Gives up after [`GIVE_UP`].
   pub(crate) fn block_on<R: 'static>(&mut self, future: impl Future<Output = R> + 'static) -> R {
     let result = Rc::new(RefCell::new(None));
     let sink = Rc::clone(&result);
     self.spawn(async move { *sink.borrow_mut() = Some(future.await) });
-    let give_up = Instant::now() + Duration::from_secs(5);
+    let give_up = Instant::now() + GIVE_UP;
     loop {
       if let Some(result) = result.borrow_mut().take() {
         return result;
       }
-      assert!(Instant::now() < give_up, "a future still running after 5 s");
+      assert!(
+        Instant::now() < give_up,
+        "a future still running after {GIVE_UP:?}"
+      );
       self.run_until(Instant::now() + Duration::from_millis(10));
     }
   }
 
   /// Runs the loop until 100 ms pass with no wakeup but the run's own
-  /// deadline, so what a test started has landed. Gives up after 5 s.
+  /// deadline, so what a test started has landed. Gives up after
+  /// [`GIVE_UP`]. A program or thread that answers later than that quiet
+  /// moment isn't waited for: wait for its answer with `wait_until`.
   pub(crate) fn settle(&mut self) {
-    let give_up = Instant::now() + Duration::from_secs(5);
+    let give_up = Instant::now() + GIVE_UP;
     while self.run_until(Instant::now() + Duration::from_millis(100)) > 1 {
-      assert!(Instant::now() < give_up, "still waking after 5 s");
+      assert!(Instant::now() < give_up, "still waking after {GIVE_UP:?}");
     }
   }
 
   /// Does `act`, then runs the loop for 100 ms, until `done`. Gives up
-  /// after 5 s.
+  /// after [`GIVE_UP`].
   pub(crate) fn retry_until(
     &mut self,
     what: &str,
-    done: impl Fn() -> bool,
+    mut done: impl FnMut() -> bool,
     mut act: impl FnMut(&mut Harness),
   ) {
-    let give_up = Instant::now() + Duration::from_secs(5);
+    let give_up = Instant::now() + GIVE_UP;
     while !done() {
-      assert!(Instant::now() < give_up, "no {what} after 5 s");
+      assert!(Instant::now() < give_up, "no {what} after {GIVE_UP:?}");
       act(self);
       self.run_until(Instant::now() + Duration::from_millis(100));
+    }
+  }
+
+  /// Runs the loop in 10 ms steps until `done`. Gives up after
+  /// [`GIVE_UP`].
+  pub(crate) fn wait_until(&mut self, what: &str, mut done: impl FnMut() -> bool) {
+    let give_up = Instant::now() + GIVE_UP;
+    Runtime::current().flush();
+    while !done() {
+      assert!(Instant::now() < give_up, "no {what} after {GIVE_UP:?}");
+      self.run_until(Instant::now() + Duration::from_millis(10));
     }
   }
 }
@@ -339,6 +360,16 @@ pub(crate) fn capture_logs(f: impl FnOnce()) -> String {
 /// Runs `f` and returns everything it logged through `tracing` on this
 /// thread, from `level` up.
 pub(crate) fn capture_logs_from(level: tracing::Level, f: impl FnOnce()) -> String {
+  logs_while(level, |_| f())
+}
+
+/// Runs `f`, which can read what it has logged so far, and returns
+/// everything it logged through `tracing` on this thread, from `info` up.
+pub(crate) fn watch_logs(f: impl FnOnce(&dyn Fn() -> String)) -> String {
+  logs_while(tracing::Level::INFO, f)
+}
+
+fn logs_while(level: tracing::Level, f: impl FnOnce(&dyn Fn() -> String)) -> String {
   #[derive(Clone, Default)]
   struct Buffer(Arc<Mutex<Vec<u8>>>);
 
@@ -363,9 +394,12 @@ pub(crate) fn capture_logs_from(level: tracing::Level, f: impl FnOnce()) -> Stri
     .with_max_level(level)
     .with_writer(move || writer.clone())
     .finish();
-  tracing::subscriber::with_default(subscriber, f);
-  let bytes = buffer.0.lock().expect("log lock").clone();
-  String::from_utf8(bytes).expect("UTF-8 logs")
+  let read = || {
+    let bytes = buffer.0.lock().expect("log lock").clone();
+    String::from_utf8(bytes).expect("UTF-8 logs")
+  };
+  tracing::subscriber::with_default(subscriber, || f(&read));
+  read()
 }
 
 /// The global subscriber while tests capture logs: it takes nothing, and

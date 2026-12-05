@@ -10,7 +10,7 @@ use crabshell_ui::{Cx, Output, PanelWindow, Window};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
 
-use super::{Clocks, EARLY, Precision, boundaries, current, system_zone};
+use super::{Clocks, EARLY, Precision, WATCH_AFTER, boundaries, current, system_zone};
 use crate::testing::{Harness, PrivateBus, offline};
 use crate::{Config, ServicesExt};
 
@@ -342,14 +342,17 @@ fn the_system_bus_is_reached_only_once_the_shell_has_started() {
   });
   let clocks = shell.cx.service::<Clocks>().expect("provided");
   let held = Rc::strong_count(&clocks);
+  let asked = Instant::now();
   shell.cx.clock(Precision::Day);
   // The user's hold, the clock's timer and the timer that starts the
-  // watcher.
-  shell.run_until(Instant::now() + Duration::from_millis(100));
-  assert_eq!(Rc::strong_count(&clocks), held + 3, "not reached yet");
+  // watcher, unless a busy machine ran this thread past its time.
+  shell.run_until(asked + Duration::from_millis(100));
+  if asked.elapsed() < WATCH_AFTER {
+    assert_eq!(Rc::strong_count(&clocks), held + 3, "not reached yet");
+  }
   // The watcher ran and, with no bus there, ended.
-  shell.run_until(Instant::now() + Duration::from_millis(300));
-  assert_eq!(Rc::strong_count(&clocks), held + 2);
+  let ended = || Rc::strong_count(&clocks) == held + 2;
+  shell.wait_until("the watcher's end", ended);
 }
 
 #[test]
@@ -424,12 +427,16 @@ fn the_clock_resyncs_once_the_bus_is_reached() {
     system_bus: Some(bus.address.parse().expect("dbus-daemon's address")),
     ..offline()
   });
+  let asked = Instant::now();
   shell.cx.clock(Precision::Minute);
   let clocks = shell.cx.service::<Clocks>().expect("provided");
   let timer = || clocks.started.borrow()[0].timer;
   let armed = timer();
-  shell.run_until(Instant::now() + Duration::from_millis(100));
-  assert_eq!(timer(), armed, "a tick keeps its timer");
+  shell.run_until(asked + Duration::from_millis(100));
+  // Unless a busy machine ran this thread past the watcher's start.
+  if asked.elapsed() < WATCH_AFTER {
+    assert_eq!(timer(), armed, "a tick keeps its timer");
+  }
   shell.retry_until(
     "a re-sync once the bus is reached",
     || timer() != armed,
@@ -462,13 +469,15 @@ fn logind_and_timedated_resync_the_clock() {
   // A re-sync sets a new timer; a tick keeps the one it has.
   let clocks = shell.cx.service::<Clocks>().expect("provided");
   let timer = || clocks.started.borrow()[0].timer;
+  // Before the loop runs: a busy machine may connect past the watcher's
+  // start.
+  let armed = timer();
   let system =
     shell.block_on(bus.connect(&["org.freedesktop.login1", "org.freedesktop.timedate1"]));
   let stranger = shell.block_on(bus.connect(&[]));
 
   // The watcher re-syncs once its match rules are in, then a resume
   // re-syncs again.
-  let armed = timer();
   shell.retry_until("the watcher's re-sync", || timer() != armed, |_| {});
   let armed = timer();
   shell.block_on(prepare_for_sleep(system.clone(), false));

@@ -11,7 +11,7 @@ use crabshell_ui::{
 
 use super::{Video, clamp_frame_size, premultiply_rgba};
 use crate::Config;
-use crate::testing::{Harness, TempDir, capture_logs, offline};
+use crate::testing::{GIVE_UP, Harness, TempDir, capture_logs, offline, watch_logs};
 
 /// Finds the first `Content::Capture` frame anywhere inside `node`.
 fn find_frame(node: NodeView<'_>) -> Option<CaptureFrame> {
@@ -72,6 +72,11 @@ fn read_pid(pid_file: &Path) -> Option<u32> {
 
 fn proc_exists(pid: u32) -> bool {
   Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// The programs this thread started that aren't reaped yet, zombies too.
+fn children() -> String {
+  fs::read_to_string("/proc/thread-self/children").expect("the thread's children")
 }
 
 fn ffmpeg_installed() -> bool {
@@ -157,7 +162,7 @@ fn plays_a_real_mp4_via_ffmpeg_and_decodes_expected_pixels() {
       .style(Style::new().radius(4.0)),
   );
 
-  let deadline = Instant::now() + Duration::from_secs(5);
+  let deadline = Instant::now() + GIVE_UP;
   let frame = loop {
     if let Some(frame) = find_frame(window.view().root()) {
       break frame;
@@ -181,6 +186,8 @@ fn plays_a_real_mp4_via_ffmpeg_and_decodes_expected_pixels() {
   assert_eq!(frame.rgba[center + 3], 255, "center alpha");
 
   // Once the non-looping clip finishes, the loop must wake nothing (Rule 2).
+  // Reaped, so the loop has read its exit and its output's end.
+  shell.wait_until("ffmpeg reaped", || children().trim().is_empty());
   shell.settle();
   let wakeups = shell.run_until(Instant::now() + Duration::from_millis(250));
   assert_eq!(wakeups, 1, "idle after non-looping video ends");
@@ -211,7 +218,7 @@ fn pausing_or_hiding_stops_ffmpeg_and_wakes_nothing() {
       .height(40),
   );
 
-  let deadline = Instant::now() + Duration::from_secs(5);
+  let deadline = Instant::now() + GIVE_UP;
   let frame = loop {
     if let Some(frame) = find_frame(window.view().root()) {
       break frame;
@@ -227,7 +234,7 @@ fn pausing_or_hiding_stops_ffmpeg_and_wakes_nothing() {
   // Pausing immediately stops ffmpeg, keeps the last frame, and wakes nothing.
   playing.set(false);
   Runtime::current().flush();
-  let deadline = Instant::now() + Duration::from_secs(5);
+  let deadline = Instant::now() + GIVE_UP;
   while proc_exists(first_pid) {
     assert!(Instant::now() < deadline, "ffmpeg did not stop when paused");
     shell.run_until(Instant::now() + Duration::from_millis(20));
@@ -244,7 +251,7 @@ fn pausing_or_hiding_stops_ffmpeg_and_wakes_nothing() {
   let _ = fs::remove_file(&pid_file);
   playing.set(true);
   Runtime::current().flush();
-  let deadline = Instant::now() + Duration::from_secs(5);
+  let deadline = Instant::now() + GIVE_UP;
   let second_pid = loop {
     if let Some(pid) = read_pid(&pid_file) {
       break pid;
@@ -256,7 +263,7 @@ fn pausing_or_hiding_stops_ffmpeg_and_wakes_nothing() {
 
   visible.set(false);
   Runtime::current().flush();
-  let deadline = Instant::now() + Duration::from_secs(5);
+  let deadline = Instant::now() + GIVE_UP;
   while proc_exists(second_pid) {
     assert!(Instant::now() < deadline, "ffmpeg did not stop when hidden");
     shell.run_until(Instant::now() + Duration::from_millis(20));
@@ -287,7 +294,7 @@ fn empty_source_clears_frame_and_stops_decoder() {
       .height(40),
   );
 
-  let deadline = Instant::now() + Duration::from_secs(5);
+  let deadline = Instant::now() + GIVE_UP;
   while find_frame(window.view().root()).is_none() {
     assert!(Instant::now() < deadline, "no initial frame");
     shell.run_until(Instant::now() + Duration::from_millis(20));
@@ -301,7 +308,7 @@ fn empty_source_clears_frame_and_stops_decoder() {
     None,
     "empty path clears shown frame"
   );
-  let deadline = Instant::now() + Duration::from_secs(5);
+  let deadline = Instant::now() + GIVE_UP;
   while proc_exists(pid) {
     assert!(
       Instant::now() < deadline,
@@ -343,7 +350,7 @@ fn disposing_owner_and_stop_all_kill_ffmpeg_and_free_reactive_nodes() {
     window.layout(&mut text);
     Runtime::current().flush();
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + GIVE_UP;
     let pid = loop {
       if let Some(pid) = read_pid(&pid_file) {
         break pid;
@@ -354,7 +361,7 @@ fn disposing_owner_and_stop_all_kill_ffmpeg_and_free_reactive_nodes() {
 
     drop(window);
     owner.dispose();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + GIVE_UP;
     while proc_exists(pid) {
       assert!(Instant::now() < deadline, "owner drop did not kill ffmpeg");
       shell.run_until(Instant::now() + Duration::from_millis(20));
@@ -375,7 +382,7 @@ fn disposing_owner_and_stop_all_kill_ffmpeg_and_free_reactive_nodes() {
       .width(40)
       .height(40),
   );
-  let deadline = Instant::now() + Duration::from_secs(5);
+  let deadline = Instant::now() + GIVE_UP;
   let pid = loop {
     if let Some(pid) = read_pid(&pid_file) {
       break pid;
@@ -384,7 +391,7 @@ fn disposing_owner_and_stop_all_kill_ffmpeg_and_free_reactive_nodes() {
     shell.run_until(Instant::now() + Duration::from_millis(20));
   };
   crate::stop_programs(&shell.cx);
-  let deadline = Instant::now() + Duration::from_secs(5);
+  let deadline = Instant::now() + GIVE_UP;
   while proc_exists(pid) {
     assert!(
       Instant::now() < deadline,
@@ -401,7 +408,7 @@ fn missing_ffmpeg_and_corrupt_file_log_once_and_keep_running() {
     ffmpeg: PathBuf::from("/nonexistent/crabshell-ffmpeg"),
     ..offline()
   });
-  let logs = capture_logs(|| {
+  let logs = watch_logs(|logs| {
     let _window = mount(
       &shell,
       Video::new("/nonexistent/clip.mp4")
@@ -409,7 +416,7 @@ fn missing_ffmpeg_and_corrupt_file_log_once_and_keep_running() {
         .width(16)
         .height(16),
     );
-    shell.settle();
+    shell.wait_until("the missing ffmpeg logged", || logs().contains("ffmpeg"));
   });
   assert!(logs.contains("ffmpeg"), "missing ffmpeg logged: {logs}");
   let wakeups = shell.run_until(Instant::now() + Duration::from_millis(200));
@@ -428,7 +435,7 @@ fn missing_ffmpeg_and_corrupt_file_log_once_and_keep_running() {
     ffmpeg: failing,
     ..offline()
   });
-  let logs = capture_logs(|| {
+  let logs = watch_logs(|logs| {
     let _window = mount(
       &shell,
       Video::new(bad.clone())
@@ -437,7 +444,8 @@ fn missing_ffmpeg_and_corrupt_file_log_once_and_keep_running() {
         .width(16)
         .height(16),
     );
-    shell.settle();
+    let failed = || logs().contains("ffmpeg failed");
+    shell.wait_until("the failing ffmpeg logged", failed);
   });
   assert!(
     logs.contains("ffmpeg failed: invalid video data"),
@@ -449,7 +457,7 @@ fn missing_ffmpeg_and_corrupt_file_log_once_and_keep_running() {
   // Also test real ffmpeg on a corrupt file when installed.
   if ffmpeg_installed() {
     let mut shell = Harness::new(offline());
-    let logs = capture_logs(|| {
+    let logs = watch_logs(|logs| {
       let _window = mount(
         &shell,
         Video::new(bad)
@@ -458,7 +466,8 @@ fn missing_ffmpeg_and_corrupt_file_log_once_and_keep_running() {
           .width(16)
           .height(16),
       );
-      shell.settle();
+      let failed = || logs().contains("ffmpeg failed");
+      shell.wait_until("the corrupt file logged", failed);
     });
     assert!(
       logs.contains("ffmpeg failed"),
@@ -507,7 +516,7 @@ fn panicking_user_closures_are_caught_logged_and_keep_shell_running() {
     // Recover from source panic and verify playback starts normally.
     boom_source.set(false);
     Runtime::current().flush();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + GIVE_UP;
     while find_frame(window.view().root()).is_none() {
       assert!(
         Instant::now() < deadline,

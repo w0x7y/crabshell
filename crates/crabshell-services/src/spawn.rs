@@ -135,7 +135,7 @@ mod tests {
 
   use super::spawn;
   use crate::Shared;
-  use crate::testing::{Harness, capture_logs, offline};
+  use crate::testing::{GIVE_UP, Harness, capture_logs, offline};
 
   fn shared(shell: &Harness) -> Rc<Shared> {
     Rc::new(Shared::new(
@@ -166,13 +166,20 @@ mod tests {
       assert_eq!(target, std::path::Path::new("/dev/null"), "fd {fd}");
     }
 
-    // One wakeup for its exit, one for the end of the run: no polling.
-    let wakeups = shell.run_until(Instant::now() + Duration::from_millis(800));
-    assert!(wakeups <= 2, "{wakeups} wakeups");
-    assert!(
-      !std::path::Path::new(&proc).exists(),
-      "reaped, not a zombie"
-    );
+    // Asleep until its exit, which wakes the loop once to reap it: no
+    // polling, however late a busy machine ends it.
+    let give_up = Instant::now() + GIVE_UP;
+    let mut wakeups = 0;
+    while std::path::Path::new(&proc).exists() {
+      let left = give_up.saturating_duration_since(Instant::now());
+      assert!(!left.is_zero(), "not reaped after {GIVE_UP:?}");
+      shell
+        .event_loop
+        .dispatch(Some(left), &mut ())
+        .expect("the loop runs");
+      wakeups += 1;
+    }
+    assert_eq!(wakeups, 1, "one wakeup, its exit's");
     // Its pidfd left the loop, or it would wake the loop over and over.
     let wakeups = shell.run_until(Instant::now() + Duration::from_millis(200));
     assert_eq!(wakeups, 1);
