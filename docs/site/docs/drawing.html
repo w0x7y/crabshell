@@ -284,7 +284,8 @@ Icon::new(IconSource::Bytes(include_bytes!("../assets/logo.svg")))  // an SVG or
           rows of characters, one per pixel, in the colors the palette gives
           each. <code>.</code>, a space and a character the palette lacks are
           clear. Keep both as <code>const</code> items: each pair is read once
-          and shared after.
+          and shared after. Text beside them in a pixel font has its own guide,
+          <a href="styles.html#pixel-fonts">Pixel fonts</a>.
         </p>
         <pre><code class="rs">const VOLUME: &amp;[&amp;str] = &amp;[
     "...#...", "..##.#.", "####..#", "####..#", "####..#", "..##.#.", "...#...",
@@ -458,7 +459,9 @@ Image::new(picture)
               <td><code>blur(px)</code></td>
               <td>
                 The blur's standard deviation in logical pixels, as in CSS's
-                <code>filter: blur()</code>.
+                <code>filter: blur()</code>. Pixels past the edge repeat the
+                edge, so a blurred picture keeps opaque edges at its own size,
+                with no need to draw it larger than its box.
               </td>
             </tr>
             <tr>

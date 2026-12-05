@@ -871,7 +871,8 @@ impl Toplevels {
   }
 
   /// Asks the compositor to minimize window `id`, or to stop. Sway
-  /// ignores it.
+  /// ignores it, and Hyprland, which has no minimized state, only reports
+  /// it as its `minimized` IPC event.
   pub fn set_minimized(&self, id: u64, minimized: bool) {
     self.send("toplevels.set_minimized", move |platform| {
       platform.set_toplevel_minimized(id, minimized);

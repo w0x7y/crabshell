@@ -71,6 +71,51 @@
             stays open waits until it closes.
           </li>
           <li>
+            A shell draws only its own windows. Neither
+            <code>wlr-foreign-toplevel-management</code> nor
+            <code>ext-foreign-toplevel-list</code> can move, resize or transform
+            another program's window, so a workspace slide or an overview that
+            moves real windows belongs to the compositor: Hyprland's
+            <code>workspaces</code> animation, or niri's own switch. Sway
+            animates nothing. Over IPC, Sway's <code>move position</code> and
+            Hyprland's dispatchers place a floating window in one jump. A slide
+            faked with
+            <a href="compositors.html#screencopy">live pictures</a> of the
+            windows moves pictures over windows that stay where they were.
+          </li>
+          <li>
+            Hyprland has no minimized state. A minimize request, from
+            <code>cx.toplevels().set_minimized</code> or a window's own
+            <code>cx.minimize()</code>, leaves the window where it is; Hyprland
+            only reports it as its <code>minimized</code> IPC event. Sway
+            ignores the request too, and labwc honors it. To hide your own
+            floating window, close it and keep its taskbar button; to tuck other
+            windows away on Hyprland, use a special workspace.
+          </li>
+          <li>
+            Click-outside comes from <code>hyprland-focus-grab-v1</code>, so it
+            works on Hyprland only; elsewhere Escape, the button that opened the
+            panel and IPC close it. Hyprland holds one grab at a time, and a
+            grab that starts can end the one before it. Give windows that are
+            open together one signal, and end a panel's grab as it starts to
+            close, not once it is gone, or the panel opening in its place loses
+            its own grab. <code>cx.popover</code> does both. The bar that opens
+            a popover needs no grab: on Hyprland 0.57, giving it the popover's
+            signal closed the popover as it opened.
+          </li>
+          <li>
+            Layer shell tells a panel nothing about clicks on other surfaces.
+            Where no focus grab fits, as for a drawer that mustn't take the
+            keyboard, catch outside clicks with a scrim: a clear
+            <code>Button</code> covering the output under the drawer, shown only
+            while it is open, in the drawer's own window. Keep that window one
+            fixed size and change only what it shows and its
+            <a href="windows.html#masks">input mask</a>: Hyprland animates a
+            layer surface that maps or resizes, by default, so a scrim window
+            that came and went would slide or fade with it. The click that
+            closes the drawer lands on the scrim, not the window under it.
+          </li>
+          <li>
             Wayland doesn't tell a program where its own windows are on an
             output.
           </li>

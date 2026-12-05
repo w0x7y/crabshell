@@ -553,7 +553,8 @@ impl Cx {
     self.request(WindowRequest::Resize(edges.into()));
   }
 
-  /// Asks to minimize the floating window this widget is in.
+  /// Asks to minimize the floating window this widget is in. Sway and
+  /// Hyprland leave the window where it is.
   pub fn minimize(&self) {
     self.request(WindowRequest::Minimize);
   }

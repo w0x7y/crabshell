@@ -95,7 +95,8 @@ some things it can't do, from [known limits](docs/site/docs/limits.html)
 ~ a title bar you draw has no resize edges; add buttons that call `cx.start_resize`\
 ~ key releases reach only a window holding the keyboard, and a compositor bind on alt+tab takes the tab before the shell sees it\
 ~ on hyprland, a hot edge that appears under a still pointer waits for the pointer to move\
-~ `cx.hyprland().focus_window` and global shortcuts work on hyprland only\
+~ `cx.hyprland().focus_window`, global shortcuts and closing a panel by clicking outside it work on hyprland only\
+~ a shell can't move other programs' windows, so workspace animations are the compositor's, and hyprland and sway don't minimize\
 ~ `crabshell preview` and `crabshell measure` need sway, or labwc and wlr-randr, plus dbus-daemon, and preview grim, even on hyprland\
 ~ the test suites run on sway and labwc; hyprland (0.42 and later) and niri are checked by hand
 

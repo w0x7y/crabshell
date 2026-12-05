@@ -724,7 +724,11 @@ Button::new(Text::new("sound")).on_right_click(|cx| {
             <code>Signal&lt;bool&gt;</code>. While it is true, the windows given
             that signal hold the keyboard and pointer, and a click elsewhere
             writes <code>false</code>. This is how a menu closes when you click
-            away. It needs Hyprland.
+            away. It needs Hyprland, which holds one grab at a time: give
+            windows open together one signal, and write <code>false</code> as a
+            panel starts to close, so the one opening in its place keeps its
+            grab. <a href="limits.html#compositors">Known limits</a> has the
+            rest.
           </li>
         </ul>
         <h2 id="masks">Input masks</h2>

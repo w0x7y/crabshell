@@ -524,7 +524,11 @@ Row::new().children_keyed(
           another. The methods take an id: <code>activate</code>,
           <code>close</code>, <code>set_maximized(id, bool)</code>,
           <code>set_minimized(id, bool)</code> and
-          <code>set_fullscreen(id, bool)</code>.
+          <code>set_fullscreen(id, bool)</code>. Hyprland and Sway ignore
+          <code>set_minimized</code>, and no compositor lets the shell move
+          another program's window: workspace animations are the compositor's.
+          <a href="limits.html#compositors">Known limits</a> says what to do
+          instead.
         </p>
         <p>
           <code>activate</code> focuses the window and switches to its workspace

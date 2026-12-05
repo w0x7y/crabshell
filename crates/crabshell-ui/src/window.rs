@@ -392,7 +392,9 @@ impl PanelWindow {
   /// compositor writes `false` to `signal`, as it does when every one of
   /// them hides. Writing `false` ends the grab, and `true` asks again. It
   /// needs Hyprland's `hyprland-focus-grab-v1`; without it, that is
-  /// logged once and `signal` is left as it is.
+  /// logged once and `signal` is left as it is. Hyprland holds one grab
+  /// at a time, so write `false` as a panel starts to close, or the one
+  /// opening in its place can lose its grab.
   pub fn focus_grab(mut self, signal: Signal<bool>) -> PanelWindow {
     self.hints.focus_grab = Some(signal);
     self
