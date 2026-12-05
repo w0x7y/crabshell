@@ -265,6 +265,16 @@ let toplevels = hyprland.toplevels();</code></pre>
               </td>
             </tr>
             <tr>
+              <td><code>refresh_toplevels()</code></td>
+              <td>
+                Reads the window list again, as Quickshell's
+                <code>Hyprland.refreshToplevels()</code>. Hyprland sends no
+                event when a window is resized or moved, so call it before
+                reading <code>at</code>, <code>size</code> or a
+                <code>cx.toplevels()</code> rect that must be current.
+              </td>
+            </tr>
+            <tr>
               <td><code>submap()</code></td>
               <td>
                 A signal with the current named keybind submap, or

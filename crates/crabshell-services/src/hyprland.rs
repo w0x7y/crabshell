@@ -416,6 +416,18 @@ impl Hyprland {
     self.toplevels
   }
 
+  /// Reads the window list again, as Quickshell's
+  /// `Hyprland.refreshToplevels()`: Hyprland sends no event when a window
+  /// is resized or moved, so [`toplevels`](Self::toplevels) and the
+  /// `rect`s of `cx.toplevels()` keep the last sizes they read until a
+  /// refresh or another event. The answer shows once it comes; asked
+  /// while a read is out, the list is read once more after it.
+  pub fn refresh_toplevels(&self) {
+    if let Some(service) = &self.service {
+      service.refresh(Query::Clients);
+    }
+  }
+
   /// The current named keybind submap. `None` is the default submap or
   /// an unknown state. Older Hyprland versions may only report changes.
   pub fn submap(&self) -> ReadSignal<Option<String>> {
@@ -818,6 +830,14 @@ impl Service {
       }),
     }
     self.request(state, query.command(), Asked::List(query));
+  }
+
+  /// Reads `query`'s list again, as an event that changes it does.
+  fn refresh(self: &Rc<Self>, query: Query) {
+    let mut state = self.state.borrow_mut();
+    let state = state.as_mut().expect("invariant: started by cx.hyprland()");
+    let burst = state.burst();
+    self.read(state, query, burst);
   }
 
   fn dispatch(self: &Rc<Self>, command: &str) {

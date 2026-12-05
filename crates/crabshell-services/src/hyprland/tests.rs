@@ -1818,3 +1818,46 @@ fn layout_switches_go_to_the_main_keyboard_and_refusals_are_logged() {
   });
   assert!(logs.contains("layout idx out of range"), "{logs}");
 }
+
+#[test]
+fn refresh_toplevels_reads_the_windows_again_and_their_new_rects_show() {
+  let fake = FakeHyprland::new();
+  let (mut shell, hyprland, _events) = connect(&fake);
+  assert!(fake.requests().is_empty());
+  // A resize sends no event, so only a refresh sees the new size.
+  hyprland.refresh_toplevels();
+  run(&mut shell);
+  let resized = CLIENTS.replacen(r#""size":[2560,1410]"#, r#""size":[1280,1410]"#, 1);
+  assert_eq!(fake.answer(&[("j/clients", &resized)]), ["j/clients"]);
+  run(&mut shell);
+  assert_eq!(
+    hyprland.toplevels().get_untracked()[0].size,
+    Some([1280, 1410])
+  );
+  // Refreshes while one is out read once more after it, not once each.
+  hyprland.refresh_toplevels();
+  run(&mut shell);
+  let held = fake.requests();
+  hyprland.refresh_toplevels();
+  hyprland.refresh_toplevels();
+  run(&mut shell);
+  assert!(fake.requests().is_empty(), "one read of a list at a time");
+  for request in held {
+    request.answer(CLIENTS);
+  }
+  run(&mut shell);
+  assert_eq!(fake.answer(&[("j/clients", CLIENTS)]), ["j/clients"]);
+  run(&mut shell);
+  assert_eq!(hyprland.toplevels().get_untracked(), expected_toplevels());
+  assert!(fake.requests().is_empty());
+}
+
+#[test]
+fn refresh_toplevels_without_hyprland_does_nothing() {
+  let mut shell = Harness::new(offline());
+  let hyprland = capture_logs_with(|| shell.cx.hyprland()).0;
+  let (_, logs) = capture_logs_with(|| hyprland.refresh_toplevels());
+  assert!(logs.is_empty(), "{logs}");
+  assert!(hyprland.toplevels().get_untracked().is_empty());
+  assert_eq!(run(&mut shell), 1, "nothing wakes the shell");
+}
