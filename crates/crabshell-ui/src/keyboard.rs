@@ -125,7 +125,8 @@ pub(crate) struct Keyboard {
   pub(crate) release: Option<KeyHandler>,
   /// A lock surface's opt-in observer.
   pub(crate) observer: Option<KeyHandler>,
-  /// A floating window's `focused` signal, written as `entered` changes.
+  /// A panel's or floating window's `focused` signal, written as
+  /// `entered` changes.
   pub(crate) entered_signal: Option<Signal<bool>>,
   /// The modifiers held as the platform last said, which a press reads.
   pub(crate) modifiers: Modifiers,

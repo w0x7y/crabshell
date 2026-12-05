@@ -149,6 +149,8 @@ struct Knobs {
   anchor: Signal<Option<Rect>>,
   /// How many [`menu`]s have closed.
   closed: Signal<u32>,
+  /// Whether the bar has the keyboard.
+  focused: Signal<bool>,
 }
 
 /// A popup with two entries: the first opens another menu beside it, and
@@ -201,6 +203,7 @@ fn bar(cx: &Cx, output: &str, knobs: Knobs) -> Window {
     .height(height)
     .margins(knobs.setup.margins)
     .keyboard_focus(move || knobs.keyboard.get())
+    .focused(knobs.focused)
     .mask(move || {
       knobs
         .masked
@@ -362,6 +365,7 @@ impl Shell {
       visible: cx.signal(None),
       anchor: cx.signal(None),
       closed: cx.signal(0),
+      focused: cx.signal(false),
     };
     let mut event_loop = sway.connect();
     let built = Rc::new(RefCell::new(Vec::new()));
@@ -1199,12 +1203,20 @@ fn a_bar_takes_the_keyboard_once_its_focus_changes() {
     knobs.keys.with_untracked(Vec::is_empty),
     "a bar without focus got a key"
   );
+  assert!(!knobs.focused.get_untracked());
 
   knobs.keyboard.set(KeyboardFocus::Exclusive);
-  settle(&mut shell.event_loop);
+  run_until(&mut shell.event_loop, "focused", |_| {
+    knobs.focused.get_untracked()
+  });
   keyboard.tap(keys::A);
   run_until(&mut shell.event_loop, "the a key", |_| {
     knobs.keys.with_untracked(|keys| keys.len() == 1)
+  });
+  // Sway takes the keyboard back as the bar gives it up.
+  knobs.keyboard.set(KeyboardFocus::None);
+  run_until(&mut shell.event_loop, "unfocused", |_| {
+    !knobs.focused.get_untracked()
   });
 }
 

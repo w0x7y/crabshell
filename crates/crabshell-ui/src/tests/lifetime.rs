@@ -117,3 +117,29 @@ fn a_panicking_visible_or_exit_is_logged_with_its_path_and_the_panel_shows() {
     );
   }
 }
+
+#[test]
+fn focused_follows_the_keyboard_and_turns_false_when_hidden_or_dropped() {
+  let mut h = Harness::new();
+  let focused = h.cx.signal(false);
+  let window = h.window(panel().focused(focused), 400.0, 30.0);
+  assert!(!focused.get_untracked());
+  window.keyboard_enter();
+  assert!(focused.get_untracked(), "the keyboard came in");
+  window.keyboard_leave();
+  assert!(!focused.get_untracked(), "the keyboard went elsewhere");
+  // Written only on a change: a second leave leaves a value set from
+  // outside alone.
+  focused.set(true);
+  window.keyboard_leave();
+  assert!(focused.get_untracked());
+  focused.set(false);
+  // The platform drops a hidden panel's surface, and the compositor tells
+  // no leave for it.
+  window.keyboard_enter();
+  window.unmapped();
+  assert!(!focused.get_untracked(), "hidden, it has no keyboard");
+  window.keyboard_enter();
+  drop(window);
+  assert!(!focused.get_untracked(), "dropped, it has no keyboard");
+}

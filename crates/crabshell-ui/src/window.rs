@@ -215,6 +215,7 @@ pub struct PanelWindow {
   pub(crate) hints: Hints,
   pub(crate) on_key: Option<KeyHandler>,
   pub(crate) on_key_release: Option<KeyHandler>,
+  pub(crate) focused: Option<Signal<bool>>,
   pub(crate) position: Option<Signal<Point>>,
   pub(crate) popover: Option<(Signal<bool>, Prop<crate::Reveal>)>,
   pub(crate) visible: Option<Prop<bool>>,
@@ -247,6 +248,7 @@ impl PanelWindow {
       hints: Hints::default(),
       on_key: None,
       on_key_release: None,
+      focused: None,
       position: None,
       popover: None,
       visible: None,
@@ -446,6 +448,17 @@ impl PanelWindow {
       handler(cx, event);
       false
     })));
+    self
+  }
+
+  /// Shares whether the window has the keyboard, as Qt Quick's
+  /// `Window.active` does: the window sets `focused` to `true` when the
+  /// compositor gives its layer surface the keyboard and back to `false`
+  /// when the keyboard goes elsewhere, the window hides or it goes.
+  /// Written only on a change. The window gets the keyboard only with a
+  /// [`keyboard_focus`](Self::keyboard_focus).
+  pub fn focused(mut self, focused: Signal<bool>) -> PanelWindow {
+    self.focused = Some(focused);
     self
   }
 

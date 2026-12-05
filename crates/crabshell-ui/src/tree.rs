@@ -868,6 +868,7 @@ impl Tree {
       hints,
       on_key,
       on_key_release,
+      focused,
       position,
       popover: _,
       visible: _,
@@ -880,6 +881,7 @@ impl Tree {
     } = panel;
     self.keyboard.handler = on_key;
     self.keyboard.release = on_key_release;
+    self.keyboard.entered_signal = focused;
     self.pointer.window_inside = pointer_inside;
     // A dragged panel hangs from the top-left corner instead.
     let (anchors, margins) = match position {
