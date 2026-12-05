@@ -413,13 +413,19 @@ fn without_sway_preview_runs_labwc_and_wlr_randr_apart_from_the_desktop() {
 /// A shell that says it drew its first frame in 12.5 ms and is ready,
 /// wakes every 100 ms for 61.5 s, past the minute `measure` lets it
 /// settle, then sleeps; with a file `tick` beside the config, it sleeps
-/// through that minute instead and wakes every 200 ms from 63 s on.
+/// through that minute instead and wakes every 200 ms from 63 s on. It
+/// notes its cache and that cache's mode in `cache` beside the config.
 const QUIET_SHELL: &str = r#"
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 fn main() {
   let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+  let cache = std::env::var("XDG_CACHE_HOME").unwrap_or_default();
+  let mode = std::fs::metadata(&cache).map_or(0, |cache| cache.permissions().mode() & 0o777);
+  std::fs::write(dir.join("cache"), format!("{cache} {mode:o}")).expect("noted");
+  let _ = std::fs::write(std::path::Path::new(&cache).join("weather.json"), "{}");
   let path = std::env::var("CRABSHELL_CONTROL").expect("a control socket");
   let mut control = std::os::unix::net::UnixStream::connect(path).expect("connected");
   eprintln!("INFO crabshell::shell: first frame committed 12.5 ms after the shell started");
@@ -460,6 +466,11 @@ fn measure(home: &Home, seconds: &str) -> String {
     labwc.contains(&format!("XDG_RUNTIME_DIR={dir}")),
     "{labwc:?}"
   );
+  // A cold cache of its own, so no refresh the user's cache has due wakes
+  // it while it is counted; it goes with the session.
+  let cache = std::fs::read_to_string(home.config().join("cache")).expect("the shell's cache");
+  assert!(cache.starts_with(&format!("{dir}/")), "{cache}");
+  assert!(cache.ends_with(" 700"), "{cache}");
   assert_gone(Path::new(&dir));
   stdout
 }
@@ -490,6 +501,33 @@ fn measure_reports_the_first_frame_wakeups_and_memory_of_a_quiet_shell() {
     .and_then(|rest| rest.split(" KiB").next()?.parse().ok())
     .unwrap_or_else(|| panic!("no memory in {said}"));
   assert!((100..100_000).contains(&rss), "{rss} KiB");
+}
+
+#[test]
+fn an_interrupted_measure_takes_its_cache_with_it() {
+  let home = Home::new("measure-interrupted");
+  small_config(&home, QUIET_SHELL);
+  let bin = fake_labwc(&home);
+  let child = start(&home, on_fakes(&home, &bin, &["measure"]));
+  let pid = child.id();
+  let noted = home.config().join("cache");
+  let deadline = Instant::now() + Duration::from_secs(120);
+  while !noted.exists() {
+    assert!(Instant::now() < deadline, "the shell never started");
+    std::thread::sleep(Duration::from_millis(50));
+  }
+  let cache = std::fs::read_to_string(&noted).expect("the shell's cache");
+  let cache = Path::new(cache.split(' ').next().expect("a path"));
+  assert!(cache.join("weather.json").exists(), "{cache:?}");
+  let interrupt = Command::new("kill")
+    .args(["-INT", &pid.to_string()])
+    .status()
+    .expect("kill runs");
+  assert!(interrupt.success());
+  let (code, _, stderr) = wait(&home, child, Duration::from_secs(30));
+  assert_ne!(code, Some(0), "{stderr}");
+  assert!(!cache.exists(), "{cache:?} is left");
+  assert_gone(Path::new(&format!("/tmp/crabshell-measure-{pid}")));
 }
 
 #[test]

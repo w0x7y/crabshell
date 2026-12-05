@@ -369,6 +369,13 @@ Crabshell's own bar draws its first frame within 100 ms, stays under 30 MiB and 
           wakeup is a timer, poll or animation worth finding. It exits 0
           whatever the numbers are.
         </p>
+        <p>
+          The shell gets a private cache of its own, removed when measure ends,
+          even after an error or Ctrl-C, so caches start cold: the weather and
+          anything else a cache keeps are fetched again, and a refresh your
+          cache has due, such as the weather's every 30 minutes, can't land in
+          the count.
+        </p>
         <h2 id="logs">Logs</h2>
         <p>
           Everything goes to standard error. Lines from

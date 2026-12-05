@@ -4,6 +4,7 @@
 //! memory in use.
 
 use std::collections::HashMap;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -61,13 +62,25 @@ pub(crate) fn run(
   let log = session.dir.join("shell.log");
   let stderr = std::fs::File::create(&log)
     .map_err(|error| format!("can't create the shell's log: {error}"))?;
+  // Cold, so no refresh a cache has due lands in the count; it goes with
+  // the session's directory.
+  let cache = session.dir.join("cache");
+  std::fs::DirBuilder::new()
+    .mode(0o700)
+    .create(&cache)
+    .map_err(|error| format!("can't create {}: {error}", cache.display()))?;
   let started = Instant::now();
   let failed = |problem: String| {
     let said = std::fs::read_to_string(&log).unwrap_or_default();
     format!("{problem}; the shell's log:\n{}", tail(&said, 20))
   };
   let pid = session
-    .start_shell(&built.program, Stdio::from(stderr), Some("info"))
+    .start_shell(
+      &built.program,
+      Stdio::from(stderr),
+      Some("info"),
+      Some(&cache),
+    )
     .map_err(failed)?;
   println!(
     "the shell is ready; counting its wakeups from a minute after its start, once it is quiet"

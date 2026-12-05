@@ -47,7 +47,7 @@ pub(crate) fn run(
   find("dbus-daemon").ok_or("preview needs dbus-daemon for a private session bus")?;
   let built = build::build_apart(dir, config, target, preview_target)?;
   let mut session = Session::start(&compositor, ask.size, ask.scale, "preview")?;
-  session.start_shell(&built.program, Stdio::inherit(), None)?;
+  session.start_shell(&built.program, Stdio::inherit(), None, None)?;
   capture(&mut session, &ask.output)?;
   for (count, (target, function, args)) in ask.calls.iter().enumerate() {
     let socket = ipc::socket_path(

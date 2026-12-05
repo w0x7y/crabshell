@@ -328,13 +328,15 @@ impl Session {
   }
 
   /// Starts `program`, the shell, on the private compositor with its
-  /// stderr to `stderr`, `CRABSHELL_LOG` set to `log` when given, and
-  /// waits for its `ready`. Returns its process id.
+  /// stderr to `stderr`, `CRABSHELL_LOG` set to `log` and `XDG_CACHE_HOME`
+  /// to `cache` when given, and waits for its `ready`. Returns its
+  /// process id.
   pub(crate) fn start_shell(
     &mut self,
     program: &Path,
     stderr: Stdio,
     log: Option<&str>,
+    cache: Option<&Path>,
   ) -> Result<u32, String> {
     let control = self.dir.join("control.sock");
     let listener = UnixListener::bind(&control)
@@ -365,6 +367,9 @@ impl Session {
     }
     if let Some(level) = log {
       command.env("CRABSHELL_LOG", level);
+    }
+    if let Some(cache) = cache {
+      command.env("XDG_CACHE_HOME", cache);
     }
     if let Some(swaysock) = &self.swaysock {
       command.env("SWAYSOCK", swaysock);
