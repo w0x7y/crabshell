@@ -37,6 +37,47 @@ fn default_renderer_is_cpu_and_backend_switch_respects_feature() {
 }
 
 #[test]
+fn the_gpu_device_opens_on_the_first_gpu_draw_and_closes_when_asked() {
+  use crabshell_ui::{Color, Style};
+
+  let mut scene = super::Scene::new();
+  let window = scene.window(
+    scene
+      .panel()
+      .style(Style::new().background(Color::rgb(10, 20, 30))),
+    40.0,
+    20.0,
+  );
+  assert!(!scene.renderer.gpu_open(), "a new renderer holds no device");
+  let cpu = scene.full(&window, 1.0);
+  assert!(!scene.renderer.gpu_open(), "a CPU draw opens nothing");
+
+  let logs = super::capture_logs(|| {
+    for _ in 0..3 {
+      scene.renderer.set_backend(RenderBackend::Gpu);
+      let _ = scene.full(&window, 1.0);
+      scene.renderer.close_gpu();
+      assert!(!scene.renderer.gpu_open());
+      assert_eq!(scene.renderer.backend(), RenderBackend::Cpu);
+      // Closed, it draws on the CPU again.
+      assert_eq!(scene.full(&window, 1.0).pixels, cpu.pixels);
+    }
+  });
+  #[cfg(feature = "gpu")]
+  assert_eq!(
+    logs.matches("opened the GPU renderer").count(),
+    3,
+    "it opens again after each close: {logs}"
+  );
+  #[cfg(not(feature = "gpu"))]
+  assert_eq!(
+    logs.matches("falling back to CPU").count(),
+    1,
+    "an unavailable GPU is logged once, however often it is asked for: {logs}"
+  );
+}
+
+#[test]
 fn shader_effect_on_cpu_logs_once_and_renders_style_and_children() {
   use crabshell_ui::{Color, Row, ShaderEffect, Style};
 

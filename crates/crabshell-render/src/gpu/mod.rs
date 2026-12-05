@@ -226,6 +226,7 @@ pub(crate) struct GpuRenderer {
 impl GpuRenderer {
   /// Initializes `wgpu` + `vello` on an available GPU adapter.
   pub(crate) fn try_new() -> Result<GpuRenderer, String> {
+    let started = std::time::Instant::now();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
       flags: instance_flags(),
       ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -269,7 +270,8 @@ impl GpuRenderer {
       adapter = %info.name,
       backend = ?info.backend,
       device_type = ?info.device_type,
-      "initialized crabshell GPU renderer"
+      ms = started.elapsed().as_secs_f64() * 1000.0,
+      "opened the GPU renderer"
     );
     Ok(GpuRenderer {
       device,

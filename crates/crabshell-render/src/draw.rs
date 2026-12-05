@@ -127,12 +127,13 @@ pub struct Renderer {
   theme: u64,
   /// Active rendering engine.
   backend: RenderBackend,
-  /// GPU renderer state, initialized lazily when [`RenderBackend::Gpu`] is
-  /// chosen and built with the `gpu` feature.
+  /// The GPU device and its caches, opened by the first
+  /// [`RenderBackend::Gpu`] draw with the `gpu` feature and closed by
+  /// [`close_gpu`](Renderer::close_gpu).
   #[cfg(feature = "gpu")]
   gpu: Option<crate::gpu::GpuRenderer>,
-  /// Logs an unavailable GPU backend once per renderer.
-  warned_gpu: bool,
+  /// Set once the GPU couldn't be used, which is logged then.
+  gpu_unavailable: bool,
   /// Logs a `ShaderEffect` drawn on the CPU backend once per renderer.
   warned_shader_cpu: bool,
 }
@@ -177,7 +178,7 @@ impl Renderer {
       backend: RenderBackend::Cpu,
       #[cfg(feature = "gpu")]
       gpu: None,
-      warned_gpu: false,
+      gpu_unavailable: false,
       warned_shader_cpu: false,
     }
   }
@@ -191,47 +192,57 @@ impl Renderer {
     renderer
   }
 
-  /// Switches the active rendering engine and returns the backend in use
-  /// (falling back to [`RenderBackend::Cpu`] if GPU rendering is unavailable).
+  /// Sets the engine the next draws use and returns the one in use.
+  /// [`RenderBackend::Gpu`] opens the GPU device if it isn't open. Without
+  /// the `gpu` feature or a compatible adapter it stays on
+  /// [`RenderBackend::Cpu`], logged once: a device that failed to open is
+  /// never asked for again, since each try costs a Vulkan instance.
   pub fn set_backend(&mut self, backend: RenderBackend) -> RenderBackend {
-    match backend {
-      RenderBackend::Cpu => {
-        self.backend = RenderBackend::Cpu;
+    self.backend = RenderBackend::Cpu;
+    if backend == RenderBackend::Gpu && !self.gpu_unavailable {
+      #[cfg(feature = "gpu")]
+      if self.gpu.is_none() {
+        match crate::gpu::GpuRenderer::try_new() {
+          Ok(gpu) => self.gpu = Some(gpu),
+          Err(error) => {
+            tracing::warn!(%error, "GPU renderer unavailable; falling back to CPU");
+            self.gpu_unavailable = true;
+          }
+        }
       }
-      RenderBackend::Gpu => {
-        #[cfg(feature = "gpu")]
-        {
-          if self.gpu.is_none() {
-            match crate::gpu::GpuRenderer::try_new() {
-              Ok(gpu) => self.gpu = Some(gpu),
-              Err(error) => {
-                if !self.warned_gpu {
-                  self.warned_gpu = true;
-                  tracing::warn!(
-                    %error,
-                    "GPU renderer unavailable; falling back to CPU"
-                  );
-                }
-                self.backend = RenderBackend::Cpu;
-                return self.backend;
-              }
-            }
-          }
-          self.backend = RenderBackend::Gpu;
-        }
-        #[cfg(not(feature = "gpu"))]
-        {
-          if !self.warned_gpu {
-            self.warned_gpu = true;
-            tracing::warn!(
-              "RenderBackend::Gpu requested without the `gpu` feature enabled; falling back to CPU"
-            );
-          }
-          self.backend = RenderBackend::Cpu;
-        }
+      #[cfg(feature = "gpu")]
+      if self.gpu.is_some() {
+        self.backend = RenderBackend::Gpu;
+      }
+      #[cfg(not(feature = "gpu"))]
+      {
+        tracing::warn!(
+          "RenderBackend::Gpu requested without the `gpu` feature enabled; falling back to CPU"
+        );
+        self.gpu_unavailable = true;
       }
     }
     self.backend
+  }
+
+  /// Closes the GPU device, if open, and draws on the CPU until
+  /// [`set_backend`](Self::set_backend) asks for the GPU again, which
+  /// opens a new one. The driver's threads end with the device.
+  pub fn close_gpu(&mut self) {
+    self.backend = RenderBackend::Cpu;
+    #[cfg(feature = "gpu")]
+    if self.gpu.take().is_some() {
+      tracing::info!("closed the GPU renderer");
+    }
+  }
+
+  /// Whether the GPU device is open.
+  pub fn gpu_open(&self) -> bool {
+    #[cfg(feature = "gpu")]
+    let open = self.gpu.is_some();
+    #[cfg(not(feature = "gpu"))]
+    let open = false;
+    open
   }
 
   /// The rendering engine currently in use.
