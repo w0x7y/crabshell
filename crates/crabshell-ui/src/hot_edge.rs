@@ -1,5 +1,6 @@
 //! [`HotEdge`]: a one-pixel strip along an output's edge that runs a
-//! handler when the pointer touches that edge.
+//! handler when the pointer touches that edge, and
+//! [`PanelWindow::reserve_edge`], a strip that only holds space.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -10,6 +11,7 @@ use crabshell_reactive::{Owner, untrack};
 use crate::cx::Cx;
 use crate::input::{ClickHandler, Handler, run_isolated};
 use crate::prop::{IntoProp, Prop};
+use crate::region::Region;
 use crate::widgets::Spacer;
 use crate::window::{Anchors, Edge, Layer, Margins, Output, PanelWindow};
 
@@ -51,6 +53,8 @@ pub struct HotEdge {
   edge: Edge,
   dwell: Option<Prop<Duration>>,
   span: Option<Prop<(u32, u32)>>,
+  close_delay: Option<Prop<Duration>>,
+  enabled: Option<Prop<bool>>,
   on_enter: Option<ClickHandler>,
   on_leave: Option<ClickHandler>,
 }
@@ -64,6 +68,8 @@ impl HotEdge {
       edge,
       dwell: None,
       span: None,
+      close_delay: None,
+      enabled: None,
       on_enter: None,
       on_leave: None,
     }
@@ -81,6 +87,26 @@ impl HotEdge {
   /// left or top end, instead of all of it.
   pub fn span(mut self, span: impl IntoProp<(u32, u32)>) -> HotEdge {
     self.span = Some(span.into_prop());
+    self
+  }
+
+  /// How long the pointer must stay off the window before `on_leave`
+  /// runs; 0, the default, runs it at once. Coming back sooner keeps the
+  /// touch, so neither handler runs again, as a drawer that shouldn't
+  /// close when the pointer slips off for a moment wants. Read as the
+  /// pointer leaves.
+  pub fn close_delay(mut self, delay: impl IntoProp<Duration>) -> HotEdge {
+    self.close_delay = Some(delay.into_prop());
+    self
+  }
+
+  /// While `false`, the window lets the pointer through to whatever is
+  /// under it and starts nothing: a dwell under way stops, and a touch
+  /// that ran `on_enter` ends as a leave does, after the close delay.
+  /// `true` by default. A `.mask` set on the window afterwards replaces
+  /// the empty one it sets.
+  pub fn enabled(mut self, enabled: impl IntoProp<bool>) -> HotEdge {
+    self.enabled = Some(enabled.into_prop());
     self
   }
 
@@ -111,6 +137,8 @@ impl HotEdge {
       edge,
       dwell,
       span,
+      close_delay,
+      enabled,
       on_enter,
       on_leave,
     } = self;
@@ -126,13 +154,38 @@ impl HotEdge {
       cx.memo(move || span()).named(format!("{path}.span"))
     });
     let span = move || span.and_then(|span| span.try_with(|span| *span));
+    let close_delay = close_delay.map(|delay| {
+      let delay = delay.shared();
+      cx.memo(move || delay())
+        .named(format!("{path}.close_delay"))
+    });
+    let enabled = enabled.map(|enabled| {
+      let enabled = enabled.shared();
+      cx.memo(move || enabled()).named(format!("{path}.enabled"))
+    });
+    // A panic leaves it on: an edge that can't say is one the user set.
+    let enabled = move || {
+      enabled
+        .and_then(|enabled| enabled.try_get())
+        .unwrap_or(true)
+    };
 
     let touching = cx.signal(false);
     let parent = cx.clone();
     let armed: Rc<Cell<Option<Owner>>> = Rc::default();
+    // The close delay's context, while the pointer is away for it.
+    let closing_now = Rc::new(Held::default());
     // Whether `on_enter` ran for this touch, so `on_leave` pairs with it.
     let entered = Rc::new(Cell::new(false));
     let (leave_path, left) = (Rc::clone(&path), Rc::clone(&entered));
+    let entered_now = Rc::clone(&entered);
+    let leave = Rc::new(move |cx: &Cx| {
+      if left.replace(false)
+        && let Some(handler) = &on_leave
+      {
+        untrack(|| run_isolated(&leave_path, "on_leave", Rc::clone(handler), |f| f(cx)));
+      }
+    });
     let fire = Rc::new(move |cx: &Cx| {
       entered.set(true);
       if let Some(handler) = &on_enter {
@@ -140,16 +193,34 @@ impl HotEdge {
       }
     });
     cx.effect(move || {
-      let touching = touching.get();
+      let touching = touching.get() && enabled();
       if let Some(owner) = armed.take() {
         owner.dispose();
       }
       if !touching {
-        if left.replace(false)
-          && let Some(handler) = &on_leave
-        {
-          untrack(|| run_isolated(&leave_path, "on_leave", Rc::clone(handler), |f| f(&parent)));
+        if !entered_now.get() {
+          return;
         }
+        let delay = close_delay.and_then(|delay| untrack(|| delay.try_get()));
+        match delay.filter(|delay| !delay.is_zero()) {
+          None => leave(&parent),
+          // Already waiting: the first leave's delay counts.
+          Some(_) if closing_now.has() => {}
+          // A context per leave, freed once it ran or the pointer is back.
+          Some(delay) => {
+            let scope = parent.child();
+            let (at, leave, closing) = (parent.clone(), Rc::clone(&leave), Rc::clone(&closing_now));
+            scope.after(delay, move || {
+              leave(&at);
+              closing.free();
+            });
+            closing_now.hold(scope.owner());
+          }
+        }
+        return;
+      }
+      // Back before the close delay ran out: the touch goes on.
+      if closing_now.free() && entered_now.get() {
         return;
       }
       untrack(|| {
@@ -181,6 +252,7 @@ impl HotEdge {
       .exclusive_zone(-1)
       .layer(Layer::Overlay)
       .namespace(String::from("crabshell-hot-edge"))
+      .mask(move || (!enabled()).then(Region::empty))
       .child(Spacer::new());
     // Read off the window, not a widget, so a child the config gives it
     // can't take the detection away.
@@ -188,6 +260,29 @@ impl HotEdge {
     match edge {
       Edge::Top | Edge::Bottom => strip.width(length).height(1),
       Edge::Left | Edge::Right => strip.width(1).height(length),
+    }
+  }
+}
+
+impl PanelWindow {
+  /// A transparent panel that keeps `px` logical pixels along `edge` of
+  /// `output` clear of other windows, as a frame drawn by overlay
+  /// windows wants, without an empty window of that size. It is one
+  /// pixel thick, in the bottom layer, takes no clicks or keys, and its
+  /// namespace is `crabshell-reserve`. Return it from `per_output` beside
+  /// the bar; `px` takes a value or a closure.
+  pub fn reserve_edge(output: &Output, edge: Edge, px: impl IntoProp<u32>) -> PanelWindow {
+    let px = px.into_prop().shared();
+    let panel = PanelWindow::new(output)
+      .anchors(anchors(edge, false))
+      .exclusive_zone(move || i32::try_from(px()).unwrap_or(i32::MAX))
+      .layer(Layer::Bottom)
+      .namespace(String::from("crabshell-reserve"))
+      .mask(Some(Region::empty()))
+      .child(Spacer::new());
+    match edge {
+      Edge::Top | Edge::Bottom => panel.height(1),
+      Edge::Left | Edge::Right => panel.width(1),
     }
   }
 }
@@ -206,5 +301,28 @@ fn anchors(edge: Edge, span: bool) -> Anchors {
   match span {
     true => edge | start,
     false => edge | start | end,
+  }
+}
+
+/// A context held for one wait, freed when it ends or is called off.
+#[derive(Default)]
+struct Held(Cell<Option<Owner>>);
+
+impl Held {
+  fn hold(&self, owner: Owner) {
+    self.free();
+    self.0.set(Some(owner));
+  }
+
+  fn has(&self) -> bool {
+    let owner = self.0.take();
+    let has = owner.is_some();
+    self.0.set(owner);
+    has
+  }
+
+  /// Frees the context held, if any, and says whether there was one.
+  fn free(&self) -> bool {
+    self.0.take().map(Owner::dispose).is_some()
   }
 }

@@ -858,6 +858,39 @@ fn a_hot_edge_wakes_nothing_while_the_pointer_is_elsewhere_or_rests_on_it() {
   assert_eq!(entered.get(), 1);
 }
 
+/// The close delay's timer is armed only while the pointer is away
+/// after a touch, and once `on_leave` ran nothing wakes.
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_hot_edge_with_a_close_delay_wakes_nothing_once_on_leave_ran() {
+  let sway = Sway::start();
+  let left = Rc::new(Cell::new(0));
+  let leave = Rc::clone(&left);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    let leave = Rc::clone(&leave);
+    cx.per_output(move |cx, output| {
+      let leave = Rc::clone(&leave);
+      let edge = HotEdge::new(output, Edge::Top)
+        .close_delay(Duration::from_millis(300))
+        .on_enter(|_| {})
+        .on_leave(move |_| leave.set(leave.get() + 1));
+      vec![counter::bar(cx, output), edge.window(cx)]
+    });
+  })
+  .expect("the root closure runs");
+  run_until(&mut shell, "the bar and the strip", |platform| {
+    platform.windows().count() == 2
+  });
+  let mut pointer = VirtualPointer::new(&sway);
+  pointer.move_to(900, 0, (1920, 1080));
+  settle(&mut shell);
+  pointer.move_to(900, 600, (1920, 1080));
+  run_until(&mut shell, "the close delay to pass", |_| left.get() == 1);
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "after the close delay ran on_leave");
+  assert_eq!(left.get(), 1);
+}
+
 #[test]
 #[ignore = "needs headless Sway"]
 fn a_hot_edge_with_a_child_runs_on_enter_and_on_leave_at_each_scale() {
@@ -1180,6 +1213,52 @@ fn dragging_a_panels_handle_moves_it_inside_the_output_at_each_scale() {
   wakes_nothing(&mut shell, "resting on a dragged panel");
   drop(shell);
   runtime.flush();
+}
+
+/// `rect.x` and `rect.y` of the workspace on HEADLESS-1: where the space
+/// other windows get starts, past every exclusive zone.
+fn workspace_origin(sway: &Sway) -> (u32, u32) {
+  let json: String = sway
+    .msg(&["-t", "get_workspaces"])
+    .split_whitespace()
+    .collect();
+  // Sway writes each workspace's rect before its output.
+  let before = json
+    .find("\"output\":\"HEADLESS-1\"")
+    .map(|at| &json[..at])
+    .unwrap_or_else(|| panic!("no workspace on HEADLESS-1: {json}"));
+  let rect = &before[before.rfind("\"rect\":").expect("a workspace has a rect")..];
+  let field = |name: &str| -> u32 {
+    rect
+      .split(&format!("\"{name}\":"))
+      .nth(1)
+      .and_then(|rest| rest.split([',', '}']).next())
+      .and_then(|value| value.trim().parse().ok())
+      .unwrap_or_else(|| panic!("no rect.{name} in {rect}"))
+  };
+  (field("x"), field("y"))
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn reserved_edges_keep_their_zones_at_each_scale_and_wake_nothing() {
+  let sway = Sway::start();
+  let mut shell = Shell::new(sway.connect(), |cx| {
+    cx.per_output(|_cx, output| {
+      vec![
+        PanelWindow::reserve_edge(output, Edge::Left, 50),
+        PanelWindow::reserve_edge(output, Edge::Top, 20),
+      ]
+    });
+  })
+  .expect("the root closure runs");
+  run_until(&mut shell, "both strips", |platform| drawn(platform) == 2);
+  for scale in ["1", "1.25", "1.5", "1.75", "2"] {
+    sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
+    settle(&mut shell);
+    assert_eq!(workspace_origin(&sway), (50, 20), "at {scale}");
+  }
+  wakes_nothing(&mut shell, "holding two zones");
 }
 
 /// A 300 by 200 popover tied to the signal it returns, on every output.

@@ -84,7 +84,11 @@
               <td>
                 The space other windows keep clear along the anchored edge. It
                 defaults to a bar's height or width. 0 reserves nothing, and -1
-                covers other panels.
+                covers other panels. To hold space where nothing is drawn, such
+                as under a frame of overlay windows, return
+                <code>PanelWindow::reserve_edge(output, Edge::Left, 48)</code>
+                beside the bar: a transparent strip one pixel thick that takes
+                no clicks.
               </td>
             </tr>
             <tr>
@@ -834,19 +838,23 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
           child, such as a visible handle or the drawer itself, grown to hold it
           with <code>.height</code> or <code>.width</code>: the pointer anywhere
           on the window counts as on the edge, so the drawer stays open while
-          the pointer is on it. To close it a moment after the pointer leaves,
-          restart a stopped timer:
+          the pointer is on it. <code>close_delay</code> waits before
+          <code>on_leave</code>, so a pointer that slips off for a moment and
+          comes back keeps the drawer open and runs neither handler again:
         </p>
-        <pre><code class="rs">let close = cx.after(Duration::from_millis(400), move || open.set(false)).stopped();
-HotEdge::new(output, Edge::Top)
-  .on_enter(move |_| {
-    close.stop();
-    open.set(true);
-  })
-  .on_leave(move |_| close.restart())
+        <pre><code class="rs">HotEdge::new(output, Edge::Top)
+  .close_delay(Duration::from_millis(400))
+  .enabled(move || !locked.get())
+  .on_enter(move |_| open.set(true))
+  .on_leave(move |_| open.set(false))
   .window(cx)
   .height(move || if open.get() { 300 } else { 1 })
   .child(drawer(cx))</code></pre>
+        <p>
+          While <code>enabled</code> is false the strip lets the pointer through
+          to what is under it and starts nothing; a touch under way ends as a
+          leave does. Both take a value or a closure.
+        </p>
         <p>
           A popup or another window over the strip counts as leaving it. On
           Hyprland, a strip that appears or grows under a pointer that isn't

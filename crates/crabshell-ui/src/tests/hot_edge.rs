@@ -1,12 +1,12 @@
-//! A `HotEdge`: its strip's settings, the dwell, and a panicking
-//! handler.
+//! A `HotEdge`: its strip's settings, the dwell, the close delay, and a
+//! panicking handler; and `PanelWindow::reserve_edge`'s strip.
 
 use std::time::Duration;
 
 use super::{Counter, Harness, capture_logs};
 use crate::{
-  Button, Edge, HotEdge, KeyboardFocus, Layer, Margins, Output, Point, PointerButton, Spacer,
-  Window, fire_timers, next_timer,
+  Button, Edge, HotEdge, KeyboardFocus, Layer, Margins, Output, PanelWindow, Point, PointerButton,
+  Region, Spacer, Window, fire_timers, next_timer,
 };
 
 fn strip(h: &mut Harness, edge: HotEdge, count: &Counter) -> Window {
@@ -270,4 +270,157 @@ fn dropping_the_window_with_the_pointer_on_it_runs_on_leave() {
   drop(window);
   h.runtime.flush();
   assert_eq!(left.get(), 1);
+}
+
+/// A strip on the top edge counting its enters and leaves.
+fn counted(h: &mut Harness, edge: HotEdge) -> (Window, Counter, Counter) {
+  let (entered, left) = (Counter::default(), Counter::default());
+  let (enter, leave) = (entered.clone(), left.clone());
+  let panel = edge
+    .on_enter(move |_| enter.hit())
+    .on_leave(move |_| leave.hit())
+    .window(&h.cx);
+  (h.window(panel, 1920.0, 1.0), entered, left)
+}
+
+#[test]
+fn a_close_delay_runs_on_leave_only_once_the_pointer_stays_away() {
+  let mut h = Harness::new();
+  let edge = top().close_delay(Duration::from_millis(300));
+  let (window, entered, left) = counted(&mut h, edge);
+  let made = h.runtime.node_count();
+  window.pointer_motion(Point::new(400.0, 0.5));
+  h.frame(&window);
+  window.pointer_leave();
+  h.frame(&window);
+  assert_eq!((entered.get(), left.get()), (1, 0), "not yet");
+  let due = next_timer().expect("the close delay is armed");
+
+  // Back in time: the touch goes on, with neither handler run again.
+  window.pointer_motion(Point::new(500.0, 0.5));
+  h.frame(&window);
+  assert_eq!(next_timer(), None, "coming back stops the delay");
+  fire_timers(due);
+  h.frame(&window);
+  assert_eq!((entered.get(), left.get()), (1, 0));
+  assert_eq!(h.runtime.node_count(), made, "the delay's timer is freed");
+
+  window.pointer_leave();
+  h.frame(&window);
+  fire_timers(next_timer().expect("armed again"));
+  h.frame(&window);
+  assert_eq!((entered.get(), left.get()), (1, 1));
+  assert_eq!(next_timer(), None, "nothing waits after the leave");
+  assert_eq!(h.runtime.node_count(), made);
+
+  window.pointer_motion(Point::new(400.0, 0.5));
+  h.frame(&window);
+  assert_eq!(entered.get(), 2, "a new touch after the leave");
+}
+
+#[test]
+fn a_disabled_edge_lets_the_pointer_through_and_runs_nothing_new() {
+  let mut h = Harness::new();
+  let enabled = h.cx.signal(false);
+  let edge = top()
+    .dwell(Duration::from_millis(200))
+    .enabled(move || enabled.get());
+  let (window, entered, left) = counted(&mut h, edge);
+  assert_eq!(window.surface().mask, Some(Region::empty()));
+  window.pointer_motion(Point::new(400.0, 0.5));
+  h.frame(&window);
+  assert_eq!(next_timer(), None, "no dwell while disabled");
+
+  enabled.set(true);
+  h.frame(&window);
+  assert_eq!(window.surface().mask, None, "the whole strip again");
+  fire_timers(next_timer().expect("the pointer on it starts the dwell"));
+  h.frame(&window);
+  assert_eq!((entered.get(), left.get()), (1, 0));
+
+  // Turning it off under the pointer ends the touch as a leave.
+  enabled.set(false);
+  h.frame(&window);
+  assert_eq!((entered.get(), left.get()), (1, 1));
+  assert_eq!(window.surface().mask, Some(Region::empty()));
+
+  // A dwell under way stops when it turns off.
+  enabled.set(true);
+  h.frame(&window);
+  assert!(next_timer().is_some());
+  enabled.set(false);
+  h.frame(&window);
+  assert_eq!(next_timer(), None);
+  assert_eq!((entered.get(), left.get()), (1, 1));
+}
+
+#[test]
+fn a_panicking_close_delay_or_enabled_is_logged_with_its_path_and_the_strip_works() {
+  let mut h = Harness::new();
+  let edge = top()
+    .close_delay(|| -> Duration { panic!("delay failure") })
+    .enabled(|| -> bool { panic!("enabled failure") });
+  let logs = capture_logs(|| {
+    let (window, entered, left) = counted(&mut h, edge);
+    window.pointer_motion(Point::new(400.0, 0.5));
+    h.frame(&window);
+    window.pointer_leave();
+    h.frame(&window);
+    assert_eq!(
+      (entered.get(), left.get()),
+      (1, 1),
+      "enabled, with no delay"
+    );
+  });
+  for name in ["close_delay", "enabled"] {
+    assert!(
+      logs.contains(&format!(
+        "memo PanelWindow[DP-1].{name} panicked and is disabled"
+      )),
+      "{logs}"
+    );
+  }
+}
+
+#[test]
+fn a_reserved_edge_is_a_strip_that_holds_its_zone_and_takes_nothing() {
+  let mut h = Harness::new();
+  let px = h.cx.signal(40_u32);
+  let panel = PanelWindow::reserve_edge(&Output::new("DP-1"), Edge::Left, move || px.get());
+  let window = h.window(panel, 1.0, 1080.0);
+  let surface = window.surface();
+  assert_eq!(surface.anchors, Edge::Left | Edge::Top | Edge::Bottom);
+  assert_eq!((surface.width, surface.height), (1, 0));
+  assert_eq!(surface.exclusive_zone, 40);
+  assert_eq!(surface.layer, Layer::Bottom);
+  assert_eq!(surface.mask, Some(Region::empty()));
+  assert_eq!(surface.keyboard_focus, KeyboardFocus::None);
+  assert_eq!(surface.namespace, "crabshell-reserve");
+  px.set(12);
+  h.frame(&window);
+  assert_eq!(window.surface().exclusive_zone, 12);
+
+  let bottom = PanelWindow::reserve_edge(&Output::new("DP-1"), Edge::Bottom, 8);
+  let window = h.window(bottom, 1920.0, 1.0);
+  let surface = window.surface();
+  assert_eq!(surface.anchors, Edge::Bottom | Edge::Left | Edge::Right);
+  assert_eq!((surface.width, surface.height), (0, 1));
+  assert_eq!(surface.exclusive_zone, 8);
+}
+
+#[test]
+fn a_panicking_reserved_size_is_logged_with_its_path() {
+  let mut h = Harness::new();
+  let logs = capture_logs(|| {
+    let panel = PanelWindow::reserve_edge(&Output::new("DP-1"), Edge::Top, || -> u32 {
+      panic!("size failure")
+    });
+    let window = h.window(panel, 1920.0, 1.0);
+    // Without a size it reserves its own pixel.
+    assert_eq!(window.surface().exclusive_zone, 1);
+  });
+  assert!(
+    logs.contains("effect PanelWindow[DP-1].exclusive_zone panicked and is disabled"),
+    "{logs}"
+  );
 }
