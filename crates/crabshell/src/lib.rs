@@ -142,7 +142,7 @@ pub mod prelude {
     ScreencopyView, ScrollSource, ScrollView, SessionLock, ShaderEffect, Shadow, Size, Slider,
     Spacer, Span, Spring, Stack, Step, Stroke, Style, SubpixelOrder, SwipeView, TableColumn,
     TableView, Text, TextAlign, TextArea, TextHinting, TextInput, TextMetrics, Timer, Transition,
-    WallPicker, WallPickerKeys, WallPickerStyle, Wheel, WheelAxis, Widget, parse_markup,
+    Trim, WallPicker, WallPickerKeys, WallPickerStyle, Wheel, WheelAxis, Widget, parse_markup,
   };
   pub use crabshell_wayland::{
     OutputInfo, RenderBackend, Toplevel, Windowset, WindowsetProjection,

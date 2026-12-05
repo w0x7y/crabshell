@@ -303,6 +303,26 @@ const TITLE: Font = Font::new("Roboto Flex", 24.0).axes(AXES);</code></pre>
           antialiasing on opaque 1x CPU surfaces. Translucent surfaces and
           scaled or rotated text stay grayscale to avoid color fringing.
         </p>
+        <h3 id="pixel-fonts">Pixel fonts</h3>
+        <p>
+          A pixel font is drawn on a grid of square cells, and stays crisp only
+          when each cell covers whole pixels. Set its size to the one its author
+          drew it at, usually in its name or readme, or a whole multiple of it.
+          Any other size puts cell edges between pixels and blurs them. The
+          output's scale multiplies the size too, so at 1.25 or 1.5 a cell is a
+          fraction of a pixel; pixel fonts are sharpest at scales 1 and 2.
+        </p>
+        <p>
+          <code>Font::hinting(TextHinting::Normal)</code> snaps each glyph to a
+          whole pixel. Pixel fonts often reserve far more room above and below
+          their glyphs than they draw, so <code>Text::trim(Trim::Cap)</code>
+          makes the box run from the capitals' top to the baseline and lines the
+          text up with what is next to it. For a clock, use
+          <code>TABULAR_NUMBERS</code> if the font has it; most pixel fonts are
+          monospaced already.
+        </p>
+        <pre><code class="rs">const PIXEL: Font = Font::new("Cozette", 13.0).hinting(TextHinting::Normal);
+Text::new(move || clock.get()).trim(Trim::Cap).style(Style::new().font(PIXEL))</code></pre>
         <h2 id="borders">Borders and corners</h2>
         <pre><code class="rs">const CARD: Style = Style::new()
   .radius(12.0)

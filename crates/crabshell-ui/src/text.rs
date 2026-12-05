@@ -33,7 +33,7 @@ use crate::geometry::{Point, Rect};
 use crate::input::LinkHandler;
 use crate::rich::Span;
 use crate::style::{Color, Font, Style, TextAlign, TextHinting};
-use crate::widgets::Elide;
+use crate::widgets::{Elide, Trim};
 
 /// The fonts every window measures and draws text with.
 ///
@@ -931,12 +931,16 @@ pub(crate) struct TextNode {
   /// A glyph text's glyph name, from `Text::glyph`: `content` is the
   /// character it names in the font, or the name itself for a font whose
   /// ligatures spell its icons.
-  glyph: Option<String>,
+  glyph: Option<Box<str>>,
   /// Where each span starts in `content`, in bytes.
   span_starts: Vec<usize>,
   /// Where each of the buffer's lines starts in `content`, in bytes.
   line_starts: Vec<usize>,
   pub(crate) elide: Elide,
+  pub(crate) trim: Trim,
+  /// The trimmed box, from the top-left of the lines, while `trim` cuts
+  /// it: worked out when the text is shaped.
+  trimmed: Rect,
   /// At least 1.
   pub(crate) max_lines: u32,
   /// More than one line wraps at words; off, each line is as long as it
@@ -979,6 +983,8 @@ impl TextNode {
       span_starts: Vec::new(),
       line_starts: Vec::new(),
       elide: Elide::None,
+      trim: Trim::None,
+      trimmed: Rect::default(),
       max_lines: 1,
       wrap: true,
       buffer: {
@@ -1038,11 +1044,15 @@ impl TextNode {
   /// Makes this a glyph text showing the glyph named `name`, found when
   /// it is shaped, since that needs the font.
   pub(crate) fn set_glyph(&mut self, name: Option<String>) -> bool {
-    self.set(|text| &mut text.glyph, name)
+    self.set(|text| &mut text.glyph, name.map(String::into_boxed_str))
   }
 
   pub(crate) fn set_elide(&mut self, elide: Elide) -> bool {
     self.set(|text| &mut text.elide, elide)
+  }
+
+  pub(crate) fn set_trim(&mut self, trim: Trim) -> bool {
+    self.set(|text| &mut text.trim, trim)
   }
 
   pub(crate) fn set_max_lines(&mut self, max_lines: u32) -> bool {
@@ -1066,7 +1076,7 @@ impl TextNode {
   /// Whether the text's width depends on the space it gets: it wraps or
   /// is elided. Plain one-line text is always as wide as it is.
   fn fits_width(&self) -> bool {
-    self.elide != Elide::None || self.wraps()
+    self.trim == Trim::None && (self.elide != Elide::None || self.wraps())
   }
 
   pub(crate) fn wraps(&self) -> bool {
@@ -1094,7 +1104,7 @@ impl TextNode {
     }
     let named = self.glyph.as_ref().map(|name| {
       let found = text.glyph(&style.font, name);
-      (name.clone(), found)
+      (name.to_string(), found)
     });
     if let Some((name, found)) = &named {
       let content = found.map_or_else(|| name.clone(), String::from);
@@ -1155,6 +1165,12 @@ impl TextNode {
         Some(this)
       })
       .collect();
+    let trimmed = match self.trim {
+      Trim::None => Rect::default(),
+      Trim::Ink => text.ink(self),
+      Trim::Cap => self.capitals(text),
+    };
+    self.trimmed = trimmed;
     self.style = Some(style);
     self.hinting = hinting;
     self.fonts_added = fonts_added();
@@ -1266,17 +1282,81 @@ impl TextNode {
     };
     self.buffer.set_size(width, None);
     self.buffer.shape_until_scroll(fonts, false);
+    let (_, size) = self.trimmed_box();
     taffy::Size {
-      width: known.width.unwrap_or_else(|| self.width().ceil()),
-      height: known.height.unwrap_or_else(|| self.height().ceil()),
+      width: known.width.unwrap_or(size.width),
+      height: known.height.unwrap_or(size.height),
     }
+  }
+
+  /// Where the box starts from the lines' top-left, and its size, in
+  /// whole pixels: the trimmed box rounded out, or the lines'.
+  fn trimmed_box(&self) -> (Point, taffy::Size<f32>) {
+    match self.trim {
+      Trim::Ink | Trim::Cap => {
+        let trimmed = self.trimmed;
+        let corner = Point::new(trimmed.x.floor(), trimmed.y.floor());
+        let size = taffy::Size {
+          width: trimmed.right().ceil() - corner.x,
+          height: trimmed.bottom().ceil() - corner.y,
+        };
+        (corner, size)
+      }
+      Trim::None => {
+        let size = taffy::Size {
+          width: self.width().ceil(),
+          height: self.height().ceil(),
+        };
+        (Point::default(), size)
+      }
+    }
+  }
+
+  /// The box from the first line's capital height to the last line's
+  /// baseline, as wide as the text. The capital height is the first
+  /// glyph's face's, or if the face doesn't say, the top of its H or
+  /// else its ascent.
+  fn capitals(&self, text: &mut Fonts) -> Rect {
+    let mut baselines = self.runs().map(|run| run.line_y);
+    let Some(first) = baselines.next() else {
+      return Rect::default();
+    };
+    let last = baselines.last().unwrap_or(first);
+    let glyph = self.runs().find_map(|run| {
+      let glyph = run.glyphs.first()?;
+      Some((glyph.font_id, glyph.font_weight, glyph.font_size))
+    });
+    let cap = glyph.and_then(|(id, weight, size)| {
+      let face = text.fonts.get_font(id, weight)?;
+      let metrics = *face.metrics();
+      let scale = size / f32::from(metrics.units_per_em);
+      if let Some(cap) = metrics.cap_height {
+        return Some(cap * scale);
+      }
+      // An OS/2 table before version 2 has no capital height; an H's top is it.
+      let index = text.fonts.db().face(id)?.index;
+      let h = FontRef::from_index(face.data(), index)
+        .ok()?
+        .charmap()
+        .map('H');
+      let h = h.and_then(|h| u16::try_from(h.to_u32()).ok());
+      let h_top = h.and_then(|h| {
+        let flags = CacheKeyFlags::DISABLE_HINTING;
+        let (key, _, _) = CacheKey::new(id, h, size, (0.0, 0.0), weight, flags);
+        Some(-text.glyph_ink(&mut SwashCache::new(), key)?.y)
+      });
+      Some(h_top.unwrap_or(metrics.ascent * scale))
+    });
+    let top = first - cap.unwrap_or(0.0);
+    Rect::new(0.0, top, self.width(), last - top)
   }
 
   /// Lays the text out in its final `content` box and centers it
   /// vertically there. Text with an alignment takes the box's width, so
   /// its lines sit in it.
   pub(crate) fn finish(&mut self, content: Rect, fonts: &mut FontSystem) {
-    let width = (self.fits_width() || self.aligned()).then_some(content.width);
+    let aligned = self.trim == Trim::None && self.aligned();
+    let width = (self.fits_width() || aligned).then_some(content.width);
     self.finish_at(content, width, fonts);
   }
 
@@ -1285,8 +1365,9 @@ impl TextNode {
   pub(crate) fn finish_at(&mut self, content: Rect, width: Option<f32>, fonts: &mut FontSystem) {
     self.buffer.set_size(width, None);
     self.buffer.shape_until_scroll(fonts, false);
-    let top = ((content.height - self.height()) / 2.0).round();
-    self.origin = Point::new(content.x, content.y + top);
+    let (corner, size) = self.trimmed_box();
+    let top = ((content.height - size.height) / 2.0).round();
+    self.origin = Point::new(content.x - corner.x, content.y + top - corner.y);
   }
 
   /// The area the glyphs may cover: the lines' box, which can stick out

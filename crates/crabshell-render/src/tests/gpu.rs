@@ -1276,6 +1276,39 @@ mod accelerated {
     }
   }
 
+  /// Trimmed text is laid out before drawing, so the GPU puts its boxes
+  /// where the CPU goldens do. Glyphs cover more of this panel than of
+  /// `content_shadows`, so Vello's antialiased glyph edges are 1 to 2%.
+  #[test]
+  fn gpu_text_trim_matches_the_cpu_goldens() {
+    super::super::golden::check_fonts();
+    for (scale, suffix) in [(1.0, "1x"), (1.5, "1.5x"), (2.0, "2x")] {
+      let mut gpu = gpu_scene();
+      let panel = super::super::golden::text_trim_panel(&gpu);
+      let window = gpu.window(panel, 120.0, 40.0);
+      let drawn = gpu.full(&window, scale);
+      let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/golden/text_trim@{suffix}.png"));
+      let (golden, width, height) = super::super::read_png(&path).expect("the CPU's golden");
+      assert_eq!((width, height), (drawn.width, drawn.height));
+      let golden = super::super::premultiplied(&golden);
+      let far = drawn
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(golden.as_chunks::<4>().0)
+        .filter(|(a, b)| !close(**a, **b, 48))
+        .count();
+      let share = far as f64 / f64::from(width * height);
+      assert!(
+        share < 0.03,
+        "{:.1}% of pixels at {suffix} differ",
+        share * 100.0
+      );
+    }
+  }
+
   /// A cut out content shadow leaves the translucent content that casts
   /// it clear, and still shows past it, as on the CPU.
   #[test]

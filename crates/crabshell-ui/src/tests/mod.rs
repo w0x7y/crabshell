@@ -71,6 +71,7 @@ mod text_input;
 mod text_styles;
 mod timer;
 mod transform;
+mod trim;
 mod turned;
 mod two_axes;
 mod views;

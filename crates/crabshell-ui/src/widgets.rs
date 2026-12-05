@@ -166,6 +166,7 @@ pub(crate) struct TextProps {
   /// A glyph text's glyph name.
   pub(crate) glyph: Option<Prop<String>>,
   pub(crate) elide: Option<Prop<Elide>>,
+  pub(crate) trim: Option<Prop<Trim>>,
   pub(crate) max_lines: Option<Prop<u32>>,
   pub(crate) selectable: Option<Prop<bool>>,
   pub(crate) on_link: Option<LinkHandler>,
@@ -1002,9 +1003,24 @@ pub enum Elide {
   End,
 }
 
+/// How much of its lines a text's box holds, as CSS's `text-box-trim`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Trim {
+  /// Each line's whole height, with the room above and below its glyphs.
+  /// The default.
+  #[default]
+  None,
+  /// Only what the glyphs draw, rounded out to whole pixels, so an icon
+  /// glyph sits in a box its own size.
+  Ink,
+  /// From the capital height of the first line to the baseline of the
+  /// last, as wide as the text, so its capitals line up with the box.
+  Cap,
+}
+
 /// A line of text.
 ///
-/// The text, `elide` and `max_lines` change the layout. Color, font,
+/// The text, `elide`, `max_lines` and `trim` change the layout. Color, font,
 /// alignment, line height and decorations come from the nearest widget
 /// whose [`Style`] sets each, starting with the text's own.
 pub struct Text {
@@ -1046,6 +1062,7 @@ impl Text {
         spans,
         glyph,
         elide: None,
+        trim: None,
         max_lines: None,
         selectable: None,
         on_link: None,
@@ -1114,6 +1131,14 @@ impl Text {
   /// wraps. 0 counts as 1.
   pub fn max_lines(mut self, max_lines: impl IntoProp<u32>) -> Text {
     self.text.max_lines = Some(max_lines.into_prop());
+    self
+  }
+
+  /// Cuts the text's box to its ink or to its capitals: [`Trim::None`]
+  /// by default. A trimmed text is as wide as it is, so it neither wraps
+  /// nor elides, and an alignment doesn't move it in its box.
+  pub fn trim(mut self, trim: impl IntoProp<Trim>) -> Text {
+    self.text.trim = Some(trim.into_prop());
     self
   }
 

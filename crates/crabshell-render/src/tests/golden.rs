@@ -6,7 +6,7 @@ use std::rc::Rc;
 use crabshell_ui::{
   Align, Canvas, Color, Column, Content, Elide, Fit, Font, FontFeature, Gradient, Icon, IconPixels,
   IconSource, Image, Mask, Menu, MenuEntry, MenuToggle, Path, Point, Row, Shadow, Span, Stack,
-  Style, Text, TextAlign, Window, parse_markup,
+  Style, Text, TextAlign, Trim, Window, parse_markup,
 };
 
 use super::{Scene, assert_golden, fixture};
@@ -874,6 +874,31 @@ pub(super) fn pixel_art_panel(scene: &Scene) -> crabshell_ui::PanelWindow {
 #[test]
 fn pixel_art() {
   check_at(&ALL_SCALES, "pixel_art", 140.0, 40.0, pixel_art_panel);
+}
+
+/// "Ag" in a box of its whole line and in one cut to its capitals, and
+/// DejaVu's heart cut to its ink, each on a lighter box so its edges
+/// show. Every scale, since the cut rounds out to whole pixels.
+pub(super) fn text_trim_panel(scene: &Scene) -> crabshell_ui::PanelWindow {
+  let boxed = Style::new()
+    .font(Font::new("DejaVu Sans", 20.0))
+    .color(Color::hex("#cdd6f4"))
+    .background(Color::hex("#45475a"));
+  scene.panel().style(BAR).child(
+    Row::new()
+      .padding(4, 6)
+      .gap(8)
+      .align(Align::Center)
+      .child(Text::new("Ag").style(boxed))
+      .child(Text::new("Ag").trim(Trim::Cap).style(boxed))
+      .child(Text::glyph("heart").trim(Trim::Ink).style(boxed)),
+  )
+}
+
+#[test]
+fn text_trim() {
+  check_fonts();
+  check_at(&ALL_SCALES, "text_trim", 120.0, 40.0, text_trim_panel);
 }
 
 #[test]

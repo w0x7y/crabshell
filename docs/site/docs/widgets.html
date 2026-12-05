@@ -268,6 +268,15 @@ Text::rich(move || parse_markup(&amp;body.get())).on_link(open)</code></pre>
               </td>
             </tr>
             <tr>
+              <td><code>trim(Trim)</code></td>
+              <td>
+                Cuts the box to what the glyphs draw with <code>Ink</code>, or
+                from the capital height to the baseline with <code>Cap</code>.
+                <code>None</code>, the whole line, by default. Trimmed text
+                doesn't wrap or elide.
+              </td>
+            </tr>
+            <tr>
               <td><code>selectable(bool)</code></td>
               <td>
                 Lets the pointer select the text, and Ctrl+C copy it. Inside a
@@ -327,11 +336,11 @@ Text::glyph(move || if muted.get() { "speaker-x" } else { "speaker-high" }.into(
         </p>
         <p>
           Its <code>ink</code> is the rectangle the glyphs actually cover. Icon
-          fonts often draw wider than a glyph advances, so size an icon's box by
-          <code>ink.width</code> and shift the text left by <code>ink.x</code>.
+          fonts often draw wider than a glyph advances, so give an icon a box
+          its own size with <code>trim(Trim::Ink)</code>, which centers by what
+          it draws.
         </p>
-        <pre><code class="rs">let ink = cx.measure_text("\u{f028}", ICON_FONT).ink;
-Text::new("\u{f028}").style(ICON.width(ink.width.ceil()).translate(-ink.x, 0.0))</code></pre>
+        <pre><code class="rs">Text::glyph("speaker-high").trim(Trim::Ink).style(ICON)</code></pre>
         <h2 id="button">Button</h2>
         <p>
           <code>Button::new(child)</code> is a clickable box that centers one

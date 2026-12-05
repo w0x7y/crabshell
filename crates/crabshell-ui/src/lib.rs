@@ -166,7 +166,7 @@ pub use views::{PathView, SwipeView, TableColumn, TableView};
 pub use wall_picker::{WallPicker, WallPickerKeys, WallPickerStyle};
 pub use widgets::{
   Align, Button, Column, Element, Elide, Fit, Grid, Icon, IconPixels, IconSource, Image,
-  ImageFilters, Justify, Row, Spacer, Stack, Text, Widget,
+  ImageFilters, Justify, Row, Spacer, Stack, Text, Trim, Widget,
 };
 pub use window::{
   Anchors, Edge, KeyboardFocus, Layer, Margins, Output, PanelWindow, SurfaceConfig, Window,
@@ -181,6 +181,6 @@ pub mod prelude {
     PanelWindow, Path, PathAnimation, PathView, Pen, Pinch, PinchPhase, Point, PopupWindow, Radii,
     Rect, Row, ScrollSource, ShaderEffect, Size, Slider, Spacer, Span, Stack, Stroke, Style,
     SubpixelOrder, SwipeView, TableColumn, TableView, Text, TextAlign, TextHinting, TextMetrics,
-    TextSystem, Timer, Wheel, WheelAxis, Widget, Window, parse_markup,
+    TextSystem, Timer, Trim, Wheel, WheelAxis, Widget, Window, parse_markup,
   };
 }

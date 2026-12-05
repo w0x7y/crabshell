@@ -1278,6 +1278,9 @@ impl Tree {
         self.bind_opt(id, props.max_lines, "max_lines", |tree, id, value| {
           tree.update_text(id, |text| text.set_max_lines(value))
         });
+        self.bind_opt(id, props.trim, "trim", |tree, id, value| {
+          tree.update_text(id, |text| text.set_trim(value))
+        });
       }
       ElementKind::Input(props) => {
         let signal = props.text;
