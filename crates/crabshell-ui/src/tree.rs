@@ -1251,6 +1251,16 @@ impl Tree {
           }
           tree.drop_stale_link_focus(id);
         });
+        self.bind_opt(id, props.glyph, "glyph", |tree, id, name| {
+          let mut renamed = false;
+          tree.update_text(id, |text| {
+            renamed = text.set_glyph(Some(name));
+            renamed
+          });
+          if renamed {
+            tree.text_renamed(id);
+          }
+        });
         self.bind_opt(id, props.selectable, "selectable", Tree::set_selectable);
         let hover = props.link_hover_color;
         self.bind_opt(id, hover, "link_hover_color", |tree, id, color| {

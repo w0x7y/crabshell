@@ -163,6 +163,8 @@ pub(crate) struct TextProps {
   /// The plain text, or for a rich text `None` and its spans.
   pub(crate) text: Option<Prop<String>>,
   pub(crate) spans: Option<Prop<Vec<Span>>>,
+  /// A glyph text's glyph name.
+  pub(crate) glyph: Option<Prop<String>>,
   pub(crate) elide: Option<Prop<Elide>>,
   pub(crate) max_lines: Option<Prop<u32>>,
   pub(crate) selectable: Option<Prop<bool>>,
@@ -1013,28 +1015,36 @@ pub struct Text {
 impl Text {
   /// Text showing `text`: a string, or a closure that returns a `String`.
   pub fn new(text: impl IntoProp<String>) -> Text {
-    Text {
-      text: TextProps {
-        text: Some(text.into_prop()),
-        spans: None,
-        elide: None,
-        max_lines: None,
-        selectable: None,
-        on_link: None,
-        link_hover_color: None,
-      },
-      common: Common::default(),
-    }
+    Text::shows(Some(text.into_prop()), None, None)
   }
 
   /// Text made of styled spans: a `Vec<Span>`, or a closure that returns
   /// one. Each span takes what it doesn't set from the text, and
   /// everything else a `Text` takes works the same.
   pub fn rich(spans: impl IntoProp<Vec<Span>>) -> Text {
+    Text::shows(None, Some(spans.into_prop()), None)
+  }
+
+  /// The glyph named `name` in the text's font, such as `"house"` in an
+  /// icon font: a string, or a closure that returns a `String`. The name
+  /// is looked up in the font's `post` or CFF glyph names, the first
+  /// time each is shaped. A name the font lacks shows as text, which a
+  /// font whose ligatures spell its icons draws as one glyph; with any
+  /// other font it is logged.
+  pub fn glyph(name: impl IntoProp<String>) -> Text {
+    Text::shows(None, None, Some(name.into_prop()))
+  }
+
+  fn shows(
+    text: Option<Prop<String>>,
+    spans: Option<Prop<Vec<Span>>>,
+    glyph: Option<Prop<String>>,
+  ) -> Text {
     Text {
       text: TextProps {
-        text: None,
-        spans: Some(spans.into_prop()),
+        text,
+        spans,
+        glyph,
         elide: None,
         max_lines: None,
         selectable: None,

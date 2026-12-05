@@ -20,6 +20,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cosmic_text::fontdb::{self, Database, FaceInfo, ID, Query, Source};
+use cosmic_text::skrifa::{FontRef, GlyphNameSource, MetadataProvider};
 use cosmic_text::{
   Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Command, Ellipsize, EllipsizeHeightLimit, Family,
   FeatureTag, FontFeatures, FontSystem, FontVariations, Hinting, LayoutGlyph, LayoutRun, Metrics,
@@ -126,6 +127,13 @@ pub(crate) const INK_GLYPHS: usize = 4096;
 /// The font system keeps variant IDs alive for the glyphs that use them.
 const FONT_VARIANTS: usize = 128;
 
+/// How many glyph names [`Fonts`] keeps the answer to; past it the cache
+/// starts again.
+const GLYPH_NAMES: usize = 1024;
+
+/// The longest glyph name looked up: the `post` table's limit.
+const GLYPH_NAME_BYTES: usize = 63;
+
 /// Calls `add` with every point where the outline `commands` reach
 /// furthest along either axis.
 fn outline_extremes(commands: &[Command], mut add: impl FnMut(f32, f32)) {
@@ -220,6 +228,9 @@ pub(crate) struct Fonts {
   /// a whole pixel, or `None` if it draws nothing. At most
   /// [`INK_GLYPHS`]; a face ID can be reused once a font is added.
   pub(crate) ink: HashMap<CacheKey, Option<Rect>>,
+  /// The character each glyph name maps to in a face, if any. At most
+  /// [`GLYPH_NAMES`].
+  pub(crate) glyph_names: HashMap<(ID, String), Option<char>>,
   /// Default hinting mode when a `Font` doesn't override it.
   pub(crate) hinting: TextHinting,
   /// Admitted variations by family, weight and slant, empty by default.
@@ -252,6 +263,7 @@ impl Fonts {
       fallback_tried: HashSet::new(),
       bundled: HashMap::new(),
       ink: HashMap::new(),
+      glyph_names: HashMap::new(),
       variants: HashSet::new(),
       variant_limit_logged: false,
       hinting: TextHinting::None,
@@ -410,6 +422,7 @@ impl Fonts {
     // A character a removed face drew is looked up again if it is missing.
     self.fallback_tried.clear();
     self.ink.clear();
+    self.glyph_names.clear();
     FONTS_ADDED.set(FONTS_ADDED.get() + 1);
   }
 
@@ -442,6 +455,32 @@ impl Fonts {
       line_height,
       ink: self.ink(&node),
     }
+  }
+
+  /// The character the glyph named `name` in `font`'s face draws, from
+  /// the names in its `post` or CFF table and its character map. `None`
+  /// for a name over [`GLYPH_NAME_BYTES`], a face without names, or a
+  /// glyph no character maps to.
+  pub(crate) fn glyph(&mut self, font: &Font, name: &str) -> Option<char> {
+    if name.is_empty() || name.len() > GLYPH_NAME_BYTES {
+      return None;
+    }
+    let family = self.family(font)?;
+    let id = self.face(&family, font)?;
+    let key = (id, name.to_owned());
+    if let Some(found) = self.glyph_names.get(&key) {
+      return *found;
+    }
+    let index = self.fonts.db().face(id)?.index;
+    let found = self
+      .fonts
+      .get_font(id, Weight(font.weight))
+      .and_then(|face| named_char(face.data(), index, name));
+    if self.glyph_names.len() >= GLYPH_NAMES {
+      self.glyph_names.clear();
+    }
+    self.glyph_names.insert(key, found);
+    found
   }
 
   /// The face cosmic-text draws `font` from in the family named `name`.
@@ -789,6 +828,21 @@ impl From<Font> for TextStyle {
   }
 }
 
+/// The lowest character that maps to the glyph named `name` in face
+/// `index` of the font file `data`. Names a font only makes up, as
+/// `gid12`, never match.
+fn named_char(data: &[u8], index: u32, name: &str) -> Option<char> {
+  let font = FontRef::from_index(data, index).ok()?;
+  let names = font.glyph_names();
+  if names.source() == GlyphNameSource::Synthesized {
+    return None;
+  }
+  let (glyph, _) = names.iter().find(|(_, found)| found.as_str() == name)?;
+  let chars = font.charmap().mappings();
+  let chars = chars.filter(|&(_, mapped)| mapped == glyph);
+  chars.filter_map(|(ch, _)| char::from_u32(ch)).min()
+}
+
 /// The font a span is shaped in: the text's, bold or italic if it says.
 fn span_font(span: &Span, font: Font) -> Font {
   Font {
@@ -874,6 +928,10 @@ pub(crate) struct TextNode {
   /// first span's attributes, metadata included, so a glyph counts as a
   /// span's only through [`glyph_span`](Self::glyph_span).
   pub(crate) spans: Vec<Span>,
+  /// A glyph text's glyph name, from `Text::glyph`: `content` is the
+  /// character it names in the font, or the name itself for a font whose
+  /// ligatures spell its icons.
+  glyph: Option<String>,
   /// Where each span starts in `content`, in bytes.
   span_starts: Vec<usize>,
   /// Where each of the buffer's lines starts in `content`, in bytes.
@@ -917,6 +975,7 @@ impl TextNode {
     TextNode {
       content: String::new(),
       spans: Vec::new(),
+      glyph: None,
       span_starts: Vec::new(),
       line_starts: Vec::new(),
       elide: Elide::None,
@@ -976,6 +1035,12 @@ impl TextNode {
     changed
   }
 
+  /// Makes this a glyph text showing the glyph named `name`, found when
+  /// it is shaped, since that needs the font.
+  pub(crate) fn set_glyph(&mut self, name: Option<String>) -> bool {
+    self.set(|text| &mut text.glyph, name)
+  }
+
   pub(crate) fn set_elide(&mut self, elide: Elide) -> bool {
     self.set(|text| &mut text.elide, elide)
   }
@@ -1027,6 +1092,15 @@ impl TextNode {
     {
       return false;
     }
+    let named = self.glyph.as_ref().map(|name| {
+      let found = text.glyph(&style.font, name);
+      (name.clone(), found)
+    });
+    if let Some((name, found)) = &named {
+      let content = found.map_or_else(|| name.clone(), String::from);
+      let changed = self.set_content(content);
+      self.forget_selection_if(changed);
+    }
     // The text's own font, then each span's.
     let fonts: Vec<Font> = std::iter::once(style.font)
       .chain(self.spans.iter().map(|span| span_font(span, style.font)))
@@ -1059,6 +1133,17 @@ impl TextNode {
     }
     if gained {
       self.shape(&fonts, &families, &style, text);
+    }
+    // A ligature font draws a name it lacks as one glyph.
+    if let Some((name, None)) = &named
+      && self.runs().map(|run| run.glyphs.len()).sum::<usize>() > 1
+    {
+      let family = style.font.family;
+      tracing::warn!(
+        name = name.get(..GLYPH_NAME_BYTES).unwrap_or(name),
+        family,
+        "no glyph has this name in the font, so the name shows as text"
+      );
     }
     self.line_starts = self
       .buffer
