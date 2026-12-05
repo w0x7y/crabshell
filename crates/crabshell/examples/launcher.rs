@@ -1,7 +1,7 @@
 //! A launcher: a box in the middle of every monitor that takes the
-//! keyboard, with a search field that filters a scrolling list of apps,
-//! and an about window. Type to filter, Up and Down to pick, Enter to
-//! launch; it prints what it would run.
+//! keyboard, with a search field over the installed apps, best match
+//! first with the letters it matched in bold, and an about window. Type
+//! to search, Up and Down to pick, Enter to launch.
 //!
 //! ```sh
 //! cargo run --release -p crabshell --example launcher
@@ -21,39 +21,12 @@ const FIELD: Style = Style::new()
 const ROW: Style = Style::new().padding(4, 8).radius(4.0);
 const PICKED: Style = ROW.background(Color::rgb(0x45, 0x47, 0x5a));
 
-/// What the launcher lists when run on its own.
-const APPS: &[&str] = &[
-  "firefox",
-  "files",
-  "foot",
-  "gimp",
-  "inkscape",
-  "kitty",
-  "krita",
-  "libreoffice",
-  "mpv",
-  "neovim",
-  "obs",
-  "pavucontrol",
-  "signal",
-  "steam",
-  "thunderbird",
-  "vlc",
-];
-
 #[allow(dead_code, reason = "the tests build the launcher, not main")]
 fn main() {
   crabshell::run(|cx| {
     let about = cx.signal(false);
     cx.floating(about_window(about));
-    cx.per_output(move |cx, output| {
-      launcher(
-        cx,
-        output,
-        APPS.iter().map(|app| app.to_string()).collect(),
-        about,
-      )
-    });
+    cx.per_output(move |cx, output| launcher(cx, output, about));
   });
 }
 
@@ -69,17 +42,14 @@ pub fn about_window(about: Signal<bool>) -> FloatingWindow {
     .child(Text::new("crabshell, a rust replacement for quickshell"))
 }
 
-/// The launcher on `output`, listing `apps`.
-pub fn launcher(cx: &Cx, output: &Output, apps: Vec<String>, about: Signal<bool>) -> PanelWindow {
+/// The launcher on `output`.
+pub fn launcher(cx: &Cx, output: &Output, about: Signal<bool>) -> PanelWindow {
+  let entries = cx.desktop_entries();
   let query = cx.signal(String::new());
   let picked = cx.signal(0_usize);
-  let shown = cx.memo(move || {
-    let query = query.get().to_lowercase();
-    apps
-      .iter()
-      .filter(|app| app.contains(&query))
-      .cloned()
-      .collect::<Vec<_>>()
+  let shown = cx.memo({
+    let entries = entries.clone();
+    move || entries.search(&query.get())
   });
   // A new query starts at the top of what it finds.
   cx.effect(move || {
@@ -87,8 +57,8 @@ pub fn launcher(cx: &Cx, output: &Output, apps: Vec<String>, about: Signal<bool>
     picked.set(0);
   });
   let launch = move || {
-    if let Some(app) = shown.with(|apps| apps.get(picked.get_untracked()).cloned()) {
-      println!("launching {app}");
+    if let Some(id) = shown.with(|apps| Some(apps.get(picked.get_untracked())?.id.clone())) {
+      entries.launch(&id);
     }
   };
   PanelWindow::new(output)
@@ -130,17 +100,35 @@ pub fn launcher(cx: &Cx, output: &Output, apps: Vec<String>, about: Signal<bool>
         .child(
           ListView::new(
             move || shown.get(),
-            |app| app.clone(),
+            |app| app.id.clone(),
             move |_, app| {
+              // shortcut: an entry's icon is a theme name or a file, told apart by
+              // hand as overview.rs does; a `DesktopEntry::icon_source()` would do it.
+              let icon = move || {
+                let icon = app.get().icon;
+                if icon.starts_with('/') {
+                  IconSource::File(icon.into())
+                } else {
+                  IconSource::Name(icon)
+                }
+              };
               Row::new()
                 .gap(8)
                 .align(Align::Center)
                 .style(move || {
-                  let here = shown.with(|apps| apps.get(picked.get()) == Some(&app.get()));
+                  let here = shown.with(|apps| {
+                    apps.get(picked.get()).map(|picked| &picked.id) == Some(&app.get().id)
+                  });
                   if here { PICKED } else { ROW }
                 })
-                .child(Icon::new("application-x-executable").size(16))
-                .child(Text::new(move || app.get()))
+                .child(
+                  Icon::new(icon)
+                    .fallback("application-x-executable")
+                    .size(16),
+                )
+                .child(Text::rich(move || {
+                  DesktopEntries::highlighted(&query.get(), &app.get().name, Span::default().bold())
+                }))
             },
           )
           .row_height(28)

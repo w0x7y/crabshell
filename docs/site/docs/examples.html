@@ -210,14 +210,19 @@ $ cargo run --release -p crabshell --example counter</code></pre>
         </figure>
         <p>
           A box in the middle of every monitor that takes the keyboard. Type to
-          filter, press Up and Down to pick, and Enter to launch. An about
-          button opens a floating window.
+          search the installed apps, best match first with the letters it
+          matched in bold, press Up and Down to pick, and Enter to launch. An
+          about button opens a floating window.
         </p>
         <p>
           It shows <code>KeyboardFocus::Exclusive</code>,
           <a href="widgets.html#textinput"><code>TextInput</code></a
           >, a window's <a href="input.html#keys"><code>on_key</code></a
-          >, a memo that filters,
+          >,
+          <a href="system.html#desktop-entries"
+            ><code>DesktopEntries::search</code></a
+          >
+          and <code>highlighted</code>, a memo of the results,
           <a href="widgets.html#listview"><code>ListView</code></a> with
           <code>current</code>, and a
           <a href="windows.html#floating"><code>FloatingWindow</code></a

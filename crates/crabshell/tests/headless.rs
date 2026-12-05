@@ -4035,16 +4035,50 @@ fn cx_outputs_lists_each_output_and_follows_its_changes() {
   assert_eq!(runtime.node_count(), before, "everything it made is freed");
 }
 
-/// 500 apps: the example's names, numbered.
-fn many_apps() -> Vec<String> {
-  (0..500)
-    .map(|n| {
+/// What the launcher lists, in a temporary directory: 500 apps, the
+/// names of eight numbered, and private XDG directories so the user's own
+/// apps and launch counts never show.
+struct LauncherApps {
+  dir: PathBuf,
+}
+
+impl LauncherApps {
+  fn new() -> LauncherApps {
+    let dir = std::env::temp_dir().join(format!("crabshell-launcher-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let apps = dir.join("data/applications");
+    std::fs::create_dir_all(&apps).expect("the applications directory");
+    std::fs::create_dir_all(dir.join("none")).expect("an empty data directory");
+    for n in 0..500 {
       let name = [
         "firefox", "files", "foot", "gimp", "kitty", "mpv", "obs", "vlc",
       ][n % 8];
-      format!("{name} {}", n / 8 + 1)
-    })
-    .collect()
+      let number = n / 8 + 1;
+      std::fs::write(
+        apps.join(format!("{name}-{number}.desktop")),
+        format!(
+          "[Desktop Entry]\nType=Application\nName={name} {number}\n\
+           Icon=application-x-executable\nExec=true\n"
+        ),
+      )
+      .expect("a desktop entry");
+    }
+    LauncherApps { dir }
+  }
+
+  fn env(&self) -> Vec<(&'static str, PathBuf)> {
+    vec![
+      ("XDG_DATA_HOME", self.dir.join("data")),
+      ("XDG_DATA_DIRS", self.dir.join("none")),
+      ("XDG_STATE_HOME", self.dir.join("state")),
+    ]
+  }
+}
+
+impl Drop for LauncherApps {
+  fn drop(&mut self) {
+    let _ = std::fs::remove_dir_all(&self.dir);
+  }
 }
 
 /// A shell showing the launcher example on every output, with its about
@@ -4055,7 +4089,7 @@ fn start_launcher(sway: &Sway) -> (Shell, VirtualKeyboard) {
   let shell = Shell::new(sway.connect(), |cx| {
     let about = cx.signal(false);
     cx.floating(launcher::about_window(about));
-    cx.per_output(move |cx, output| launcher::launcher(cx, output, many_apps(), about));
+    cx.per_output(move |cx, output| launcher::launcher(cx, output, about));
   })
   .expect("the root closure runs");
   (shell, keyboard)
@@ -4127,14 +4161,24 @@ fn launcher_part(shot: &Image, factor: f32) -> Image {
 #[test]
 #[ignore = "needs headless Sway"]
 fn the_launcher_types_scrolls_opens_windows_and_matches_its_goldens() {
+  // The shell finds its apps through the environment, so the test runs
+  // again in a child given private ones.
+  if std::env::var_os(CHILD).is_none() {
+    let apps = LauncherApps::new();
+    let status = this_as_shell("the_launcher_types_scrolls_opens_windows_and_matches_its_goldens")
+      .env(CHILD, "launcher")
+      .envs(apps.env())
+      .status()
+      .expect("the test binary runs again");
+    assert!(status.success(), "the launcher test failed in its child");
+    return;
+  }
   for (scale, factor, suffix) in [("1", 1.0, "1x"), ("1.5", 1.5, "1.5x"), ("2", 2.0, "2x")] {
     let sway = Sway::start();
     sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
     let (mut shell, _keyboard) = start_launcher(&sway);
-    run_until(&mut shell, "the launcher", |platform| {
-      launcher_window(platform)
-        .and_then(|id| platform.window_info(id))
-        .is_some_and(|info| info.commits > 0)
+    run_until(&mut shell, "the launcher's apps", |platform| {
+      !launcher_rows(platform).is_empty()
     });
     settle(&mut shell);
     check_golden(
@@ -4149,15 +4193,14 @@ fn the_launcher_types_scrolls_opens_windows_and_matches_its_goldens() {
   let runtime = Runtime::current();
   let (mut shell, mut keyboard) = start_launcher(&sway);
   let mut pointer = VirtualPointer::new(&sway);
-  run_until(&mut shell, "the launcher", |platform| {
-    launcher_window(platform)
-      .and_then(|id| platform.window_info(id))
-      .is_some_and(|info| info.commits > 0)
+  run_until(&mut shell, "the launcher's apps", |platform| {
+    !launcher_rows(platform).is_empty()
   });
   settle(&mut shell);
+  // An empty query lists them all by name.
   assert_eq!(
     launcher_rows(shell.platform()).first().map(String::as_str),
-    Some("firefox 1")
+    Some("files 1")
   );
 
   // Typing filters within one frame a key.
