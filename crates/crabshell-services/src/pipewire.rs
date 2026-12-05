@@ -125,6 +125,7 @@ pub struct PipeWire {
   links: ReadSignal<Vec<PwLink>>,
   link_groups: ReadSignal<Vec<PwLinkGroup>>,
   screencasts: ReadSignal<Vec<PwNode>>,
+  sources_in_use: ReadSignal<Vec<PwNode>>,
   /// Empty and never set, for a tracker on a context that went.
   no_links: Memo<Vec<PwLinkGroup>>,
 }
@@ -189,6 +190,14 @@ impl PipeWire {
   pub fn screencasts(&self) -> ReadSignal<Vec<PwNode>> {
     self.screencasts
   }
+
+  /// The audio sources, such as microphones, that a program records
+  /// from: an `Audio/Source` node linked to a program's stream, whether
+  /// sound flows or the stream is paused, for a "mic in use" sign. A
+  /// `cx.audio().peaks` meter on a source counts too.
+  pub fn sources_in_use(&self) -> ReadSignal<Vec<PwNode>> {
+    self.sources_in_use
+  }
 }
 
 /// `cx.pipewire()`.
@@ -204,6 +213,7 @@ pub(crate) fn pipewire(cx: &Cx) -> PipeWire {
       links: cx.signal(Vec::new()).read_only(),
       link_groups: cx.signal(Vec::new()).read_only(),
       screencasts: cx.signal(Vec::new()).read_only(),
+      sources_in_use: cx.signal(Vec::new()).read_only(),
       no_links: cx.memo(Vec::new),
     };
   };
@@ -217,6 +227,7 @@ pub(crate) fn pipewire(cx: &Cx) -> PipeWire {
     links: signals.links.read_only(),
     link_groups: signals.link_groups.read_only(),
     screencasts: signals.screencasts.read_only(),
+    sources_in_use: signals.sources_in_use.read_only(),
     no_links,
   }
 }
@@ -227,6 +238,7 @@ struct Signals {
   links: Signal<Vec<PwLink>>,
   link_groups: Signal<Vec<PwLinkGroup>>,
   screencasts: Signal<Vec<PwNode>>,
+  sources_in_use: Signal<Vec<PwNode>>,
 }
 
 /// The one PipeWire connection of a shell, started on first use.
@@ -323,6 +335,7 @@ impl Service {
         links: root.signal(Vec::new()),
         link_groups: root.signal(Vec::new()),
         screencasts: root.signal(Vec::new()),
+        sources_in_use: root.signal(Vec::new()),
       };
       *self.state.borrow_mut() = Some(State {
         signals,
@@ -795,6 +808,18 @@ impl Graph {
     set_changed(
       signals.screencasts,
       screencasts.map(|node| node.node.clone()).collect(),
+    );
+    let stream = |id: u32| self.nodes.get(&id).is_some_and(|node| node.node.is_stream);
+    let recorded = |node: &&Node| {
+      node.node.media_class.starts_with("Audio/Source")
+        && groups
+          .iter()
+          .any(|group| group.output_node == node.node.id && stream(group.input_node))
+    };
+    let recorded = self.nodes.values().filter(recorded);
+    set_changed(
+      signals.sources_in_use,
+      recorded.map(|node| node.node.clone()).collect(),
     );
     set_changed(signals.links, links);
     set_changed(signals.link_groups, groups);

@@ -891,6 +891,13 @@ cx.effect(move || {
         <pre><code class="rs">let sharing = cx.pipewire().screencasts();
 Text::new(move || if sharing.get().is_empty() { "" } else { "sharing" }.to_owned())</code></pre>
         <p>
+          <code>sources_in_use()</code> does the same for sound: the microphones
+          and other audio sources a program records from, paused or not, for a
+          "mic in use" sign.
+        </p>
+        <pre><code class="rs">let mics = cx.pipewire().sources_in_use();
+Text::new(move || if mics.with(Vec::is_empty) { "" } else { "mic" }.to_owned())</code></pre>
+        <p>
           <code>node_links(node)</code> gives the links to or from one node;
           call <code>cx.pipewire()</code> inside the row that shows it. Volume
           and sinks stay with <a href="#audio"><code>cx.audio()</code></a

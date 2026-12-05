@@ -785,6 +785,40 @@ fn a_program_s_captured_video_source_is_a_screencast() {
 }
 
 #[test]
+fn a_source_a_program_records_from_is_in_use() {
+  let fake = FakePipeWire::new();
+  let (mut shell, pipewire, mut peer) = connect(&fake, |peer| {
+    peer.node(80, &[("node.name", "mic"), ("media.class", "Audio/Source")]);
+    peer.node(
+      81,
+      &[("node.name", "speakers"), ("media.class", "Audio/Sink")],
+    );
+    peer.node(
+      82,
+      &[
+        ("node.name", "discord"),
+        ("media.class", "Stream/Input/Audio"),
+      ],
+    );
+    peer.node(83, &[("node.name", "echo"), ("media.class", "Audio/Sink")]);
+    // A source feeding a device, not a program, isn't recording.
+    peer.link(90, (80, 1), (83, 2), 4);
+  });
+  assert!(pipewire.sources_in_use().get_untracked().is_empty());
+  peer.link(91, (80, 3), (82, 4), 3);
+  run(&mut shell, &mut peer);
+  let mic = node(80, "mic", "mic", "Audio/Source");
+  assert_eq!(
+    pipewire.sources_in_use().get_untracked(),
+    vec![mic],
+    "paused counts"
+  );
+  peer.remove(91);
+  run(&mut shell, &mut peer);
+  assert!(pipewire.sources_in_use().get_untracked().is_empty());
+}
+
+#[test]
 fn past_the_object_cap_globals_are_skipped_and_held_back_binds_still_go() {
   let fake = FakePipeWire::new();
   let mut shell = Harness::new(fake.config());
