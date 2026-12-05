@@ -718,6 +718,106 @@ fn outputs_tell_their_place_size_scale_and_turn_and_each_change() {
   assert_eq!(*shell.removed.borrow(), ["HEADLESS-2"]);
 }
 
+/// `name`'s work area, once the compositor configured its probe.
+fn work_area(platform: &Platform, name: &str) -> Option<(u32, u32)> {
+  output_named(platform, name).and_then(|output| output.work_area)
+}
+
+/// The work area follows the bar's exclusive zone as it gives it up and
+/// takes it back, and outputs plugged in, turned off and on, and
+/// unplugged.
+#[test]
+#[ignore = "needs headless Sway"]
+fn the_work_area_follows_exclusive_zones_and_outputs() {
+  let sway = Sway::start();
+  sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1"]);
+  let mut shell = Shell::new(&sway);
+  shell.wait_for_bar("HEADLESS-1");
+  let watch = shell.event_loop.platform().watch_work_areas();
+  let area = |want: (u32, u32)| {
+    move |platform: &mut Platform| work_area(platform, "HEADLESS-1") == Some(want)
+  };
+  // The bar's zone of 30 is taken off the top.
+  run_until(&mut shell.event_loop, "the work area", area((1920, 1050)));
+  shell.event_loop.platform().set_alone(false);
+  run_until(
+    &mut shell.event_loop,
+    "the zone given up",
+    area((1920, 1080)),
+  );
+  shell.event_loop.platform().set_alone(true);
+  run_until(
+    &mut shell.event_loop,
+    "the zone taken back",
+    area((1920, 1050)),
+  );
+
+  sway.msg(&["create_output"]);
+  shell.wait_for_bar("HEADLESS-2");
+  run_until(
+    &mut shell.event_loop,
+    "HEADLESS-2's work area",
+    |platform| work_area(platform, "HEADLESS-2").is_some(),
+  );
+  assert_eq!(shell.event_loop.platform().work_area_probes(), 2);
+  // Turned off and on, it is announced again under the same name.
+  sway.msg(&["output", "HEADLESS-2", "disable"]);
+  run_until(&mut shell.event_loop, "HEADLESS-2 off", |platform| {
+    output_named(platform, "HEADLESS-2").is_none() && platform.work_area_probes() == 1
+  });
+  sway.msg(&["output", "HEADLESS-2", "enable"]);
+  run_until(
+    &mut shell.event_loop,
+    "HEADLESS-2's work area again",
+    |platform| work_area(platform, "HEADLESS-2").is_some() && platform.work_area_probes() == 2,
+  );
+  sway.msg(&["output", "HEADLESS-2", "unplug"]);
+  run_until(&mut shell.event_loop, "HEADLESS-2 unplugged", |platform| {
+    output_named(platform, "HEADLESS-2").is_none() && platform.work_area_probes() == 1
+  });
+  assert_eq!(
+    work_area(shell.event_loop.platform(), "HEADLESS-1"),
+    Some((1920, 1050))
+  );
+
+  shell.event_loop.platform().unwatch_work_areas(watch);
+  settle(&mut shell.event_loop);
+  let platform = shell.event_loop.platform();
+  assert_eq!(platform.work_area_probes(), 0);
+  assert_eq!(work_area(platform, "HEADLESS-1"), None);
+}
+
+/// A probe is configured when the work area changes, and not otherwise:
+/// a bar watching it at rest hears nothing.
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_work_area_watch_at_rest_wakes_nothing() {
+  let sway = Sway::start();
+  let mut shell = Shell::new(&sway);
+  let id = shell.wait_for_bar("HEADLESS-1");
+  let _watch = shell.event_loop.platform().watch_work_areas();
+  run_until(&mut shell.event_loop, "the work area", |platform| {
+    work_area(platform, "HEADLESS-1").is_some()
+  });
+  settle(&mut shell.event_loop);
+  let platform = shell.event_loop.platform();
+  let commits = platform.window_info(id).map(|info| info.commits);
+  let wakeups = platform.stats().wayland_wakeups;
+  for _ in 0..20 {
+    shell
+      .event_loop
+      .dispatch(Some(Duration::from_millis(100)))
+      .expect("the connection works");
+  }
+  let platform = shell.event_loop.platform();
+  assert_eq!(platform.window_info(id).map(|info| info.commits), commits);
+  assert_eq!(
+    platform.stats().wayland_wakeups,
+    wakeups,
+    "the compositor sent nothing in two idle seconds"
+  );
+}
+
 /// The button's rectangle in the bar, in logical pixels.
 fn button_rect(platform: &Platform, id: WindowId) -> Rect {
   let (_, window) = platform

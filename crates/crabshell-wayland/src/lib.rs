@@ -79,6 +79,7 @@ mod text_input;
 mod toplevels;
 mod windows;
 mod windowsets;
+mod work_area;
 
 #[cfg(test)]
 mod tests;
@@ -95,3 +96,4 @@ pub use outputs::{Mode, OutputInfo};
 pub use platform::{Error, EventLoop, Platform, Snapshot, Stats, WindowInfo};
 pub use windows::WindowId;
 pub use windowsets::{Windowset, WindowsetProjection};
+pub use work_area::WorkAreaWatch;

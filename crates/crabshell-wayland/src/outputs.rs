@@ -49,6 +49,12 @@ pub struct OutputInfo {
   pub transform: Turn,
   /// Horizontal LCD subpixel layout after `transform`, from `wl_output.subpixel`.
   pub subpixel: SubpixelOrder,
+  /// The size in logical pixels other layers' exclusive zones leave, what
+  /// a window anchored to all four edges gets, while
+  /// [`Platform::watch_work_areas`](crate::Platform::watch_work_areas)
+  /// keeps it; `None` until the compositor says and while no watch is on.
+  /// The compositor places such a window in it, so it has no position.
+  pub work_area: Option<(u32, u32)>,
 }
 
 /// An output's mode.
@@ -92,6 +98,7 @@ pub(crate) fn describe(info: &output::OutputInfo, fractional: bool) -> Option<Ou
     height_mm: millimeters(info.physical_size.1),
     transform,
     subpixel: subpixel_order(info.subpixel, transform),
+    work_area: None,
   })
 }
 

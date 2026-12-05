@@ -128,6 +128,7 @@ fn only_what_differs_is_told_as_a_change() {
     height_mm: 0,
     transform: UPRIGHT,
     subpixel: crabshell_ui::SubpixelOrder::None,
+    work_area: None,
   };
   // A `done` that says what was said before changes nothing.
   let same = known.clone();

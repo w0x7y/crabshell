@@ -81,5 +81,6 @@ fn output(name: &str) -> crate::OutputInfo {
     height_mm: 0,
     transform: crabshell_render::Turn::default(),
     subpixel: crabshell_ui::SubpixelOrder::None,
+    work_area: None,
   }
 }

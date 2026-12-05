@@ -17,8 +17,8 @@ use crabshell_ui::{
   Output, PanelWindow, PopupWindow, Rect, Region, Row, ScrollView, SessionLock, Stack, Style, Text,
   TextInput, Window,
 };
-use crabshell_wayland::{EventLoop, RenderBackend, WindowId, Windowset};
-use fake::{Fake, Globals};
+use crabshell_wayland::{Event, EventLoop, OutputInfo, RenderBackend, WindowId, Windowset};
+use fake::{Fake, Globals, State};
 use smithay_client_toolkit::reexports::client::Connection;
 use wayland_protocols::ext::workspace::v1::server::ext_workspace_handle_v1::WorkspaceCapabilities as Can;
 
@@ -1982,4 +1982,97 @@ fn night_light_waits_until_the_shell_runs_alone() {
   wait(&mut event_loop, "the outputs tinted", |event_loop| {
     event_loop.platform().night_light_outputs() == 2
   });
+}
+
+/// Each output's work area while a watch is on, `None` otherwise, by name.
+fn work_areas(event_loop: &mut EventLoop) -> Vec<(String, Option<(u32, u32)>)> {
+  let outputs = event_loop.platform().outputs();
+  outputs.map(|o| (o.name.clone(), o.work_area)).collect()
+}
+
+#[test]
+fn a_work_area_watch_probes_each_output_and_ends_with_its_probes() {
+  let (fake, mut event_loop) = connect(Globals {
+    toplevels: true,
+    late_output: true,
+    ..Globals::default()
+  });
+  let changed: Rc<RefCell<Vec<OutputInfo>>> = Rc::default();
+  let heard = Rc::clone(&changed);
+  event_loop.platform().on_event(move |_, event| {
+    if let Event::OutputChanged(info) = event {
+      heard.borrow_mut().push(info.clone());
+    }
+  });
+  assert_eq!(event_loop.platform().work_area_probes(), 0, "none unasked");
+  let watch = event_loop.platform().watch_work_areas();
+  // FAKE-2 is announced after the watch began.
+  let full = Some((640, 480));
+  wait(&mut event_loop, "both work areas", |event_loop| {
+    work_areas(event_loop)
+      == [
+        (String::from("FAKE-1"), full),
+        (String::from("FAKE-2"), full),
+      ]
+  });
+  assert_eq!(event_loop.platform().work_area_probes(), 2);
+  // Another layer takes 30 at the top: the compositor configures again.
+  fake.run(|state| state.configure_layer(0, 640, 450));
+  wait(&mut event_loop, "the smaller work area", |event_loop| {
+    work_areas(event_loop)[0].1 == Some((640, 450))
+  });
+  let told = changed.borrow().last().cloned().expect("told");
+  assert_eq!(
+    (told.name.as_str(), told.work_area),
+    ("FAKE-1", Some((640, 450)))
+  );
+  // wl_output doesn't say the work area, so describing it again keeps it.
+  fake.run(State::describe_again);
+  run_for(&mut event_loop, Duration::from_millis(50));
+  assert_eq!(work_areas(&mut event_loop)[0].1, Some((640, 450)));
+  // A side of 0 can't be a work area.
+  fake.run(|state| state.configure_layer(0, 0, 0));
+  wait(&mut event_loop, "an unknown work area", |event_loop| {
+    work_areas(event_loop)[0].1.is_none()
+  });
+  // A probe only asks for its first configure: nothing is drawn.
+  let lines = fake.log();
+  let commits = lines.iter().filter(|line| *line == "layer commit");
+  assert_eq!(commits.count(), 2, "{lines:?}");
+  event_loop.platform().unwatch_work_areas(watch);
+  wait(&mut event_loop, "the probes destroyed", |_| {
+    let lines = fake.log();
+    lines
+      .iter()
+      .filter(|line| *line == "layer destroyed")
+      .count()
+      == 2
+  });
+  assert_eq!(event_loop.platform().work_area_probes(), 0);
+  assert!(
+    work_areas(&mut event_loop)
+      .iter()
+      .all(|(_, area)| area.is_none())
+  );
+}
+
+#[test]
+fn work_area_watches_share_the_probes_until_the_last_ends() {
+  let (_fake, mut event_loop) = connect(Globals::default());
+  wait(&mut event_loop, "FAKE-1", |event_loop| {
+    event_loop.platform().outputs().count() == 1
+  });
+  // Watched after the output was announced.
+  let first = event_loop.platform().watch_work_areas();
+  let second = event_loop.platform().watch_work_areas();
+  wait(&mut event_loop, "the work area", |event_loop| {
+    work_areas(event_loop) == [(String::from("FAKE-1"), Some((640, 480)))]
+  });
+  assert_eq!(event_loop.platform().work_area_probes(), 1);
+  event_loop.platform().unwatch_work_areas(first);
+  run_for(&mut event_loop, Duration::from_millis(50));
+  assert_eq!(event_loop.platform().work_area_probes(), 1);
+  assert_eq!(work_areas(&mut event_loop)[0].1, Some((640, 480)));
+  event_loop.platform().unwatch_work_areas(second);
+  assert_eq!(event_loop.platform().work_area_probes(), 0);
 }

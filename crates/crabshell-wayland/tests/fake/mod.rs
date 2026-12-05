@@ -333,6 +333,24 @@ impl State {
     layers.nth(index).expect("a panel").clone()
   }
 
+  /// Configures the layer surface made `index`th at `width` by `height`,
+  /// as a compositor does when another layer's exclusive zone changes.
+  pub fn configure_layer(&mut self, index: usize, width: u32, height: u32) {
+    let surface = self.layer(index);
+    let data = surface.data::<Mutex<Surface>>().expect("a surface's data");
+    let layer = data.lock().expect("a surface").layer.clone();
+    let serial = self.serial();
+    layer
+      .expect("a layer surface")
+      .configure(serial, width, height);
+  }
+
+  /// Describes `FAKE-1` again, unchanged, as a compositor may after any
+  /// change to it.
+  pub fn describe_again(&mut self) {
+    describe(&self.outputs[0], self.globals.scale.max(1), "FAKE-1");
+  }
+
   /// Releases every buffer shown, and from now on each as it is
   /// committed, as a compositor that copies them does.
   pub fn copy_buffers(&mut self) {

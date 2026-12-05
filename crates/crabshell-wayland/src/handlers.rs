@@ -40,7 +40,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
 use crate::events::Event;
 use crate::keyboard::SeatKeyboard;
-use crate::outputs::replace;
+use crate::outputs::{OutputInfo, replace};
 use crate::platform::{ActivePinch, Platform, SeatPointer, SeatTouch};
 use crate::pointer::{self, Cursor, Input, Touch};
 use crate::scale::Scale;
@@ -170,6 +170,9 @@ impl LayerShellHandler for Platform {
   /// unplugged. The window is dropped with its owner, then the listener
   /// hears of it.
   fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+    if self.probe_closed(layer) {
+      return;
+    }
     let Some(id) = self.by_layer(layer).map(|entry| entry.id) else {
       return;
     };
@@ -187,6 +190,9 @@ impl LayerShellHandler for Platform {
     configure: LayerSurfaceConfigure,
     _: u32,
   ) {
+    if self.probe_configured(layer, configure.new_size) {
+      return;
+    }
     let Some(Entry {
       window,
       surface: Some(ours),
@@ -221,6 +227,7 @@ impl OutputHandler for Platform {
     self.known.push((output.clone(), info.clone()));
     self.lock_output(&output);
     self.gamma_output(&output);
+    self.probe_output(&output);
     self.notify(Event::OutputAdded(info));
   }
 
@@ -235,6 +242,11 @@ impl OutputHandler for Platform {
     self.windowsets.output_changed(&output);
     match self.known.iter_mut().find(|(known, _)| *known == output) {
       Some((_, known)) => {
+        // wl_output doesn't tell the work area; the probe does.
+        let info = OutputInfo {
+          work_area: known.work_area,
+          ..info
+        };
         if let Some(info) = replace(known, info) {
           self.notify(Event::OutputChanged(info));
         }
@@ -244,6 +256,7 @@ impl OutputHandler for Platform {
         self.known.push((output.clone(), info.clone()));
         self.lock_output(&output);
         self.gamma_output(&output);
+        self.probe_output(&output);
         self.notify(Event::OutputAdded(info));
       }
     }
@@ -257,6 +270,7 @@ impl OutputHandler for Platform {
     };
     let (_, info) = self.known.remove(index);
     self.gamma_output_gone(&output);
+    self.probe_gone(&output);
     self.foreign.output_changed(&output);
     self.windowsets.output_changed(&output);
     let dropped = self.windows.drop_output(&output, &info.name);

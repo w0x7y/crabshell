@@ -57,6 +57,7 @@ use crate::surface::{self, FIRST_FRAME_HOLD, Role, Surface};
 use crate::text_input::SeatTextInput;
 use crate::windows::{Entry, WindowId, Windows};
 use crate::windowsets::Windowsets;
+use crate::work_area::WorkAreas;
 use smithay_client_toolkit::data_device_manager::DataDeviceManagerState;
 use smithay_client_toolkit::data_device_manager::data_device::DataDevice;
 use smithay_client_toolkit::primary_selection::PrimarySelectionManagerState;
@@ -334,7 +335,7 @@ pub struct Platform {
   runtime: Runtime,
   pub(crate) registry: RegistryState,
   pub(crate) compositor: CompositorState,
-  layer_shell: LayerShell,
+  pub(crate) layer_shell: LayerShell,
   pub(crate) xdg: XdgShell,
   pub(crate) shm: Shm,
   pub(crate) outputs: OutputState,
@@ -391,6 +392,8 @@ pub struct Platform {
   pub(crate) locks: Locks,
   /// Night light's gamma controls.
   pub(crate) gamma: Gamma,
+  /// Each output's work-area probe, while a watch is on.
+  pub(crate) work_areas: WorkAreas,
   /// What screencopy views show.
   pub(crate) captures: Captures,
   pub(crate) text_inputs: Vec<SeatTextInput>,
@@ -537,6 +540,7 @@ impl Platform {
       windowsets: Windowsets::default(),
       locks,
       gamma,
+      work_areas: WorkAreas::default(),
       captures: Captures::default(),
       data_devices_manager,
       data_devices: Vec::new(),
