@@ -335,6 +335,14 @@ impl Animate for Fragile {
   fn lerp(&self, _: &Fragile, _: f32) -> Fragile {
     panic!("lerp failure")
   }
+
+  fn numbers(&self, out: &mut Vec<f32>) {
+    self.0.numbers(out);
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Fragile {
+    Fragile(self.0.with_numbers(numbers))
+  }
 }
 
 #[test]
@@ -891,14 +899,12 @@ fn a_moving_spring_sent_to_infinity_stops_running_at_once() {
   target.set(f32::INFINITY);
   h.runtime.flush();
   assert!(!x.running().get(), "it jumped");
-  // A finite target before the next tick keeps the step on the clock.
+  // From infinity there is no distance to spring over, so it jumps again.
   target.set(5.0);
   h.runtime.flush();
-  assert!(x.running().get());
-  let (_, stopped) = run_for(start + Duration::from_millis(32), 3000, x.value());
-  assert!(stopped.is_some());
   assert!(!x.running().get());
   assert_eq!(x.value().get(), 5.0);
+  assert!(!tick(start, 32), "and the clock stops");
 }
 
 #[test]
@@ -1054,13 +1060,8 @@ fn a_target_or_spring_that_isnt_finite_jumps_and_stops() {
 
   target.set(5.0);
   h.runtime.flush();
-  assert!(animating(), "a finite target moves again");
-  let (_, stopped) = run_for(start + Duration::from_millis(48), 1000, x);
-  assert!(
-    stopped.is_some(),
-    "landing at once from where it can't move"
-  );
-  assert_eq!(x.get(), 5.0);
+  assert_eq!(x.get(), 5.0, "landing at once from where it can't move");
+  assert!(!tick(start, 48));
 }
 
 #[test]

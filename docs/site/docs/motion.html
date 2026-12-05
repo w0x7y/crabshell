@@ -227,23 +227,35 @@ PanelWindow::new().on_key(move |_cx, event| {
 );</code></pre>
         <h2 id="springs">Springs</h2>
         <p>
-          <code>cx.spring(target, spring)</code> follows an <code>f32</code> on
-          a spring, which keeps its speed when the target moves.
+          <code>Transition::spring(spring)</code> moves on a spring, as Qt's
+          <code>SpringAnimation</code>, instead of over a set time. The value
+          runs real physics, so a new target while it moves keeps its speed.
           <code>Spring::new(stiffness, damping)</code> takes how hard it pulls
           and its damping ratio: 1 never passes the target, less bounces.
           <code>.mass(m)</code> makes it slower and bouncier, and
           <code>.epsilon(e)</code> says how close counts as there, 0.001 by
           default; Qt suggests 0.25 for pixels, which settles sooner.
           <code>Spring::default()</code> is 700 and 0.9, Material 3's standard
-          spatial spring. It runs true physics and lands exactly on the target
-          the frame it settles, when the clock stops.
+          spatial spring.
         </p>
-        <pre><code class="rs">let x = cx.spring(move || target.get(), Spring::new(700.0, 0.9));
-x.value();     // the ReadSignal&lt;f32&gt;
-x.running();   // true until the value rests</code></pre>
+        <pre><code class="rs">const BOUNCE: Transition = Transition::spring(Spring::new(380.0, 0.8));
+
+let x = cx.animate(move || target.get(), BOUNCE);
+let p = cx.spring(move || spot.get(), Spring::default()); // the same, as an Animation</code></pre>
         <p>
-          It gives an <code>Animation&lt;f32&gt;</code>, as
-          <code>cx.animation</code> does.
+          It ends the frame every number is within <code>epsilon</code> of the
+          target and moving slower than ten <code>epsilon</code>s a second,
+          lands exactly on it, and the clock stops. <code>ms</code> and
+          <code>easing</code> are ignored; <code>delay</code> and
+          <code>max_fps</code> apply. <code>cx.animate</code>,
+          <code>cx.animation</code> and <code>cx.spring</code> keep their speed
+          through a new target. Sequence steps, cycles, style fades and the rest
+          start from rest each time, over the time the spring takes to settle.
+        </p>
+        <p>
+          Your own <code>Animate</code> type lists its numbers for a spring with
+          <code>numbers</code> and reads them back with
+          <code>with_numbers</code>; see the <code>Animate</code> docs.
         </p>
         <h2 id="cycles">Cycles</h2>
         <p>

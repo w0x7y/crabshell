@@ -858,6 +858,18 @@ impl Animate for Frame {
       size: self.size.lerp(&to.size, t),
     }
   }
+
+  fn numbers(&self, out: &mut Vec<f32>) {
+    self.at.numbers(out);
+    self.size.numbers(out);
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Frame {
+    Frame {
+      at: self.at.with_numbers(numbers),
+      size: self.size.with_numbers(numbers),
+    }
+  }
 }
 
 /// A box drawn in `style` at `spot`, behind what follows it. A new target

@@ -544,6 +544,14 @@ impl crate::Animate for Touchy {
   fn lerp(&self, to: &Touchy, t: f32) -> Touchy {
     Touchy(self.0 + (to.0 - self.0) * t)
   }
+
+  fn numbers(&self, out: &mut Vec<f32>) {
+    out.push(self.0);
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Touchy {
+    Touchy(numbers.next().copied().unwrap_or(self.0))
+  }
 }
 
 #[test]

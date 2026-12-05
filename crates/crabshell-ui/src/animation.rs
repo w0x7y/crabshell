@@ -293,6 +293,9 @@ pub struct Transition {
   /// The most frames a second it shows, or 0, the default, for one each
   /// frame the display draws. See [`max_fps`](Self::max_fps).
   pub max_fps: u32,
+  /// The spring it moves on instead of `ms` and `easing`, if any. See
+  /// [`Transition::spring`].
+  pub spring: Option<Spring>,
 }
 
 impl Transition {
@@ -304,6 +307,48 @@ impl Transition {
       delay: 0,
       alternate: false,
       max_fps: 0,
+      spring: None,
+    }
+  }
+
+  /// A transition on `spring`, as Qt's `SpringAnimation`: it moves by the
+  /// spring's physics, not over a set time, and ends when the spring comes
+  /// to rest. [`Cx::animate`], [`Cx::animation`] and [`Cx::spring`] keep
+  /// their speed through a new target, so a value chasing a moving target
+  /// never stops dead. Everything else that takes a transition moves from
+  /// rest each time, over the time a still value takes to settle on a
+  /// target 1 away, as a sequence's steps, a cycle's rounds, style fades
+  /// and image fades do.
+  /// [`delay`](Self::delay) and [`max_fps`](Self::max_fps) apply; `ms` and
+  /// `easing` don't. A spring that isn't valid (see [`Spring`]) jumps.
+  ///
+  /// ```
+  /// use crabshell_ui::{Spring, Transition};
+  ///
+  /// const BOUNCE: Transition = Transition::spring(Spring::new(380.0, 0.8));
+  /// ```
+  pub const fn spring(spring: Spring) -> Transition {
+    Transition {
+      spring: Some(spring),
+      ..Transition::new(0)
+    }
+  }
+
+  /// How long it moves for: `ms`, or the time its spring takes to settle
+  /// from rest on a target 1 away.
+  pub(crate) fn length(self) -> Duration {
+    match self.spring {
+      Some(spring) => spring.settle_time(),
+      None => Duration::from_millis(self.ms.into()),
+    }
+  }
+
+  /// How far along it is `t` of the way through its time: eased, or where
+  /// its spring has taken a still value toward a target 1 away.
+  pub(crate) fn ease(self, t: f32) -> f32 {
+    match self.spring {
+      Some(spring) => spring.step(self.length().as_secs_f64() * f64::from(t)) as f32,
+      None => self.easing.value_at(t),
     }
   }
 
@@ -340,7 +385,7 @@ impl Transition {
 
   /// Whether it takes no time at all, so the new value shows at once.
   pub(crate) fn is_instant(self) -> bool {
-    self.ms == 0 && self.delay == 0
+    self.length().is_zero() && self.delay == 0
   }
 
   /// Whether an animation that started at `start` is still waiting out
@@ -357,7 +402,8 @@ impl Transition {
     if now < moves {
       return Some(moves);
     }
-    let t = now.saturating_duration_since(moves).as_secs_f32() * 1000.0 / self.ms.max(1) as f32;
+    let length = self.length().max(Duration::from_millis(1));
+    let t = now.saturating_duration_since(moves).as_secs_f32() / length.as_secs_f32();
     self.rest_for(t, true).map(|rest| now + rest)
   }
 
@@ -371,6 +417,7 @@ impl Transition {
     let jump = self
       .easing
       .hold(t, forward)
+      .filter(|_| self.spring.is_none())
       .map(|hold| Duration::from_secs_f64((f64::from(hold) + 1e-5) * f64::from(self.ms) / 1000.0));
     // A frame is real time, so on the clock it lasts as long as the speed.
     let speed = SPEED.get().0;
@@ -387,22 +434,23 @@ impl Transition {
     else {
       return (0.0, false);
     };
-    if self.ms == 0 {
+    let length = self.length();
+    if length.is_zero() {
       return (1.0, true);
     }
-    let t = past.as_secs_f32() * 1000.0 / self.ms as f32;
+    let t = past.as_secs_f32() / length.as_secs_f32();
     if t >= 1.0 {
       (1.0, true)
     } else {
-      (self.easing.value_at(t), false)
+      (self.ease(t), false)
     }
   }
 }
 
-/// The spring a [`Cx::spring`] value follows its target on, as Qt's
-/// `SpringAnimation`: the value runs true physics toward its target, so a
-/// new target while it moves keeps its speed. Time is in seconds and
-/// distance in the value's own units. The target pulls with
+/// A spring, as Qt's `SpringAnimation`, for a [`Transition::spring`]: the
+/// value runs true physics toward its target, so a new target while it
+/// moves keeps its speed. Time is in seconds and distance in the value's
+/// own numbers (see [`Animate::numbers`]). The target pulls with
 /// `stiffness` times the distance, Qt's `spring`; friction slows it as
 /// `damping` says, as a ratio: 1 comes to rest as fast as it can without
 /// passing the target, less overshoots and bounces, more creeps in; and
@@ -503,11 +551,165 @@ impl Spring {
     let near = f64::from(self.epsilon);
     off.abs() < near && speed.abs() < near * 10.0
   }
+
+  /// How far a still value has gone toward a target 1 away, `seconds`
+  /// after it began.
+  fn step(self, seconds: f64) -> f64 {
+    1.0 - self.motion(seconds)[0]
+  }
+
+  /// How long a still value takes to come to rest on a target 1 away:
+  /// the time each [`Transition`] that moves by progress gives a spring.
+  /// An invalid spring takes none.
+  fn settle_time(self) -> Duration {
+    if !self.is_valid() {
+      return Duration::ZERO;
+    }
+    thread_local! {
+      /// The last spring asked about, as each tick of one asks again.
+      static LAST: Cell<Option<(Spring, Duration)>> = const { Cell::new(None) };
+    }
+    if let Some((spring, time)) = LAST.get()
+      && spring == self
+    {
+      return time;
+    }
+    let rests = |t: f64| {
+      let [a, _, c, _] = self.motion(t);
+      self.settled(a, c)
+    };
+    // Before the first moment it rests, both being small at once would
+    // mean its energy, which only falls, was already spent; so the first
+    // frame-sized step that rests brackets that moment.
+    let frame = 0.016;
+    let mut high = frame;
+    while !rests(high) && high < 3600.0 {
+      high += frame;
+    }
+    let mut low = high - frame;
+    for _ in 0..30 {
+      let middle = (low + high) / 2.0;
+      if rests(middle) {
+        high = middle;
+      } else {
+        low = middle;
+      }
+    }
+    let time = Duration::from_secs_f64(high);
+    LAST.set(Some((self, time)));
+    time
+  }
 }
 
 impl Default for Spring {
   fn default() -> Spring {
     Spring::new(700.0, 0.9)
+  }
+}
+
+/// Numbers moving on a spring toward `goal`, each with its own speed: a
+/// value on a [`Transition::spring`] that keeps its speed through a new
+/// target. Time is the animation clock's, in seconds.
+pub(crate) struct SpringMotion {
+  spring: Spring,
+  goal: Vec<f64>,
+  delay: Duration,
+  /// When it was started: the clock's last tick, or while the clock is
+  /// still, its first tick after, so it is unset until then.
+  begun: Option<Instant>,
+  start: Start,
+}
+
+/// Where a [`SpringMotion`]'s numbers are when its pull begins, a delay after it
+/// was started.
+enum Start {
+  /// Still, here.
+  Still(Vec<f64>),
+  /// Moved by the motion it interrupted, read when the pull begins.
+  After(Box<SpringMotion>),
+  /// Here, at these speeds, once the pull has begun.
+  At(Vec<f64>, Vec<f64>),
+}
+
+impl SpringMotion {
+  /// Numbers at `from` heading for `goal` on `spring` after `delay`, still
+  /// until then, or carried on by `before`, the motion this one
+  /// interrupts, when it moves as many numbers.
+  pub(crate) fn new(
+    spring: Spring,
+    from: &[f32],
+    goal: &[f32],
+    delay: Duration,
+    before: Option<SpringMotion>,
+  ) -> SpringMotion {
+    // Counted from the clock's last tick while it runs, as other
+    // animations are, so the interrupted motion hands over at that time.
+    let begun = start_time();
+    let start = match before {
+      Some(before) if before.goal.len() == goal.len() => Start::After(Box::new(before)),
+      _ => Start::Still(from.iter().map(|&n| f64::from(n)).collect()),
+    };
+    SpringMotion {
+      spring,
+      goal: goal.iter().map(|&n| f64::from(n)).collect(),
+      delay,
+      begun,
+      start,
+    }
+  }
+
+  /// When the pull begins, once the motion has begun.
+  pub(crate) fn pull(&self) -> Option<Instant> {
+    self.begun.map(|begun| begun + self.delay)
+  }
+
+  /// Whether nothing moves until the pull begins.
+  pub(crate) fn still_until_pull(&self) -> bool {
+    matches!(self.start, Start::Still(_))
+  }
+
+  /// The numbers at `now` and their speeds, beginning the motion there if
+  /// it hasn't.
+  fn state(&mut self, now: Instant) -> (Vec<f64>, Vec<f64>) {
+    let pull = *self.begun.get_or_insert(now) + self.delay;
+    if now < pull {
+      return match &mut self.start {
+        Start::Still(at) => (at.clone(), vec![0.0; at.len()]),
+        Start::After(before) => before.state(now),
+        Start::At(at, speed) => (at.clone(), speed.clone()),
+      };
+    }
+    if let Start::Still(at) = &self.start {
+      self.start = Start::At(at.clone(), vec![0.0; at.len()]);
+    } else if let Start::After(before) = &mut self.start {
+      let (at, speed) = before.state(pull);
+      self.start = Start::At(at, speed);
+    }
+    let Start::At(at, speed) = &self.start else {
+      unreachable!("the pull has begun, so the start is known");
+    };
+    let [a, b, c, d] = self.spring.motion((now - pull).as_secs_f64());
+    at.iter()
+      .zip(speed)
+      .zip(&self.goal)
+      .map(|((&x, &v), &goal)| (goal + a * (x - goal) + b * v, c * (x - goal) + d * v))
+      .unzip()
+  }
+
+  /// The numbers at `now`, or `None` once every one is at rest on its
+  /// goal, past the pull.
+  pub(crate) fn at(&mut self, now: Instant) -> Option<Vec<f32>> {
+    let (at, speed) = self.state(now);
+    let pulled = self.pull().is_some_and(|pull| now >= pull);
+    let rests = at
+      .iter()
+      .zip(&speed)
+      .zip(&self.goal)
+      .all(|((&x, &v), &goal)| self.spring.settled(x - goal, v));
+    if pulled && rests {
+      return None;
+    }
+    Some(at.iter().map(|&n| n as f32).collect())
   }
 }
 
@@ -544,7 +746,8 @@ impl<T> Step<T> {
   /// begins. A hold never moves, so both are its end.
   fn times(&self) -> (u64, u64) {
     let moves = u64::from(self.transition.delay) * 1000;
-    (moves, moves + u64::from(self.transition.ms) * 1000)
+    let length = u64::try_from(self.transition.length().as_micros()).unwrap_or(u64::MAX);
+    (moves, moves.saturating_add(length))
   }
 }
 
@@ -596,7 +799,7 @@ fn spot<T: Animate>(steps: &[Step<T>], from: &T, at: u64) -> Spot<T> {
     if let Some(to) = &step.to {
       if at < begins + ends {
         let t = (at - begins - moves) as f32 / (ends - moves) as f32;
-        let value = from.lerp(to, step.transition.easing.value_at(t));
+        let value = from.lerp(to, step.transition.ease(t));
         let rest = step.transition.rest_for(t, true);
         let until = rest.map(|rest| at + u64::try_from(rest.as_micros()).unwrap_or(u64::MAX));
         return Spot::Moving(value, until);
@@ -611,20 +814,76 @@ fn spot<T: Animate>(steps: &[Step<T>], from: &T, at: u64) -> Spot<T> {
 /// A value an animation can move between two of: `lerp` gives the value
 /// `t` of the way from `self` to `to`, where `t` may stray a little past 0
 /// or 1 for an easing that overshoots.
+///
+/// A [`Transition::spring`] moves the value's numbers instead, each on its
+/// own spring with its own speed: `numbers` writes them out and
+/// `with_numbers` reads them back in. A config's own type lists its
+/// fields' numbers in a fixed order:
+///
+/// ```
+/// use crabshell_ui::{Animate, Point};
+///
+/// #[derive(Clone, PartialEq)]
+/// struct Bubble {
+///     at: Point,
+///     size: f32,
+/// }
+///
+/// impl Animate for Bubble {
+///     fn lerp(&self, to: &Bubble, t: f32) -> Bubble {
+///         Bubble { at: self.at.lerp(&to.at, t), size: self.size.lerp(&to.size, t) }
+///     }
+///
+///     fn numbers(&self, out: &mut Vec<f32>) {
+///         self.at.numbers(out);
+///         self.size.numbers(out);
+///     }
+///
+///     fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Bubble {
+///         Bubble { at: self.at.with_numbers(numbers), size: self.size.with_numbers(numbers) }
+///     }
+/// }
+/// ```
 pub trait Animate: Clone + PartialEq + 'static {
   /// The value `t` of the way from `self` to `to`.
   fn lerp(&self, to: &Self, t: f32) -> Self;
+
+  /// Writes the numbers this value is made of to `out`, always the same
+  /// count in the same order, on a scale where 0.001 is too small to see:
+  /// pixels as they are, a color's channels from 0 to 1.
+  fn numbers(&self, out: &mut Vec<f32>);
+
+  /// This value with its numbers taken in turn from `numbers`, in the
+  /// order [`numbers`](Animate::numbers) writes them; one that runs out
+  /// keeps this value's own.
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Self;
 }
 
 impl Animate for f32 {
   fn lerp(&self, to: &f32, t: f32) -> f32 {
     self + (to - self) * t
   }
+
+  fn numbers(&self, out: &mut Vec<f32>) {
+    out.push(*self);
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> f32 {
+    numbers.next().copied().unwrap_or(*self)
+  }
 }
 
 impl Animate for Point {
   fn lerp(&self, to: &Point, t: f32) -> Point {
     Point::new(self.x.lerp(&to.x, t), self.y.lerp(&to.y, t))
+  }
+
+  fn numbers(&self, out: &mut Vec<f32>) {
+    out.extend([self.x, self.y]);
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Point {
+    Point::new(self.x.with_numbers(numbers), self.y.with_numbers(numbers))
   }
 }
 
@@ -641,6 +900,23 @@ impl Animate for Color {
       channel(self.g, to.g),
       channel(self.b, to.b),
       channel(self.a, to.a),
+    )
+  }
+
+  fn numbers(&self, out: &mut Vec<f32>) {
+    out.extend([self.r, self.g, self.b, self.a].map(|c| f32::from(c) / 255.0));
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Color {
+    let mut channel = |own: u8| {
+      let n = f32::from(own) / 255.0;
+      (n.with_numbers(numbers) * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    Color::rgba(
+      channel(self.r),
+      channel(self.g),
+      channel(self.b),
+      channel(self.a),
     )
   }
 }
@@ -1219,15 +1495,15 @@ impl AnimationController {
     } else {
       progress.clamp(0.0, 1.0)
     };
-    let Some((easing, forward, was_running)) = untrack(|| {
-      let (easing, forward) = self.state.try_with(|s| (s.transition.easing, s.forward))?;
+    let Some((transition, forward, was_running)) = untrack(|| {
+      let (transition, forward) = self.state.try_with(|s| (s.transition, s.forward))?;
       let running = self.running.try_get()?;
-      Some((easing, forward, running))
+      Some((transition, forward, running))
     }) else {
       return;
     };
     set_changed(self.progress, t);
-    set_changed(self.value, easing.value_at(t));
+    set_changed(self.value, transition.ease(t));
     if was_running {
       if (forward && t >= 1.0) || (!forward && t <= 0.0) {
         self.pause();
@@ -1284,11 +1560,11 @@ impl AnimationController {
     let target = if forward { 1.0_f32 } else { 0.0_f32 };
     let delay_ms = if use_delay { transition.delay } else { 0 };
     set_changed(self.progress, from);
-    set_changed(self.value, transition.easing.value_at(from));
+    set_changed(self.value, transition.ease(from));
 
-    if transition.ms == 0 && delay_ms == 0 {
+    if transition.length().is_zero() && delay_ms == 0 {
       set_changed(self.progress, target);
-      set_changed(self.value, transition.easing.value_at(target));
+      set_changed(self.value, transition.ease(target));
       set_changed(self.running, false);
       return;
     }
@@ -1303,7 +1579,7 @@ impl AnimationController {
     let progress = self.progress;
     let value = self.value;
     let running = self.running;
-    let duration_ms = f64::from(transition.ms) * f64::from(remaining);
+    let duration_ms = transition.length().as_secs_f64() * 1000.0 * f64::from(remaining);
     let mut started = start_time();
     let tag = (Rc::clone(&generation), current);
     start_tagged(
@@ -1333,7 +1609,7 @@ impl AnimationController {
             (from - from * frac, false)
           }
         };
-        let eased = transition.easing.value_at(t);
+        let eased = transition.ease(t);
         set_changed(progress, t);
         set_changed(value, eased);
         if ended {
@@ -1480,6 +1756,8 @@ impl Cx {
     let mut last = first;
     // Bumped by each new target, so the animation it replaces stops.
     let generation = Rc::new(Cell::new(0_u64));
+    // The spring under way, so a new target carries its speed on.
+    let motion: Rc<RefCell<Option<SpringMotion>>> = Rc::default();
     let mut broken = false;
     self.effect(move || {
       if broken {
@@ -1515,11 +1793,86 @@ impl Cx {
       };
       let current = generation.get() + 1;
       generation.set(current);
+      let before = motion.borrow_mut().take();
+      let moving = before.is_some() && transition.spring.is_some();
       // No time to take, or nowhere to go: the new value shows in this flush.
-      if transition.is_instant() || from == to {
+      if transition.is_instant() || (from == to && !moving) {
         set_changed(value, to);
         set_changed(running, false);
         return;
+      }
+      if let Some(spring) = transition.spring {
+        // `numbers` may be a config's own.
+        let Some((at, goal)) = guarded(&label, || {
+          let (mut at, mut goal) = (Vec::new(), Vec::new());
+          from.numbers(&mut at);
+          to.numbers(&mut goal);
+          (at, goal)
+        }) else {
+          set_changed(running, false);
+          return;
+        };
+        if !at.iter().chain(&goal).all(|n| n.is_finite()) {
+          // Nowhere a spring can go from or to: it lands at once.
+          set_changed(value, to);
+          set_changed(running, false);
+          return;
+        }
+        // A value whose numbers don't match moves from rest, by progress.
+        if at.len() == goal.len() {
+          let delay = Duration::from_millis(transition.delay.into());
+          *motion.borrow_mut() = Some(SpringMotion::new(spring, &at, &goal, delay, before));
+          set_changed(running, true);
+          let (motion, generation) = (Rc::clone(&motion), Rc::clone(&generation));
+          let step_label = Rc::clone(&label);
+          start(
+            Rc::clone(&label),
+            activity.as_ref().map(Busy::new),
+            Box::new(move |now| {
+              if generation.get() != current || untrack(|| value.try_with(|_| ())).is_none() {
+                return false;
+              }
+              let Some((at, pull, still)) = motion.borrow_mut().as_mut().map(|motion| {
+                let at = motion.at(now);
+                (at, motion.pull(), motion.still_until_pull())
+              }) else {
+                return false;
+              };
+              // `clone` and `with_numbers` may be a config's own; a panic ends
+              // the animation with `running` false.
+              let next = guarded(&step_label, || match &at {
+                Some(at) => to.with_numbers(&mut at.iter()),
+                None => to.clone(),
+              });
+              let next = match next {
+                Some(next) if at.is_some() => next,
+                next => {
+                  // At rest, or broken: the clock stops this frame.
+                  motion.borrow_mut().take();
+                  if let Some(next) = next {
+                    value.try_set(next);
+                  }
+                  running.try_set(false);
+                  return false;
+                }
+              };
+              let kept = value.try_set(next);
+              // Still through its delay, it sleeps until the pull begins.
+              let until = match pull {
+                Some(pull) if now < pull && still => Some(pull),
+                _ => transition.rest_for(0.0, true).map(|rest| now + rest),
+              };
+              rest(
+                until,
+                now,
+                Some(owner),
+                Some((Rc::clone(&generation), current)),
+              );
+              kept
+            }),
+          );
+          return;
+        }
       }
       set_changed(running, true);
       let generation = Rc::clone(&generation);
@@ -1577,7 +1930,8 @@ impl Cx {
     }
   }
 
-  /// Progress from 0 to 1, eased, repeating every `transition.ms` while
+  /// Progress from 0 to 1, eased, repeating every `transition.ms` (or a
+  /// [`Transition::spring`]'s time to settle) while
   /// `running` gives `true`, for spinners and pulses. With
   /// [`Transition::alternate`] it comes back, 0 to 1 to 0, each way taking
   /// `ms`. It waits out the delay once, at the start. When `running` turns
@@ -1619,12 +1973,12 @@ impl Cx {
           false
         });
       wanted.set(on);
-      if !on || ticking.get() || transition.ms == 0 {
+      if !on || ticking.get() || transition.length().is_zero() {
         return;
       }
       ticking.set(true);
       let (wanted, ticking) = (Rc::clone(&wanted), Rc::clone(&ticking));
-      let leg = f64::from(transition.ms);
+      let leg = transition.length().as_secs_f64() * 1000.0;
       let period = if transition.alternate { 2.0 * leg } else { leg };
       let mut started = start_time();
       // Round 0 is the delay, then 1, 2 and on.
@@ -1650,7 +2004,7 @@ impl Cx {
           }
           let phase = elapsed.max(0.0) % period / leg;
           let t = if phase <= 1.0 { phase } else { 2.0 - phase };
-          let kept = value.try_set(transition.easing.value_at(t as f32));
+          let kept = value.try_set(transition.ease(t as f32));
           let until = if elapsed < 0.0 {
             Some(begun + Duration::from_millis(transition.delay.into()))
           } else {
@@ -1717,15 +2071,12 @@ impl Cx {
     value.read_only()
   }
 
-  /// A value that follows `target` on `spring`, as Qt's
-  /// `SpringAnimation`: a new target while it moves keeps its speed, so a
-  /// value chasing a moving target never stops dead. It starts at
-  /// `target`'s first value and comes to rest exactly on the target, when
-  /// the clock stops. A target that isn't finite, or a spring that isn't
-  /// valid (see [`Spring`]), jumps there at once. A panic in `target` is
-  /// logged with this call's place, and the value stops where it is. The
-  /// [`Animation`]'s `running()` is true from a new target until it comes
-  /// to rest, and never for a jump.
+  /// A value that follows `target` on `spring`: [`Cx::animation`] with
+  /// [`Transition::spring`], which keeps its speed through a new target
+  /// and comes to rest exactly on it, when the clock stops. A target that
+  /// isn't finite, or a spring that isn't valid (see [`Spring`]), jumps
+  /// there at once. A panic in `target` is logged with this call's place,
+  /// and the value stops where it is.
   ///
   /// ```
   /// use crabshell_ui::{Cx, Spring};
@@ -1737,108 +2088,12 @@ impl Cx {
   /// }
   /// ```
   #[track_caller]
-  pub fn spring(
+  pub fn spring<T: Animate>(
     &self,
-    mut target: impl FnMut() -> f32 + 'static,
+    target: impl FnMut() -> T + 'static,
     spring: Spring,
-  ) -> Animation<f32> {
-    let label: Rc<str> = format!("cx.spring at {}", std::panic::Location::caller()).into();
-    let activity = self.activity.clone();
-    let first = untrack(&mut target);
-    let value = self.signal(first);
-    let running = self.signal(false);
-    let mut last = first;
-    // Where the step on the clock heads, and whether there is one. A goal
-    // that isn't finite stops it.
-    let goal = Rc::new(Cell::new(first));
-    let ticking = Rc::new(Cell::new(false));
-    // Bumped by a jump, so the step on the clock stops.
-    let generation = Rc::new(Cell::new(0_u64));
-    let jumps = self.signal(0_u64);
-    let mut seen = 0;
-    let mut broken = false;
-    self.effect(move || {
-      if broken {
-        return;
-      }
-      let Some(to) = guarded(&label, &mut target) else {
-        broken = true;
-        goal.set(f32::NAN);
-        set_changed(running, false);
-        return;
-      };
-      let jumped = jumps.get();
-      let jumping = jumped != seen;
-      seen = jumped;
-      if to == last && !jumping {
-        return;
-      }
-      last = to;
-      goal.set(to);
-      if jumping {
-        generation.set(generation.get() + 1);
-        ticking.set(false);
-        set_changed(value, to);
-        set_changed(running, false);
-        return;
-      }
-      if !to.is_finite() || !spring.is_valid() {
-        value.try_set(to);
-        // One on the clock stops at its next tick.
-        set_changed(running, false);
-        return;
-      }
-      if ticking.get() {
-        // Still on the clock after a jump, it moves again.
-        set_changed(running, true);
-        return;
-      }
-      let Some(from) = untrack(|| value.try_get()) else {
-        return;
-      };
-      ticking.set(true);
-      set_changed(running, true);
-      let (goal, ticking) = (Rc::clone(&goal), Rc::clone(&ticking));
-      let (generation, current) = (Rc::clone(&generation), generation.get());
-      let (mut x, mut v) = (f64::from(from), 0.0);
-      let mut previous = start_time();
-      start(
-        Rc::clone(&label),
-        activity.as_ref().map(Busy::new),
-        Box::new(move |now| {
-          if generation.get() != current {
-            return false;
-          }
-          let to = f64::from(goal.get());
-          if !to.is_finite() {
-            ticking.set(false);
-            set_changed(running, false);
-            return false;
-          }
-          let seconds = previous.map_or(0.0, |previous| {
-            now.saturating_duration_since(previous).as_secs_f64()
-          });
-          previous = Some(now);
-          spring.advance(&mut x, &mut v, to, seconds);
-          // A value that started out not finite lands at once.
-          let rest = !(x.is_finite() && v.is_finite()) || spring.settled(x - to, v);
-          if rest {
-            x = to;
-          }
-          let kept = value.try_set(x as f32);
-          if rest || !kept {
-            ticking.set(false);
-            set_changed(running, false);
-          }
-          kept && !rest
-        }),
-      );
-    });
-    Animation {
-      value: value.read_only(),
-      running: running.read_only(),
-      jumps,
-    }
+  ) -> Animation<T> {
+    self.follow("cx.spring", None, target, Transition::spring(spring))
   }
 
   /// A value that plays `steps` one after another each time `trigger`'s

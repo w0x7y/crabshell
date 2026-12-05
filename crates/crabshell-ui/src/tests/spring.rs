@@ -1,11 +1,13 @@
-//! Springs: true physics, mass and epsilon, and a clock that stops the
-//! frame one settles.
+//! Springs as transitions: true physics, velocity kept through a new
+//! target, and a clock that stops the frame one settles.
 
 use std::time::{Duration, Instant};
 
-use super::Harness;
+use super::{Harness, capture_logs};
 use crate::animation::next_wake;
-use crate::{Spring, advance_animations, animating, fire_timers};
+use crate::{
+  Animate, Color, Point, Spring, Step, Transition, advance_animations, animating, fire_timers,
+};
 
 const BOUNCY: Spring = Spring::new(200.0, 0.4);
 
@@ -19,7 +21,7 @@ fn tick(start: Instant, ms: u64) -> bool {
 /// was at `x` going `v` toward `goal`: m x'' = -k (x - goal) - c x', with
 /// c = 2 damping √k, stepped finely with Runge-Kutta, apart from the
 /// closed form the toolkit uses.
-fn physics(spring: Spring, x: f64, v: f64, goal: f64, seconds: f64) -> (f64, f64) {
+pub(super) fn physics(spring: Spring, x: f64, v: f64, goal: f64, seconds: f64) -> (f64, f64) {
   let k = f64::from(spring.stiffness);
   let c = 2.0 * f64::from(spring.damping) * k.sqrt();
   let m = f64::from(spring.mass);
@@ -53,6 +55,9 @@ fn a_spring_moves_as_the_physics_says() {
   let h = Harness::new();
   let target = h.cx.signal(0.0_f32);
   let x = h.cx.spring(move || target.get(), BOUNCY).value();
+  let y = h
+    .cx
+    .animate(move || target.get(), Transition::spring(BOUNCY));
   h.runtime.flush();
   target.set(100.0);
   h.runtime.flush();
@@ -62,7 +67,36 @@ fn a_spring_moves_as_the_physics_says() {
     tick(start, ms);
     let (want, _) = physics(BOUNCY, 0.0, 0.0, 100.0, ms as f64 / 1000.0);
     assert!(near(x.get(), want), "{} at {ms} ms, not {want}", x.get());
+    assert!(near(y.get(), want), "a transition: {} at {ms} ms", y.get());
   }
+}
+
+#[test]
+fn an_interrupted_spring_keeps_its_exact_velocity() {
+  let h = Harness::new();
+  let target = h.cx.signal(Point::new(0.0, 0.0));
+  let p = h
+    .cx
+    .animation(move || target.get(), Transition::spring(BOUNCY))
+    .value();
+  h.runtime.flush();
+  target.set(Point::new(100.0, 0.0));
+  h.runtime.flush();
+  let start = Instant::now();
+  tick(start, 0);
+  tick(start, 120);
+  // Sent elsewhere at 120 ms, x carries its speed into the new pull.
+  target.set(Point::new(0.0, 100.0));
+  h.runtime.flush();
+  let (x, v) = physics(BOUNCY, 0.0, 0.0, 100.0, 0.12);
+  assert!(v > 100.0, "it was moving fast: {v}");
+  tick(start, 136);
+  tick(start, 300);
+  let (want_x, _) = physics(BOUNCY, x, v, 0.0, 0.18);
+  let (want_y, _) = physics(BOUNCY, 0.0, 0.0, 100.0, 0.18);
+  let got = p.get();
+  assert!(near(got.x, want_x), "x {} not {want_x}", got.x);
+  assert!(near(got.y, want_y), "y {} not {want_y}", got.y);
 }
 
 #[test]
@@ -176,4 +210,117 @@ fn a_spring_that_cant_settle_jumps() {
     assert_eq!(value.get(), 10.0);
   }
   assert!(!animating());
+}
+
+#[test]
+fn a_spring_step_moves_from_rest_and_lasts_until_it_settles() {
+  let h = Harness::new();
+  let go = h.cx.signal(0_u32);
+  let seq = h.cx.sequence(
+    0.0_f32,
+    move || go.get(),
+    [Step::to(100.0, Transition::spring(BOUNCY))],
+  );
+  h.runtime.flush();
+  go.set(1);
+  h.runtime.flush();
+  let start = Instant::now();
+  tick(start, 0);
+  tick(start, 100);
+  let (want, _) = physics(BOUNCY, 0.0, 0.0, 1.0, 0.1);
+  assert!(
+    near(seq.value().get(), want * 100.0),
+    "{}",
+    seq.value().get()
+  );
+  let mut frame = 7;
+  while tick(start, frame * 16) {
+    frame += 1;
+    assert!(frame < 500, "it ends");
+  }
+  assert_eq!(seq.value().get(), 100.0);
+  // Settled within a thousandth of the way, at rest.
+  let (x, v) = physics(BOUNCY, 0.0, 0.0, 1.0, (frame * 16) as f64 / 1000.0);
+  assert!((1.0 - x).abs() < 0.001 && v.abs() < 0.01, "{x} {v}");
+  let (x, _) = physics(BOUNCY, 0.0, 0.0, 1.0, ((frame - 2) * 16) as f64 / 1000.0);
+  assert!((1.0 - x).abs() > 0.0005, "not long after: {x}");
+}
+
+#[test]
+fn every_animatable_type_rebuilds_from_its_numbers() {
+  fn round_trip<T: Animate + std::fmt::Debug>(value: T, count: usize) {
+    let mut numbers = Vec::new();
+    value.numbers(&mut numbers);
+    assert_eq!(numbers.len(), count, "{value:?}");
+    assert_eq!(value.with_numbers(&mut numbers.iter()), value);
+  }
+  round_trip(3.5_f32, 1);
+  round_trip(Point::new(1.0, -2.0), 2);
+  round_trip(Color::rgba(10, 20, 30, 40), 4);
+  let mut numbers = Vec::new();
+  Color::rgba(255, 0, 51, 255).numbers(&mut numbers);
+  assert_eq!(numbers, [1.0, 0.0, 0.2, 1.0], "colors count from 0 to 1");
+  assert_eq!(
+    Color::rgb(0, 0, 0).with_numbers(&mut [1.5, -0.5, 0.5, 1.0].iter()),
+    Color::rgba(255, 0, 128, 255),
+    "kept in range"
+  );
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Brittle(f32);
+
+impl Animate for Brittle {
+  fn lerp(&self, to: &Brittle, t: f32) -> Brittle {
+    Brittle(self.0.lerp(&to.0, t))
+  }
+
+  fn numbers(&self, out: &mut Vec<f32>) {
+    assert!(self.0 < 50.0, "numbers failure");
+    out.push(self.0);
+  }
+
+  fn with_numbers(&self, numbers: &mut std::slice::Iter<'_, f32>) -> Brittle {
+    let x = self.0.with_numbers(numbers);
+    assert!(x < 5.0, "with_numbers failure");
+    Brittle(x)
+  }
+}
+
+#[test]
+fn a_config_types_panicking_numbers_are_logged_and_stop_its_spring() {
+  let h = Harness::new();
+  let target = h.cx.signal(Brittle(0.0));
+  let other = h.cx.signal(0.0_f32);
+  let brittle = h
+    .cx
+    .animation(move || target.get(), Transition::spring(BOUNCY));
+  let fine = h
+    .cx
+    .animate(move || other.get(), Transition::spring(BOUNCY));
+  h.runtime.flush();
+  target.set(Brittle(10.0));
+  other.set(10.0);
+  h.runtime.flush();
+  let start = Instant::now();
+  tick(start, 0);
+  let logs = capture_logs(|| {
+    tick(start, 100);
+  });
+  assert!(logs.contains("animation cx.animation at "), "{logs}");
+  assert!(logs.contains("tests/spring.rs"), "{logs}");
+  assert!(logs.contains("with_numbers failure"), "{logs}");
+  assert!(!brittle.running().get());
+  assert!(fine.get() > 0.0 && animating(), "the rest keeps moving");
+
+  let logs = capture_logs(|| {
+    target.set(Brittle(60.0));
+    h.runtime.flush();
+  });
+  assert!(logs.contains("animation cx.animation at "), "{logs}");
+  assert!(logs.contains("numbers failure"), "{logs}");
+  assert!(!brittle.running().get());
+  target.set(Brittle(3.0));
+  h.runtime.flush();
+  assert!(brittle.running().get(), "the next target moves again");
 }
