@@ -336,6 +336,15 @@ fn now() -> u128 {
     .as_millis()
 }
 
+/// When this process forked, in ms since boot: the 22nd field of its
+/// stat, in USER_HZ ticks, 100 a second on Linux.
+fn forked() -> u128 {
+  let stat = std::fs::read_to_string("/proc/self/stat").expect("its stat");
+  let (_, fields) = stat.rsplit_once(')').expect("a stat line");
+  let ticks = fields.split_whitespace().nth(19).and_then(|ticks| ticks.parse::<u128>().ok());
+  ticks.expect("ticks") * 10
+}
+
 fn append(path: std::path::PathBuf, line: String) {
   let mut file = std::fs::OpenOptions::new()
     .append(true)
@@ -380,6 +389,8 @@ fn main() {
     std::thread::sleep(std::time::Duration::from_secs(3));
     std::process::exit(0);
   }
+  // Before its start, so the start's fork is there when the start is.
+  append(dir.join("forks"), format!("{}\n", forked()));
   // After connecting, so a test that sees the start can reload it.
   append(dir.join("starts"), format!("{name} {} {started}\n", std::process::id()));
   if beside {
@@ -499,6 +510,15 @@ impl Home {
       .collect()
   }
 
+  /// When each fake of the build forked, in ms since boot.
+  fn forks(&self) -> Vec<u128> {
+    let text = std::fs::read_to_string(self.config().join("forks")).unwrap_or_default();
+    text
+      .lines()
+      .map(|line| line.parse().expect("a time"))
+      .collect()
+  }
+
   /// When each crashing fake ended, in ms since boot.
   fn crashes(&self) -> Vec<u128> {
     let text = std::fs::read_to_string(self.config().join("crashes")).unwrap_or_default();
@@ -557,10 +577,13 @@ fn a_crashing_shell_restarts_after_1_s_then_2_s() {
     starts.iter().all(|(name, ..)| name == "build"),
     "{starts:?}"
   );
-  let first = starts[1].2 - starts[0].2;
-  let second = starts[2].2 - starts[1].2;
-  assert!((1000..2000).contains(&first), "{first} ms");
-  assert!((2000..3000).contains(&second), "{second} ms");
+  // From each crash to the next fork, not to the next start's first
+  // line, which a busy machine runs late. Both clocks tick every 10 ms.
+  let (forks, crashes) = (home.forks(), home.crashes());
+  let first = forks[1] - crashes[0];
+  let second = forks[2] - crashes[1];
+  assert!((990..2000).contains(&first), "{first} ms");
+  assert!((1990..3000).contains(&second), "{second} ms");
   // Told to stop while it waits to restart, it stops at once.
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(2));
@@ -1068,11 +1091,16 @@ fn stopping_during_a_reload_ends_both() {
   let first = home.wait_for_starts(1, Duration::from_secs(60))[0].1;
   home.edit(|code| code + "// an edit\n");
   // The build is done and the reload waits on a shell that won't save.
-  std::thread::sleep(Duration::from_millis(2000));
+  wait_in_log(
+    &supervised,
+    "asking the shell to save",
+    Duration::from_secs(60),
+  );
   supervised.signal("-TERM");
-  let (code, log) = supervised.wait(Duration::from_secs(2));
+  let (code, log) = supervised.wait(Duration::from_secs(60));
   assert_eq!(code, Some(0), "{log}");
-  assert!(log.contains("asking the shell to save"), "{log}");
+  // Ended by SIGTERM, before a 5 s kill.
+  assert!(!log.contains("killing it"), "{log}");
   assert!(!alive(first));
   assert_eq!(home.starts().len(), 1, "the new build never started");
 }
