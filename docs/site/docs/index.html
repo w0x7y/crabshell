@@ -190,6 +190,16 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
               <td>Fix a build error, a panic or a blank screen</td>
               <td><a href="troubleshooting.html">When something breaks</a></td>
             </tr>
+            <tr>
+              <td>Keep memory and CPU down</td>
+              <td>
+                <a href="performance.html">What costs memory and CPU</a>
+              </td>
+            </tr>
+            <tr>
+              <td>See what it can't do yet</td>
+              <td><a href="limits.html">Known limits</a></td>
+            </tr>
           </tbody>
         </table>
         <h2 id="runs-on">What it runs on</h2>
@@ -200,16 +210,18 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
           the compositor, and
           <a href="compositors.html#protocols">this table</a> says which. A
           feature the compositor lacks logs one line and stays empty.
+          <a href="limits.html#compositors">Known limits</a> lists what each
+          compositor can't do.
         </p>
         <h2 id="versions">Versions</h2>
         <p>
-          These pages describe version 0.14. A new minor version can change the
+          These pages describe version 0.15. A new minor version can change the
           API, and the design doc lists each release's
           <a
-            href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-014"
+            href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-015"
             >breaking changes</a
-          >. The line <code>crabshell = "0.14"</code> in your
-          <code>Cargo.toml</code> keeps you on 0.14 until you change it.
+          >. The line <code>crabshell = "0.15"</code> in your
+          <code>Cargo.toml</code> keeps you on 0.15 until you change it.
           <a href="https://docs.rs/crabshell">docs.rs</a> has reference docs for
           every public item.
         </p>

@@ -34,8 +34,6 @@ change `~/.config/crabshell/src/main.rs` while `crabshell run` runs. each save r
 
 to try someone else's config, `crabshell use <dir>` backs yours up to `~/.local/state/crabshell/backups`, moves in what theirs builds from and waits for `crabshell run` to swap it in. `crabshell use --restore` puts yours back. `crabshell preview <dir>` builds a config, runs it in a private headless sway and saves a screenshot, without touching your session; add `--ipc <target> <function> [args...]` to shoot it again after a call. it needs sway, grim and dbus-daemon even if you run hyprland
 
-images and wallpapers over 24 million pixels or 8192 pixels a side are refused, so an 8K wallpaper (7680×4320) won't show: scale it to 4K first
-
 crabshell is young and changes its api whenever that makes it better, so a new release can break your config. before upgrading, read that release's breaking changes at the end of [the design doc](docs/design.md) and update your config to match
 
 ### a config
@@ -69,7 +67,7 @@ every widget property takes a value or a closure. a closure runs again when a si
 
 ### features
 
-~ windows: bars, docks, launchers, popups, floating windows, lock screens and greetd greeters\
+~ windows: bars, docks, launchers, popups, floating windows with title bars you draw, lock screens and greetd greeters\
 ~ window helpers: hot screen edges that open a panel when the pointer touches them, panels you drag by a handle, popovers that slide or pop open and close on escape, and rounded screen corners, which sway and hyprland don't draw\
 ~ compositors: sway, hyprland, niri and ext-workspace-v1 workspaces, toplevels and live captures, with exact window capture ids on hyprland 0.57, typed hyprland commands that speak lua or hyprlang, and the workspaces that hold windows on sway\
 ~ services: tray, audio and pipewire's link graph, notifications, network, bluetooth, battery, media players, clipboard, system stats, system info, weather, http and screen reader support\
@@ -78,13 +76,34 @@ every widget property takes a value or a closure. a closure runs again when a si
 ~ settings: `cx.saved_state` keeps values across restarts in `$XDG_STATE_HOME/<config>/state.json`\
 ~ desktop widgets: `cx.desktop_visible` says when nothing covers the desktop, so meters and animations can pause\
 ~ live updates: reloads that never blank the bar, plus json themes that update with no rebuild\
-~ rendering: ~20 MiB cpu renderer by default (with optional hinting and 1x subpixel aa), plus an optional gpu backend (`--features gpu`)\
-~ performance warning: the gpu backend, animated shaders and video cost far more than a still bar. with nvidia's driver the gpu backend alone holds 350–490 MiB, a full-screen animated shader takes 7–18% of a core, and a 1080p video wallpaper about 90%. use still images for wallpapers
+~ rendering: ~20 MiB cpu renderer by default (with optional hinting and 1x subpixel aa), plus an optional gpu backend (`--features gpu`)
+
+### costs and limits
+
+a still bar uses about 22 MiB and wakes once a minute for its clock. these cost far more, and [what costs memory and cpu](docs/site/docs/performance.html) has the rest
+
+~ the gpu renderer holds about 53 MiB on an amd integrated gpu and 350–490 MiB with nvidia's driver, even idle, against about 20 MiB on the cpu. keep the cpu renderer unless you've measured dropped frames\
+~ a full-screen animated shader at 20–30 fps took 7–18% of a core, on top of the gpu renderer's memory\
+~ a 1080p video wallpaper at 24 fps took about 90% of a core, and its ffmpeg held 540 MiB. use still images for wallpapers\
+~ a screen-sized canvas that changes every frame repaints every tile it covers: nine wide strokes around a 1080p screen take 19 ms a frame on the cpu. split it into small canvases\
+~ while anything animates, the shell draws once per frame of the fastest monitor, 144 times a second at 144 hz\
+~ images over 32 MiB, 8192 pixels a side or 24 million pixels are refused, so an 8K wallpaper (7680×4320) won't show: scale it to 4K first
+
+some things it can't do, from [known limits](docs/site/docs/limits.html)
+
+~ a floating window can't choose or learn where it opens. hyprland tiles it unless its size is fixed (`fit_content` or `min_size` equal to `max_size`), and animates it and draws its border unless a window rule for app id `crabshell` turns that off\
+~ a title bar you draw has no resize edges; add buttons that call `cx.start_resize`\
+~ key releases reach only a window holding the keyboard, and a compositor bind on alt+tab takes the tab before the shell sees it\
+~ on hyprland, a hot edge that appears under a still pointer waits for the pointer to move\
+~ `cx.hyprland().focus_window` and global shortcuts work on hyprland only\
+~ `crabshell preview` needs sway, grim and dbus-daemon, even on hyprland\
+~ the test suites run on sway and labwc; hyprland (0.42 and later) and niri are checked by hand
 
 ### docs
 
 ~ [the site](docs/site/index.html), with getting started and the full docs. open it in a browser\
-~ [the design doc](docs/design.md), with every decision and every rule settled while building each crate
+~ [the design doc](docs/design.md), with every decision and every rule settled while building each crate\
+~ [what costs memory and cpu](docs/site/docs/performance.html) and [known limits](docs/site/docs/limits.html)
 
 ### numbers
 

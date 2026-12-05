@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>What costs memory and CPU | Crabshell docs</title>
+    <meta
+      name="description"
+      content="Every feature that costs more than a still bar, with measured numbers: the GPU renderer, shaders, video, large canvases, masks, shadows, images, animation and wakeups."
+    />
+    <script>
+      try {
+        var t = localStorage.getItem("crabshell:theme");
+        if (t === "light" || t === "dark")
+          document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+    <link rel="icon" href="../logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../site.css" />
+    <script src="../site.js" defer></script>
+  </head>
+  <body class="docs">
+    <header class="bar">
+      <a class="brand" href="../index.html"
+        ><img src="../logo.svg" alt="" width="20" height="20" />crabshell</a
+      >
+      <a class="ws" href="../docs/index.html">Docs</a>
+    </header>
+    <main>
+      <article>
+        <h1>What costs memory and CPU</h1>
+        <p class="lede">
+          A still bar uses about 22 MiB and wakes once a minute for its clock.
+          Most features keep it there. The ones on this page don't, and each
+          says what it cost when measured and how to keep the cost down.
+        </p>
+        <h2 id="baseline">A still shell</h2>
+        <p>
+          Measured on headless Sway, one 1920×1080 monitor at scale 1, release
+          builds, CPU renderer.
+          <a href="architecture.html#numbers">How it works</a> has the full
+          table.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>What</th>
+              <th>Memory</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>The counter example</td>
+              <td>20.0 MiB</td>
+            </tr>
+            <tr>
+              <td>The v0.1 bar: workspaces, tray, volume and clock</td>
+              <td>22.7 MiB</td>
+            </tr>
+            <tr>
+              <td>The dashboard example over a 1080p wallpaper</td>
+              <td>38.6 MiB</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          A 1080p wallpaper takes about 16 MiB with its window's buffer, which
+          is most of the dashboard's extra. Linking libpulse costs every config
+          about 2.1 MiB, volume widget or not.
+        </p>
+        <h2 id="gpu">The GPU renderer</h2>
+        <p>
+          The <a href="drawing.html#gpu"><code>gpu</code> feature</a> holds its
+          memory while nothing moves. A shell used about 53 MiB on an AMD
+          integrated GPU and 350 to 490 MiB with NVIDIA's driver, against about
+          20 MiB on the CPU. It pays off only for full-screen effects: a 1080p
+          <a href="windows.html#wall-picker"><code>WallPicker</code></a> slide
+          repaints the whole window in about 28 ms on the CPU and 4.9 ms on the
+          AMD GPU. Keep the CPU renderer unless you have measured dropped
+          frames.
+        </p>
+        <h2 id="shaders">Shaders</h2>
+        <p>
+          A <a href="drawing.html#shaders"><code>ShaderEffect</code></a> needs
+          the GPU renderer, so it brings that memory with it. Animated, it
+          redraws its box every frame: a full-screen 1080p shader at 20 to 30
+          fps took 7 to 18% of a CPU core on an RTX 3080 Ti and kept the GPU
+          busy. Animate small areas, bind <code>time</code> only while something
+          moves, and pause while the desktop is covered with
+          <a href="motion.html#desktop-visible"
+            ><code>cx.desktop_visible</code></a
+          >.
+        </p>
+        <h2 id="video">Video and animated wallpapers</h2>
+        <p>
+          <a href="drawing.html#video"><code>Video</code></a> runs
+          <code>ffmpeg</code> and copies every frame into the shell. A 24 fps
+          1080p wallpaper loop took about 90% of a CPU core across the shell and
+          ffmpeg, and ffmpeg held 540 MiB. A paused or hidden video stops ffmpeg
+          and costs nothing. Use video for short clips in small boxes, and a
+          still picture for the wallpaper; for a video wallpaper,
+          <code>mpvpaper</code> does the job outside the shell.
+        </p>
+        <p>
+          An animated GIF repaints its box on every one of its frames, so a
+          full-screen one redraws the screen at its frame rate. Its frames are
+          kept at the size drawn, up to 8 Mi pixels for all of them together,
+          within what the picture cache's 32 MiB has left; past that it shows
+          its first frame, logged once. A 1080p frame is about 2 million pixels,
+          so a full-screen GIF of more than four frames shows still.
+        </p>
+        <h2 id="canvas">Large canvases</h2>
+        <p>
+          On the CPU, a <a href="drawing.html#canvas"><code>Canvas</code></a>
+          strokes its paths once a frame, then every repainted 64-pixel tile it
+          covers fills all of them. A frame costs about the drawing's length
+          times the tiles repainted. A small canvas is cheap. A screen-sized one
+          whose drawing changes every frame repaints the whole screen: nine wide
+          strokes around a 1080p screen took 19 ms a frame at scale 1 and 64 ms
+          at scale 2, more than a 60 Hz frame's 16.7 ms. Split such a drawing
+          into canvases that each change only when their part does. The GPU
+          renderer has no per-tile cost.
+        </p>
+        <h2 id="masks">Mask regions</h2>
+        <p>
+          A full-screen 1080p picture with a few rounded holes cut by a
+          <a href="drawing.html#mask-regions">mask region</a> took 6 to 8 ms a
+          frame at scale 1 and 22 to 25 ms at scale 2, most of it in the tiles a
+          hole's edge crosses. A still mask costs that once. An animated
+          full-screen one is one of the two cases the GPU renderer is for.
+        </p>
+        <h2 id="shadows">Shadows and blur</h2>
+        <ul>
+          <li>
+            A box shadow is worked out from the box's shape and costs about the
+            same with one radius or four.
+          </li>
+          <li>
+            A <a href="styles.html#shadows"><code>follow_content()</code></a>
+            shadow costs a blur each time the content repaints. Give a plain box
+            a box shadow instead. One that would reach more than 64 logical
+            pixels past its content isn't drawn.
+          </li>
+          <li>
+            <a href="drawing.html#filters"><code>Image::blur</code></a> runs
+            once and the result is cached, so a still blurred picture costs what
+            a plain one does to draw. <code>decode_size</code> makes it at a
+            smaller size first: half the screen's size blurs four times faster
+            and looks the same behind a lock screen.
+          </li>
+          <li>
+            <a href="windows.html#blur">Blur behind a window</a> is the
+            compositor's work. The shell only names the region.
+          </li>
+        </ul>
+        <h2 id="images">Images and thumbnails</h2>
+        <p>
+          A file over 32 MiB, 8192 pixels a side or 24 million pixels is refused
+          and logged, and the image keeps what it had. SVG images stop at 4 MiB.
+          An 8K wallpaper (7680×4320) is 33 million pixels, so it is refused:
+          scale it to 4K first.
+        </p>
+        <p>
+          Each picture is made at the size of its box, so a 200-pixel thumbnail
+          of a 4K wallpaper keeps only a thumbnail's pixels. The file is still
+          read whole, on a worker thread, the first time it shows, so a grid of
+          many large pictures fills in slowly. Small files go first, so icons
+          and thumbnails don't wait behind a wallpaper. Pictures past the
+          cache's 32 MiB are dropped once no recent frame drew them, and read
+          again when they show. <code>decode_size</code> saves time on filters,
+          not memory.
+        </p>
+        <p>
+          The supervisor starts the shell with glibc's
+          <code>mmap</code> threshold fixed at 128 KiB. Without it, glibc keeps
+          a replaced wallpaper's buffers in the heap: 41 MiB for a 4K picture. A
+          shell run without <code>crabshell run</code> that changes wallpapers
+          should set
+          <code>GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072</code>
+          itself.
+        </p>
+        <h2 id="motion">Animation</h2>
+        <p>
+          While anything animates, the shell draws once a frame of the fastest
+          monitor, so a 144 Hz monitor costs 144 draws a second where a 60 Hz
+          one costs 60. Only what moves repaints. On the
+          <a href="examples.html#effects">effects</a> bar, a sliding indicator
+          with a fading hover takes 0.31 ms a frame at scale 1 and 0.54 ms at
+          scale 2 on a 1920-pixel bar; at 144 Hz that adds up to about 45 and 78
+          ms of CPU each second. A full-screen animation repaints the screen on
+          every frame, which on the CPU can take longer than the frame.
+        </p>
+        <ul>
+          <li>
+            Move with <code>translate</code>, <code>scale</code> and
+            <code>rotate</code>. Animating a <code>width</code> lays the window
+            out every frame.
+          </li>
+          <li>
+            Stop <a href="motion.html#cycles"><code>cx.cycle</code></a> and
+            <a href="motion.html#frames"><code>cx.frames</code></a> when nothing
+            needs them. One whose <code>running</code> never turns false keeps
+            the shell awake.
+          </li>
+          <li>
+            Pause desktop widgets while windows cover them, with
+            <a href="motion.html#desktop-visible"
+              ><code>cx.desktop_visible</code></a
+            >.
+          </li>
+        </ul>
+        <h2 id="wakeups">Things that wake the shell</h2>
+        <p>An idle shell sleeps. Each of these wakes it while it runs:</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Feature</th>
+              <th>How often</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <a href="services.html#clock"><code>cx.clock</code></a>
+              </td>
+              <td>
+                Once a minute with <code>Precision::Minute</code>, once a second
+                with <code>Second</code>
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <a href="services.html#peaks"><code>peaks</code></a> level
+                meters
+              </td>
+              <td>25 times a second while the target plays</td>
+            </tr>
+            <tr>
+              <td>
+                <a href="services.html#spectrum"><code>spectrum</code></a>
+                visualizers
+              </td>
+              <td>
+                40 times a second while the target plays; a source's records all
+                the time
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <a href="services.html#stats"><code>cx.system_stats</code></a>
+              </td>
+              <td>Every period you pass, at least 250 ms</td>
+            </tr>
+            <tr>
+              <td>
+                <a href="motion.html#timers"><code>cx.interval</code></a>
+              </td>
+              <td>Every period, until stopped</td>
+            </tr>
+            <tr>
+              <td>
+                A live
+                <a href="compositors.html#screencopy"
+                  ><code>ScreencopyView</code></a
+                >
+              </td>
+              <td>Each time what it shows changes</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          Build a meter only while it shows, and call
+          <code>cx.system_stats</code> once above <code>per_output</code>, since
+          each call samples on its own.
+          <a href="troubleshooting.html#asleep">Is my shell asleep?</a> shows
+          how to count wakeups.
+        </p>
+        <h2 id="captures">Screen captures</h2>
+        <p>
+          A <a href="compositors.html#capture"><code>cx.capture</code></a>
+          frame of a 1080p monitor is about 8 MB, and it stays until the
+          capture's context goes, even once no view shows it. Make a capture for
+          a passing effect in a child context and dispose it afterwards.
+        </p>
+        <h2 id="measure">Measuring yours</h2>
+        <pre><code class="sh">$ ps -o rss= -p $(pgrep -n my-shell)
+$ perf stat -e 'syscalls:sys_exit_epoll_wait' -p $(pgrep -n my-shell) -- sleep 300</code></pre>
+        <p>
+          The first prints the resident size in KiB. The second counts how often
+          the shell woke over five idle minutes.
+        </p>
+      </article>
+    </main>
+  </body>
+</html>

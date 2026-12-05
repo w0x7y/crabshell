@@ -170,6 +170,8 @@
       [
         ["docs/cli.html", "The crabshell command"],
         ["docs/troubleshooting.html", "When something breaks"],
+        ["docs/performance.html", "What costs memory and CPU"],
+        ["docs/limits.html", "Known limits"],
         ["docs/architecture.html", "How it works"],
       ],
     ],

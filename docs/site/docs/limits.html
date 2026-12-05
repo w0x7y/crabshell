@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Known limits | Crabshell docs</title>
+    <meta
+      name="description"
+      content="What Crabshell can't do yet, and what Wayland or the compositor doesn't let it do: compositor support, floating windows, keys, hot edges, images, rendering, video, previews and PAM."
+    />
+    <script>
+      try {
+        var t = localStorage.getItem("crabshell:theme");
+        if (t === "light" || t === "dark")
+          document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+    <link rel="icon" href="../logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../site.css" />
+    <script src="../site.js" defer></script>
+  </head>
+  <body class="docs">
+    <header class="bar">
+      <a class="brand" href="../index.html"
+        ><img src="../logo.svg" alt="" width="20" height="20" />crabshell</a
+      >
+      <a class="ws" href="../docs/index.html">Docs</a>
+    </header>
+    <main>
+      <article>
+        <h1>Known limits</h1>
+        <p class="lede">
+          Some of these are Wayland's rules or a compositor's choices, and some
+          are Crabshell's own gaps. Each feature's page repeats the ones that
+          touch it. For what costs memory and CPU, see
+          <a href="performance.html">its own page</a>.
+        </p>
+        <h2 id="compositors">Compositors</h2>
+        <ul>
+          <li>
+            The test suites run on Sway and labwc. Hyprland, 0.42 and later, and
+            niri are checked by hand. River and Wayfire are untested, though
+            they speak the same protocols. GNOME has no layer-shell, so nothing
+            shows there.
+          </li>
+          <li>
+            A feature whose protocol the compositor lacks logs one line and
+            stays empty.
+            <a href="compositors.html#protocols">What each feature needs</a>
+            lists them.
+          </li>
+          <li>
+            Some features are Hyprland's alone:
+            <a href="input.html#keybinds-global"
+              ><code>cx.global_shortcut</code></a
+            >, <code>focus_grab</code>, <code>compositor_opacity</code> (from
+            Hyprland 0.47) and
+            <a href="compositors.html#hyprland"
+              ><code>cx.hyprland().focus_window</code></a
+            >. niri's handle has its own <code>focus_window(id)</code>; on Sway
+            a window switcher uses <code>cx.toplevels()</code> and
+            <code>activate(id)</code>.
+          </li>
+          <li>
+            Wayland doesn't tell a program where its own windows are on an
+            output.
+          </li>
+          <li>
+            On wlroots compositors, a window's live view is paired with its
+            toplevel by app id and title, so two windows with the same both can
+            swap. Hyprland 0.57 gives exact capture ids.
+          </li>
+          <li>
+            An output capture holds the shell's own windows. A
+            <code>ShaderEffect</code> can't see the layers under its window,
+            only a capture.
+          </li>
+        </ul>
+        <h2 id="floating">Floating windows</h2>
+        <ul>
+          <li>
+            xdg-shell lets a program neither choose nor learn where its window
+            is. A <a href="windows.html#floating">floating window</a> opens
+            where the compositor puts it, centered on Hyprland, and can't reopen
+            where the user left it. <code>cx.start_move()</code> lets the user
+            move it.
+          </li>
+          <li>
+            Hyprland tiles a new window unless its size is fixed: use
+            <code>fit_content(true)</code>, set <code>min_size</code> equal to
+            <code>max_size</code>, or float it with a window rule. A fixed size
+            also stops the user resizing it.
+          </li>
+          <li>
+            Hyprland animates floating windows and gives them its border,
+            rounded corners and shadow unless a window rule matching the app id,
+            <code>crabshell</code> by default, turns those off.
+            <a href="windows.html#floating-limits"
+              >What the compositor decides</a
+            >
+            has the rule.
+          </li>
+          <li>
+            A <a href="windows.html#title-bars">title bar</a> has no resize
+            edges, minimize or maximize buttons of its own; add buttons calling
+            <code>cx.start_resize</code> or <code>cx.minimize</code>. Sway
+            leaves its own border on a tiled window, and a compositor without
+            the decoration protocol may draw its title bar above yours.
+          </li>
+        </ul>
+        <h2 id="keys">Keys and the pointer</h2>
+        <ul>
+          <li>
+            A window gets keys only while it holds the keyboard. A key that
+            works anywhere is a compositor bind that calls
+            <a href="input.html#keybinds"><code>crabshell ipc</code></a
+            >.
+          </li>
+          <li>
+            <a href="input.html#key-releases">Key releases</a> reach a window
+            only while it holds the keyboard. A compositor bind takes its keys
+            first, so while Alt+Tab is bound the window never sees the Tab.
+          </li>
+          <li>AltGr comes as <code>Key::Other</code>.</li>
+          <li>
+            On Hyprland, a
+            <a href="windows.html#hot-edges"><code>HotEdge</code></a> that
+            appears or grows under a still pointer runs nothing until the
+            pointer moves, since Hyprland sends no enter for it. A popup or
+            window over the strip counts as leaving it.
+          </li>
+        </ul>
+        <h2 id="drawing">Images and drawing</h2>
+        <ul>
+          <li>
+            <a href="drawing.html#images">Images</a> over 32 MiB, 8192 pixels a
+            side or 24 million pixels are refused, so an 8K wallpaper
+            (7680×4320) doesn't show. Scale it to 4K.
+          </li>
+          <li>
+            <a href="drawing.html#icons">Icons</a> refuse SVGs with filters or
+            over 1 MiB, and PNGs over 4 MiB or 1024 pixels a side. They draw as
+            missing, and <code>cx.icon_path</code> gives <code>None</code> for
+            them.
+          </li>
+          <li>
+            A full-screen animated GIF of more than four frames shows its first
+            frame only, since a GIF keeps at most 8 Mi pixels of frames.
+          </li>
+          <li>
+            <a href="drawing.html#shaders"><code>ShaderEffect</code></a> runs
+            only on the GPU renderer. On the CPU it draws its style and
+            children.
+          </li>
+          <li>
+            The GPU renderer still hands the compositor shared-memory buffers,
+            copied from the GPU each frame.
+          </li>
+          <li>
+            <a href="drawing.html#video"><code>Video</code></a> needs
+            <code>ffmpeg</code> installed. There is no in-process video player.
+          </li>
+        </ul>
+        <h2 id="tools">Building and previewing</h2>
+        <ul>
+          <li>
+            A config is a Rust crate, so you need a Rust toolchain. The first
+            build takes minutes, and each edit rebuilds in about a second.
+          </li>
+          <li>
+            <a href="cli.html#preview"><code>crabshell preview</code></a> needs
+            <code>sway</code>, <code>grim</code> and <code>dbus-daemon</code>,
+            even on Hyprland or niri, since Hyprland can't run headless. Its
+            shell has no audio or system bus.
+          </li>
+          <li>
+            A new minor version can break your config. Read its
+            <a
+              href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-015"
+              >breaking changes</a
+            >
+            before updating.
+          </li>
+        </ul>
+        <h2 id="logins">Lock screens and logins</h2>
+        <ul>
+          <li>
+            <a href="lock.html#pam">PAM</a> runs no <code>pam_setcred</code>, so
+            Kerberos tickets aren't refreshed on unlock.
+          </li>
+          <li>
+            The PAM library Crabshell uses frees its copy of a password without
+            zeroing it.
+          </li>
+          <li>
+            A lock screen's PAM file goes in <code>/etc/pam.d</code>; there is
+            no PAM directory inside a config.
+          </li>
+        </ul>
+        <h2 id="services">Services</h2>
+        <ul>
+          <li>
+            In Russian and Polish, a month's name from <code>%B</code> is the
+            form used inside a date.
+          </li>
+        </ul>
+      </article>
+    </main>
+  </body>
+</html>
