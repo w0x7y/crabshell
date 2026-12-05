@@ -166,7 +166,11 @@ impl WallPickerStyle {
 
 /// A full-output overlay with a row of slanted cards, one per picture,
 /// that widens the focused card and slides it to the middle. It only
-/// shows and reports the choice: the config sets the wallpaper.
+/// shows and reports the choice: the config sets the wallpaper. Each
+/// card reads its picture from the file's freedesktop thumbnail for its
+/// box, as [`Image::thumbnail`](crate::Image::thumbnail) does, so a
+/// folder of 8K wallpapers opens from a few kilobytes a card once file
+/// managers or an earlier open have made them.
 ///
 /// ```no_run
 /// use std::path::PathBuf;
@@ -404,10 +408,14 @@ impl WallPicker {
           look.card_width.round()
         }
       };
+      let height = move || style().card_height.round() as u32;
+      // A file manager's thumbnail of the card's box, a few kilobytes,
+      // rather than a decode of every full-size wallpaper.
       let picture = Image::new(move || item.with(|(_, path)| path.clone()))
         .fit(Fit::Cover)
         .width(move || side() as u32)
-        .height(move || style().card_height.round() as u32)
+        .height(height)
+        .thumbnail(move || Some((side() as u32, height())))
         .style(move || {
           let (_, _, width, _) = place();
           Style::new().left((width - side()) / 2.0).top(0.0)

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::{Harness, capture_logs, node_at, wheel};
 use crate::{
-  Key, KeyEvent, Modifiers, Output, Point, PointerButton, Rect, RegionShape, Transition,
+  Content, Key, KeyEvent, Modifiers, Output, Point, PointerButton, Rect, RegionShape, Transition,
   WallPicker, WallPickerKeys, WallPickerStyle, Window, advance_animations,
 };
 
@@ -578,4 +578,30 @@ fn off_screen_cards_are_not_mounted_and_unfocused_cards_hold_narrow_pictures() {
     "still only the visible window is mounted: {around_30}"
   );
   assert_eq!(centered, Rect::new(350.0, 200.0, 300.0, 200.0));
+}
+
+#[test]
+fn each_card_reads_its_picture_from_a_thumbnail_of_its_own_box() {
+  let mut h = Harness::new();
+  let panel = WallPicker::new(&Output::new("DP-1"), walls(5))
+    .style(SMALL)
+    .window(&h.cx);
+  let window = h.window(panel, 1000.0, 600.0);
+  let thumbnails: Vec<(f32, Option<(u32, u32)>)> = {
+    let view = window.view();
+    node_at(view.root(), &[0, 0])
+      .children()
+      .map(|card| {
+        let picture = card.children().next().expect("picture");
+        match picture.content() {
+          Content::Image(image) => (picture.rect().width, image.filters.thumbnail),
+          _ => panic!("a card's first child is its picture"),
+        }
+      })
+      .collect()
+  };
+  assert_eq!(thumbnails.len(), 5);
+  for (width, thumbnail) in thumbnails {
+    assert_eq!(thumbnail, Some((width as u32, 200)), "{width}");
+  }
 }
