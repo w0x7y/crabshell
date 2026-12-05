@@ -4,7 +4,9 @@
 use crabshell_reactive::Signal;
 
 use super::{Counter, Harness, capture_logs, pixels, rect_at, wheel};
-use crate::{Align, Key, KeyEvent, Modifiers, Point, PointerButton, Rect, Row, Slider, Window};
+use crate::{
+  Align, Key, KeyEvent, Modifiers, Point, PointerButton, Rect, Row, Slider, Stack, Style, Window,
+};
 
 /// The horizontal body's track and handle layer, under the slider's
 /// button and its cell.
@@ -457,4 +459,68 @@ fn a_panicking_limit_or_wheel_step_is_logged_with_its_path_and_the_window_runs_o
     stepped.get()
   );
   assert_eq!(other.get(), 52.0, "the other slider still works");
+}
+
+/// The rectangle of the first widget built inside the part layer at
+/// `layer`, a path from the horizontal body.
+fn part(window: &Window, layer: &[usize]) -> Rect {
+  let mut path = at(layer);
+  path.extend([0]);
+  rect_at(window, &path)
+}
+
+#[test]
+fn parts_lie_over_the_track_the_fill_and_the_handle_of_the_shown_body() {
+  let mut h = Harness::new();
+  let value = h.cx.signal(52.0);
+  let vertical = h.cx.signal(false);
+  let builds = Counter::default();
+  let counted = builds.clone();
+  let slider = pixels_slider(value)
+    .vertical(move || vertical.get())
+    .track(move |_| {
+      counted.hit();
+      Stack::new()
+    })
+    .fill(|_| Stack::new())
+    .handle(|_| Stack::new().style(Style::new().width(4.0).height(4.0)));
+  let row = Row::new().align(Align::Start).child(slider);
+  let window = h.window(h.panel().child(row), 200.0, 200.0);
+  // The track's layer goes before the fill and the rest, so the fill is
+  // the second child; the others are the fill's and the handle's only
+  // children.
+  let fill = |window: &Window| rect_at(window, &at(&[0, 1]));
+  assert_eq!(part(&window, &[0, 0]), rect_at(&window, &at(&[0])));
+  assert_eq!(part(&window, &[0, 1, 0]), fill(&window));
+  assert_eq!(rect_at(&window, &at(&[1, 1, 0, 0])).width, 4.0);
+  assert_eq!(builds.get(), 1, "only the shown body builds its parts");
+  // A part doesn't size what it lies over.
+  value.set(0.0);
+  h.frame(&window);
+  assert_eq!(fill(&window).width, 8.0);
+  assert_eq!(part(&window, &[0, 1, 0]).width, 8.0);
+
+  vertical.set(true);
+  h.frame(&window);
+  assert_eq!(builds.get(), 2, "turned, the other body builds its own");
+  vertical.set(false);
+  h.frame(&window);
+  assert_eq!(builds.get(), 3);
+}
+
+#[test]
+fn a_panicking_part_is_logged_with_its_path_and_the_slider_still_moves() {
+  let mut h = Harness::new();
+  let value = h.cx.signal(0.0);
+  let logs = capture_logs(|| {
+    let slider = pixels_slider(value).handle(|_| -> Stack { panic!("knob failure") });
+    let window = window(&mut h, slider);
+    press(&window, 60.0, 8.0);
+    release(&window);
+  });
+  assert!(
+    logs.contains("PanelWindow[DP-1]/Row/Slider[0]/") && logs.contains("knob failure"),
+    "{logs}"
+  );
+  assert_eq!(value.get(), 52.0);
 }

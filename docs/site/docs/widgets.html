@@ -760,6 +760,21 @@ Slider::new(volume)
               <td>The handle, 16 by 16 unless the style sets a size.</td>
             </tr>
             <tr>
+              <td><code>track(|cx| widget)</code></td>
+              <td>
+                Lays a widget over the track, under the fill and the handle,
+                such as a dotted line or an icon at the start.
+              </td>
+            </tr>
+            <tr>
+              <td><code>fill(|cx| widget)</code></td>
+              <td>Lays a widget over the fill, stretched as it grows.</td>
+            </tr>
+            <tr>
+              <td><code>handle(|cx| widget)</code></td>
+              <td>Lays a widget over the handle, such as an icon in a knob.</td>
+            </tr>
+            <tr>
               <td><code>dragging(signal)</code></td>
               <td>
                 Writes to a <code>Signal&lt;bool&gt;</code> whether the handle

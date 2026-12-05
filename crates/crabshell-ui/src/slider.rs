@@ -18,6 +18,9 @@ use crate::widgets::{Align, Button, Column, Common, Element, Row, Stack, Widget}
 /// A shared style property, or the empty style when unset.
 type StyleFn = Rc<dyn Fn() -> Style>;
 
+/// Builds a widget a slider lays over one of its parts.
+type Part = Rc<dyn Fn(&Cx) -> Box<dyn Widget>>;
+
 /// A value picked by dragging a handle along a track, as Qt's `Slider`.
 /// The slider writes the value back to its signal, and setting the signal
 /// moves the handle.
@@ -34,7 +37,8 @@ type StyleFn = Rc<dyn Fn() -> Style>;
 /// logical pixels unless it sets a size, `fill_style` the part from the
 /// start to the handle, and `handle_style` the handle, 16 by 16 unless it
 /// sets a size. The slider is as large as the track, or the handle where
-/// that is larger.
+/// that is larger. [`track`](Self::track), [`fill`](Self::fill) and
+/// [`handle`](Self::handle) lay widgets of your own over those parts.
 ///
 /// ```
 /// use crabshell_ui::{Color, Cx, Slider, Style};
@@ -68,6 +72,7 @@ struct SliderProps {
   fill_style: Option<Prop<Style>>,
   handle_style: Option<Prop<Style>>,
   dragging: Option<Signal<bool>>,
+  parts: [Option<Part>; 3],
 }
 
 /// The track's size when its style sets none, along and across.
@@ -97,6 +102,7 @@ impl Slider {
         fill_style: None,
         handle_style: None,
         dragging: None,
+        parts: [None, None, None],
       },
       common: Common::default(),
     }
@@ -170,6 +176,33 @@ impl Slider {
   /// Sets the handle's style, its width and height included.
   pub fn handle_style(mut self, style: impl IntoProp<Style>) -> Slider {
     self.props.handle_style = Some(style.into_prop());
+    self
+  }
+
+  /// Lays the widget `part` builds over the track, under the fill and the
+  /// handle, stretched to the track's box: a dotted line, tick marks or
+  /// an icon at the start. It is built with the slider's context for the
+  /// body shown, and again when [`vertical`](Self::vertical) turns it, so
+  /// its state starts over then. It never changes the track's size, and
+  /// it takes no pointer events of its own: the slider gets them. A panic
+  /// in `part` is logged with its path, and the part shows nothing.
+  pub fn track<W: Widget>(mut self, part: impl Fn(&Cx) -> W + 'static) -> Slider {
+    self.props.parts[0] = Some(boxed(part));
+    self
+  }
+
+  /// Lays the widget `part` builds over the fill, the part of the track
+  /// from the start to the handle's middle, stretched to its box as it
+  /// grows and shrinks with the value. Built as [`track`](Self::track)'s.
+  pub fn fill<W: Widget>(mut self, part: impl Fn(&Cx) -> W + 'static) -> Slider {
+    self.props.parts[1] = Some(boxed(part));
+    self
+  }
+
+  /// Lays the widget `part` builds over the handle, stretched to its box,
+  /// such as an icon in a round knob. Built as [`track`](Self::track)'s.
+  pub fn handle<W: Widget>(mut self, part: impl Fn(&Cx) -> W + 'static) -> Slider {
+    self.props.parts[2] = Some(boxed(part));
     self
   }
 
@@ -328,6 +361,7 @@ fn build(cx: &Cx, props: SliderProps) -> Button {
     fill_style,
     handle_style,
     dragging,
+    parts,
   } = props;
   let range = Range {
     value,
@@ -424,12 +458,14 @@ fn build(cx: &Cx, props: SliderProps) -> Button {
   };
 
   let body = |column: bool| {
+    let [track, fill, knob] = parts.clone().map(|part| layer(part, vertical, column));
     let parts = Parts {
       style: Rc::clone(&style),
       fill_style: Rc::clone(&fill_style),
       handle,
       fraction,
       column,
+      layers: [track, fill, knob],
     };
     parts.area().visible(move || vertical.get() == column)
   };
@@ -464,6 +500,8 @@ struct Parts {
   fraction: Memo<f32>,
   /// Bottom to top, rather than left to right.
   column: bool,
+  /// What lies over the track, the fill and the handle, when set.
+  layers: [Option<Stack>; 3],
 }
 
 impl Parts {
@@ -475,6 +513,7 @@ impl Parts {
       handle,
       fraction,
       column,
+      layers: [track, over_fill, over_handle],
     } = self;
     let (along, across) = TRACK;
     let size = if column {
@@ -490,6 +529,10 @@ impl Parts {
     // The free space past both halves of the handle goes before and after
     // it by the fraction, as it does around the handle below.
     let fill = Stack::new().style(move || fill_style().basis(half()).grow(fraction.get()));
+    let fill = match over_fill {
+      Some(layer) => fill.child(layer),
+      None => fill,
+    };
     let rest = Stack::new().style(move || Style::new().basis(half()).grow(1.0 - fraction.get()));
     let track_style = move || {
       size
@@ -500,14 +543,21 @@ impl Parts {
     let before = Stack::new().style(move || Style::new().basis(0.0).grow(fraction.get()));
     let after = Stack::new().style(move || Style::new().basis(0.0).grow(1.0 - fraction.get()));
     let knob = Stack::new().style(move || handle.get());
+    let knob = match over_handle {
+      Some(layer) => knob.child(layer),
+      None => knob,
+    };
     if column {
       Stack::new()
         .child(
-          Column::new()
-            .reverse(true)
-            .style(track_style)
-            .child(fill)
-            .child(rest),
+          match track {
+            Some(layer) => Column::new().child(layer),
+            None => Column::new(),
+          }
+          .reverse(true)
+          .style(track_style)
+          .child(fill)
+          .child(rest),
         )
         .child(
           Column::new()
@@ -519,7 +569,15 @@ impl Parts {
         )
     } else {
       Stack::new()
-        .child(Row::new().style(track_style).child(fill).child(rest))
+        .child(
+          match track {
+            Some(layer) => Row::new().child(layer),
+            None => Row::new(),
+          }
+          .style(track_style)
+          .child(fill)
+          .child(rest),
+        )
         .child(
           Row::new()
             .align(Align::Center)
@@ -529,6 +587,29 @@ impl Parts {
         )
     }
   }
+}
+
+fn boxed<W: Widget>(part: impl Fn(&Cx) -> W + 'static) -> Part {
+  Rc::new(move |cx| Box::new(part(cx)))
+}
+
+/// A box stretched over its parent's, out of its flow, holding what
+/// `part` builds while the body for `column` shows. A track's goes first
+/// among its parent's children, so it draws under the fill.
+fn layer(part: Option<Part>, vertical: Memo<bool>, column: bool) -> Option<Stack> {
+  const OVER: Style = Style::new().left(0.0).top(0.0).right(0.0).bottom(0.0);
+  let part = part?;
+  Some(Stack::new().style(OVER).children_keyed(
+    move || {
+      if vertical.get() == column {
+        vec![()]
+      } else {
+        vec![]
+      }
+    },
+    |_| (),
+    move |cx, _| part(cx),
+  ))
 }
 
 /// `prop` as a closure for a memo, or `default` when unset.
