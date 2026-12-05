@@ -148,6 +148,10 @@ fn a_container_lays_out_unturned_and_says_so_once() {
   });
   assert_eq!(logs.matches("rotate_layout").count(), 1, "{logs}");
   assert!(logs.contains("PanelWindow[DP-1]/Row/Row"), "{logs}");
+  assert!(
+    logs.contains("stack them in a Column"),
+    "says what to do: {logs}"
+  );
 }
 
 #[test]
@@ -227,4 +231,27 @@ fn turned_text_sits_inside_its_own_padding_and_a_translate_moves_its_place() {
     close(at, Rect::new(before + 5.0, 0.0, 10.0, 30.0)),
     "{at:?}"
   );
+}
+
+#[test]
+fn a_turned_label_measures_on_its_side() {
+  let mut h = Harness::new();
+  let plain = h.cx.signal(crate::Size::default());
+  let turned = h.cx.signal(crate::Size::default());
+  let row = Row::new()
+    .align(Align::Start)
+    .child(Text::new("Measured").measured(plain))
+    .child(
+      Text::new("Measured")
+        .style(
+          Style::new()
+            .padding_left(3)
+            .rotate_layout(Quarter::Clockwise),
+        )
+        .measured(turned),
+    );
+  h.window(h.panel().child(row), 200.0, 200.0);
+  let (plain, turned) = (plain.get_untracked(), turned.get_untracked());
+  assert!(plain.width > plain.height, "{plain:?}");
+  assert_eq!(turned, crate::Size::new(plain.height, plain.width + 3.0));
 }

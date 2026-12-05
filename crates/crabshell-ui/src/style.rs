@@ -2092,7 +2092,9 @@ impl Style {
   /// are turned about its middle into that place. A `rotate`, `scale` or
   /// `translate` then works on the turned place. Only text, icons, images,
   /// canvases and screen captures turn; a container lays out unturned and
-  /// says so once in the log.
+  /// says so once in the log. To turn a group, turn each of its leaves and
+  /// stack them in a [`Column`](crate::Column), as Qt's layouts, which
+  /// never see an item's rotation, would have it.
   ///
   /// ```
   /// use crabshell_ui::{Quarter, Style};

@@ -576,7 +576,7 @@ impl Tree {
       && !std::mem::replace(&mut node.turn_refused, true)
     {
       tracing::warn!(
-        "{}: rotate_layout turns only text, icons, images, canvases and captures, so it lays out unturned",
+        "{}: rotate_layout turns only text, icons, images, canvases and captures, so it lays out unturned; turn each of its leaves and stack them in a Column instead",
         node.path
       );
     }
