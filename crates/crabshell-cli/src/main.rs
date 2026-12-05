@@ -106,7 +106,14 @@ impl Template {
          animations, in ~/.config/hypr/hyprland.lua:\n  \
          hl.layer_rule({ name = \"crabshell\", match = { namespace = \"^crabshell\" }, no_anim = true })",
       ),
-      Template::Niri | Template::Minimal => None,
+      Template::Niri => Some(
+        "bind Alt+Tab in ~/.config/niri/config.kdl for the window switcher:\n  \
+         binds {\n    \
+         Alt+Tab { spawn \"crabshell\" \"ipc\" \"switcher\" \"next\"; }\n    \
+         Alt+Shift+Tab { spawn \"crabshell\" \"ipc\" \"switcher\" \"prev\"; }\n  \
+         }",
+      ),
+      Template::Minimal => None,
     }
   }
 

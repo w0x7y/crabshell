@@ -443,7 +443,18 @@ bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev
 
 -- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
 hl.bind("ALT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher next"))
-hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))</code></pre>
+hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))
+
+// niri: ~/.config/niri/config.kdl
+binds {
+  Alt+Tab { spawn "crabshell" "ipc" "switcher" "next"; }
+  Alt+Shift+Tab { spawn "crabshell" "ipc" "switcher" "prev"; }
+}</code></pre>
+        <p>
+          niri 25.11 and later have an Alt+Tab switcher of their own, but a bind
+          in the top-level <code>binds</code> wins over its
+          <code>recent-windows</code> binds, so nothing needs turning off.
+        </p>
         <p>
           For a signal that opens something,
           <a href="windows.html#popovers"

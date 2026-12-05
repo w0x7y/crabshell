@@ -99,10 +99,11 @@ fn init_with_a_template_picks_that_compositors_bar() {
   // printed by init.
   let sway = "bindsym Mod1+Tab exec crabshell ipc switcher next";
   let hyprland = "hl.bind(\"ALT + Tab\", hl.dsp.exec_cmd(\"crabshell ipc switcher next\"))";
+  let niri = "Alt+Tab { spawn \"crabshell\" \"ipc\" \"switcher\" \"next\"; }";
   for (name, needle, binds) in [
     ("sway", "cx.sway()", Some(sway)),
     ("hyprland", "cx.hyprland()", Some(hyprland)),
-    ("niri", "cx.niri()", None),
+    ("niri", "cx.niri()", Some(niri)),
     ("minimal", "clicked", None),
   ] {
     let home = Home::new(&format!("template-{name}"));
