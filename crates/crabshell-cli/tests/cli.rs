@@ -30,7 +30,7 @@ fn the_template_is_the_design_docs_config() {
   assert_eq!(manifest, doc_block("## Writing a config", "toml"));
   assert_eq!(
     main,
-    doc_block("The whole v0.1 bar as a user writes it:", "rust")
+    doc_block("The whole v0.1 bar as a user writes it,", "rust")
   );
 }
 
@@ -56,7 +56,7 @@ fn init_writes_the_template_once_and_never_overwrites() {
   let dependencies = "[profile.dev.package.\"*\"]\nopt-level = 3\ndebug-assertions = false\noverflow-checks = false\n";
   assert!(manifest.ends_with(dependencies), "{manifest}");
   let main = std::fs::read_to_string(home.config().join("src/main.rs")).expect("written");
-  assert!(main.contains("crabshell::run(|cx| cx.per_output(bar));"));
+  assert!(main.contains("cx.per_output(bar);"));
 
   std::fs::write(home.config().join("src/main.rs"), "// mine").expect("edited");
   let again = home.run(&["init"]);
@@ -95,17 +95,36 @@ fn init_with_a_path_builds_against_that_checkout() {
 
 #[test]
 fn init_with_a_template_picks_that_compositors_bar() {
-  for (name, needle) in [
-    ("sway", "cx.sway()"),
-    ("hyprland", "cx.hyprland()"),
-    ("niri", "cx.niri()"),
-    ("minimal", "clicked"),
+  // The Alt+Tab binds each template's switcher needs, written in it and
+  // printed by init.
+  let sway = "bindsym Mod1+Tab exec crabshell ipc switcher next";
+  let hyprland = "hl.bind(\"ALT + Tab\", hl.dsp.exec_cmd(\"crabshell ipc switcher next\"))";
+  for (name, needle, binds) in [
+    ("sway", "cx.sway()", Some(sway)),
+    ("hyprland", "cx.hyprland()", Some(hyprland)),
+    ("niri", "cx.niri()", None),
+    ("minimal", "clicked", None),
   ] {
     let home = Home::new(&format!("template-{name}"));
     let done = home.run(&["init", "--template", name]);
     assert!(done.status.success(), "{name}: {}", text(&done.stderr));
     let main = std::fs::read_to_string(home.config().join("src/main.rs")).expect("written");
     assert!(main.contains(needle), "{name} missing `{needle}`:\n{main}");
+    let printed = text(&done.stdout);
+    match binds {
+      Some(binds) => {
+        assert!(main.contains("cx.window_switcher()"), "{name}:\n{main}");
+        assert!(
+          main.contains(binds),
+          "{name} doesn't say `{binds}`:\n{main}"
+        );
+        assert!(
+          printed.contains(binds),
+          "{name} doesn't print `{binds}`:\n{printed}"
+        );
+      }
+      None => assert!(!printed.contains("switcher"), "{name}:\n{printed}"),
+    }
   }
 
   let bad = Home::new("template-bad");

@@ -31,7 +31,8 @@
         <h1>Your first bar</h1>
         <p class="lede">
           <code>crabshell init</code> writes a bar with workspaces, a tray, the
-          volume and a clock. This page builds that file a piece at a time.
+          volume and a clock, and an Alt+Tab window switcher. This page builds
+          that file a piece at a time.
         </p>
         <p>
           Keep <code>crabshell run</code> running while you follow along. Each
@@ -193,7 +194,9 @@ let output_name = output.name();</code></pre>
         </p>
         <h2 id="whole-file">The whole file</h2>
         <p>
-          This is what <code>crabshell init</code> writes. Its
+          This is what <code>crabshell init</code> writes, with an Alt+Tab
+          <a href="compositors.html#window-switcher">window switcher</a> beside
+          the bar; <code>init</code> prints the Sway binds it needs. Its
           <code>Cargo.toml</code> is on
           <a href="cli.html#cargo-toml">the command's page</a>.
         </p>
@@ -205,11 +208,48 @@ const BAR: Style = Style::new()
   .font(Font::new("Inter", 13.0));
 const WS: Style = Style::new().padding(2, 8).radius(4.0);
 const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));
+const TILE: Style = WS.width(160.0);
+const TILE_PICKED: Style = WS_FOCUSED.width(160.0);
 
 fn main() {
   // A key that works anywhere is bound in the compositor's config to
   // `crabshell ipc &lt;target&gt; &lt;function&gt;`, which calls a `cx.ipc` handler.
-  crabshell::run(|cx| cx.per_output(bar));
+  // The window switcher wants these in ~/.config/sway/config:
+  //   bindsym Mod1+Tab exec crabshell ipc switcher next
+  //   bindsym Mod1+Shift+Tab exec crabshell ipc switcher prev
+  crabshell::run(|cx| {
+    cx.per_output(bar);
+    switcher(cx);
+  });
+}
+
+/// Alt+Tab: the windows in focus order; letting go of Alt focuses the pick.
+fn switcher(cx: &amp;Cx) {
+  let switcher = cx.window_switcher();
+  cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
+    PanelWindow::new(output)
+      .fit_content(true)
+      .style(BAR)
+      .child(Row::new().gap(4).padding(8, 8).children_keyed(
+        move || switcher.windows().get(),
+        |w| w.id,
+        move |_cx, w| {
+          let id = w.get_untracked().id;
+          Button::new(Text::new(move || w.get().title).ellipsis(true))
+            .style(move || {
+              if switcher.picked().get() == Some(id) {
+                TILE_PICKED
+              } else {
+                TILE
+              }
+            })
+            .on_click(move |_| {
+              switcher.picked().set(Some(id));
+              switcher.accept();
+            })
+        },
+      ))
+  });
 }
 
 fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {

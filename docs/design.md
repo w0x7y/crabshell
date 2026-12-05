@@ -126,7 +126,7 @@ debug-assertions = false
 overflow-checks = false
 ```
 
-The whole v0.1 bar as a user writes it:
+The whole v0.1 bar as a user writes it, with an Alt+Tab window switcher:
 
 ```rust
 use crabshell::prelude::*;
@@ -137,11 +137,42 @@ const BAR: Style = Style::new()
     .font(Font::new("Inter", 13.0));
 const WS: Style = Style::new().padding(2, 8).radius(4.0);
 const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));
+const TILE: Style = WS.width(160.0);
+const TILE_PICKED: Style = WS_FOCUSED.width(160.0);
 
 fn main() {
     // A key that works anywhere is bound in the compositor's config to
     // `crabshell ipc <target> <function>`, which calls a `cx.ipc` handler.
-    crabshell::run(|cx| cx.per_output(bar));
+    // The window switcher wants these in ~/.config/sway/config:
+    //   bindsym Mod1+Tab exec crabshell ipc switcher next
+    //   bindsym Mod1+Shift+Tab exec crabshell ipc switcher prev
+    crabshell::run(|cx| {
+        cx.per_output(bar);
+        switcher(cx);
+    });
+}
+
+/// Alt+Tab: the windows in focus order; letting go of Alt focuses the pick.
+fn switcher(cx: &Cx) {
+    let switcher = cx.window_switcher();
+    cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
+        PanelWindow::new(output)
+            .fit_content(true)
+            .style(BAR)
+            .child(Row::new().gap(4).padding(8, 8).children_keyed(
+                move || switcher.windows().get(),
+                |w| w.id,
+                move |_cx, w| {
+                    let id = w.get_untracked().id;
+                    Button::new(Text::new(move || w.get().title).ellipsis(true))
+                        .style(move || if switcher.picked().get() == Some(id) { TILE_PICKED } else { TILE })
+                        .on_click(move |_| {
+                            switcher.picked().set(Some(id));
+                            switcher.accept();
+                        })
+                },
+            ))
+    });
 }
 
 fn bar(cx: &Cx, output: &Output) -> PanelWindow {
@@ -576,6 +607,7 @@ API rules settled in 0.16:
 - `FloatingWindow::focused(signal)` writes `true` when the compositor gives the window the keyboard and `false` when it goes elsewhere, the window hides or the window is dropped, only on a change, so a taskbar tells which of the shell's dialogs is active without tracking clicks. It follows `wl_keyboard` enter and leave, not `xdg_toplevel`'s `activated` state, so a shell popover that takes the keyboard takes it from the dialog too. The compositor tells no leave for a surface the shell destroyed, so `Window::unmapped` lets go of the keyboard itself.
 - `cx.window_switcher()` gives a `WindowSwitcher`, a `Copy` handle shared by every caller and kept under the root owner, so a config draws only the tiles. `open()` is a `Signal<bool>` to pass to `cx.popover`; `windows()` a `Memo<Vec<Toplevel>>` of the ids `cx.toplevels().recent()` gave as it opened, in that order, with each window's current fields, so a new title shows and a closed window leaves, but the order holds while it is open and the last windows stay after a close for a popover moving out; `picked()` a `Signal<Option<u64>>` of the picked id, which a tile may write on hover or click. `step(by)` opens it picking the window `by` places along the focus order, 1 the one focused before and -1 the oldest, or moves the pick around the ends while open; with no window it stays closed. Setting `open` `true` from outside opens it as `step(1)` does. `accept()` closes it and calls `cx.toplevels().activate` on the pick, giving the id, and does nothing while closed; `cancel()` closes it. A picked window that closes passes the pick to the next one in the order, else the last, and the last window closing closes it. The first call registers `crabshell ipc switcher next`, `prev`, `toggle` (closes an open one, else `next`), `accept` and `close`, and has the platform tell it every key let go in any of the shell's windows through `Platform::watch_key_releases`, after the window's own `on_key_release`, so Alt's release accepts wherever its window is. That window must hold the keyboard before Alt comes up, as a popover's does; after a quick Alt+Tab let go before then, it stays open until Alt is pressed and let go again or Escape closes it.
 - On niri, `cx.toplevels()` pairs each toplevel with `cx.niri().windows()` by app id and title, as on Sway, a missing app id or title counting as empty, and its `workspace` is the paired window's `workspace_id` as text, so it matches `NiriWorkspace::id`. A window with no match keeps the workspace it last had; `rect` stays `None` and `hidden` `false`. The first `cx.toplevels()` under niri starts `cx.niri()`.
+- `crabshell init`'s `sway` and `hyprland` templates hold an Alt+Tab switcher drawn from `cx.window_switcher()` in a popover, with the compositor binds it needs in a comment, and `init` prints those binds after it writes the config; `niri` and `minimal` print none. The `sway` template is still this section's config word for word.
 
 ### Keybinds
 

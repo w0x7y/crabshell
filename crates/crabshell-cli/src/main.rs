@@ -78,6 +78,27 @@ impl Template {
     }
   }
 
+  /// The compositor binds the template's window switcher needs, which
+  /// `init` prints.
+  fn binds(self) -> Option<&'static str> {
+    match self {
+      Template::Sway => Some(
+        "bind Alt+Tab in ~/.config/sway/config for the window switcher:\n  \
+         bindsym Mod1+Tab exec crabshell ipc switcher next\n  \
+         bindsym Mod1+Shift+Tab exec crabshell ipc switcher prev",
+      ),
+      Template::Hyprland => Some(
+        "bind Alt+Tab in ~/.config/hypr/hyprland.lua for the window switcher:\n  \
+         hl.bind(\"ALT + Tab\", hl.dsp.exec_cmd(\"crabshell ipc switcher next\"))\n  \
+         hl.bind(\"ALT + SHIFT + Tab\", hl.dsp.exec_cmd(\"crabshell ipc switcher prev\"))\n\
+         or before Hyprland 0.57 in ~/.config/hypr/hyprland.conf:\n  \
+         bind = ALT, Tab, exec, crabshell ipc switcher next\n  \
+         bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev",
+      ),
+      Template::Niri | Template::Minimal => None,
+    }
+  }
+
   fn source(self) -> &'static str {
     match self {
       Template::Sway => TEMPLATE_SWAY,
@@ -330,6 +351,9 @@ fn init(path: Option<&Path>, template: Template) -> Result<(), String> {
     "created a config in {}\nedit src/main.rs there, and check it with `crabshell check`",
     dir.display()
   );
+  if let Some(binds) = template.binds() {
+    println!("{binds}");
+  }
   Ok(())
 }
 
