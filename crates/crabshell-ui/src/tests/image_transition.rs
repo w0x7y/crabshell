@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use super::{Harness, capture_logs, node_at, rect_at};
 use crate::{
   Content, Easing, IconSource, Image, ImageTransition, Row, Transition, Window, advance_animations,
-  animating,
+  animating, fire_timers,
 };
 
 const LINEAR: Transition = Transition::new(100).easing(Easing::Linear);
@@ -190,10 +190,13 @@ fn a_delay_shows_the_old_picture_and_repaints_nothing_until_it_moves() {
   h.frame(&window);
   window.take_damage();
   let start = Instant::now();
-  advance_animations(start);
-  assert!(advance_animations(start + Duration::from_millis(40)));
+  assert!(!advance_animations(start), "it sleeps through its delay");
+  fire_timers(start + Duration::from_millis(40));
+  assert!(!animating(), "still asleep");
   assert!(!window.has_damage());
   assert_eq!(shown_at(&window, &[0, 0]).1, Some((path("a.png"), 0.0)));
+  fire_timers(start + Duration::from_millis(50));
+  advance_animations(start + Duration::from_millis(50));
   advance_animations(start + Duration::from_millis(100));
   assert!(window.has_damage());
   assert!(!advance_animations(start + Duration::from_millis(150)));

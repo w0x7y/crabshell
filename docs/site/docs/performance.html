@@ -216,6 +216,14 @@
             out every frame.
           </li>
           <li>
+            Cap a slow animation with
+            <a href="motion.html#transitions"
+              ><code>Transition::max_fps</code></a
+            >: a fade capped at 20 wakes the shell and repaints 20 times a
+            second instead of once a frame. <code>Easing::Steps</code> wakes
+            once a step.
+          </li>
+          <li>
             Stop <a href="motion.html#cycles"><code>cx.cycle</code></a> and
             <a href="motion.html#frames"><code>cx.frames</code></a> when nothing
             needs them. One whose <code>running</code> never turns false keeps

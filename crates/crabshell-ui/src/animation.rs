@@ -108,6 +108,11 @@ pub enum Easing {
   /// const ENTER: Transition = Transition::new(500).easing(EMPHASIZED);
   /// ```
   Spline(&'static [[f32; 6]]),
+  /// Holds still, then jumps a `1/n` of the way at each `1/n` of the
+  /// time, as CSS's `steps(n)`, for pixel art and blinks: 4 steps show 0,
+  /// 0.25, 0.5 and 0.75, and 1 once the time is up. 0 counts as 1. The
+  /// clock sleeps between jumps instead of waking each frame.
+  Steps(u32),
 }
 
 impl Easing {
@@ -181,7 +186,27 @@ impl Easing {
       Easing::InOutBounce => (1.0 + out_bounce(2.0 * t - 1.0)) / 2.0,
       Easing::Bezier(x1, y1, x2, y2) => bezier(t, (0.0, 0.0), [x1, y1, x2, y2, 1.0, 1.0]),
       Easing::Spline(segments) => spline(t, segments),
+      Easing::Steps(n) => {
+        let n = n.max(1) as f32;
+        (t * n).floor() / n
+      }
     }
+  }
+
+  /// For [`Easing::Steps`], how much more of the time, as a fraction, the
+  /// value at `t` holds before its next jump, going forward or back; for
+  /// any other easing, `None`, as its value changes all the time.
+  pub(crate) fn hold(self, t: f32, forward: bool) -> Option<f32> {
+    let Easing::Steps(n) = self else {
+      return None;
+    };
+    let n = n.max(1) as f32;
+    let step = (t.clamp(0.0, 1.0) * n).floor();
+    Some(if forward {
+      ((step + 1.0) / n - t).max(0.0)
+    } else {
+      (t - step / n).max(0.0)
+    })
   }
 }
 
@@ -265,6 +290,9 @@ pub struct Transition {
   /// Whether a [`Cx::cycle`] comes back each round instead of starting
   /// over. Nothing else reads it.
   pub alternate: bool,
+  /// The most frames a second it shows, or 0, the default, for one each
+  /// frame the display draws. See [`max_fps`](Self::max_fps).
+  pub max_fps: u32,
 }
 
 impl Transition {
@@ -275,6 +303,7 @@ impl Transition {
       easing: Easing::OutCubic,
       delay: 0,
       alternate: false,
+      max_fps: 0,
     }
   }
 
@@ -297,6 +326,18 @@ impl Transition {
     }
   }
 
+  /// The same transition showing at most `fps` frames a second: between
+  /// them its animation sleeps, so a slow fade on a 144 Hz display wakes
+  /// the shell and repaints `fps` times a second, not 144. 0 takes the
+  /// cap off. It counts real time, whatever
+  /// [`Cx::set_animation_speed`] says.
+  pub const fn max_fps(self, fps: u32) -> Transition {
+    Transition {
+      max_fps: fps,
+      ..self
+    }
+  }
+
   /// Whether it takes no time at all, so the new value shows at once.
   pub(crate) fn is_instant(self) -> bool {
     self.ms == 0 && self.delay == 0
@@ -306,6 +347,33 @@ impl Transition {
   /// its delay at `now`, so nothing it moves has changed yet.
   pub(crate) fn waiting(self, start: Instant, now: Instant) -> bool {
     now.saturating_duration_since(start) < Duration::from_millis(self.delay.into())
+  }
+
+  /// When an animation that started at `start` next needs a tick, if that
+  /// may be after the next frame: the end of its delay, or see
+  /// [`rest_for`](Self::rest_for).
+  pub(crate) fn rest_until(self, start: Instant, now: Instant) -> Option<Instant> {
+    let moves = start + Duration::from_millis(self.delay.into());
+    if now < moves {
+      return Some(moves);
+    }
+    let t = now.saturating_duration_since(moves).as_secs_f32() * 1000.0 / self.ms.max(1) as f32;
+    self.rest_for(t, true).map(|rest| now + rest)
+  }
+
+  /// How long an animation `t` of the way through its time, going forward
+  /// or back, can go without a tick: to its next jump for
+  /// [`Easing::Steps`], or the next frame [`max_fps`](Self::max_fps)
+  /// allows, whichever is later. `None` ticks it next frame.
+  pub(crate) fn rest_for(self, t: f32, forward: bool) -> Option<Duration> {
+    // A hundred-thousandth of the time past the jump, so the tick lands
+    // after it whatever f32 rounding does, and is still never seen.
+    let jump = self
+      .easing
+      .hold(t, forward)
+      .map(|hold| Duration::from_secs_f64((f64::from(hold) + 1e-5) * f64::from(self.ms) / 1000.0));
+    let frame = (self.max_fps > 0).then(|| Duration::from_secs(1) / self.max_fps);
+    jump.max(frame)
   }
 
   /// How far along an animation that started at `start` is at `now`,
@@ -441,8 +509,9 @@ impl<T: Animate, const N: usize> IntoProp<Vec<Step<T>>> for [Step<T>; N] {
 
 /// Where a play of a sequence is at a time.
 enum Spot<T> {
-  /// Moving, here.
-  Moving(T),
+  /// Moving, here, needing no tick until the time given, in microseconds,
+  /// when it holds a step of [`Easing::Steps`] or caps its frames.
+  Moving(T, Option<u64>),
   /// Holding here until the time given, in microseconds, when the value
   /// next changes.
   Holding(T, u64),
@@ -473,7 +542,10 @@ fn spot<T: Animate>(steps: &[Step<T>], from: &T, at: u64) -> Spot<T> {
     if let Some(to) = &step.to {
       if at < begins + ends {
         let t = (at - begins - moves) as f32 / (ends - moves) as f32;
-        return Spot::Moving(from.lerp(to, step.transition.easing.value_at(t)));
+        let value = from.lerp(to, step.transition.easing.value_at(t));
+        let rest = step.transition.rest_for(t, true);
+        let until = rest.map(|rest| at + u64::try_from(rest.as_micros()).unwrap_or(u64::MAX));
+        return Spot::Moving(value, until);
       }
       from = to.clone();
     }
@@ -638,11 +710,12 @@ fn cancel_play(generation: &Rc<Cell<u64>>) -> u64 {
 
 /// A pause a step asked for: until when, the owner whose going frees it,
 /// and the play it belongs to, as its generation cell and the number it
-/// started at, so a play replaced while asleep is freed too.
+/// started at, so a play replaced while asleep is freed too. A step
+/// without them is freed at its deadline, by its own next tick.
 pub(crate) struct Nap {
   pub(crate) deadline: Instant,
-  pub(crate) owner: Owner,
-  pub(crate) play: (Rc<Cell<u64>>, u64),
+  pub(crate) owner: Option<Owner>,
+  pub(crate) play: Option<(Rc<Cell<u64>>, u64)>,
 }
 
 /// A step asleep through its pause.
@@ -654,7 +727,11 @@ struct Sleeper {
 impl Nap {
   /// Whether nothing waits for it any more.
   fn stale(&self) -> bool {
-    self.owner.is_disposed() || self.play.0.get() != self.play.1
+    self.owner.is_some_and(|owner| owner.is_disposed())
+      || self
+        .play
+        .as_ref()
+        .is_some_and(|(generation, id)| generation.get() != *id)
   }
 }
 
@@ -663,6 +740,23 @@ impl Nap {
 /// frame. It stays counted in its item, and is freed unwoken once stale.
 pub(crate) fn sleep_until(nap: Nap) {
   SLEEP.with(|sleep| sleep.set(Some(nap)));
+}
+
+/// Takes the step now running off the clock until `until`, when its
+/// animation next needs a tick, if that is after the next frame at `now`.
+pub(crate) fn rest(
+  until: Option<Instant>,
+  now: Instant,
+  owner: Option<Owner>,
+  play: Option<(Rc<Cell<u64>>, u64)>,
+) {
+  if let Some(deadline) = until.filter(|&until| until > now) {
+    sleep_until(Nap {
+      deadline,
+      owner,
+      play,
+    });
+  }
 }
 
 /// Frees the sleeping steps whose owner is gone or whose play was
@@ -1099,11 +1193,8 @@ impl AnimationController {
         let begun = *started.get_or_insert(now);
         let delay = Duration::from_millis(u64::from(delay_ms));
         let Some(past) = now.saturating_duration_since(begun).checked_sub(delay) else {
-          sleep_until(Nap {
-            deadline: begun + delay,
-            owner,
-            play: (Rc::clone(&generation), current),
-          });
+          let play = Some((Rc::clone(&generation), current));
+          rest(Some(begun + delay), now, Some(owner), play);
           return true;
         };
         let (t, ended) = if duration_ms <= 0.0 {
@@ -1123,6 +1214,14 @@ impl AnimationController {
         set_changed(value, eased);
         if ended {
           set_changed(running, false);
+        } else {
+          let play = Some((Rc::clone(&generation), current));
+          rest(
+            transition.rest_for(t, forward).map(|rest| now + rest),
+            now,
+            Some(owner),
+            play,
+          );
         }
         !ended
       }),
@@ -1256,11 +1355,13 @@ impl Cx {
           if transition.waiting(begun, now) {
             // The value is still `from`; sleep off the clock until the delay
             // ends so the loop wakes once instead of every frame.
-            sleep_until(Nap {
-              deadline: begun + Duration::from_millis(transition.delay.into()),
-              owner,
-              play: (Rc::clone(&generation), current),
-            });
+            let deadline = begun + Duration::from_millis(transition.delay.into());
+            rest(
+              Some(deadline),
+              now,
+              Some(owner),
+              Some((Rc::clone(&generation), current)),
+            );
             return true;
           }
           let (t, ended) = transition.progress(begun, now);
@@ -1276,6 +1377,9 @@ impl Cx {
           let kept = value.try_set(next);
           if ended {
             running.try_set(false);
+          } else {
+            let play = Some((Rc::clone(&generation), current));
+            rest(transition.rest_until(begun, now), now, Some(owner), play);
           }
           kept && !ended
         }),
@@ -1316,6 +1420,7 @@ impl Cx {
   ) -> ReadSignal<f32> {
     let label: Rc<str> = format!("cx.cycle at {}", std::panic::Location::caller()).into();
     let activity = self.activity.clone();
+    let owner = self.owner();
     let value = self.signal(0.0_f32);
     // What `running` last gave, and whether a round is on the clock.
     let wanted = Rc::new(Cell::new(false));
@@ -1359,7 +1464,15 @@ impl Cx {
           }
           let phase = elapsed.max(0.0) % period / leg;
           let t = if phase <= 1.0 { phase } else { 2.0 - phase };
-          value.try_set(transition.easing.value_at(t as f32))
+          let kept = value.try_set(transition.easing.value_at(t as f32));
+          let until = if elapsed < 0.0 {
+            Some(begun + Duration::from_millis(transition.delay.into()))
+          } else {
+            let rest = transition.rest_for(t as f32, phase <= 1.0);
+            rest.map(|rest| now + rest)
+          };
+          rest(until, now, Some(owner), None);
+          kept
         }),
       );
     });
@@ -1853,7 +1966,7 @@ impl<T: Animate> Player<T> {
           spot(&steps, if round == 0 { &origin } else { &last }, within)
         });
         let (next, sleep) = match spot {
-          Some(Spot::Moving(next)) => (next, None),
+          Some(Spot::Moving(next, until)) => (next, until.map(|until| round * length + until)),
           Some(Spot::Holding(next, until)) => (next, Some(round * length + until)),
           Some(Spot::Ended(next)) => {
             // A config's own `PartialEq` runs in the write.
@@ -1876,13 +1989,9 @@ impl<T: Animate> Player<T> {
           running.try_set(false);
           return false;
         }
-        if let Some(until) = sleep {
-          sleep_until(Nap {
-            deadline: begun + Duration::from_micros(until),
-            owner,
-            play: (Rc::clone(&generation), current),
-          });
-        }
+        let play = Some((Rc::clone(&generation), current));
+        let until = sleep.map(|until| begun + Duration::from_micros(until));
+        rest(until, now, Some(owner), play);
         true
       }),
     );

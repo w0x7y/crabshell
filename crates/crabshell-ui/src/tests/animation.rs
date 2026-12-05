@@ -1102,9 +1102,10 @@ mod fades {
   use std::time::{Duration, Instant};
 
   use super::super::Harness;
+  use super::tick;
   use crate::{
     Align, Button, Color, Easing, Icon, Point, Row, Style, Text, Transition, Window,
-    advance_animations, animating,
+    advance_animations, animating, next_timer,
   };
 
   const FADE: Transition = Transition::new(100).easing(Easing::Linear);
@@ -1193,15 +1194,17 @@ mod fades {
     let window = h.window(h.panel().child(row), 200.0, 30.0);
     window.pointer_motion(Point::new(10.0, 10.0));
     let start = Instant::now();
-    advance_animations(start);
+    assert!(!advance_animations(start), "it sleeps off the clock");
+    assert_eq!(next_timer(), Some(start + Duration::from_millis(50)));
     window.take_damage();
-    advance_animations(start + Duration::from_millis(40));
+    tick(start, 40);
     assert_eq!(background(&window), Some(Color::rgb(0, 0, 0)), "waiting");
     assert!(
       window.take_damage().is_empty(),
       "nothing repaints while it waits"
     );
-    advance_animations(start + Duration::from_millis(100));
+    tick(start, 50);
+    tick(start, 100);
     assert_eq!(background(&window), Some(Color::rgb(100, 50, 0)));
   }
 
@@ -1222,9 +1225,9 @@ mod fades {
     );
     let start = Instant::now();
     advance_animations(start);
-    advance_animations(start + Duration::from_millis(40));
+    tick(start, 40);
     assert_eq!(background(&window), Some(Color::rgb(0, 0, 0)));
-    assert!(!advance_animations(start + Duration::from_millis(50)));
+    assert!(!tick(start, 50));
     assert_eq!(background(&window), Some(Color::rgb(200, 100, 0)));
   }
 

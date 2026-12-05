@@ -680,6 +680,9 @@ fn a_delayed_image_transition_inside_a_fading_stack_keeps_the_old_picture() {
   }
   // Crossfade halfway at 550 ms, settled at opacity 1.
   opacity.set(1.0);
+  // The transition sleeps through its delay, woken as the platform's timer would.
+  crabshell_ui::fire_timers(start + Duration::from_millis(500));
+  advance_animations(start + Duration::from_millis(500));
   advance_animations(start + Duration::from_millis(550));
   scene.frame(&window);
   scene.draw(&window, &mut history, &mut buffer);

@@ -122,6 +122,15 @@ const LATE: Transition = Transition::new(200).delay(100);</code></pre>
                 Makes a <a href="#cycles">cycle</a> come back the way it went.
               </td>
             </tr>
+            <tr>
+              <td><code>max_fps(fps)</code></td>
+              <td>
+                Shows at most this many frames a second. Between them the
+                animation sleeps, so a slow fade on a 144 Hz monitor wakes the
+                shell and repaints <code>fps</code> times a second instead of
+                144. It counts real time.
+              </td>
+            </tr>
           </tbody>
         </table>
         <p>
@@ -143,8 +152,16 @@ const LATE: Transition = Transition::new(200).delay(100);</code></pre>
           <code>Bezier(x1, y1, x2, y2)</code> is a CSS
           <code>cubic-bezier</code>, and
           <code>Spline(&amp;[[c1x, c1y, c2x, c2y, x, y], ...])</code> joins
-          several segments. Every curve lands exactly on 0 and 1 at its ends.
+          several segments. <code>Steps(n)</code> holds still and jumps a
+          <code>1/n</code> of the way at each <code>1/n</code> of the time, as
+          CSS's <code>steps(n)</code>, for pixel art and blinks; between jumps
+          the shell sleeps. Every curve lands exactly on 0 and 1 at its ends.
         </p>
+        <pre><code class="rs">// Four frames of a pixel-art slide, and a blinking colon.
+const WALK: Transition = Transition::new(400).easing(Easing::Steps(4));
+const BLINK: Transition = Transition::new(500).easing(Easing::Steps(2));
+// A slow colon fade that repaints 20 times a second, not 144.
+const BREATHE: Transition = Transition::new(1000).easing(Easing::InOutSine).max_fps(20);</code></pre>
         <h2 id="animate">Animated values</h2>
         <p>
           <code>cx.animate(target, transition)</code> returns a signal that
@@ -356,8 +373,10 @@ Row::new().style(move || {
           animation costs 144 draws a second on a 144 Hz monitor and 60 on a 60
           Hz one. A full-screen animation repaints the whole screen each frame,
           which on the CPU can take longer than the frame: a 1080p wallpaper
-          picker slide takes about 28 ms. Animate small areas, and stop
-          animations nobody sees.
+          picker slide takes about 28 ms. Animate small areas, stop animations
+          nobody sees, and give a slow one
+          <code>Transition::max_fps</code>, which wakes the shell only that many
+          times a second.
           <a href="performance.html#motion">What costs memory and CPU</a> has
           the numbers.
         </p>

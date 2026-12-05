@@ -1708,6 +1708,9 @@ impl Tree {
           }
           if moves { Change::Place } else { Change::Paint }
         });
+        if mine && !ended {
+          animation::rest(transition.rest_until(begun, now), now, None, None);
+        }
         mine && !ended
       }),
     );
@@ -1782,6 +1785,9 @@ impl Tree {
             Change::Place
           }
         });
+        if mine && !ended {
+          animation::rest(transition.rest_until(begun, now), now, None, None);
+        }
         mine && !ended
       }),
     );

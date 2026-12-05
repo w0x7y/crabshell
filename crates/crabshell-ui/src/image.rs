@@ -526,6 +526,9 @@ impl Tree {
           }
           Change::Paint
         });
+        if mine && !ended {
+          animation::rest(transition.rest_until(begun, now), now, None, None);
+        }
         mine && !ended
       }),
     );

@@ -36,6 +36,7 @@ mod markup;
 mod mask_region;
 mod measure;
 mod menu;
+mod pacing;
 mod panel_move;
 mod placement;
 mod pointer;

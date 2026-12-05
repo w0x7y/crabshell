@@ -304,6 +304,7 @@ API rules settled in Phase 14, time and motion:
 - `cx.after(delay, f)` runs `f` once after `delay`, and `cx.interval(period, f)` every `period`, the first time one period in. Each gives a `Timer`, a `Copy` handle that goes with the asking context. `restart()` counts again from now and runs a one-shot that fired again. `stopped()` stops a timer before it ever fires, so `cx.after(delay, f).stopped()` waits for its first `restart()`.
 - `Easing::Spline` takes several segments, for curves such as Material 3's emphasized one.
 - `Transition::delay(ms)` waits before it moves, style fades included, and `Transition::alternate()` makes a cycle come back.
+- `Easing::Steps(n)` holds still and jumps a `1/n` of the way at each `1/n` of the time, as CSS's `steps(n)`, landing on 1 when the time is up. `Transition::max_fps(fps)` shows at most `fps` frames a second, counted in real time; 0, the default, shows every frame.
 - A button's style fades back to its own over `Style::transition_out` whenever it returns there from a hover, pressed or focus style, and over `transition` without it. Fades toward a state style, or between state styles, take the new style's `transition`. Only the button's own style's `transition_out` is read, and `merge` keeps the bottom style's.
 - An `Animation`'s `running()` is true from a new target, through its delay, until it settles. An effect on it is where whatever follows an animation goes, as Qt's `onFinished`. `cx.animate` is `cx.animation`'s `value()`.
 - `cx.animate` and `cx.animation` take the transition as a value or a closure, read untracked as each new target starts, so one animation can pick its curve by direction. `cx.cycle` keeps a fixed `Transition`.
@@ -1936,6 +1937,17 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 - The prelude adds `SwayWindow`, so a config that also glob-imports a module with a `SwayWindow` of its own must import the one it means by name.
 - On Hyprland and Sway the first `cx.toplevels()` now connects to the compositor's IPC as well, and on Sway reads its tree after each window event that can move a window or change its title.
 - `Platform::watch_toplevels` calls its closure with a second argument, the ids of the toplevels activated since the first watch, the last one first.
+### API rules settled in 0.16
+
+- An animation on a `Transition` sleeps off the clock until it next changes what it shows: through its delay, between the jumps of `Easing::Steps`, and between the frames `Transition::max_fps` allows. That covers `cx.animate`, `cx.animation`, `cx.cycle`, sequences, `AnimationController`, style fades, `.displaced` slides and image transitions. A sleeper wakes on the timer queue, a hundred-thousandth of the transition's time past a step so f32 rounding can't land it short. An `AnimationController`'s `progress()` updates only at those ticks.
+
+### Breaking changes in 0.16
+
+- `Transition` has a new public field, `max_fps`, so a struct literal without `..Transition::new(ms)` no longer builds, and `Easing` has a new variant, `Steps(u32)`, so an exhaustive `match` on it needs an arm.
+
+### Fixes in 0.16
+
+- A style fade, a `.displaced` slide, an image transition and a `cx.cycle` used to tick every frame through their delay; they now sleep until it ends, as `cx.animate` did.
 
 ## Rules for AI agents
 

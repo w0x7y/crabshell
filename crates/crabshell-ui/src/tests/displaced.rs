@@ -458,3 +458,28 @@ fn a_static_child_after_an_empty_list_slides_when_the_first_item_comes() {
     "the box after the list slides from where it was"
   );
 }
+
+#[test]
+fn a_stepped_slide_moves_and_wakes_only_at_its_steps() {
+  let mut h = Harness::new();
+  let items = h.cx.signal(vec![1, 2, 3]);
+  let row = Row::new()
+    .align(crate::Align::Start)
+    .children_keyed(move || items.get(), |n| *n, |_cx, _n| Row::new().style(BOX))
+    .displaced(SLIDE.easing(Easing::Steps(2)));
+  let window = h.window(h.panel().child(row), 200.0, 30.0);
+  items.set(vec![2, 3]);
+  h.frame(&window);
+  let start = Instant::now();
+  tick(&mut h, &window, start, 0);
+  assert!(!animating(), "it sleeps until its first step");
+  let woken = crate::next_timer().expect("asleep") - start;
+  assert!(woken.abs_diff(Duration::from_millis(50)) < Duration::from_millis(1));
+  crate::fire_timers(start + Duration::from_millis(51));
+  tick(&mut h, &window, start, 51);
+  assert_eq!(drawn_x(&window, 0), 10.0, "one step of two");
+  crate::fire_timers(start + Duration::from_millis(101));
+  tick(&mut h, &window, start, 101);
+  assert_eq!(drawn_x(&window, 0), 0.0);
+  assert!(!animating() && crate::next_timer().is_none());
+}
