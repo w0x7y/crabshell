@@ -110,7 +110,9 @@ pub struct Globals {
   /// control; see `gamma.rs`.
   pub gamma: Option<bool>,
   /// Answers frame callbacks only at vblanks this far apart, as a screen
-  /// does, instead of at the next commit.
+  /// does, instead of at the next commit. Each commit with a frame
+  /// callback then logs `frame <n>`, `n` the vblank whose answer it drew
+  /// from.
   pub vblank: Option<Duration>,
 }
 
@@ -137,6 +139,7 @@ impl Fake {
       log: Arc::clone(&log),
       vblanks: Arc::clone(&vblanks),
       held: Vec::new(),
+      answered: None,
       globals,
       outputs: Vec::new(),
       late: Vec::new(),
@@ -167,7 +170,8 @@ impl Fake {
     self.log.lock().expect("the log").clone()
   }
 
-  /// When each vblank answered the callbacks held, oldest first.
+  /// When each vblank's turn began, oldest first: the callbacks it
+  /// answered went after, and each commit sent before was held for it.
   pub fn vblanks(&self) -> Vec<Instant> {
     self.vblanks.lock().expect("the vblanks").clone()
   }
@@ -253,6 +257,7 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
       describe(&output, scale, "FAKE-2");
       state.outputs.push(output);
     }
+    let dispatched = Instant::now();
     if display.dispatch_clients(&mut state).is_err() {
       return;
     }
@@ -260,14 +265,15 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
       && Instant::now() >= next_vblank
     {
       next_vblank += period;
+      let mut vblanks = state.vblanks.lock().expect("the vblanks");
+      if !state.held.is_empty() {
+        state.answered = Some(vblanks.len());
+      }
+      vblanks.push(dispatched);
+      drop(vblanks);
       for callback in std::mem::take(&mut state.held) {
         callback.done(0);
       }
-      state
-        .vblanks
-        .lock()
-        .expect("the vblanks")
-        .push(Instant::now());
     }
     let _ = display.flush_clients();
     let pause = if state.late.is_empty() { 1 } else { 100 };
@@ -288,6 +294,8 @@ pub struct State {
   vblanks: Arc<Mutex<Vec<Instant>>>,
   /// Frame callbacks waiting for the next vblank.
   held: Vec<WlCallback>,
+  /// The last vblank that answered a callback.
+  answered: Option<usize>,
   globals: Globals,
   outputs: Vec<WlOutput>,
   /// `FAKE-2`, bound and not described yet.
@@ -764,7 +772,11 @@ impl Dispatch<WlSurface, Mutex<Surface>> for State {
         {
           copied.release();
         }
-        if state.globals.vblank.is_some() {
+        if state.globals.vblank.is_some() && !ours.callbacks.is_empty() {
+          let answered = state
+            .answered
+            .map_or(String::from("none"), |n| n.to_string());
+          state.log(format!("frame {answered}"));
           state.held.append(&mut ours.callbacks);
         }
         for callback in ours.callbacks.drain(..) {

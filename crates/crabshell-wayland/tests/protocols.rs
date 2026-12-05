@@ -145,12 +145,17 @@ fn an_animation_draws_each_vblank_at_the_time_its_callback_came() {
   let cx = Cx::new(Runtime::current().new_owner());
   let running = cx.signal(false);
   let time = cx.frames(move || running.get());
+  // When the style read each time: after its callback came, before the
+  // frame was painted.
+  let read = Rc::new(RefCell::new(Vec::new()));
+  let reads = Rc::clone(&read);
   let panel = PanelWindow::new(&Output::new("FAKE-1"))
     .anchors(Edge::Top | Edge::Left)
     .width(200)
     .height(20)
     .child(Row::new().style(move || {
-      let ms = time.get().as_secs_f32() * 1000.0;
+      reads.borrow_mut().push((time.get(), Instant::now()));
+      let ms = time.get_untracked().as_secs_f32() * 1000.0;
       Style::new()
         .width(1.0 + ms % 199.0)
         .height(20.0)
@@ -163,48 +168,84 @@ fn an_animation_draws_each_vblank_at_the_time_its_callback_came() {
     info.expect("the panel").commits
   };
   running.set(true);
+  // Each frame: when the test saw it committed, which is after the
+  // callback it drew from came, and the time it showed.
   let mut drawn: Vec<(Instant, Duration)> = Vec::new();
   let mut last = commits(&mut event_loop);
-  let until = Instant::now() + Duration::from_secs(2);
-  while Instant::now() < until {
-    event_loop
-      .dispatch(Some(Duration::from_millis(5)))
-      .expect("the connection works");
-    let now = commits(&mut event_loop);
-    if now != last {
-      drawn.push((Instant::now(), time.get_untracked()));
-      last = now;
+  let give_up = Instant::now() + Duration::from_secs(60);
+  // Past the first frames, which start the clock, until 100 frames were
+  // committed before the next vblank; on an idle machine, about 2 s.
+  let (steady, vblanks) = loop {
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+      event_loop
+        .dispatch(Some(Duration::from_millis(5)))
+        .expect("the connection works");
+      let now = commits(&mut event_loop);
+      if now != last {
+        assert_eq!(now, last + 1, "two frames in one dispatch");
+        drawn.push((Instant::now(), time.get_untracked()));
+        last = now;
+      }
+    }
+    // The vblank each frame drew from, as the fake heard its commits.
+    let froms: Vec<usize> = fake
+      .log()
+      .iter()
+      .filter_map(|line| line.strip_prefix("frame "))
+      .map(|from| from.parse().unwrap_or(usize::MAX))
+      .collect();
+    let vblanks = fake.vblanks();
+    // The frames' commits are numbered from 1, as is the log's first.
+    let first = usize::try_from(last).expect("a count") - drawn.len();
+    let steady: Vec<(Instant, Duration, usize)> = drawn
+      .iter()
+      .zip(&froms[first..])
+      .skip(3)
+      .map(|(&(seen, shown), &from)| (seen, shown, from))
+      .collect();
+    let on_time = steady
+      .iter()
+      .filter(|(seen, _, from)| vblanks.get(from + 1).is_some_and(|next| seen < next))
+      .count();
+    if on_time >= 100 {
+      break (steady, vblanks);
+    }
+    assert!(
+      Instant::now() < give_up,
+      "{on_time} of {} frames committed before the next vblank",
+      steady.len()
+    );
+  };
+  running.set(false);
+  // Each vblank shows a frame drawn from its own callback: a frame
+  // committed before the next vblank is shown there.
+  for pair in steady.windows(2) {
+    let ((seen, _, from), (_, _, next)) = (pair[0], pair[1]);
+    assert!(next > from, "two frames from vblank {from}");
+    if vblanks.get(from + 1).is_some_and(|vblank| seen < *vblank) {
+      assert_eq!(next, from + 1, "a frame ready in time missed its vblank");
     }
   }
-  running.set(false);
-  let vblanks = fake.vblanks();
-  let before = |at: Instant| {
-    let index = vblanks.iter().rposition(|vblank| *vblank <= at);
-    index.expect("a vblank before each frame")
+  // Each frame shows the time its callback came: after its vblank's turn
+  // began, and before the style read it. One start fits them all.
+  let read = read.borrow();
+  let first_read = |shown: Duration| {
+    let found = read.iter().find(|(time, _)| *time == shown);
+    found.expect("the style read each time shown").1
   };
-  // Past the first frames, which start the clock: each vblank shows a
-  // frame, drawn from the callback that vblank sent.
-  let steady = &drawn[3..];
-  let (first, first_time) = steady[0];
-  let first = before(first);
-  let mut off = Vec::new();
-  for pair in steady.windows(2) {
-    assert_ne!(
-      before(pair[0].0),
-      before(pair[1].0),
-      "two frames in one vblank"
-    );
-  }
-  for (at, shown) in steady {
-    let vblank = before(*at);
-    let since = vblanks[vblank] - vblanks[first];
-    let moved = shown.saturating_sub(first_time);
-    off.push((since.as_secs_f32() - moved.as_secs_f32()) * 1000.0);
-  }
-  let spread =
-    off.iter().copied().fold(f32::MIN, f32::max) - off.iter().copied().fold(f32::MAX, f32::min);
-  assert!(steady.len() >= 100, "{} frames in 2 s", steady.len());
-  assert!(spread < 4.0, "frames off their vblanks by {off:?} ms");
+  let latest_start = steady
+    .iter()
+    .map(|&(_, shown, from)| vblanks[from] - shown)
+    .max()
+    .expect("frames");
+  let earliest_start = steady
+    .iter()
+    .map(|&(_, shown, _)| first_read(shown) - shown)
+    .min()
+    .expect("frames");
+  let off = latest_start.saturating_duration_since(earliest_start);
+  assert!(off.is_zero(), "frames off their callbacks by {off:?}");
 }
 
 /// The fake reads a buffer until the next commit, as compositors that
