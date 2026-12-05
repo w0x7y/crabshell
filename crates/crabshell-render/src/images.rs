@@ -237,35 +237,28 @@ pub(crate) enum Format {
 }
 
 impl Encoded {
-  /// The format: a file's from its extension, bytes' from their first
-  /// bytes. SVG is text that starts with `<` after any byte order mark and
-  /// whitespace.
+  /// The format, from the first bytes, or for a file whose first bytes
+  /// don't tell, from its extension. A file's bytes beat its name: an
+  /// AccountsService face has no extension, and a download may be misnamed.
   pub(crate) fn format(&self) -> Result<Format, String> {
-    let data = match self {
-      Encoded::File(path) => {
-        return match extension(path).as_deref() {
-          Some("svg") => Ok(Format::Svg),
-          Some("png") => Ok(Format::Png),
-          Some("jpg" | "jpeg") => Ok(Format::Jpeg),
-          Some("gif") => Ok(Format::Gif),
-          Some("webp") => Ok(Format::Webp),
-          _ => Err(String::from(
-            "images must be .png, .jpg, .gif, .webp or .svg files",
-          )),
-        };
+    match self {
+      Encoded::File(path) => sniff(&head(path))
+        .or_else(|| match extension(path).as_deref() {
+          Some("svg") => Some(Format::Svg),
+          Some("png") => Some(Format::Png),
+          Some("jpg" | "jpeg") => Some(Format::Jpeg),
+          Some("gif") => Some(Format::Gif),
+          Some("webp") => Some(Format::Webp),
+          _ => None,
+        })
+        .ok_or_else(|| {
+          String::from(
+            "images must be PNG, JPEG, GIF, WebP or SVG, or .png, .jpg, .gif, .webp or .svg files",
+          )
+        }),
+      Encoded::Bytes(data) => {
+        sniff(data.0).ok_or_else(|| String::from("image bytes must be PNG, JPEG, GIF, WebP or SVG"))
       }
-      Encoded::Bytes(data) => data.0,
-    };
-    let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
-    match data {
-      [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Ok(Format::Png),
-      [0xff, 0xd8, 0xff, ..] => Ok(Format::Jpeg),
-      [b'G', b'I', b'F', b'8', ..] => Ok(Format::Gif),
-      _ if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") => Ok(Format::Webp),
-      _ if text.trim_ascii_start().starts_with(b"<") => Ok(Format::Svg),
-      _ => Err(String::from(
-        "image bytes must be PNG, JPEG, GIF, WebP or SVG",
-      )),
     }
   }
 
@@ -279,6 +272,36 @@ impl Encoded {
       )),
       Encoded::Bytes(data) => Ok(Cow::Borrowed(data.0)),
     }
+  }
+}
+
+/// The bytes [`sniff`] reads at most.
+const HEAD: u64 = 512;
+
+/// The first [`HEAD`] bytes of a regular file, or none: a pipe would
+/// block, so it is refused before it is opened, as `read_capped` does.
+fn head(path: &Path) -> Vec<u8> {
+  let mut head = Vec::new();
+  if std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
+    && let Ok(file) = std::fs::File::open(path)
+  {
+    // A short or failed read leaves the extension to decide.
+    let _ = std::io::Read::read_to_end(&mut std::io::Read::take(file, HEAD), &mut head);
+  }
+  head
+}
+
+/// The format `data`'s first bytes show, if any. SVG is text that starts
+/// with `<` after any byte order mark and whitespace.
+fn sniff(data: &[u8]) -> Option<Format> {
+  let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
+  match data {
+    [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some(Format::Png),
+    [0xff, 0xd8, 0xff, ..] => Some(Format::Jpeg),
+    [b'G', b'I', b'F', b'8', ..] => Some(Format::Gif),
+    _ if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") => Some(Format::Webp),
+    _ if text.trim_ascii_start().starts_with(b"<") => Some(Format::Svg),
+    _ => None,
   }
 }
 

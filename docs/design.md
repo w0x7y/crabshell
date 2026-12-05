@@ -1190,7 +1190,7 @@ v0.1 draws on the CPU with `tiny-skia`, straight into shared-memory buffers, and
 - Icon names resolve through the freedesktop icon theme spec with an in-house lookup. The config picks a theme with `cx.set_icon_theme("...")`. A config that never calls it gets the theme GTK apps use, `gtk-icon-theme-name` from `$XDG_CONFIG_HOME/gtk-3.0/settings.ini`, else from `gtk-4.0/settings.ini`, else `hicolor`.
 - `resvg` renders SVG icons. It already draws with tiny-skia, so it renders into the same pixmap. PNGs load with the `png` crate.
 - Rasterized icons are cached by name, size and scale.
-- `Image` files load by extension: PNG through `png`, JPEG through `zune-jpeg`, a GIF's frames through `gif`, WebP through `image-webp`, and SVG through `resvg`. Bytes compiled into the config load the same way, their format told by their first bytes. They are halved, then scaled, to the size drawn, and kept in the icon cache.
+- `Image` files load by format, told by their first bytes, or by their extension when the bytes don't tell: PNG through `png`, JPEG through `zune-jpeg`, a GIF's frames through `gif`, WebP through `image-webp`, and SVG through `resvg`. Bytes compiled into the config load the same way. They are halved, then scaled, to the size drawn, and kept in the icon cache.
 
 ### Shapes
 
@@ -1321,7 +1321,7 @@ Rules settled while building `crabshell-render` (0.9.7):
 
 Rules settled while building `crabshell-render` (0.9.8, image loading):
 
-- An image or icon file whose own path has no extension (such as a symlink like `/etc/greetd/wallpaper`) resolves its target's extension through `std::fs::canonicalize` before format dispatch, for still images, animated GIFs and file icons alike.
+- An image or icon file whose first bytes don't show its format and whose own path has no extension (such as a symlink like `/etc/greetd/wallpaper`) resolves its target's extension through `std::fs::canonicalize` before format dispatch, for still images, animated GIFs and file icons alike.
 - While an `Image` with `ImageTransition::None` waits on the worker for its new source at a new size, `Icons::waiting` draws the largest already-cached copy of that same file, fit and filters before falling back to the image's previous source, so moving a cached picture into a larger or smaller slot never shows the slot's earlier picture.
 - The decode worker pops the smallest waiting file first (by file bytes, then drawn pixel area, then arrival order) so thumbnails and icons don't stall behind large wallpapers queued ahead of them.
 
@@ -2126,6 +2126,7 @@ Rules settled while building `crabshell-render` (0.16, goldens):
 - Each layout used to give taffy the style of every widget, hidden ones and everything in them included, so a long hidden list slowed every animated resize in its window. Hidden widgets are now skipped.
 - `grow`, `shrink` and `basis` in a `Slider`'s `style` did nothing, as they reached only the track inside the slider's box, so a slider couldn't stretch along a row; they now size the slider and the track follows.
 - `WallPicker` decoded every card from its full file at each open: for 16 8K JPEGs on a 1080p output it took 4.7 to 5.5 s of CPU, finished 7 to 17 s after the start on a loaded machine and peaked at 141 MiB. Its cards now read freedesktop thumbnails, so an open after the first takes 0.25 s of CPU, is done within 0.4 s and peaks at 37 MiB; the first open, which makes them, costs as before. Memory once the cards are in is the same, about 29 MiB.
+- An image file without an extension, such as the AccountsService picture `SystemInfo::face` gives, or with the wrong one was refused or failed to decode. A file's format now comes from its first 512 bytes, read from a regular file only, as compiled-in bytes' did, and its extension decides only when they don't tell. The caps are unchanged.
 
 ## Rules for AI agents
 

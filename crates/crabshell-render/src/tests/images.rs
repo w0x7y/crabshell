@@ -391,3 +391,30 @@ fn a_symlink_without_an_extension_decodes_by_its_targets_extension() {
   assert_pixel(&frames.frames[0].pixmap, (10, 10), RED, "symlink gif");
   let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_file_without_an_extension_decodes_by_its_first_bytes() {
+  // As AccountsService keeps a user's picture: `icons/<user>`, a PNG.
+  let dir = scratch("no-ext");
+  let face = dir.join("idan");
+  std::fs::copy(fixture("stripes.png"), &face).expect("a copy");
+  let image = rasterize(&face, 40, 20, Fit::Fill).expect("decoded by its bytes");
+  assert_pixel(&image, (4, 10), RED, "red");
+  assert_pixel(&image, (35, 10), BLUE, "blue");
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_mislabeled_file_decodes_by_its_first_bytes() {
+  let dir = scratch("mislabeled");
+  let photo = dir.join("photo.jpg");
+  std::fs::copy(fixture("stripes.png"), &photo).expect("a copy");
+  let image = rasterize(&photo, 40, 20, Fit::Fill).expect("a PNG named .jpg");
+  assert_pixel(&image, (20, 10), GREEN, "green");
+  // Bytes that tell nothing fall back to the extension.
+  let blank = dir.join("blank.png");
+  std::fs::write(&blank, b"\0\0\0\0").expect("a file");
+  let error = rasterize(&blank, 10, 10, Fit::Fill).expect_err("not a PNG");
+  assert!(!error.contains(".png, .jpg"), "decoded as PNG: {error}");
+  let _ = std::fs::remove_dir_all(&dir);
+}
