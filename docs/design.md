@@ -1324,7 +1324,7 @@ Integration tests run Sway headless with `WLR_BACKENDS=headless WLR_LIBINPUT_NO_
 - SwayFX renders on the GPU whatever `WLR_RENDERER` says.
 - A headless seat has no pointer device. A virtual pointer from a second client gives it one, and clicks then work both through `swaymsg seat - cursor` and through the virtual pointer.
 - Sway deletes an empty workspace once it isn't shown, so a test that needs two workspaces uses two outputs.
-- Goldens are PNGs compared per pixel with a tolerance of 2 out of 255, and `CRABSHELL_BLESS` rewrites them. They need Noto Sans as fontconfig's `sans-serif`, Noto Sans Italic and Bold Italic for its italic `sans-serif`, and DejaVu Sans and DejaVu Sans Bold; the `crabshell` suite checks the first.
+- Goldens are PNGs compared per pixel with a tolerance of 2 out of 255, and `CRABSHELL_BLESS` rewrites them. They need Noto Sans as fontconfig's `sans-serif`, Noto Sans Italic and Bold Italic for its italic `sans-serif`, and DejaVu Sans and DejaVu Sans Bold; the `crabshell` suite checks the first. DejaVu Sans must be release 2.37, as render's settled rules for 0.16 say.
 - With several windows the logged first frame may be another window's, so a golden waits for a pixel of the window it checks, then for two equal screenshots.
 - The control example's tests pin its date with `CONTROL_TODAY` and run on a 3360×2100 output, whole in logical pixels at every quarter scale. The dashboard's golden takes its icons from `tests/fixtures` through `XDG_DATA_DIRS` and a theme name no installed theme takes. A check that memory was freed runs with the `GLIBC_TUNABLES` the supervisor gives every shell, since without it glibc keeps the RSS high-water mark.
 - One wayland test runs on a headless labwc instead of Sway, to check popups and the pointer grab on another wlroots compositor, so the suite needs `labwc` installed too. The helper starts it like Sway: in a private runtime directory, with an empty config and a cleared environment.
@@ -1925,6 +1925,10 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 Rules settled while building `crabshell-render` (0.16, images):
 
 - A PNG, JPEG or WebP is halved as it decodes as many times as scaling it to its box would halve it, so the picture kept is the one scaling halved whole would give, bit for bit; each halving holds one row waiting for the next. A PNG's rows come from the decoder one at a time; a JPEG decodes whole as RGB and a WebP whole as RGB or RGBA, then go through the same halving a row at a time. zune-jpeg 0.5.15 has no scaled DCT decode, so a JPEG can't shrink before its pixels are made. `cx.quantize_colors` halves the same way, while the longer side is past its size. A `Fit::Fill` that squashes one side alone isn't halved, as scaling doesn't halve it, so a very wide picture drawn that way may still be past the kept caps.
+
+Rules settled while building `crabshell-render` (0.16, goldens):
+
+- `fallback_decorations` needs DejaVu Sans 2.37 as released, whose underline sits 130 units below the baseline: the snowman's run is underlined where its own font says. Arch's `ttf-dejavu` 2.37+18 git build moved it to 40 units, which moves that line by up to 198/255 in 44 pixels, so the test checks the metric first and names the cause. On such a machine the goldens run with `FONTCONFIG_FILE` pointing at a config whose font directories hold a release copy, such as a Flatpak GNOME runtime's or matplotlib's.
 
 ### Breaking changes in 0.15
 

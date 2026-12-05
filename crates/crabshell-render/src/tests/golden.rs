@@ -673,6 +673,7 @@ fn text_styles() {
 #[test]
 fn fallback_decorations() {
   check_fonts();
+  check_underline();
   let large = Font::new("sans-serif", 24.0);
   check("fallback_decorations", 220.0, 40.0, |scene| {
     scene.panel().style(BAR).child(
@@ -683,6 +684,35 @@ fn fallback_decorations() {
         .child(Text::new("a\u{2603}b").style(Style::new().font(large).strikethrough(true))),
     )
   });
+}
+
+/// Fails unless DejaVu Sans puts its underline where release 2.37 does,
+/// 130 units below the baseline, as `fallback_decorations` draws it.
+/// Arch's `ttf-dejavu` 2.37+18 git build moved it to 40.
+fn check_underline() {
+  let mut scene = Scene::new();
+  let window = scene.window(scene.panel().child(Text::new("\u{2603}")), 40.0, 30.0);
+  let view = window.view();
+  let Content::Text(text) = super::node_at(view.root(), &[0]).content() else {
+    panic!("a text node has text content");
+  };
+  let glyph = text
+    .runs()
+    .flat_map(|run| run.glyphs.into_owned())
+    .next()
+    .expect("the snowman is shaped");
+  let mut fonts = scene.text.font_system();
+  let font = fonts
+    .get_font_instance(glyph.font_id, glyph.font_weight, glyph.font_variations)
+    .expect("the snowman's font loads");
+  let underline = font.metrics().underline.map(|line| line.offset);
+  assert_eq!(
+    underline,
+    Some(-130.0),
+    "fallback_decorations was drawn with DejaVu Sans 2.37 as released, its underline \
+     130 units below the baseline, but this one puts it elsewhere, as Arch's ttf-dejavu \
+     2.37+18 build does; point FONTCONFIG_FILE at a release copy, as AGENTS.md says"
+  );
 }
 
 /// Two texts with links: the pointer over the first's, drawn underlined
