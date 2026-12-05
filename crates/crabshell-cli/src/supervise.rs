@@ -4,10 +4,12 @@
 //! swaps the shell: the old one saves and runs on beside the new one
 //! until that one is ready, so no frame goes without a bar. One thread,
 //! on a calloop loop that sleeps until a shell exits or talks, a file
-//! changes or a timer is due.
+//! changes or a timer is due. `crabshell use` asks it over the same
+//! socket how the next build went.
 
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
+use std::net::Shutdown;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -146,6 +148,11 @@ struct Supervisor {
   reloading: Option<RegistrationToken>,
   /// When the old shell ended in a reload, until the new one is ready.
   reload_gap: Option<Instant>,
+  /// Connections from `crabshell use` waiting for the next build's
+  /// outcome.
+  asking: Vec<UnixStream>,
+  /// Those whose build is starting: they hear whether its shell was ready.
+  starting_for: Vec<UnixStream>,
   /// SIGINT or SIGTERM came: the shell's exit ends `run`.
   stopping: bool,
   /// Set when `run` is done.
@@ -304,6 +311,8 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     debounce_timer: None,
     reloading: None,
     reload_gap: None,
+    asking: Vec::new(),
+    starting_for: Vec::new(),
     stopping: false,
     result: None,
   };
@@ -560,6 +569,10 @@ impl Supervisor {
       .wait()
       .map_or_else(|error| error.to_string(), |status| status.to_string());
     log(&format!("the old shell ended ({status})"));
+    // Told to exit since the new shell was ready.
+    if old.exiting.is_some() {
+      report(&mut self.starting_for, "reloaded\n");
+    }
     self.tell_alone();
     if self.stopping {
       if self.shell.is_none() {
@@ -579,6 +592,10 @@ impl Supervisor {
     log(&format!(
       "{how} before it was ready, so the old shell stays"
     ));
+    report(
+      &mut self.starting_for,
+      &format!("didnt-start\n{how} before it was ready\n"),
+    );
     notify::send(
       &self.handle,
       &self.scheduler,
@@ -636,6 +653,7 @@ impl Supervisor {
             "{how}; the new build keeps crashing, so last-good starts in {} s",
             after.as_secs()
           ));
+          report(&mut self.starting_for, &format!("fell-back\n{how}\n"));
           notify::send(
             &self.handle,
             &self.scheduler,
@@ -683,6 +701,10 @@ impl Supervisor {
       "the shell is ready, {} ms after it started",
       started.elapsed().as_millis()
     ));
+    // With an old shell, the reload is done once that one has gone.
+    if self.old.is_none() {
+      report(&mut self.starting_for, "reloaded\n");
+    }
     if let Some(ended) = self.reload_gap.take() {
       log(&format!(
         "reloaded with {} ms between the old shell's exit and the new one's ready",
@@ -894,17 +916,21 @@ impl Supervisor {
         log(&format!(
           "the config didn't build: {problem}; the running shell stays"
         ));
+        report(&mut self.asking, &format!("failed\n{problem}\n"));
         notify::send(&self.handle, &self.scheduler, DIDNT_BUILD, &problem);
       }
       Ok(built) if built.fresh && self.build.as_ref() == Some(&built.program) => {
         if asked {
           log("nothing in the build changed; starting it again");
+          self.starting_for.append(&mut self.asking);
           self.reload();
         } else {
           log("nothing in the build changed; the shell keeps running");
+          report(&mut self.asking, "unchanged\n");
         }
       }
       Ok(built) => {
+        self.starting_for.append(&mut self.asking);
         self.build = Some(built.program);
         self.policy.new_build();
         self.reload();
@@ -1081,6 +1107,19 @@ impl Supervisor {
     }
   }
 
+  /// `crabshell use` asked, on `stream`, for the next build's outcome. It
+  /// is told at once that it will hear, as an older supervisor never says.
+  fn wants_report(&mut self, stream: std::io::Result<UnixStream>) {
+    match stream {
+      Ok(mut stream) => {
+        if stream.write_all(b"waiting\n").is_ok() {
+          self.asking.push(stream);
+        }
+      }
+      Err(error) => log(&format!("can't answer `crabshell use`: {error}")),
+    }
+  }
+
   /// SIGINT or SIGTERM: ends the shells, then `run`.
   fn stop(&mut self) {
     self.stopping = true;
@@ -1178,6 +1217,7 @@ fn listen(
                   supervisor.tell_alone();
                 }
                 b"can-hand-off" => {}
+                b"report-build" => supervisor.wants_report(stream.try_clone()),
                 other => log(&format!(
                   "the shell sent something unknown: {}",
                   String::from_utf8_lossy(other)
@@ -1198,6 +1238,16 @@ fn listen(
   );
   if let Err(error) = inserted {
     log(&format!("can't read from the shell: {}", error.error));
+  }
+}
+
+/// Tells each of `clients` a build's `outcome`, a word and any details on
+/// the lines after it, and closes the connection: the end is the message's.
+fn report(clients: &mut Vec<UnixStream>, outcome: &str) {
+  for mut client in clients.drain(..) {
+    // One that gave up is gone; nothing else waits on it.
+    let _ = client.write_all(outcome.as_bytes());
+    let _ = client.shutdown(Shutdown::Both);
   }
 }
 

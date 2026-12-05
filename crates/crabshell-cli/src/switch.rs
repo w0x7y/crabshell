@@ -2,13 +2,15 @@
 //! another config crate. The supervisor watches one directory and can't be
 //! told to watch another, so the new config's files are moved into it,
 //! after a verified backup, and the supervisor's own rebuild and reload
-//! pick them up. Its children in `/proc` say how that went.
+//! pick them up. It tells `use` over its control socket how that went.
 
 use std::ffi::{OsStr, OsString};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 /// What `crabshell use` is asked to do.
 #[derive(Debug, PartialEq)]
@@ -33,9 +35,9 @@ const BUILT: [&str; 5] = ["Cargo.toml", "Cargo.lock", "build.rs", "src", "assets
 const STAGED: &str = ".crabshell-use-new";
 const PARKED: &str = ".crabshell-use-old";
 
-/// How long after the supervisor's last sign of work `use` gives up: more
-/// than the 5 s an old shell gets to save before the new one starts.
-const SETTLE: Duration = Duration::from_secs(7);
+/// How long the supervisor gets to agree to report the build: one older
+/// than 0.16 never does, and one building answers once it is done.
+const ANSWER: Duration = Duration::from_secs(30);
 
 /// The longest a rebuild and reload may take.
 const LIMIT: Duration = Duration::from_secs(20 * 60);
@@ -62,18 +64,10 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
   // crate or not; a config crate brings only what it builds from.
   let whole = matches!(what, Use::Restore) || is_backup(&source, backups);
   let source = check_source(&source, config, !whole)?;
-  let supervisor = supervisor();
-  let before = match supervisor {
-    Some(pid) => {
-      let (shells, building) = children(pid)?;
-      if building {
-        return Err(String::from(
-          "`crabshell run` is building the config; try again once it has finished",
-        ));
-      }
-      shells
-    }
-    None => Vec::new(),
+  // Asked before the files move, so the build they start is the one told.
+  let supervisor = match supervisor() {
+    Some((pid, stream)) => Some((pid, ask(stream)?)),
+    None => None,
   };
   let only = match whole {
     false => {
@@ -108,7 +102,7 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
     };
     format!("can't put {} in place: {error}{back}", source.display())
   })?;
-  let Some(pid) = supervisor else {
+  let Some((pid, stream)) = supervisor else {
     crate::log(&format!("switched to {}{saved}", source.display()));
     crate::log("no `crabshell run` is running, so the next one builds it");
     return Ok(ExitCode::SUCCESS);
@@ -117,15 +111,12 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
     "switched to {}{saved}; waiting for `crabshell run` (process {pid}) to build it and reload",
     source.display()
   ));
-  follow(pid, &before).map_err(|problem| {
+  let how = outcome(stream).map_err(|problem| {
     format!(
       "{problem}\n`crabshell check` shows any errors, and `crabshell use --restore` goes back"
     )
   })?;
-  crate::log(&format!(
-    "switched to {}; the shell runs it now",
-    source.display()
-  ));
+  crate::log(&format!("switched to {}; {how}", source.display()));
   Ok(ExitCode::SUCCESS)
 }
 
@@ -191,108 +182,85 @@ pub(crate) fn depends_on_crabshell(manifest: &str) -> bool {
   })
 }
 
-/// The running `crabshell run` of this session, from its control socket's
-/// name, `control-<pid>.sock`. A socket left by one that died, its
-/// process id since reused, is skipped.
-fn supervisor() -> Option<u32> {
+/// The running `crabshell run` of this session and a connection to it,
+/// found by its control socket's name, `control-<pid>.sock`. A socket left
+/// by one that died refuses the connection and is skipped.
+fn supervisor() -> Option<(u32, UnixStream)> {
   let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
   // shortcut: the first one found if several run; one per session is the norm.
   std::fs::read_dir(runtime.join("crabshell"))
     .ok()?
     .flatten()
-    .filter_map(|entry| {
+    .find_map(|entry| {
       let name = entry.file_name();
       let pid = name
         .to_str()?
         .strip_prefix("control-")?
-        .strip_suffix(".sock")?;
-      pid.parse::<u32>().ok()
-    })
-    .find(|pid| {
-      std::fs::read_to_string(format!("/proc/{pid}/comm"))
-        .is_ok_and(|comm| comm.trim() == "crabshell")
+        .strip_suffix(".sock")?
+        .parse::<u32>()
+        .ok()?;
+      Some((pid, UnixStream::connect(entry.path()).ok()?))
     })
 }
 
-/// The supervisor's children: the shells, and whether cargo is among them,
-/// building.
-fn children(pid: u32) -> Result<(Vec<u32>, bool), String> {
-  let path = format!("/proc/{pid}/task/{pid}/children");
-  let listed = std::fs::read_to_string(&path).map_err(|error| {
-    if Path::new(&format!("/proc/{pid}")).exists() {
-      format!("can't follow `crabshell run`: {path}: {error}")
-    } else {
-      String::from("`crabshell run` ended")
+/// Asks the supervisor on `stream` to report the next build, and waits for
+/// it to agree.
+fn ask(mut stream: UnixStream) -> Result<UnixStream, String> {
+  let failed = |error: std::io::Error| format!("can't ask `crabshell run`: {error}");
+  stream.write_all(b"report-build\n").map_err(failed)?;
+  stream.set_read_timeout(Some(ANSWER)).map_err(failed)?;
+  let mut answer = [0; 8];
+  match stream.read_exact(&mut answer) {
+    Ok(()) if &answer == b"waiting\n" => Ok(stream),
+    Ok(()) => Err(String::from(
+      "`crabshell run` answered something unknown; nothing was switched",
+    )),
+    Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+      Err(format!(
+        "`crabshell run` didn't answer within {} s: it is still building, or it is older than \
+         this crabshell and needs restarting; nothing was switched",
+        ANSWER.as_secs()
+      ))
     }
-  })?;
-  let mut shells = Vec::new();
-  let mut building = false;
-  for child in listed
-    .split_whitespace()
-    .filter_map(|child| child.parse::<u32>().ok())
-  {
-    let comm = std::fs::read_to_string(format!("/proc/{child}/comm")).unwrap_or_default();
-    match self::child(&comm) {
-      Child::Cargo => building = true,
-      Child::Shell => shells.push(child),
-      Child::Unknown => {}
+    Err(error) if error.kind() == ErrorKind::UnexpectedEof => {
+      Err(String::from("`crabshell run` ended; nothing was switched"))
     }
-  }
-  Ok((shells, building))
-}
-
-/// What a child of the supervisor is, from its `/proc/<pid>/comm`.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Child {
-  Cargo,
-  Shell,
-  /// Forked but not yet started, still named `crabshell`, or already gone:
-  /// counting it as a new shell made a failed build read as a shell that
-  /// didn't start.
-  Unknown,
-}
-
-pub(crate) fn child(comm: &str) -> Child {
-  match comm.trim() {
-    "cargo" => Child::Cargo,
-    "" | "crabshell" => Child::Unknown,
-    _ => Child::Shell,
+    Err(error) => Err(failed(error)),
   }
 }
 
-/// Waits until the supervisor `pid` has built the new config and its new
-/// shell has replaced every one in `before`, or until it has gone quiet
-/// without doing so.
-fn follow(pid: u32, before: &[u32]) -> Result<(), String> {
-  let started = Instant::now();
-  let mut busy = Instant::now();
-  let (mut built, mut tried) = (false, false);
-  loop {
-    std::thread::sleep(Duration::from_millis(50));
-    let (shells, building) = children(pid)?;
-    let new = shells.iter().any(|shell| !before.contains(shell));
-    if new && !before.iter().any(|shell| shells.contains(shell)) {
-      return Ok(());
-    }
-    if building || new {
-      // Building, or the new shell runs beside the old one until ready.
-      busy = Instant::now();
-      built |= building;
-      tried |= new;
-    } else if busy.elapsed() > SETTLE {
-      return Err(String::from(if tried {
-        "the new config built, but its shell didn't start; the shell you had runs on"
-      } else if built {
-        "the new config didn't build, or built the same program; the shell you had runs on"
-      } else {
-        "`crabshell run` didn't rebuild"
-      }));
-    }
-    if started.elapsed() > LIMIT {
+/// Waits on `stream` for the supervisor's report of the build, and says
+/// how it went.
+fn outcome(mut stream: UnixStream) -> Result<&'static str, String> {
+  let failed = |error: std::io::Error| format!("can't hear from `crabshell run`: {error}");
+  stream.set_read_timeout(Some(LIMIT)).map_err(failed)?;
+  let mut said = String::new();
+  match stream.read_to_string(&mut said) {
+    Ok(_) => {}
+    Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
       return Err(String::from(
         "`crabshell run` didn't finish within 20 minutes",
       ));
     }
+    Err(error) => return Err(failed(error)),
+  }
+  let (word, details) = said.split_once('\n').unwrap_or((&said, ""));
+  let details = details.trim_end();
+  match word {
+    "reloaded" => Ok("the shell runs it now"),
+    "unchanged" => Ok("it built the program the shell runs already"),
+    "failed" => Err(format!(
+      "the new config didn't build: {details}\nthe shell you had runs on"
+    )),
+    "didnt-start" => Err(format!(
+      "the new config built, but {details}; the shell you had runs on"
+    )),
+    "fell-back" => Err(format!(
+      "the new config built, but its shell keeps crashing ({details}), so the last config \
+       that worked runs instead"
+    )),
+    "" => Err(String::from("`crabshell run` ended")),
+    _ => Err(format!("`crabshell run` said something unknown: {word}")),
   }
 }
 

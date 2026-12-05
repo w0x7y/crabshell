@@ -655,17 +655,6 @@ fn measure_reads_the_shells_log_and_threads() {
 }
 
 #[test]
-fn only_a_started_program_counts_as_a_shell_while_use_follows_a_reload() {
-  use super::switch::{Child, child};
-  assert_eq!(child("my-shell\n"), Child::Shell);
-  assert_eq!(child("cargo\n"), Child::Cargo);
-  // Forked but not yet started: it still bears the supervisor's name.
-  assert_eq!(child("crabshell\n"), Child::Unknown);
-  // Ended before its name was read.
-  assert_eq!(child(""), Child::Unknown);
-}
-
-#[test]
 fn setup_parses_and_anything_else_is_refused() {
   use super::setup::Setup;
   assert_eq!(parse(&args("setup lock")), Ok(Task::Setup(Setup::Lock)));
