@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crabshell_reactive::Runtime;
 
-use super::{SystemInfo, os_release, packages, read};
+use super::{SystemInfo, desktop, face, os_release, packages, read};
 use crate::testing::{Harness, TempDir, capture_logs, offline};
 use crate::{Config, ServicesExt};
 
@@ -64,6 +64,63 @@ fn everything_is_read_from_its_file() {
   assert!(!info.kernel.is_empty());
   assert!(!info.hostname.is_empty());
   assert_eq!(info.packages, None);
+}
+
+#[test]
+fn the_face_is_the_homes_then_accountsservices() {
+  let dir = TempDir::new();
+  let (root, home) = (dir.path(), dir.path().join("home/me"));
+  mkdir(root, "home/me");
+  assert_eq!(face(root, Some(&home), Some("me")), None, "none yet");
+  write(root, "var/lib/AccountsService/icons/me", "png");
+  let accounts = root.join("var/lib/AccountsService/icons/me");
+  assert_eq!(face(root, Some(&home), Some("me")), Some(accounts.clone()));
+  assert_eq!(
+    face(root, Some(&home), Some("../icons/me")),
+    None,
+    "no path in a name"
+  );
+  assert_eq!(face(root, Some(&home), None), None);
+  write(root, "home/me/.face.icon", "png");
+  assert_eq!(
+    face(root, Some(&home), Some("me")),
+    Some(home.join(".face.icon"))
+  );
+  mkdir(root, "home/me/.face");
+  assert_eq!(
+    face(root, Some(&home), Some("me")),
+    Some(home.join(".face.icon")),
+    "a directory isn't a face"
+  );
+  std::fs::remove_dir(home.join(".face")).unwrap();
+  write(root, "home/me/.face", "png");
+  assert_eq!(
+    face(root, Some(&home), Some("me")),
+    Some(home.join(".face"))
+  );
+  assert_eq!(face(root, None, Some("me")), Some(accounts), "without HOME");
+}
+
+#[test]
+fn the_desktop_is_the_current_one_else_the_sessions() {
+  assert_eq!(
+    desktop(Some("Hyprland".into()), Some("hyprland".into())).as_deref(),
+    Some("Hyprland")
+  );
+  assert_eq!(
+    desktop(Some("ubuntu:GNOME".into()), None).as_deref(),
+    Some("ubuntu:GNOME")
+  );
+  assert_eq!(
+    desktop(Some("".into()), Some("sway".into())).as_deref(),
+    Some("sway")
+  );
+  assert_eq!(desktop(None, None), None);
+  assert_eq!(
+    desktop(Some("x".repeat(500)), None).map(|d| d.len()),
+    Some(256),
+    "capped"
+  );
 }
 
 #[test]

@@ -1055,6 +1055,15 @@ Text::new(move || {
           a moment after the bar. Uptime comes from the clock you already show,
           so nothing polls.
         </p>
+        <p>
+          <code>face</code> is the user's picture, <code>~/.face</code>,
+          <code>~/.face.icon</code> or the one AccountsService keeps, for an
+          <a href="drawing.html#images"><code>Image</code></a
+          >. <code>desktop</code> is the session's desktop, such as
+          <code>Hyprland</code>, from <code>XDG_CURRENT_DESKTOP</code>.
+        </p>
+        <pre><code class="rs">let face = move || info.with(|info| info.face.clone().unwrap_or_default());
+Image::new(face).width(64).height(64).fit(Fit::Cover)</code></pre>
         <h2 id="weather">Weather</h2>
         <pre><code class="rs">let weather = cx.weather(Location::Place("Berlin".into()), Units::Metric);
 Row::new()

@@ -52,6 +52,14 @@ pub struct SystemInfo {
   pub hostname: String,
   /// The user the shell runs as, through NSS.
   pub user: Option<String>,
+  /// The user's picture: `~/.face`, else `~/.face.icon`, else the one
+  /// AccountsService keeps in `/var/lib/AccountsService/icons`, the first
+  /// that is a file.
+  pub face: Option<PathBuf>,
+  /// The desktop the session runs, such as `Hyprland`, from
+  /// `XDG_CURRENT_DESKTOP`, else `XDG_SESSION_DESKTOP`; a colon list such
+  /// as `ubuntu:GNOME` stays whole.
+  pub desktop: Option<String>,
   /// The first CPU's `model name` in `/proc/cpuinfo`. Many ARM kernels
   /// give none.
   pub cpu: Option<String>,
@@ -151,6 +159,8 @@ pub(crate) fn read(root: &Path, proc: &Path) -> SystemInfo {
   };
   let uname = rustix::system::uname();
   let text = |value: &std::ffi::CStr| cut(&value.to_string_lossy());
+  let user = crate::user_name(rustix::process::getuid().as_raw()).map(|name| cut(&name));
+  let home = std::env::var_os("HOME").map(PathBuf::from);
   SystemInfo {
     os_name: field("NAME", "Linux"),
     os_pretty_name: field("PRETTY_NAME", "Linux"),
@@ -158,7 +168,12 @@ pub(crate) fn read(root: &Path, proc: &Path) -> SystemInfo {
     os_version_id: Some(field("VERSION_ID", "")).filter(|id| !id.is_empty()),
     kernel: text(uname.release()),
     hostname: text(uname.nodename()),
-    user: crate::user_name(rustix::process::getuid().as_raw()).map(|name| cut(&name)),
+    face: face(root, home.as_deref(), user.as_deref()),
+    desktop: desktop(
+      std::env::var("XDG_CURRENT_DESKTOP").ok(),
+      std::env::var("XDG_SESSION_DESKTOP").ok(),
+    ),
+    user,
     cpu: read_text(&proc.join("cpuinfo")).and_then(|text| {
       text
         .lines()
@@ -177,6 +192,32 @@ pub(crate) fn read(root: &Path, proc: &Path) -> SystemInfo {
     boot_time: boot_time(&proc.join("stat")),
     packages: packages(root),
   }
+}
+
+/// The user's picture under `root`: `home`'s `.face` or `.face.icon`, else
+/// AccountsService's for `user`, the first that is a file. A relative
+/// `home` and a user name holding a `/` are skipped.
+pub(crate) fn face(root: &Path, home: Option<&Path>, user: Option<&str>) -> Option<PathBuf> {
+  let home = home.filter(|home| home.is_absolute());
+  let own = home
+    .into_iter()
+    .flat_map(|home| [home.join(".face"), home.join(".face.icon")]);
+  // shortcut: AccountsService's default folder, not its IconFile over D-Bus, which can name
+  // another; ask the bus if a user's face set elsewhere goes missing.
+  let accounts = user
+    .filter(|user| !user.is_empty() && !user.contains('/') && *user != "..")
+    .map(|user| root.join("var/lib/AccountsService/icons").join(user));
+  own.chain(accounts).find(|path| path.is_file())
+}
+
+/// The session's desktop: `current`, from `XDG_CURRENT_DESKTOP`, else
+/// `session`, from `XDG_SESSION_DESKTOP`, cut to 256 bytes.
+pub(crate) fn desktop(current: Option<String>, session: Option<String>) -> Option<String> {
+  [current, session]
+    .into_iter()
+    .flatten()
+    .find(|desktop| !desktop.is_empty())
+    .map(|desktop| cut(&desktop))
 }
 
 /// os-release's assignments, unquoted as os-release(5) says: a value may
