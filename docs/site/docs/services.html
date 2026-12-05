@@ -189,6 +189,13 @@ Button::new(Text::new(move || match sink.get() {
           </tbody>
         </table>
         <p>
+          A volume or mute set shows in <code>default_sink</code>,
+          <code>sinks</code>, <code>sources</code> and <code>streams</code> at
+          once. The server's late reads of earlier values are passed over until
+          one echoes the last set, or 250 ms pass, so a slider bound to a volume
+          isn't pulled back while it is dragged.
+        </p>
+        <p>
           With no server, the sink is <code>None</code>. The service retries
           every 2 s for a minute after startup, then stops and logs once.
         </p>
@@ -917,7 +924,8 @@ logind.delay_sleep_until(move || shown.get());</code></pre>
           <code>name</code>, <code>brightness</code> and
           <code>max_brightness</code>, and follows the brightness keys.
           <code>set(name, value)</code> goes through logind, so it needs no
-          root.
+          root. The value shows at once, as an audio set does, and while a call
+          is unanswered only the latest value waits to go next.
         </p>
         <h2 id="stats">CPU, memory, temperatures and disks</h2>
         <pre><code class="rs">let stats = cx.system_stats(Duration::from_secs(2));

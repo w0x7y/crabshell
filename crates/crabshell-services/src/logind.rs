@@ -289,8 +289,24 @@ impl Service {
   where
     B: serde::Serialize + zbus::DynamicType + 'static,
   {
+    self.call_then(path, interface, method, body, || {});
+  }
+
+  /// [`call`](Self::call), then `done` once logind answered, refused or
+  /// timed out, or at once when it isn't running.
+  fn call_then<B>(
+    &self,
+    path: &'static str,
+    interface: &'static str,
+    method: &str,
+    body: B,
+    done: impl FnOnce() + 'static,
+  ) where
+    B: serde::Serialize + zbus::DynamicType + 'static,
+  {
     let Some((connection, _)) = self.connection() else {
-      return tracing::info!(method, "logind isn't running, so nothing was asked of it");
+      tracing::info!(method, "logind isn't running, so nothing was asked of it");
+      return done();
     };
     let (shared, method) = (Rc::clone(&self.shared), method.to_owned());
     self.shared.spawn(async move {
@@ -298,13 +314,15 @@ impl Service {
       if let Err(error) = shared.timeout(CALL_TIMEOUT, call).await {
         tracing::warn!(%error, method, "logind refused");
       }
+      done();
     });
   }
 
-  /// Sets the backlight `name` to `value`, through the shell's session.
-  pub(crate) fn set_brightness(&self, name: &str, value: u32) {
+  /// Sets the backlight `name` to `value`, through the shell's session,
+  /// then runs `done`.
+  pub(crate) fn set_brightness(&self, name: &str, value: u32, done: impl FnOnce() + 'static) {
     let body = ("backlight".to_owned(), name.to_owned(), value);
-    self.call(SESSION_PATH, SESSION, "SetBrightness", body);
+    self.call_then(SESSION_PATH, SESSION, "SetBrightness", body, done);
   }
 
   fn publish(&self, sleeping: bool, connected: bool) {

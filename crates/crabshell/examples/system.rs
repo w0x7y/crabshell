@@ -282,11 +282,10 @@ fn workspaces(cx: &Cx, output: String) -> Row {
 fn brightness(cx: &Cx, backlights: ReadSignal<Vec<Backlight>>) -> Row {
   let screen = cx.memo(move || backlights.with(|all| all.first().cloned()));
   let percent = cx.signal(0.0_f32);
-  let dragging = cx.signal(false);
-  // The backlight moves the handle, except while it is held. Letting go
-  // isn't tracked, so a tap's release can't undo its press.
+  // The backlight moves the handle. A set shows at once and the kernel's
+  // late notices are passed over, so a held handle isn't pulled back.
   cx.effect(move || {
-    if let (Some(screen), false) = (screen.get(), untrack(|| dragging.get())) {
+    if let Some(screen) = screen.get() {
       percent.set(percent_of(&screen) as f32);
     }
   });
@@ -314,7 +313,6 @@ fn brightness(cx: &Cx, backlights: ReadSignal<Vec<Backlight>>) -> Row {
       Slider::new(percent)
         .range(0.0, 100.0)
         .step(1.0)
-        .dragging(dragging)
         .style(TRACK)
         .fill_style(FILL)
         .handle_style(HANDLE),

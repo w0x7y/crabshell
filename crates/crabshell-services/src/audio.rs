@@ -344,7 +344,7 @@ impl ListSignals {
 }
 
 /// A sink or a source, for the setters both have.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
   Sink,
   Source,
@@ -494,6 +494,7 @@ impl AudioService {
       generation: 0,
       shown: None,
       asked: None,
+      node_asks: Vec::new(),
       sink,
       lists,
       nodes: Nodes::default(),
@@ -558,14 +559,17 @@ impl AudioService {
       Event::Stream => pulse.read_streams(),
       Event::Sinks(sinks) => {
         pulse.nodes.sinks = sinks;
+        pulse.landed(|target| matches!(target, Target::Node(Kind::Sink, _)));
         self.show_lists(pulse);
       }
       Event::Sources(sources) => {
         pulse.nodes.sources = sources;
+        pulse.landed(|target| matches!(target, Target::Node(Kind::Source, _)));
         self.show_lists(pulse);
       }
       Event::Streams(streams) => {
         pulse.nodes.streams = streams;
+        pulse.landed(|target| matches!(target, Target::Stream(_)));
         self.show_lists(pulse);
       }
       Event::Peaks(id) => pulse.read_peaks(id),
@@ -660,6 +664,11 @@ struct Pulse {
   /// sink as it was before, so commands build on this instead until a
   /// read echoes it or [`SETTLE`] passes.
   asked: Option<(Info, Instant)>,
+  /// What the last commands for listed sinks, sources and streams set,
+  /// shown in place of reads that disagree until one echoes it or
+  /// [`SETTLE`] passes, so a slider dragged across a sink's volume isn't
+  /// pulled back by the server's reads of its earlier values.
+  node_asks: Vec<NodeAsk>,
   sink: Signal<Option<Sink>>,
   lists: ListSignals,
   /// Every sink, source and stream as last read.
@@ -668,6 +677,28 @@ struct Pulse {
   down: bool,
   /// When the service stops trying to connect, if it can't.
   retry_until: Instant,
+}
+
+/// A command's volumes or mute for one listed node, and when it went.
+struct NodeAsk {
+  target: Target,
+  volumes: Option<ChannelVolumes>,
+  muted: Option<bool>,
+  at: Instant,
+}
+
+/// A sink or source by name, or a stream by index.
+#[derive(PartialEq)]
+enum Target {
+  Node(Kind, String),
+  Stream(u32),
+}
+
+impl NodeAsk {
+  /// `volumes` and `muted` as this ask shows them.
+  fn over(&self, volumes: ChannelVolumes, muted: bool) -> (ChannelVolumes, bool) {
+    (self.volumes.unwrap_or(volumes), self.muted.unwrap_or(muted))
+  }
 }
 
 /// Every sink, source and stream as libpulse last reported them.
@@ -964,8 +995,18 @@ impl Pulse {
       streams,
       default_source,
     } = &self.nodes;
-    let capped = |nodes: &[NodeInfo]| -> Vec<AudioNode> {
-      nodes.iter().take(MAX_NODES).map(NodeInfo::node).collect()
+    let asks = &self.node_asks;
+    let ask = |target: &Target| asks.iter().find(|ask| ask.target == *target);
+    let asked = |kind: Kind, node: &NodeInfo| -> NodeInfo {
+      let mut node = node.clone();
+      if let Some(ask) = ask(&Target::Node(kind, node.name.clone())) {
+        (node.volumes, node.muted) = ask.over(node.volumes, node.muted);
+      }
+      node
+    };
+    let capped = |kind: Kind, nodes: &[NodeInfo]| -> Vec<AudioNode> {
+      let nodes = nodes.iter().take(MAX_NODES);
+      nodes.map(|node| asked(kind, node).node()).collect()
     };
     let sink_name = |index| {
       let sink = sinks.iter().find(|sink| sink.index == index);
@@ -975,29 +1016,33 @@ impl Pulse {
       .iter()
       .take(MAX_NODES)
       .map(|stream| {
-        let (volumes, channels) = each_channel(&stream.volumes, &stream.map);
+        let (stream_volumes, muted) = match ask(&Target::Stream(stream.index)) {
+          Some(ask) => ask.over(stream.volumes, stream.muted),
+          None => (stream.volumes, stream.muted),
+        };
+        let (volumes, channels) = each_channel(&stream_volumes, &stream.map);
         AudioStream {
           index: stream.index,
           app_name: stream.app_name.clone(),
           title: stream.title.clone(),
           icon_name: stream.icon_name.clone(),
           sink: sink_name(stream.sink),
-          volume_percent: percent(stream.volumes.avg()),
+          volume_percent: percent(stream_volumes.avg()),
           volumes,
           channels,
-          muted: stream.muted,
+          muted,
         }
       })
       .collect();
     let default = default_source
       .as_ref()
       .and_then(|name| sources.iter().find(|source| source.name == *name))
-      .map(NodeInfo::node);
-    set_changed(self.lists.sinks, capped(sinks));
+      .map(|source| asked(Kind::Source, source).node());
+    set_changed(self.lists.sinks, capped(Kind::Sink, sinks));
     // A sink's monitor isn't a source a person picks, though it can be
     // the default, as while recording what plays.
     let listed: Vec<NodeInfo> = sources.iter().filter(|s| !s.monitor).cloned().collect();
-    set_changed(self.lists.sources, capped(&listed));
+    set_changed(self.lists.sources, capped(Kind::Source, &listed));
     set_changed(self.lists.streams, streams);
     set_changed(self.lists.default_source, default);
   }
@@ -1024,10 +1069,12 @@ impl Pulse {
       return tracing::debug!(name, ?kind, "no such node: its volume stays");
     };
     let volumes = at(node.volumes, percent);
-    self.when_ready(|intro| match kind {
+    if self.when_ready(|intro| match kind {
       Kind::Sink => drop(intro.set_sink_volume_by_name(name, &volumes, None)),
       Kind::Source => drop(intro.set_source_volume_by_name(name, &volumes, None)),
-    });
+    }) {
+      self.ask(Target::Node(kind, name.to_owned()), Some(volumes), None);
+    }
   }
 
   fn set_node_volumes(&mut self, kind: Kind, name: &str, percents: &[u32]) {
@@ -1046,17 +1093,21 @@ impl Pulse {
         "not one volume per channel: none set"
       );
     };
-    self.when_ready(|intro| match kind {
+    if self.when_ready(|intro| match kind {
       Kind::Sink => drop(intro.set_sink_volume_by_name(name, &volumes, None)),
       Kind::Source => drop(intro.set_source_volume_by_name(name, &volumes, None)),
-    });
+    }) {
+      self.ask(Target::Node(kind, name.to_owned()), Some(volumes), None);
+    }
   }
 
   fn set_node_mute(&mut self, kind: Kind, name: &str, muted: bool) {
-    self.when_ready(|intro| match kind {
+    if self.when_ready(|intro| match kind {
       Kind::Sink => drop(intro.set_sink_mute_by_name(name, muted, None)),
       Kind::Source => drop(intro.set_source_mute_by_name(name, muted, None)),
-    });
+    }) {
+      self.ask(Target::Node(kind, name.to_owned()), None, Some(muted));
+    }
   }
 
   fn set_stream_volume(&mut self, index: u32, percent: u32) {
@@ -1069,7 +1120,9 @@ impl Pulse {
       return tracing::debug!(index, "no such stream: its volume stays");
     };
     let volumes = at(stream.volumes, percent);
-    self.when_ready(|intro| drop(intro.set_sink_input_volume(index, &volumes, None)));
+    if self.when_ready(|intro| drop(intro.set_sink_input_volume(index, &volumes, None))) {
+      self.ask(Target::Stream(index), Some(volumes), None);
+    }
   }
 
   fn set_stream_volumes(&mut self, index: u32, percents: &[u32]) {
@@ -1080,11 +1133,71 @@ impl Pulse {
     let Some(volumes) = each_at(stream.volumes, percents) else {
       return tracing::warn!(index, ?percents, "not one volume per channel: none set");
     };
-    self.when_ready(|intro| drop(intro.set_sink_input_volume(index, &volumes, None)));
+    if self.when_ready(|intro| drop(intro.set_sink_input_volume(index, &volumes, None))) {
+      self.ask(Target::Stream(index), Some(volumes), None);
+    }
   }
 
   fn set_stream_mute(&mut self, index: u32, muted: bool) {
-    self.when_ready(|intro| drop(intro.set_sink_input_mute(index, muted, None)));
+    if self.when_ready(|intro| drop(intro.set_sink_input_mute(index, muted, None))) {
+      self.ask(Target::Stream(index), None, Some(muted));
+    }
+  }
+
+  /// Shows what a command just sent for `target` set, in the lists and,
+  /// for the default sink, in [`Audio::default_sink`].
+  fn ask(&mut self, target: Target, volumes: Option<ChannelVolumes>, muted: Option<bool>) {
+    let default = match &target {
+      Target::Node(Kind::Sink, name) => self.base().filter(|sink| sink.name == *name),
+      _ => None,
+    };
+    if let Some(mut next) = default {
+      (next.volumes, next.muted) = (volumes.unwrap_or(next.volumes), muted.unwrap_or(next.muted));
+      self.asked = Some((next, Instant::now()));
+      self.display();
+    }
+    let at = Instant::now();
+    match self.node_asks.iter_mut().find(|ask| ask.target == target) {
+      Some(ask) => {
+        ask.volumes = volumes.or(ask.volumes);
+        ask.muted = muted.or(ask.muted);
+        ask.at = at;
+      }
+      None => self.node_asks.push(NodeAsk {
+        target,
+        volumes,
+        muted,
+        at,
+      }),
+    }
+    self.show_lists();
+  }
+
+  /// A fresh read of the nodes `read` picks: each of their asks ends once
+  /// a read echoes it, its node is gone, or [`SETTLE`] has passed.
+  fn landed(&mut self, read: impl Fn(&Target) -> bool) {
+    let nodes = &self.nodes;
+    self.node_asks.retain(|ask| {
+      if !read(&ask.target) {
+        return true;
+      }
+      let found = match &ask.target {
+        Target::Node(kind, name) => {
+          let list = if *kind == Kind::Sink {
+            &nodes.sinks
+          } else {
+            &nodes.sources
+          };
+          let node = list.iter().find(|node| node.name == *name);
+          node.map(|node| (node.volumes, node.muted))
+        }
+        Target::Stream(index) => {
+          let stream = nodes.streams.iter().find(|stream| stream.index == *index);
+          stream.map(|stream| (stream.volumes, stream.muted))
+        }
+      };
+      found.is_some_and(|read| ask.over(read.0, read.1) != read && ask.at.elapsed() < SETTLE)
+    });
   }
 
   fn move_stream(&mut self, index: u32, sink: &str) {
@@ -1102,8 +1215,14 @@ impl Pulse {
     if !stands {
       self.asked = None;
     }
-    let sink = info.as_ref().map(Info::sink);
     self.shown = info;
+    self.display();
+  }
+
+  /// Shows the last command's result while it stands in, else the last
+  /// read.
+  fn display(&mut self) {
+    let sink = self.base().as_ref().map(Info::sink);
     if self.sink.try_with(|shown| *shown != sink) == Some(true) {
       self.sink.set(sink);
     }
@@ -1127,7 +1246,11 @@ impl Pulse {
       intro.set_sink_volume_by_name(&next.name, &next.volumes, None);
     });
     if sent {
-      self.asked = Some((next, Instant::now()));
+      self.ask(
+        Target::Node(Kind::Sink, next.name.clone()),
+        Some(next.volumes),
+        None,
+      );
     } else {
       tracing::debug!("no audio server: the volume stays");
     }
@@ -1142,7 +1265,11 @@ impl Pulse {
       intro.set_sink_mute_by_name(&next.name, next.muted, None);
     });
     if sent {
-      self.asked = Some((next, Instant::now()));
+      self.ask(
+        Target::Node(Kind::Sink, next.name.clone()),
+        None,
+        Some(next.muted),
+      );
     } else {
       tracing::debug!("no audio server: nothing to mute");
     }
@@ -1165,6 +1292,7 @@ impl Pulse {
     self.generation += 1;
     self.show(None);
     self.nodes = Nodes::default();
+    self.node_asks.clear();
     self.show_lists();
     !std::mem::replace(&mut self.down, true)
   }

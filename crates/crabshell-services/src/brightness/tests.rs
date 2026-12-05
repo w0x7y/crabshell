@@ -230,3 +230,50 @@ fn a_set_waits_for_a_logind_that_starts_late_and_without_a_bus_logs_once() {
   });
   assert_eq!(logs.matches("can't set a brightness").count(), 1, "{logs}");
 }
+
+#[test]
+fn a_set_shows_at_once_passes_its_late_echoes_over_and_sends_one_at_a_time() {
+  let sysfs = TempDir::new();
+  backlight(sysfs.path(), "intel_backlight", "400\n", "1000\n");
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(Config {
+    system_bus: Some(bus.address.parse().expect("dbus-daemon's address")),
+    ..with_sysfs(&sysfs)
+  });
+  let (_logind, asked) = fake_logind(&mut shell, &bus);
+  let brightness = shell.cx.brightness();
+  let devices = brightness.devices();
+  let shown = || devices.get_untracked()[0].brightness;
+  brightness.set("intel_backlight", 10);
+  shell.retry_until("logind reached", || !asked.borrow().is_empty(), |_| {});
+  asked.borrow_mut().clear();
+
+  // A slider dragged before logind answers: one call goes, the latest
+  // waits for its answer, and the ones between are dropped.
+  for value in [500, 600, 700] {
+    brightness.set("intel_backlight", value);
+  }
+  assert_eq!(shown(), 700, "shown at once");
+  shell.retry_until("both calls", || asked.borrow().len() == 2, |_| {});
+  run(&mut shell, 100);
+  let sent: Vec<bool> = asked
+    .borrow()
+    .iter()
+    .map(|call| call.ends_with(" 500") || call.ends_with(" 700"))
+    .collect();
+  assert_eq!(sent, [true, true], "{:?}", asked.borrow());
+
+  // The kernel's notice of an earlier value is passed over, the echo
+  // ends the stand-in, and then a change from elsewhere shows.
+  change(sysfs.path(), "intel_backlight", "500\n");
+  run(&mut shell, 100);
+  assert_eq!(shown(), 700, "an old echo");
+  change(sysfs.path(), "intel_backlight", "700\n");
+  run(&mut shell, 100);
+  change(sysfs.path(), "intel_backlight", "250\n");
+  shell.retry_until("the key's change", || shown() == 250, |_| {});
+  // Nothing waits or ticks once the calls are answered: the one wakeup
+  // is the run's own end.
+  shell.settle();
+  assert_eq!(run(&mut shell, 300), 1);
+}

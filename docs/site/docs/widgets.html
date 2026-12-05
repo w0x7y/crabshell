@@ -797,9 +797,10 @@ Slider::new(volume)
   .wheel_step(5.0)
   .limit(move || if saver.get() { Some(50.0) } else { None })</code></pre>
         <p>
-          To bind a slider to an outside value such as a sink's volume, copy the
-          outside value in only while <code>dragging</code> is false, and send
-          the slider's value out only when it differs. The
+          To bind a slider to a sink's volume or a backlight, copy the outside
+          value in and send the slider's value out only when it differs. A set
+          shows in the service at once and its late echoes are passed over, so
+          no <code>dragging</code> flag is needed. The
           <a href="examples.html#control">control example</a> does this.
         </p>
         <h2 id="scrollview">ScrollView</h2>

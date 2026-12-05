@@ -140,12 +140,10 @@ pub fn panel(
 /// The default sink's volume, as a label and a slider that sets it.
 fn volume(cx: &Cx, sink: ReadSignal<Option<Sink>>) -> Column {
   let value = cx.signal(0.0_f32);
-  let dragging = cx.signal(false);
-  // The sink moves the handle, except while it is held. Letting go
-  // isn't tracked, so a tap's release can't undo its press.
+  // The sink moves the handle. A set shows in the sink at once and its
+  // late echoes are passed over, so a held handle isn't pulled back.
   cx.effect(move || {
-    let percent = sink.with(|sink| sink.as_ref().map(|sink| sink.volume_percent));
-    if let (Some(percent), false) = (percent, untrack(|| dragging.get())) {
+    if let Some(percent) = sink.with(|sink| sink.as_ref().map(|sink| sink.volume_percent)) {
       value.set(percent as f32);
     }
   });
@@ -181,7 +179,6 @@ fn volume(cx: &Cx, sink: ReadSignal<Option<Sink>>) -> Column {
         .range(0.0, 100.0)
         .step(1.0)
         .enabled(move || sink.with(Option::is_some))
-        .dragging(dragging)
         .style(TRACK)
         .fill_style(FILL)
         .handle_style(HANDLE_STYLE),

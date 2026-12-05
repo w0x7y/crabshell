@@ -949,3 +949,125 @@ fn each_channel_is_set_and_a_list_of_another_length_sends_nothing() {
   let expected = (7, vec![level(40), level(60)]);
   assert_eq!(fake::stream_volumes_set(&sent[2].1), expected);
 }
+
+#[test]
+fn a_set_shows_at_once_and_its_own_late_echoes_are_passed_over() {
+  let _one = libpulse_shared();
+  let fake = FakePulse::new("echoes");
+  let (shell, mut client) = connected(&fake);
+  let audio = shell.cx.audio();
+  let sink = audio.default_sink();
+  let percent_of = || sink.get_untracked().map(|s| s.volume_percent);
+  shell.send(Event::Info(Some(info(3, 50, false))));
+  shell.send(Event::Sinks(vec![node_info(
+    3,
+    "speakers",
+    &[level(50); 2],
+    false,
+  )]));
+  let listed = || audio.sinks().get_untracked()[0].volume_percent;
+
+  // A slider dragged from 50 to 70.
+  audio.set_sink_volume("speakers", 60);
+  audio.set_sink_volume("speakers", 70);
+  assert_eq!((percent_of(), listed()), (Some(70), 70), "shown at once");
+  // The server's reads of the first set come back late.
+  shell.send(Event::Info(Some(info(3, 60, false))));
+  shell.send(Event::Sinks(vec![node_info(
+    3,
+    "speakers",
+    &[level(60); 2],
+    false,
+  )]));
+  assert_eq!((percent_of(), listed()), (Some(70), 70), "an old echo");
+  // The last one's echo ends the stand-in: what comes after shows.
+  shell.send(Event::Info(Some(info(3, 70, false))));
+  shell.send(Event::Sinks(vec![node_info(
+    3,
+    "speakers",
+    &[level(70); 2],
+    false,
+  )]));
+  shell.send(Event::Info(Some(info(3, 30, false))));
+  shell.send(Event::Sinks(vec![node_info(
+    3,
+    "speakers",
+    &[level(30); 2],
+    false,
+  )]));
+  assert_eq!(
+    (percent_of(), listed()),
+    (Some(30), 30),
+    "another app's change"
+  );
+
+  // So do a step and a mute, and a read with no echo wins after SETTLE.
+  audio.change_volume(5);
+  audio.set_sink_mute("speakers", true);
+  let muted = || sink.get_untracked().map(|s| s.muted);
+  assert_eq!((percent_of(), muted()), (Some(35), Some(true)));
+  assert!(audio.sinks().get_untracked()[0].muted);
+  std::thread::sleep(SETTLE);
+  shell.send(Event::Info(Some(info(3, 20, false))));
+  shell.send(Event::Sinks(vec![node_info(
+    3,
+    "speakers",
+    &[level(20); 2],
+    false,
+  )]));
+  assert_eq!(
+    (percent_of(), muted(), listed()),
+    (Some(20), Some(false), 20)
+  );
+  let (volumes, mutes) = sets(&mut client);
+  assert_eq!(volumes.len(), 3, "every set still goes: {volumes:?}");
+  assert_eq!(mutes, [true]);
+}
+
+#[test]
+fn source_and_stream_sets_show_at_once_until_echoed() {
+  let _one = libpulse_shared();
+  let fake = FakePulse::new("echoes-nodes");
+  let (shell, _client) = connected(&fake);
+  let audio = shell.cx.audio();
+  shell.send(Event::Sinks(vec![node_info(
+    3, "speakers", &[NORM; 2], false,
+  )]));
+  shell.send(Event::Sources(vec![node_info(
+    1,
+    "microphone",
+    &[level(50); 2],
+    false,
+  )]));
+  shell.send(Event::Streams(vec![stream_info(7, 3, &[level(50); 2])]));
+  audio.set_source_volume("microphone", 80);
+  audio.set_stream_mute(7, true);
+  let source = || audio.sources().get_untracked()[0].volume_percent;
+  let stream = || audio.streams().get_untracked()[0].muted;
+  assert_eq!((source(), stream()), (80, true));
+  // A sinks read says nothing of them.
+  shell.send(Event::Sinks(vec![node_info(
+    3, "speakers", &[NORM; 2], false,
+  )]));
+  shell.send(Event::Sources(vec![node_info(
+    1,
+    "microphone",
+    &[level(50); 2],
+    false,
+  )]));
+  shell.send(Event::Streams(vec![stream_info(7, 3, &[level(50); 2])]));
+  assert_eq!((source(), stream()), (80, true), "stale reads");
+  shell.send(Event::Sources(vec![node_info(
+    1,
+    "microphone",
+    &[level(80); 2],
+    false,
+  )]));
+  shell.send(Event::Sources(vec![node_info(
+    1,
+    "microphone",
+    &[level(10); 2],
+    false,
+  )]));
+  assert_eq!(source(), 10, "after the echo, reads show");
+}
