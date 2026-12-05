@@ -27,7 +27,8 @@ fn stat(all: [u64; 4], cpu0: [u64; 4], cpu1: [u64; 4]) -> String {
 }
 
 fn sampler(dir: &TempDir) -> Sampler {
-  Sampler::new(&dir.path().join("proc"), &dir.path().join("sys"))
+  let path = |name| dir.path().join(name);
+  Sampler::new(&path("proc"), &path("sys"), &path("root"))
 }
 
 #[test]
@@ -133,7 +134,7 @@ fn gpu_stats_leave_sleeping_cards_unread_and_report_available_metrics() {
   write(&drm, "card3/device/mem_info_vram_total", "invalid\n");
   let mut sampler = sampler(&dir);
   let logs = capture_logs(|| {
-    let gpus = sampler.sample().gpus;
+    let gpus = sampler.sample_gpus();
     assert_eq!(
       gpus.iter().map(|gpu| gpu.card.as_str()).collect::<Vec<_>>(),
       ["card0", "card1", "card3"]
@@ -151,7 +152,87 @@ fn gpu_stats_leave_sleeping_cards_unread_and_report_available_metrics() {
 
   write(&drm, "card1/device/power/runtime_status", "active\n");
   write(&drm, "card1/device/gpu_busy_percent", "15\n");
-  assert_eq!(sampler.sample().gpus[1].load, Some(0.15));
+  assert_eq!(sampler.sample_gpus()[1].load, Some(0.15));
+}
+
+/// A card at `addr`, `device` a link to its PCI device as in sysfs.
+fn card(dir: &TempDir, card: &str, addr: &str, vendor: &str, device: &str, status: &str) {
+  let pci = dir.path().join("sys/devices/pci0000:00").join(addr);
+  write(&pci, "vendor", &format!("{vendor}\n"));
+  write(&pci, "device", &format!("{device}\n"));
+  write(&pci, "power/runtime_status", &format!("{status}\n"));
+  let drm = dir.path().join("sys/class/drm").join(card);
+  std::fs::create_dir_all(&drm).unwrap();
+  std::os::unix::fs::symlink(&pci, drm.join("device")).unwrap();
+}
+
+const PCI_IDS: &str = "# pci.ids\n\
+  1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\
+  \t73bf  Navi 21 [Radeon RX 6800/6800 XT / 6900 XT]\n\
+  \t\t1002 0e3a  Radeon RX 6900 XT\n\
+  \t1681  Rembrandt [Radeon 680M]\n\
+  10de  NVIDIA Corporation\n\
+  \t1681  Not an AMD card\n\
+  \t46a6  Not an Intel card\n";
+
+#[test]
+fn a_gpu_is_named_by_its_driver_or_pci_ids_and_its_temperature_read_while_awake() {
+  let dir = TempDir::new();
+  write(dir.path(), "proc/sys/kernel/osrelease", "6.18.2-test\n");
+  write(dir.path(), "root/usr/share/hwdata/pci.ids", PCI_IDS);
+  card(&dir, "card0", "0000:01:00.0", "0x10de", "0x2208", "active");
+  write(
+    dir.path(),
+    "proc/driver/nvidia/gpus/0000:01:00.0/information",
+    "Model: \t\t NVIDIA GeForce RTX 3080 Ti\nIRQ:   140\n",
+  );
+  card(&dir, "card1", "0000:03:00.0", "0x1002", "0x73bf", "active");
+  write(
+    dir.path(),
+    "sys/devices/pci0000:00/0000:03:00.0/hwmon/hwmon4/temp1_input",
+    "47000\n",
+  );
+  card(
+    &dir,
+    "card2",
+    "0000:05:00.0",
+    "0x1002",
+    "0x1681",
+    "suspended",
+  );
+  write(
+    dir.path(),
+    "sys/devices/pci0000:00/0000:05:00.0/hwmon/hwmon5/temp1_input",
+    "asleep\n",
+  );
+  card(&dir, "card3", "0000:07:00.0", "0x1002", "0x7480", "active");
+  write(
+    dir.path(),
+    "sys/devices/pci0000:00/0000:07:00.0/product_name",
+    "AMD Radeon RX 7600\n",
+  );
+  card(&dir, "card4", "0000:09:00.0", "0x8086", "0x46a6", "active");
+  // The same chip number under another vendor.
+  card(&dir, "card5", "0000:0b:00.0", "0x10de", "0x1681", "active");
+  let mut sampler = sampler(&dir);
+  let logs = capture_logs(|| {
+    let gpus = sampler.sample_gpus();
+    let models: Vec<_> = gpus.iter().map(|gpu| gpu.model.as_deref()).collect();
+    assert_eq!(
+      models,
+      [
+        Some("NVIDIA GeForce RTX 3080 Ti"),
+        Some("Navi 21 [Radeon RX 6800/6800 XT / 6900 XT]"),
+        Some("Rembrandt [Radeon 680M]"),
+        Some("AMD Radeon RX 7600"),
+        None,
+        Some("Not an AMD card"),
+      ]
+    );
+    let temperatures: Vec<_> = gpus.iter().map(|gpu| gpu.temperature).collect();
+    assert_eq!(temperatures, [None, Some(47.0), None, None, None, None]);
+  });
+  assert!(!logs.contains("asleep"), "{logs}");
 }
 
 #[test]
@@ -164,11 +245,11 @@ fn old_kernels_only_read_gpu_load_when_runtime_suspend_is_disabled() {
   write(&device, "gpu_busy_percent", "50\n");
   write(&device, "mem_info_vram_used", "1024\n");
   let mut sampler = sampler(&dir);
-  let gpus = sampler.sample().gpus;
+  let gpus = sampler.sample_gpus();
   assert_eq!(gpus[0].load, None);
   assert_eq!(gpus[0].vram_used, Some(1024));
   write(&device, "power/control", "on\n");
-  assert_eq!(sampler.sample().gpus[0].load, Some(0.5));
+  assert_eq!(sampler.sample_gpus()[0].load, Some(0.5));
 }
 
 #[test]
@@ -569,6 +650,38 @@ fn the_thread_ends_with_the_last_context_showing_stats() {
     std::thread::sleep(Duration::from_millis(10));
   }
   assert_eq!(run(&mut shell, 500), 1);
+}
+
+#[test]
+fn gpu_stats_sample_only_the_cards_until_their_context_goes() {
+  let dir = TempDir::new();
+  write(dir.path(), "proc/sys/kernel/osrelease", "6.18.2-test\n");
+  card(&dir, "card0", "0000:03:00.0", "0x1002", "0x73bf", "active");
+  write(
+    dir.path(),
+    "sys/devices/pci0000:00/0000:03:00.0/mem_info_vram_used",
+    "1024\n",
+  );
+  let mut shell = Harness::new(fake(&dir));
+  let nodes = Runtime::current().node_count();
+  let child = shell.cx.child();
+  let gpus = child.gpu_stats(Duration::from_millis(300));
+  assert!(gpus.get_untracked().is_empty());
+  run(&mut shell, 100);
+  assert_eq!(gpus.get_untracked()[0].vram_used, Some(1024));
+  write(
+    dir.path(),
+    "sys/devices/pci0000:00/0000:03:00.0/mem_info_vram_used",
+    "2048\n",
+  );
+  // The tick, its answer and the run's deadline.
+  assert_eq!(run(&mut shell, 300), 3);
+  assert_eq!(gpus.get_untracked()[0].vram_used, Some(2048));
+
+  child.owner().dispose();
+  Runtime::current().flush();
+  assert_eq!(Runtime::current().node_count(), nodes);
+  assert_eq!(run(&mut shell, 700), 1);
 }
 
 #[test]

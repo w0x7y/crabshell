@@ -473,6 +473,12 @@ pub trait ServicesExt {
   /// sample wakes the shell twice: at the tick and when the answer comes.
   fn system_stats(&self, period: Duration) -> ReadSignal<SystemStats>;
 
+  /// Each DRM card's model, load, VRAM and temperature, sampled every
+  /// `period` as [`system_stats`](Self::system_stats) samples, on the same
+  /// thread, while this context lives. A sleeping card's readings are
+  /// left unread, so this never wakes one.
+  fn gpu_stats(&self, period: Duration) -> ReadSignal<Vec<GpuStats>>;
+
   /// What a fetch-style card shows about the machine: the OS, kernel,
   /// host, user, CPU, memory, boot time and package count. It is read
   /// once per shell, on a thread of its own, so it starts empty and fills
@@ -684,6 +690,10 @@ impl ServicesExt for Cx {
 
   fn system_stats(&self, period: Duration) -> ReadSignal<SystemStats> {
     stats::system_stats(self, period)
+  }
+
+  fn gpu_stats(&self, period: Duration) -> ReadSignal<Vec<GpuStats>> {
+    stats::gpu_stats(self, period)
   }
 
   fn system_info(&self) -> ReadSignal<SystemInfo> {

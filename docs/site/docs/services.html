@@ -924,11 +924,32 @@ Text::new(move || format!("{:.0}%", stats.get().cpu * 100.0))</code></pre>
         <p>
           <code>network</code> lists interfaces with
           <code>rx_bytes_per_second</code> and <code>tx_bytes_per_second</code>.
-          A rate needs two samples. <code>gpus</code> lists DRM cards with
-          <code>load</code> from 0 to 1 and <code>vram_used</code> and
-          <code>vram_total</code> in bytes. Missing readings are
-          <code>None</code>, as for a sleeping GPU or a driver that doesn't
-          publish them in sysfs.
+          A rate needs two samples.
+        </p>
+        <h3 id="gpus">GPUs</h3>
+        <pre><code class="rs">let gpus = cx.gpu_stats(Duration::from_secs(2));
+Text::new(move || {
+  gpus.with(|gpus| match gpus.first() {
+    Some(gpu) =&gt; format!(
+      "{} {:.0}%",
+      gpu.model.as_deref().unwrap_or("GPU"),
+      gpu.load.unwrap_or(0.0) * 100.0
+    ),
+    None =&gt; String::new(),
+  })
+})</code></pre>
+        <p>
+          <code>cx.gpu_stats(period)</code> lists the DRM cards, each a
+          <code>GpuStats</code> with <code>card</code>, <code>model</code>,
+          <code>load</code> from 0 to 1, <code>vram_used</code> and
+          <code>vram_total</code> in bytes, and <code>temperature</code> in °C.
+          It samples apart from <code>cx.system_stats</code>, only while the
+          context that asked lives. A missing reading is <code>None</code>, as
+          for a sleeping GPU, which is never woken, or a driver that doesn't
+          publish it in sysfs. The model comes from NVIDIA's driver, amdgpu's
+          <code>product_name</code>, or else the PCI id database, which names
+          the chip, such as
+          <code>Navi 21 [Radeon RX 6800/6800 XT / 6900 XT]</code>.
         </p>
         <p>
           <code>disks</code> lists each mounted block-device filesystem once, at

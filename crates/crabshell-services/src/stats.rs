@@ -72,8 +72,6 @@ pub struct SystemStats {
   pub cpu_temp: Option<f32>,
   /// Per-interface traffic rates, in interface name order, up to 256.
   pub network: Vec<NetworkThroughput>,
-  /// DRM cards in card number order, up to 32.
-  pub gpus: Vec<GpuStats>,
   /// Mounted block-device filesystems in mount point order, up to 64.
   pub disks: Vec<DiskUsage>,
 }
@@ -119,12 +117,19 @@ pub struct NetworkThroughput {
   pub tx_bytes_per_second: Option<f64>,
 }
 
-/// One DRM card's driver-provided metrics, absent while it sleeps or
-/// when they are unavailable. The kernel's AMDGPU metrics are supported.
+/// One DRM card, from `cx.gpu_stats(period)`. Its readings are `None`
+/// while it sleeps or when its driver doesn't give them; AMD's and
+/// Intel's come from sysfs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuStats {
   /// The DRM card name, such as `card0`.
   pub card: String,
+  /// Its model, such as `NVIDIA GeForce RTX 3080 Ti`: from NVIDIA's
+  /// driver, amdgpu's `product_name`, or else the PCI id database, which
+  /// names a chip, such as `Navi 21 [Radeon RX 6800/6800 XT / 6900 XT]`.
+  pub model: Option<String>,
+  /// Its temperature in degrees Celsius, from its first hwmon sensor.
+  pub temperature: Option<f32>,
   /// The busy share, from 0 to 1.
   pub load: Option<f32>,
   /// VRAM in use, in bytes.
@@ -150,13 +155,26 @@ pub(crate) struct Service {
 }
 
 struct Live {
-  stats: Signal<SystemStats>,
+  stats: Target,
   /// `None` while the worker reads with it.
   sampler: Option<Sampler>,
 }
 
+/// Where a sampler's reads go.
+#[derive(Clone, Copy)]
+enum Target {
+  System(Signal<SystemStats>),
+  Gpus(Signal<Vec<GpuStats>>),
+}
+
+/// What one read gave, for the target its sampler reads for.
+pub(crate) enum Sample {
+  System(SystemStats),
+  Gpus(Vec<GpuStats>),
+}
+
 /// A finished sample: whose it is, its sampler back, and what it read.
-pub(crate) type Answer = (u64, Sampler, SystemStats);
+pub(crate) type Answer = (u64, Sampler, Sample);
 
 /// The thread that reads, and the channel it answers on.
 struct Worker {
@@ -245,8 +263,8 @@ impl Service {
     }
   }
 
-  fn answered(&self, id: u64, sampler: Sampler, stats: SystemStats) {
-    let signal = {
+  fn answered(&self, id: u64, sampler: Sampler, sample: Sample) {
+    let target = {
       let mut live = self.live.borrow_mut();
       let Some(live) = live.get_mut(&id) else {
         return;
@@ -254,7 +272,11 @@ impl Service {
       live.sampler = Some(sampler);
       live.stats
     };
-    set(signal, stats);
+    match (target, sample) {
+      (Target::System(signal), Sample::System(stats)) => set(signal, stats),
+      (Target::Gpus(signal), Sample::Gpus(gpus)) => set(signal, gpus),
+      _ => unreachable!("invariant: a sampler reads for its own target"),
+    }
   }
 
   /// Takes the worker out of the loop. Its thread ends once a read it is
@@ -275,36 +297,47 @@ impl Service {
 /// `cx.system_stats(period)`.
 pub(crate) fn system_stats(cx: &Cx, period: Duration) -> ReadSignal<SystemStats> {
   let stats = cx.signal(SystemStats::default());
+  sample_every(cx, period, Target::System(stats));
+  stats.read_only()
+}
+
+/// `cx.gpu_stats(period)`.
+pub(crate) fn gpu_stats(cx: &Cx, period: Duration) -> ReadSignal<Vec<GpuStats>> {
+  let gpus = cx.signal(Vec::new());
+  sample_every(cx, period, Target::Gpus(gpus));
+  gpus.read_only()
+}
+
+/// Samples for `target` at once and every `period` while `cx` lives.
+fn sample_every(cx: &Cx, period: Duration, target: Target) {
   let Some(service) = cx.service::<Service>() else {
     static LOGGED: Once = Once::new();
     LOGGED.call_once(|| {
-      tracing::warn!(
-        "cx.system_stats() needs the services the shell provides; these stats stand still"
-      );
+      tracing::warn!("system and GPU stats need the services the shell provides; they stand still");
     });
-    return stats.read_only();
+    return;
   };
   let Some(event_loop) = service.shared.event_loop() else {
-    return stats.read_only();
+    return;
   };
   let id = service.next.get();
   service.next.set(id + 1);
   let config = &service.shared.config;
-  #[cfg_attr(not(test), allow(unused_mut))]
-  let mut sampler = Sampler::new(&config.proc, &config.sys);
+  let mut sampler = Sampler::new(&config.proc, &config.sys, &config.root);
+  sampler.gpus = matches!(target, Target::Gpus(_));
   #[cfg(test)]
   {
     sampler.delay = config.stats_delay;
     sampler.panic_once = config.stats_panic;
   }
   let live = Live {
-    stats,
+    stats: target,
     sampler: Some(sampler),
   };
   service.live.borrow_mut().insert(id, live);
   if !service.request(id) {
     service.live.borrow_mut().remove(&id);
-    return stats.read_only();
+    return;
   }
   let period = period.clamp(MIN_PERIOD, MAX_PERIOD);
   let weak = Rc::downgrade(&service);
@@ -320,17 +353,20 @@ pub(crate) fn system_stats(cx: &Cx, period: Duration) -> ReadSignal<SystemStats>
   });
   let timer = event_loop.insert_timer(Instant::now() + period, tick);
   cx.owner().signal(Unschedule { service, id, timer });
-  stats.read_only()
 }
 
 /// Reads a sample. A bug in the reading gives an empty one, logged once,
 /// rather than taking the sampler and freezing the stats.
-fn sample_caught(sampler: &mut Sampler) -> SystemStats {
-  panic::catch_unwind(AssertUnwindSafe(|| sampler.sample())).unwrap_or_else(|payload| {
+fn sample_caught(sampler: &mut Sampler) -> Sample {
+  let gpus = sampler.gpus;
+  panic::catch_unwind(AssertUnwindSafe(|| sampler.take_sample())).unwrap_or_else(|payload| {
     static LOGGED: Once = Once::new();
     let message = panic_message(payload.as_ref());
     LOGGED.call_once(|| tracing::error!("reading the system stats panicked: {message}"));
-    SystemStats::default()
+    match gpus {
+      true => Sample::Gpus(Vec::new()),
+      false => Sample::System(SystemStats::default()),
+    }
   })
 }
 
@@ -383,6 +419,12 @@ type NetworkCounters = HashMap<String, (u64, u64)>;
 pub(crate) struct Sampler {
   proc: PathBuf,
   sys: PathBuf,
+  /// Where the system's files are, for the PCI id database.
+  root: PathBuf,
+  /// Whether it reads the GPUs, for `cx.gpu_stats`, rather than the rest.
+  gpus: bool,
+  /// Each card's model by card number, looked up once.
+  models: HashMap<u32, Option<String>>,
   /// Every CPU's counters at the last sample, then each CPU's by number.
   last: Option<(Times, Vec<(u32, Times)>)>,
   last_network: Option<(Instant, NetworkCounters)>,
@@ -401,10 +443,13 @@ pub(crate) struct Sampler {
 }
 
 impl Sampler {
-  fn new(proc: &Path, sys: &Path) -> Sampler {
+  fn new(proc: &Path, sys: &Path, root: &Path) -> Sampler {
     Sampler {
       proc: proc.to_owned(),
       sys: sys.to_owned(),
+      root: root.to_owned(),
+      gpus: false,
+      models: HashMap::new(),
       last: None,
       last_network: None,
       non_waking_gpu_load: None,
@@ -417,7 +462,8 @@ impl Sampler {
     }
   }
 
-  fn sample(&mut self) -> SystemStats {
+  /// One read for the target this sampler reads for.
+  fn take_sample(&mut self) -> Sample {
     #[cfg(test)]
     {
       std::thread::sleep(self.delay);
@@ -426,6 +472,13 @@ impl Sampler {
         "a test's sensor panicked"
       );
     }
+    match self.gpus {
+      true => Sample::Gpus(self.sample_gpus()),
+      false => Sample::System(self.sample()),
+    }
+  }
+
+  fn sample(&mut self) -> SystemStats {
     let mut stats = SystemStats {
       sampled: true,
       ..SystemStats::default()
@@ -435,7 +488,6 @@ impl Sampler {
     self.temperatures(&mut stats);
     stats.cpu_temp = cpu_temp(&stats.temperatures);
     self.network(&mut stats, Instant::now());
-    self.gpus(&mut stats);
     self.disks(&mut stats);
     stats
   }
@@ -581,10 +633,11 @@ impl Sampler {
     self.last_network = Some((now, current));
   }
 
-  fn gpus(&mut self, stats: &mut SystemStats) {
+  fn sample_gpus(&mut self) -> Vec<GpuStats> {
+    let mut gpus = Vec::new();
     let class = self.sys.join("class/drm");
     let Some(mut cards) = self.numbered(&class, "card", "") else {
-      return;
+      return gpus;
     };
     cards.sort_unstable();
     if cards.len() > MAX_GPUS {
@@ -595,8 +648,18 @@ impl Sampler {
       let active = self
         .read_file(&device.join("power/runtime_status"), true)
         .is_some_and(|status| status.trim() == "active");
+      let model = match self.models.get(&number) {
+        Some(model) => model.clone(),
+        None => {
+          let model = self.model(&device);
+          self.models.insert(number, model.clone());
+          model
+        }
+      };
       let mut gpu = GpuStats {
         card: format!("card{number}"),
+        model,
+        temperature: None,
         load: None,
         vram_used: None,
         vram_total: None,
@@ -618,8 +681,59 @@ impl Sampler {
         }
         gpu.vram_used = self.gpu_metric(&device.join("mem_info_vram_used"), u64::MAX);
         gpu.vram_total = self.gpu_metric(&device.join("mem_info_vram_total"), u64::MAX);
+        gpu.temperature = self.gpu_temperature(&device);
       }
-      stats.gpus.push(gpu);
+      gpus.push(gpu);
+    }
+    gpus
+  }
+
+  /// A card's model: NVIDIA's driver's name for it, amdgpu's
+  /// `product_name`, or the PCI id database's name for its chip.
+  fn model(&mut self, device: &Path) -> Option<String> {
+    let address = std::fs::read_link(device).ok();
+    let address = address.as_ref().and_then(|link| link.file_name()?.to_str());
+    if let Some(address) = address {
+      let information = format!("driver/nvidia/gpus/{address}/information");
+      let text = read_capped(&self.proc.join(information)).ok();
+      let line = text.as_deref().into_iter().flat_map(str::lines);
+      let model = line.filter_map(|line| line.strip_prefix("Model:")).next();
+      if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
+        return Some(model.to_owned());
+      }
+    }
+    let product = read_capped(&device.join("product_name")).ok();
+    if let Some(product) = product.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+      return Some(product.to_owned());
+    }
+    let id = |name: &str| {
+      let text = read_capped(&device.join(name)).ok()?;
+      u16::from_str_radix(text.trim().strip_prefix("0x")?, 16).ok()
+    };
+    let (vendor, chip) = (id("vendor")?, id("device")?);
+    ["usr/share/hwdata/pci.ids", "usr/share/misc/pci.ids"]
+      .iter()
+      .find_map(|path| pci_name(&self.root.join(path), vendor, chip))
+  }
+
+  /// The first temperature of the card's hwmon chip, as amdgpu's `edge`.
+  fn gpu_temperature(&mut self, device: &Path) -> Option<f32> {
+    let mut chips: Vec<_> = std::fs::read_dir(device.join("hwmon"))
+      .ok()?
+      .take(MAX_LISTED)
+      .filter_map(|entry| Some(entry.ok()?.path()))
+      .collect();
+    chips.sort_unstable();
+    let input = chips.first()?.join("temp1_input");
+    let text = self.read_file(&input, true)?;
+    match text.trim().parse::<i64>() {
+      Ok(millidegrees) => Some(millidegrees as f32 / 1000.0),
+      Err(_) => {
+        let path = input.display().to_string();
+        let detail = format!("{path} doesn't hold a temperature");
+        self.once(path, detail);
+        None
+      }
     }
   }
 
@@ -972,6 +1086,37 @@ fn sensor_label(dir: &Path, sensor: u32) -> String {
     .map(|label| label.trim().to_owned())
     .filter(|label| !label.is_empty())
     .unwrap_or_else(|| format!("temp{sensor}"))
+}
+
+/// The most read of the PCI id database, about six times its size in 2026.
+const MAX_PCI_IDS: u64 = 8 * 1024 * 1024;
+
+/// The name the PCI id database at `path` gives the chip `device` of
+/// `vendor`, such as `Navi 21 [Radeon RX 6800/6800 XT / 6900 XT]`. Its
+/// vendors sit at the start of a line, their chips one tab in.
+fn pci_name(path: &Path, vendor: u16, device: u16) -> Option<String> {
+  use std::io::BufRead;
+
+  let file = open_file(path).ok()?;
+  let lines = std::io::BufReader::new(file.take(MAX_PCI_IDS)).split(b'\n');
+  let (vendor, device) = (format!("{vendor:04x}  "), format!("\t{device:04x}  "));
+  let mut in_vendor = false;
+  for line in lines {
+    let line = line.ok()?;
+    let line = String::from_utf8_lossy(&line);
+    if line.starts_with('#') || line.trim().is_empty() {
+      continue;
+    }
+    if !line.starts_with('\t') {
+      if in_vendor {
+        return None;
+      }
+      in_vendor = line.starts_with(&vendor);
+    } else if in_vendor && let Some(name) = line.strip_prefix(&device) {
+      return Some(name.trim().to_owned());
+    }
+  }
+  None
 }
 
 /// Up to [`MAX_READ`] of the file at `path`, which must be a regular
