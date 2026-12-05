@@ -94,6 +94,21 @@ pub(crate) fn build(config: &Path, target: &Path) -> Result<Built, String> {
   report.built
 }
 
+/// Builds the config in `dir` for `preview`: the user's own
+/// config, in `config`, into `target`; any other into `apart`, so its
+/// program never replaces the one `crabshell run` runs, which may have
+/// the same name.
+pub(crate) fn build_apart(
+  dir: &Path,
+  config: &Path,
+  target: &Path,
+  apart: &Path,
+) -> Result<Built, String> {
+  let same = dir.canonicalize().ok() == config.canonicalize().ok();
+  build(dir, if same { target } else { apart })
+    .map_err(|problem| format!("the config didn't build: {problem}"))
+}
+
 /// Reads cargo's JSON `messages`.
 pub(crate) fn read(messages: &str) -> Report {
   let mut rendered = String::new();

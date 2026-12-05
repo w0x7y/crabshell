@@ -118,7 +118,7 @@
               </td>
               <td>
                 Builds the config, or the one at <code>DIR</code>, runs it in a
-                private headless Sway and saves a screenshot. See
+                private headless Sway, or labwc, and saves a screenshot. See
                 <a href="#preview">Previewing a config</a>.
               </td>
             </tr>
@@ -327,8 +327,10 @@ saved aether-2.png</code></pre>
           <code>--size</code> is in pixels and defaults to
           <code>1920x1080</code>, <code>--scale</code> defaults to 1, and
           <code>--output</code> to <code>crabshell-preview.png</code>. It needs
-          <code>sway</code>, <code>grim</code> and <code>dbus-daemon</code>
-          installed, even on Hyprland or niri: Hyprland can't run headless. The
+          <code>sway</code>, or <code>labwc</code> and <code>wlr-randr</code>,
+          plus <code>grim</code> and <code>dbus-daemon</code> installed, even on
+          Hyprland or niri: Hyprland can't run headless. labwc runs with an
+          empty config of its own, so nothing of yours starts in it. The
           preview's shell gets no audio or system bus, so widgets for those show
           nothing. A config other than yours builds in
           <code>~/.cache/crabshell/preview-target</code>, so the first preview

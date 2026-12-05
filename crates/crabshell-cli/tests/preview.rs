@@ -1,4 +1,5 @@
-//! `crabshell preview`, which runs a config in a private headless Sway.
+//! `crabshell preview`, which runs a config in a private headless
+//! compositor.
 //! The ignored tests build the toolkit into `target/tmp/exit-check`, which
 //! the exit check shares and later runs reuse. Run them as
 //!
@@ -20,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use common::{Home, checkout, text};
+use common::{Home, checkout, text, write_program};
 
 /// A bar that turns from blue to red when `crabshell ipc bar redden` asks,
 /// and says the arguments it got.
@@ -47,12 +48,14 @@ fn main() {
 "#;
 
 #[test]
-fn preview_without_sway_says_so_and_why_hyprland_cant() {
+fn preview_without_a_headless_compositor_says_what_to_install() {
   let home = Home::new("preview-no-sway");
   let bin = home.0.join("bin");
   std::fs::create_dir_all(&bin).expect("an empty PATH");
   std::fs::create_dir_all(home.config()).expect("a config");
   std::fs::write(home.config().join("Cargo.toml"), "[package]\n").expect("written");
+  // labwc alone isn't enough: its output's size needs wlr-randr.
+  write_program(&bin.join("labwc"), "#!/bin/sh\n");
   let config = home.0.join("config");
   let done = home
     .command(&["preview"], config.to_str().expect("UTF-8"))
@@ -61,7 +64,10 @@ fn preview_without_sway_says_so_and_why_hyprland_cant() {
     .expect("runs");
   assert_eq!(done.status.code(), Some(1));
   let said = text(&done.stderr);
-  assert!(said.contains("sway isn't installed"), "{said}");
+  assert!(
+    said.contains("install sway, or labwc and wlr-randr"),
+    "{said}"
+  );
   assert!(said.contains("Hyprland can't run headless"), "{said}");
 
   // A directory that isn't a config is named first.
@@ -234,5 +240,169 @@ fn preview_stops_everything_on_sigterm() {
   assert_eq!(code, Some(1), "{stderr}");
   assert!(stderr.contains("stopped by a signal"), "{stderr}");
   assert!(!shot.exists(), "stopped before the screenshot");
+  assert_cleaned(pid);
+}
+
+/// A config with no dependencies that writes its environment to `env`
+/// beside the config and exits 3.
+const ENV_SHELL: &str = r#"
+fn main() {
+  let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+  let env: String = std::env::vars().map(|(name, value)| format!("{name}={value}\n")).collect();
+  std::fs::write(dir.join("env"), env).expect("written");
+  std::process::exit(3);
+}
+"#;
+
+/// The program `name` on the test's own `PATH`.
+fn real(name: &str) -> PathBuf {
+  use std::os::unix::fs::PermissionsExt;
+  std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+    .map(|dir| dir.join(name))
+    .find(|path| {
+      std::fs::metadata(path)
+        .is_ok_and(|data| data.is_file() && data.permissions().mode() & 0o111 != 0)
+    })
+    .unwrap_or_else(|| panic!("{name} is installed"))
+}
+
+/// The lines of the file at `path`.
+fn lines(path: &Path) -> Vec<String> {
+  let read = std::fs::read_to_string(path).unwrap_or_else(|_| panic!("{path:?} written"));
+  read.lines().map(String::from).collect()
+}
+
+/// A `PATH` of fakes in `home`'s `bin`, without sway: a labwc that writes
+/// its arguments, environment and process id to `labwc.args`, `.env` and
+/// `.pid` in `home` and makes a Wayland socket that is a plain file, a
+/// wlr-randr that writes the same to `randr.*`, a grim that fails, the
+/// real dbus-daemon, and a cargo that builds with the test's own `PATH`.
+fn fake_labwc(home: &Home) -> PathBuf {
+  let bin = home.0.join("bin");
+  std::fs::create_dir_all(&bin).expect("a PATH");
+  for name in ["dbus-daemon", "env", "sleep"] {
+    std::os::unix::fs::symlink(real(name), bin.join(name)).expect("linked");
+  }
+  let record = |name: &str| {
+    let out = home.0.join(name);
+    format!(
+      "printf '%s\\n' \"$@\" > '{0}.args'\nenv > '{0}.env'\necho $$ > '{0}.pid'\n",
+      out.display()
+    )
+  };
+  write_program(
+    &bin.join("labwc"),
+    &format!(
+      "#!/bin/sh\n{}: > \"$XDG_RUNTIME_DIR/wayland-0\"\nexec sleep 60\n",
+      record("labwc")
+    ),
+  );
+  write_program(
+    &bin.join("wlr-randr"),
+    &format!("#!/bin/sh\n{}", record("randr")),
+  );
+  write_program(&bin.join("grim"), "#!/bin/sh\nexit 1\n");
+  let cargo = std::env::var_os("CARGO").map_or_else(|| real("cargo"), PathBuf::from);
+  write_program(
+    &bin.join("cargo"),
+    &format!(
+      "#!/bin/sh\nPATH='{}' exec '{}' \"$@\"\n",
+      std::env::var("PATH").expect("PATH"),
+      cargo.display()
+    ),
+  );
+  bin
+}
+
+/// Writes `main` as the config's program, a crate with no dependencies.
+fn small_config(home: &Home, main: &str) {
+  let config = home.config();
+  std::fs::create_dir_all(config.join("src")).expect("a config");
+  std::fs::write(
+    config.join("Cargo.toml"),
+    "[package]\nname = \"small-shell\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+  )
+  .expect("written");
+  std::fs::write(config.join("src/main.rs"), main).expect("written");
+}
+
+/// `crabshell` with `args` in `home`, with only the fakes on `PATH` and
+/// the desktop's compositor in the environment it must not pass on.
+fn on_fakes(home: &Home, bin: &Path, args: &[&str]) -> Command {
+  let config_home = home.0.join("config");
+  let mut command = home.command(args, config_home.to_str().expect("UTF-8"));
+  command
+    .env("PATH", bin)
+    .env("CARGO", bin.join("cargo"))
+    .env("WAYLAND_DISPLAY", "wayland-desktop")
+    .env("HYPRLAND_INSTANCE_SIGNATURE", "desktop");
+  command
+}
+
+#[test]
+fn without_sway_preview_runs_labwc_and_wlr_randr_apart_from_the_desktop() {
+  let home = Home::new("preview-labwc");
+  small_config(&home, ENV_SHELL);
+  let config = home.config();
+  let bin = fake_labwc(&home);
+  let child = start(
+    &home,
+    on_fakes(
+      &home,
+      &bin,
+      &["preview", "--size", "800x600", "--scale", "1.5"],
+    ),
+  );
+  let pid = child.id();
+  let (code, _, stderr) = wait(&home, child, Duration::from_secs(300));
+  assert_eq!(code, Some(1), "{stderr}");
+  assert!(stderr.contains("the shell exited"), "{stderr}");
+  let dir = session_dir(pid).display().to_string();
+
+  assert_eq!(
+    lines(&home.0.join("labwc.args")),
+    ["--config-dir", &format!("{dir}/labwc")]
+  );
+  let labwc = lines(&home.0.join("labwc.env"));
+  for set in [
+    format!("HOME={dir}"),
+    format!("XDG_RUNTIME_DIR={dir}"),
+    format!("XDG_CONFIG_HOME={dir}"),
+    format!("DBUS_SESSION_BUS_ADDRESS=unix:path={dir}/bus"),
+    String::from("WLR_BACKENDS=headless"),
+  ] {
+    assert!(labwc.contains(&set), "{set} in {labwc:?}");
+  }
+  assert_eq!(
+    lines(&home.0.join("randr.args")),
+    [
+      "--output",
+      "HEADLESS-1",
+      "--custom-mode",
+      "800x600",
+      "--scale",
+      "1.5"
+    ]
+  );
+  let randr = lines(&home.0.join("randr.env"));
+  let shell = lines(&config.join("env"));
+  for env in [&randr, &shell] {
+    assert!(env.contains(&format!("XDG_RUNTIME_DIR={dir}")), "{env:?}");
+    assert!(
+      env.contains(&String::from("WAYLAND_DISPLAY=wayland-0")),
+      "{env:?}"
+    );
+  }
+  for env in [&labwc, &randr, &shell] {
+    let leaked = env
+      .iter()
+      .find(|line| line.contains("desktop") || line.starts_with("SWAYSOCK="));
+    assert!(leaked.is_none(), "{leaked:?} leaked into {env:?}");
+  }
+  let labwc_pid = std::fs::read_to_string(home.0.join("labwc.pid")).expect("its pid");
+  assert!(
+    !Path::new(&format!("/proc/{}", labwc_pid.trim())).exists(),
+    "labwc still runs"
+  );
   assert_cleaned(pid);
 }

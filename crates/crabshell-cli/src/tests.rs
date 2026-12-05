@@ -7,6 +7,7 @@ use super::build::{Built, Report, read};
 use super::ipc::{self, Ask};
 use super::notify::escape;
 use super::policy::{Binary, Exit, Next, Policy};
+use super::session::Compositor;
 use super::tidy::{Kind, forget_unused, hashed, tidy};
 use super::watch::relevant;
 use super::{FROM_CRATES_IO, TEMPLATE_MANIFEST, Task, Template, parse, toml_string};
@@ -947,4 +948,34 @@ fn a_cache_unused_for_a_month_is_removed() {
   }
   forget_unused(&cache.0, month);
   assert!(!cache.0.exists(), "unused for 31 days");
+}
+
+#[test]
+fn preview_prefers_sway_then_labwc_with_wlr_randr() {
+  use std::os::unix::fs::PermissionsExt;
+  let cache = Cache::new("compositors");
+  let (first, second) = (cache.0.join("first"), cache.0.join("second"));
+  let program = |path: PathBuf, mode: u32| {
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+    std::fs::write(&path, "#!/bin/sh\n").expect("written");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("its mode");
+    path
+  };
+  let path = std::env::join_paths([&first, &second]).expect("a PATH");
+  let labwc = program(first.join("labwc"), 0o755);
+  assert_eq!(Compositor::find(&path), None, "labwc needs wlr-randr");
+  let randr = program(second.join("wlr-randr"), 0o755);
+  let found = Compositor::find(&path);
+  assert_eq!(
+    found,
+    Some(Compositor::Labwc {
+      labwc,
+      randr: randr.clone()
+    })
+  );
+  // A file that isn't a program doesn't count.
+  program(first.join("sway"), 0o644);
+  assert_eq!(Compositor::find(&path), found);
+  let sway = program(second.join("sway"), 0o755);
+  assert_eq!(Compositor::find(&path), Some(Compositor::Sway(sway)));
 }

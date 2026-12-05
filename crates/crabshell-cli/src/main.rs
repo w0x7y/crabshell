@@ -11,6 +11,7 @@ mod ipc;
 mod notify;
 mod policy;
 mod preview;
+mod session;
 mod setup;
 mod supervise;
 mod switch;
