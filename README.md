@@ -72,7 +72,7 @@ every widget property takes a value or a closure. a closure runs again when a si
 ~ compositors: sway, hyprland, niri and ext-workspace-v1 workspaces, toplevels and live captures, with exact window capture ids on hyprland 0.57, typed hyprland commands that speak lua or hyprlang, and the workspaces that hold windows on sway\
 ~ services: tray, audio and pipewire's link graph, notifications, network, bluetooth, battery, media players, clipboard, system stats, system info, weather, http and screen reader support\
 ~ audio visualizer: a cava-style spectrum of any sink, source or app, asleep while nothing plays\
-~ drawing and motion: variable font axes, gradients, shadows, masks, canvas, image filters with a color wash, halftone, dither and pixel art, video (via external `ffmpeg`), custom wgsl shaders with capture input, 3d card stacks, keyframe, spring and path animations, a full-screen wallpaper with crossfades, and a slanted wallpaper picker\
+~ drawing and motion: variable font axes, gradients, shadows, masks, canvas, image filters with a color wash, halftone, dither and pixel art kept on disk once made, video (via external `ffmpeg`), custom wgsl shaders with capture input, 3d card stacks, keyframe, spring and path animations, a full-screen wallpaper with crossfades, and a slanted wallpaper picker\
 ~ settings: `cx.saved_state` keeps values across restarts in `$XDG_STATE_HOME/<config>/state.json`\
 ~ desktop widgets: `cx.desktop_visible` says when nothing covers the desktop, so meters and animations can pause\
 ~ live updates: reloads that never blank the bar, plus json themes that update with no rebuild\

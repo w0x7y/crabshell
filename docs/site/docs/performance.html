@@ -179,6 +179,17 @@
           not memory.
         </p>
         <p>
+          A filtered picture of a file, at least 256 by 256 pixels, is kept on
+          disk in <code>~/.cache/crabshell/images</code> (under
+          <code>$XDG_CACHE_HOME</code> when set) after it is first made, so a
+          dithered or washed wallpaper is decoded and filtered once, not at
+          every start. A kept picture is its raw pixels, 8 MiB for 1080p, read
+          back exactly. Its key is the file's path, modification time and length
+          with the size, fit, filters and scale, so editing the file or a filter
+          makes it again. The kept pictures take at most 256 MiB; the ones used
+          longest ago go first. Bytes built into the config aren't kept.
+        </p>
+        <p>
           The supervisor starts the shell with glibc's
           <code>mmap</code> threshold fixed at 128 KiB, and a shell started any
           other way starts itself again with it, so code in

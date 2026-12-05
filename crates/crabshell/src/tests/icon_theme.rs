@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::capture_logs;
-use crate::icon_theme::{config_home, gtk_icon_theme};
+use crate::icon_theme::{gtk_icon_theme, xdg_home};
 
 /// A config directory of the test's own, gone on drop.
 struct ConfigHome(PathBuf);
@@ -95,6 +95,7 @@ fn a_malformed_file_is_logged_and_skipped() {
 #[test]
 fn the_config_home_is_xdg_config_home_else_home_dot_config() {
   let path = |text: &str| Some(std::ffi::OsString::from(text));
+  let config_home = |xdg, home| xdg_home(xdg, home, ".config");
   assert_eq!(
     config_home(path("/xdg/config"), path("/home/me")),
     Some(PathBuf::from("/xdg/config"))
@@ -110,4 +111,9 @@ fn the_config_home_is_xdg_config_home_else_home_dot_config() {
   );
   assert_eq!(config_home(None, None), None);
   assert_eq!(config_home(None, path("")), None);
+  // The cache home, where filtered pictures are kept, is found alike.
+  assert_eq!(
+    xdg_home(path("relative"), path("/home/me"), ".cache"),
+    Some(Path::new("/home/me/.cache").to_owned())
+  );
 }

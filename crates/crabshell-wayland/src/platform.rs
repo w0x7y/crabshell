@@ -935,6 +935,14 @@ impl Platform {
     self.icon_theme = Some(theme);
   }
 
+  /// Keeps filtered pictures under `home`, an XDG cache home such as
+  /// `~/.cache`, as
+  /// `Renderer::set_cache_home` says; `None`, the default, touches no
+  /// disk.
+  pub fn set_cache_home(&mut self, home: Option<std::path::PathBuf>) {
+    self.renderer.set_cache_home(home);
+  }
+
   /// Sets the rendering engine used for window draws, returning the backend
   /// in use (which stays [`RenderBackend::Cpu`] when GPU rendering isn't
   /// compiled in or no compatible GPU adapter is available). If the active

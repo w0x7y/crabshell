@@ -33,7 +33,8 @@ use crate::ShellExt;
 ///
 /// The filters, such as [`wash`](Wallpaper::wash) and
 /// [`dither`](Wallpaper::dither), run once on the picture at the output's
-/// size.
+/// size, and the result is kept on disk, so the next start reads it back
+/// instead of decoding and filtering the file again.
 ///
 /// An 8K (7680×4320) file shows, halved to the output's size as it
 /// decodes. A file past an [`Image`]'s limits is refused, and the output

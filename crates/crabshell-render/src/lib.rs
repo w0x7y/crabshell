@@ -67,6 +67,7 @@ mod animation;
 mod capture;
 mod colors;
 mod damage;
+mod disk;
 mod draw;
 mod filters;
 #[cfg(feature = "gpu")]

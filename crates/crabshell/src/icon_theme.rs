@@ -7,13 +7,18 @@ use std::path::{Path, PathBuf};
 /// The largest settings file read; GTK's are a few hundred bytes.
 const MAX_SETTINGS: u64 = 64 * 1024;
 
-/// The XDG config directory: `$XDG_CONFIG_HOME` when it is an absolute
-/// path, else `$HOME/.config`. `None` without either.
-pub(crate) fn config_home(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+/// An XDG base directory: `xdg`, such as `$XDG_CONFIG_HOME`, when it is
+/// an absolute path, else `under` in `$HOME`, such as `.config`. `None`
+/// without either.
+pub(crate) fn xdg_home(
+  xdg: Option<OsString>,
+  home: Option<OsString>,
+  under: &str,
+) -> Option<PathBuf> {
   let xdg = xdg.map(PathBuf::from).filter(|dir| dir.is_absolute());
   let home = || {
     let home = home.filter(|home| !home.is_empty())?;
-    Some(PathBuf::from(home).join(".config"))
+    Some(PathBuf::from(home).join(under))
   };
   xdg.or_else(home)
 }

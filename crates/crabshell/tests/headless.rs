@@ -465,6 +465,8 @@ impl ExampleBar {
       let _ = std::os::unix::fs::symlink(fontconfig, config.join("fontconfig"));
     }
     command.env("XDG_CONFIG_HOME", &config);
+    // Pictures and thumbnails the example keeps stay out of the user's.
+    command.env("XDG_CACHE_HOME", sway.runtime_dir().join("xdg-cache"));
     command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
     for (name, value) in extra {
       command.env(name, value);

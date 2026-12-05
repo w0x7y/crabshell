@@ -566,7 +566,9 @@ cx.per_output(move |cx, output| Wallpaper::new(move || wall.get()).window(cx, ou
           <code>wash</code>, <code>brightness</code>, <code>contrast</code>,
           <code>saturation</code>, <code>blur</code>, <code>pixelate</code>,
           <code>halftone</code> and <code>dither</code>. A filtered picture is
-          made once at the monitor's size.
+          made once at the monitor's size and kept in
+          <code>~/.cache/crabshell/images</code>, so the next start reads it
+          back instead of decoding and filtering the file again.
         </p>
         <pre><code class="rs">Wallpaper::new(move || wall.get())
   .wash(Color::hex("#1e1e2e").with_alpha(0.35))

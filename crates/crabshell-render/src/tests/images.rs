@@ -384,6 +384,7 @@ fn a_symlink_without_an_extension_decodes_by_its_targets_extension() {
     &ImageFilters::default(),
     1.0,
     crate::images::MAX_BYTES as usize,
+    None,
   )
   .expect("gif decoded through symlink");
   assert_pixel(&frames.frames[0].pixmap, (10, 10), RED, "symlink gif");

@@ -570,6 +570,7 @@ API rules settled in 0.16:
 - The prelude adds `ActiveConnection`.
 - `Image::wash(color)` takes a value or a closure of `Option<Color>` and lays the color over the picture at the color's alpha, only where the picture is (source-atop on premultiplied pixels), keeping each pixel's alpha. It runs after the tint and the color filters and before the blur and the stylizing filters, so a dithered picture is dithered in the washed colors. `None`, the default, is off. `ImageFilters::wash` carries it to the renderer.
 - `Wallpaper` takes the filters `Image` does, each a value or a closure: `wash`, `brightness`, `contrast`, `saturation`, `blur`, `pixelate`, `halftone` and `dither`. `tint`, which paints the whole picture one color, isn't one.
+- A filtered picture of an image file, at least 256 by 256 pixels, is kept on disk in `$XDG_CACHE_HOME/crabshell/images` (`$HOME/.cache` when unset or relative) after it is first made, and read back exactly at the next start instead of decoding and filtering the file. Its key is the file's path, modification time and length, the picture's size, fit, filters and scale, and the Crabshell version. The kept pictures take at most 256 MiB; past that the ones used longest ago go. Bytes built into the config and pictures with no filter but `decode_size` aren't kept. `crabshell::run` turns it on; `Shell::new` and tests keep nothing on disk.
 
 ### Keybinds
 
@@ -1927,6 +1928,7 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 Rules settled while building `crabshell-render` (0.16, images):
 
 - A PNG, JPEG or WebP is halved as it decodes as many times as scaling it to its box would halve it, so the picture kept is the one scaling halved whole would give, bit for bit; each halving holds one row waiting for the next. A PNG's rows come from the decoder one at a time; a JPEG decodes whole as RGB and a WebP whole as RGB or RGBA, then go through the same halving a row at a time. zune-jpeg 0.5.15 has no scaled DCT decode, so a JPEG can't shrink before its pixels are made. `cx.quantize_colors` halves the same way, while the longer side is past its size. A `Fit::Fill` that squashes one side alone isn't halved, as scaling doesn't halve it, so a very wide picture drawn that way may still be past the kept caps.
+- A kept filtered picture is a file named by a 64-bit hash of its key, holding a magic line, the whole key and the premultiplied pixels. One whose key differs, or that is cut short or longer, is made again and written over. It is written to a `.<pid>.part` file in a `0700` directory with mode `0600` and renamed into place, so another shell never reads half of one. Reading one sets its modification time, and after each write the files are removed oldest first, the new one never, until they take at most 256 MiB. Writing runs where the picture is made, on the decode worker for a large one; a failure is logged at debug and the picture still shows.
 
 Rules settled while building `crabshell-render` (0.16, goldens):
 

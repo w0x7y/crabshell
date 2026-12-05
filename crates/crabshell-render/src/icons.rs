@@ -114,6 +114,9 @@ pub(crate) struct Icons {
   looked: HashMap<String, bool>,
   /// Whether the window drawn has images to look for.
   images: bool,
+  /// The cache home filtered pictures are kept under, or `None` to keep
+  /// none on disk.
+  home: Option<PathBuf>,
 }
 
 /// The pictures an image showed in a draw: its own and the one its
@@ -432,6 +435,7 @@ impl Icons {
       skipped: HashSet::new(),
       looked: HashMap::new(),
       images: false,
+      home: None,
     }
   }
 
@@ -451,6 +455,11 @@ impl Icons {
   /// blurred, on a worker thread from now on.
   pub(crate) fn decode_off_thread(&mut self) {
     self.worker.get_or_insert_with(Worker::default);
+  }
+
+  /// Keeps filtered pictures under `home` from now on, or none on disk.
+  pub(crate) fn set_cache_home(&mut self, home: Option<PathBuf>) {
+    self.home = home;
   }
 
   /// Whether pictures are being decoded for images drawn, or came in and
@@ -1220,6 +1229,7 @@ impl Icons {
             filters: image.filters,
             scale,
             room,
+            home: self.home.clone(),
           };
           (worker.send(job), Vec::new())
         });
@@ -1240,7 +1250,8 @@ impl Icons {
       }
       let rasterized = match (&key, source) {
         (Key::Image { path, .. }, _) => {
-          crate::animation::frames(path, size, image.fit, &image.filters, scale, room)
+          let home = self.home.as_deref();
+          crate::animation::frames(path, size, image.fit, &image.filters, scale, room, home)
         }
         (_, IconSource::Pixels(pixels)) => from_argb(pixels)
           .and_then(|pixmap| {

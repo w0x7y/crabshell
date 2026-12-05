@@ -4,12 +4,14 @@
 
 use std::io::Cursor;
 use std::num::NonZeroU64;
+use std::path::Path;
 use std::time::Duration;
 
 use crabshell_ui::{Fit, ImageFilters};
 use gif::DisposalMethod;
 use tiny_skia::Pixmap;
 
+use crate::disk::kept_or_filtered;
 use crate::icons::premultiplied;
 use crate::images::{Encoded, Format, MAX_BYTES, MAX_PIXELS, Picture, check, filtered, finish};
 
@@ -51,7 +53,8 @@ pub(crate) struct Frame {
 /// keeping at most `room` bytes of frames. A GIF past that,
 /// [`MAX_KEPT_PIXELS`] or [`MAX_DECODED_PIXELS`] shows its first frame,
 /// and one with a broken frame stops on the last good one; both are
-/// logged. A blurred GIF shows its first frame, still.
+/// logged. A blurred GIF shows its first frame, still. A still picture is
+/// kept on disk under `home`, as [`kept_or_filtered`] says.
 pub(crate) fn frames(
   source: &Encoded,
   size: (u32, u32),
@@ -59,12 +62,23 @@ pub(crate) fn frames(
   filters: &ImageFilters,
   scale: f32,
   room: usize,
+  home: Option<&Path>,
 ) -> Result<Frames, String> {
+  if still(source, filters) {
+    return kept_or_filtered(home, source, size, fit, filters, scale).map(Frames::still);
+  }
   let limits = Limits {
     work: MAX_DECODED_PIXELS,
     kept: MAX_KEPT_PIXELS.min(room as u64 / 4),
   };
   frames_within(source, size, fit, filters, scale, limits)
+}
+
+/// Whether `source` through `filters` is one still picture: anything but
+/// a GIF, and a blurred GIF, since blurring every frame would stall the
+/// first draw.
+fn still(source: &Encoded, filters: &ImageFilters) -> bool {
+  !matches!(source.format(), Ok(Format::Gif)) || filters.blur > 0.0
 }
 
 /// How many canvas pixels a GIF may decode and how many pixels at the
@@ -84,10 +98,7 @@ pub(crate) fn frames_within(
   scale: f32,
   limits: Limits,
 ) -> Result<Frames, String> {
-  let is_gif = matches!(source.format(), Ok(Format::Gif));
-  // The blur is for still pictures: blurring every frame would stall the
-  // first draw.
-  if !is_gif || filters.blur > 0.0 {
+  if still(source, filters) {
     return filtered(source, size, fit, filters, scale).map(Frames::still);
   }
   if size.0 == 0 || size.1 == 0 {

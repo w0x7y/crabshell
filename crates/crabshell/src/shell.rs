@@ -91,10 +91,17 @@ pub fn run(root: impl FnOnce(&Cx)) -> ! {
     }
   };
   // Before root, whose own `set_icon_theme` lands later and wins.
-  let config = icon_theme::config_home(
+  let config = icon_theme::xdg_home(
     std::env::var_os("XDG_CONFIG_HOME"),
     std::env::var_os("HOME"),
+    ".config",
   );
+  let cache = icon_theme::xdg_home(
+    std::env::var_os("XDG_CACHE_HOME"),
+    std::env::var_os("HOME"),
+    ".cache",
+  );
+  event_loop.platform().set_cache_home(cache);
   if let Some(theme) = config.as_deref().and_then(icon_theme::gtk_icon_theme) {
     event_loop.platform().set_icon_theme(theme);
   }

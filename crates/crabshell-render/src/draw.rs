@@ -7,6 +7,7 @@
 //! and PNG decoding all work in the RGBA order they share.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -377,6 +378,19 @@ impl Renderer {
   /// [`take_decoded`](Self::take_decoded) when it is.
   pub fn decode_off_thread(&mut self) {
     self.icons.decode_off_thread();
+  }
+
+  /// Keeps filtered pictures of image files, such as a dithered or
+  /// washed wallpaper, under `home`, an XDG cache home such as
+  /// `~/.cache`, in `crabshell/images`, so a later start reads them
+  /// instead of decoding and filtering the file again; `None`, the
+  /// default, keeps none on disk. A picture is kept when it has a filter
+  /// and at least 256 by 256 pixels, keyed by the file's path,
+  /// modification time and length and the size, fit, filters and scale.
+  /// The pictures kept take at most 256 MiB, the ones used longest ago
+  /// going first.
+  pub fn set_cache_home(&mut self, home: Option<PathBuf>) {
+    self.icons.set_cache_home(home);
   }
 
   /// Loads the images of `view` whose status still waits, drawn or not,

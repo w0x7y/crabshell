@@ -22,6 +22,8 @@ pub(crate) struct Job {
   pub(crate) scale: f32,
   /// The bytes of frames a GIF may keep.
   pub(crate) room: usize,
+  /// Where a filtered picture is kept on disk, if anywhere.
+  pub(crate) home: Option<std::path::PathBuf>,
 }
 
 /// A job done: its number and what decoding gave.
@@ -145,10 +147,11 @@ fn work(queue: &Mutex<Queue>) {
       filters,
       scale,
       room,
+      home,
     } = job;
     // A decoder's bug ends this job, not the thread or the shell.
     let frames = std::panic::catch_unwind(AssertUnwindSafe(|| {
-      crate::animation::frames(&path, size, fit, &filters, scale, room)
+      crate::animation::frames(&path, size, fit, &filters, scale, room, home.as_deref())
     }))
     .unwrap_or_else(|_| Err(String::from("the decoder panicked")));
     let wake = {
