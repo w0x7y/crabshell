@@ -569,6 +569,19 @@ fn active_connections_vpns_and_the_primary_interface_follow_networkmanager() {
   wait_for(&mut shell, "no default route", || {
     primary.get_untracked().is_none()
   });
+
+  // A tunnel another program runs, as Tailscale and Mullvad do, which
+  // NetworkManager shows as `tun` and doesn't mark `Vpn`.
+  let tunnel = [
+    ("Id", Variant::from("tailscale0")),
+    ("Type", Variant::from("tun")),
+  ];
+  nm.set(&mut shell, WG_CONNECTION, ACTIVE, &tunnel);
+  wait_for(&mut shell, "the tunnel", || {
+    active.get_untracked()[1].kind == "tun"
+  });
+  assert!(active.get_untracked()[1].vpn);
+  assert!(vpn.get_untracked());
 }
 
 #[test]

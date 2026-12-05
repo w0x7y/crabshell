@@ -324,7 +324,10 @@ pub struct ActiveConnection {
   /// How it is doing. It is never `Unavailable` unless NetworkManager
   /// gives a state not known.
   pub state: NetworkState,
-  /// Whether it is a VPN: a NetworkManager VPN plugin's, or WireGuard.
+  /// Whether it is a VPN: a NetworkManager VPN plugin's, WireGuard, or a
+  /// `tun` device, as Tailscale, Mullvad and OpenVPN outside
+  /// NetworkManager make. NetworkManager types `tap` devices `tun` too,
+  /// so one it manages for a VM counts.
   pub vpn: bool,
 }
 
@@ -1010,7 +1013,8 @@ fn active_connections(
         Some(4) => NetworkState::Disconnected,
         _ => NetworkState::Unavailable,
       },
-      vpn: dbus::get(props, "Vpn").unwrap_or(false) || kind == "wireguard",
+      // Tailscale's and Mullvad's tunnels show as `tun`, not marked `Vpn`.
+      vpn: dbus::get(props, "Vpn").unwrap_or(false) || matches!(kind.as_str(), "wireguard" | "tun"),
       kind,
     }
   });
