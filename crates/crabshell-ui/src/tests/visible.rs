@@ -384,3 +384,40 @@ fn a_field_still_hidden_inside_what_shows_leaves_the_focus_to_the_next() {
     Some("PanelWindow[DP-1]/Column/TextInput[1]")
   );
 }
+
+/// A layout gives taffy nothing inside a hidden widget, which it lays out
+/// as nothing, so a long hidden list costs a drawer resizing beside it
+/// nothing. Shown, the list shows what changed in it while hidden.
+#[test]
+fn a_layout_skips_what_a_hidden_widget_holds_and_showing_it_catches_up() {
+  let mut h = Harness::new();
+  let shown = h.cx.signal(false);
+  let width = h.cx.signal(10.0_f32);
+  let name = h.cx.signal("a".to_owned());
+  let list = (0..100).fold(Column::new().visible(move || shown.get()), |list, _| {
+    list.child(Text::new(move || name.get()))
+  });
+  let row = Row::new()
+    .child(Stack::new().style(move || NORMAL.width(width.get()).height(10.0)))
+    .child(list);
+  let window = h.window(h.panel().child(row), 400.0, 2000.0);
+  name.set("a longer name".to_owned());
+  h.frame(&window);
+  let before = window.tree.borrow().synced;
+  width.set(20.0);
+  h.frame(&window);
+  let synced = window.tree.borrow().synced - before;
+  assert!(synced < 10, "{synced} nodes synced");
+
+  shown.set(true);
+  h.frame(&window);
+  let long = rect_at(&window, &[0, 1, 99]).width;
+  assert_eq!(rect_at(&window, &[0, 1]).x, 20.0);
+  shown.set(false);
+  h.frame(&window);
+  name.set("a".to_owned());
+  h.frame(&window);
+  shown.set(true);
+  h.frame(&window);
+  assert!(rect_at(&window, &[0, 1, 99]).width < long);
+}

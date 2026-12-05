@@ -57,6 +57,9 @@ pub(crate) struct Tree {
   /// The size the compositor gave the window.
   pub(crate) size: Size,
   pub(crate) needs_layout: bool,
+  /// How many nodes layouts gave taffy a style for, for tests.
+  #[cfg(test)]
+  pub(crate) synced: usize,
   /// [`fonts_added`](crate::text::fonts_added) at the last layout.
   pub(crate) fonts_added: u64,
   /// A transform changed, so where things are drawn is worked out again,
@@ -706,6 +709,8 @@ impl Tree {
       surface: Surface::default(),
       size: Size::default(),
       needs_layout: true,
+      #[cfg(test)]
+      synced: 0,
       fonts_added: 0,
       needs_place: false,
       scrolled: false,

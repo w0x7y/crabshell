@@ -384,6 +384,10 @@ impl Tree {
   /// `inherited` is the text style inherited from the ancestors.
   fn sync(&mut self, id: NodeId, parent: Parent, inherited: TextStyle, text: &mut Fonts) {
     let size = self.size;
+    #[cfg(test)]
+    {
+      self.synced += 1;
+    }
     let Some(node) = self.taffy.get_node_context_mut(id) else {
       return;
     };
@@ -395,6 +399,7 @@ impl Tree {
       _ => {}
     }
     let changed = node.changed;
+    let visible = node.visible;
     let style = taffy_style(node, parent, size);
     let child_parent = match node.kind {
       NodeKind::Root => Parent::Window,
@@ -414,6 +419,11 @@ impl Tree {
     // New glyphs in the same box move nothing a layout sees.
     if reshaped {
       self.touch(id, true);
+    }
+    // taffy lays out nothing inside a hidden node, and showing it lays the
+    // window out again.
+    if !visible {
+      return;
     }
     for child in self.taffy.children(id).unwrap_or_default() {
       self.sync(child, child_parent, inherited, text);

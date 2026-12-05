@@ -34,6 +34,7 @@ mod looks;
 mod mask_regions;
 mod patched;
 mod pixel_images;
+mod relayout;
 mod repaint;
 mod shapes;
 mod sides;
