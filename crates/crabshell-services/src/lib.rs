@@ -462,7 +462,7 @@ pub trait ServicesExt {
   /// only when the folder changes.
   fn folder_view(&self, path: impl IntoProp<PathBuf>) -> FolderView;
 
-  /// CPU, memory, temperature, network throughput, and GPU stats,
+  /// CPU, memory, temperature, network throughput and disk stats,
   /// sampled at once and then every `period`, at least 250 ms. Each
   /// call samples on its own timer, which goes with this context, so
   /// stats wake the shell only while a context that shows them lives.
@@ -475,8 +475,10 @@ pub trait ServicesExt {
 
   /// Each DRM card's model, load, VRAM and temperature, sampled every
   /// `period` as [`system_stats`](Self::system_stats) samples, on the same
-  /// thread, while this context lives. A sleeping card's readings are
-  /// left unread, so this never wakes one.
+  /// thread, while this context lives. A sleeping card's sysfs readings
+  /// are left unread. With NVIDIA's driver, the readings come from one
+  /// `nvidia-smi` the shell runs while any `gpu_stats` lives, which can
+  /// keep the card awake.
   fn gpu_stats(&self, period: Duration) -> ReadSignal<Vec<GpuStats>>;
 
   /// What a fetch-style card shows about the machine: the OS, kernel,
@@ -1094,6 +1096,9 @@ struct Config {
   curl: PathBuf,
   /// The `ffmpeg` that [`Video`] runs.
   ffmpeg: PathBuf,
+  /// The `nvidia-smi` that `cx.gpu_stats` runs on a machine with NVIDIA's
+  /// driver.
+  nvidia_smi: PathBuf,
   /// Where `cx.cover_art` keeps what it downloads. `None` for no cache.
   art_cache: Option<PathBuf>,
   /// Where the backlights are, `/sys/class/backlight`.
@@ -1168,6 +1173,7 @@ impl Config {
       polkit_users_limit: polkit::USERS_LIMIT,
       curl: PathBuf::from("curl"),
       ffmpeg: PathBuf::from("ffmpeg"),
+      nvidia_smi: PathBuf::from("nvidia-smi"),
       art_cache: http::art::cache_dir(),
       backlight: PathBuf::from("/sys/class/backlight"),
       proc: PathBuf::from("/proc"),

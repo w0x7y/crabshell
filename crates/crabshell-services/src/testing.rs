@@ -138,6 +138,7 @@ pub(crate) fn offline() -> Config {
     pam: Arc::new(FakePam::default()),
     curl: PathBuf::from("curl"),
     ffmpeg: PathBuf::from("ffmpeg"),
+    nvidia_smi: PathBuf::from("/nonexistent/nvidia-smi"),
     art_cache: None,
     backlight: PathBuf::from("/nonexistent/crabshell-backlight"),
     proc: PathBuf::from("/nonexistent/crabshell-proc"),

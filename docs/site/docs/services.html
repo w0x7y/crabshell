@@ -946,9 +946,12 @@ Text::new(move || {
           It samples apart from <code>cx.system_stats</code>, only while the
           context that asked lives. A missing reading is <code>None</code>, as
           for a sleeping GPU, which is never woken, or a driver that doesn't
-          publish it in sysfs. The model comes from NVIDIA's driver, amdgpu's
-          <code>product_name</code>, or else the PCI id database, which names
-          the chip, such as
+          publish it in sysfs. On NVIDIA's driver, the shell runs one
+          <code>nvidia-smi</code> while any <code>cx.gpu_stats</code> lives and
+          reads load, VRAM and temperature from it; it can keep the card awake,
+          so ask for GPU stats only in the context that shows them. The model
+          comes from NVIDIA's driver, amdgpu's <code>product_name</code>, or
+          else the PCI id database, which names the chip, such as
           <code>Navi 21 [Radeon RX 6800/6800 XT / 6900 XT]</code>.
         </p>
         <p>
@@ -971,12 +974,6 @@ Text::new(move || {
       })
   })
 })</code></pre>
-        <p>
-          On the proprietary NVIDIA driver, ask <code>nvidia-smi</code> from a
-          <a href="system.html#process"><code>cx.process</code></a> in the
-          telemetry panel's context if you need load or VRAM. That command can
-          wake the GPU.
-        </p>
         <h2 id="system-info">About this machine</h2>
         <pre><code class="rs">let info = cx.system_info();
 let clock = cx.clock(Precision::Minute);

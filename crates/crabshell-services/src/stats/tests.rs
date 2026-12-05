@@ -6,9 +6,11 @@ use std::time::{Duration, Instant};
 use calloop::timer::{TimeoutAction, Timer};
 use crabshell_reactive::Runtime;
 
-use super::{Sampler, Service, SystemStats, Temperature, cpu_temp};
+use super::{NvidiaSmi, Sampler, Service, SystemStats, Temperature, cpu_temp};
 use crate::testing::{Harness, TempDir, capture_logs, offline};
 use crate::{Config, ServicesExt};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 fn write(root: &Path, path: &str, text: &str) {
   let path = root.join(path);
@@ -682,6 +684,207 @@ fn gpu_stats_sample_only_the_cards_until_their_context_goes() {
   Runtime::current().flush();
   assert_eq!(Runtime::current().node_count(), nodes);
   assert_eq!(run(&mut shell, 700), 1);
+}
+
+/// A stand-in `nvidia-smi` in `dir` that notes its arguments and process
+/// id, then prints one GPU's readings every 50 ms, as `-lms` does.
+fn fake_nvidia_smi(dir: &TempDir, line: &str) -> std::path::PathBuf {
+  let program = dir.path().join("nvidia-smi");
+  let notes = dir.path().display();
+  crate::testing::write_program(
+    &program,
+    &format!(
+      "#!/bin/sh\necho \"$@\" > {notes}/args\necho $$ > {notes}/pid\n\
+       while :; do echo '{line}' || exit; sleep 0.05; done\n"
+    ),
+  );
+  program
+}
+
+fn nvidia_card(dir: &TempDir) {
+  card(dir, "card0", "0000:01:00.0", "0x10de", "0x2208", "active");
+  write(
+    dir.path(),
+    "proc/driver/nvidia/gpus/0000:01:00.0/information",
+    "Model: \t\t NVIDIA GeForce RTX 3080 Ti\n",
+  );
+}
+
+#[test]
+fn nvidia_readings_come_from_one_nvidia_smi_while_gpu_stats_live() {
+  let dir = TempDir::new();
+  nvidia_card(&dir);
+  // NVIDIA's 2026 driver gives the temperature in hundredths.
+  let line = "00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, 7, 1234, 12288, 45.69";
+  let config = Config {
+    nvidia_smi: fake_nvidia_smi(&dir, line),
+    ..fake(&dir)
+  };
+  let mut shell = Harness::new(config);
+  let (first, second) = (shell.cx.child(), shell.cx.child());
+  let gpus = first.gpu_stats(Duration::from_millis(300));
+  let _also = second.gpu_stats(Duration::from_millis(250));
+  let read = || {
+    gpus
+      .get_untracked()
+      .first()
+      .and_then(|gpu| gpu.load)
+      .is_some()
+  };
+  shell.retry_until("nvidia-smi's readings", read, |_| {});
+  let gpu = gpus.get_untracked()[0].clone();
+  assert_eq!(gpu.model.as_deref(), Some("NVIDIA GeForce RTX 3080 Ti"));
+  assert_eq!(gpu.load, Some(0.07));
+  assert_eq!(gpu.vram_used, Some(1234 << 20));
+  assert_eq!(gpu.vram_total, Some(12288 << 20));
+  assert_eq!(gpu.temperature, Some(45.69));
+  let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
+  assert_eq!(
+    args.trim(),
+    "--query-gpu=pci.bus_id,name,utilization.gpu,memory.used,memory.total,temperature.gpu \
+     --format=csv,noheader,nounits -lms 300",
+    "one child, at the first's period"
+  );
+  let pid: i32 = std::fs::read_to_string(dir.path().join("pid"))
+    .unwrap()
+    .trim()
+    .parse()
+    .unwrap();
+  let pid = rustix::process::Pid::from_raw(pid).unwrap();
+
+  first.owner().dispose();
+  run(&mut shell, 100);
+  assert!(
+    rustix::process::test_kill_process(pid).is_ok(),
+    "one still lives"
+  );
+  second.owner().dispose();
+  let gone = || rustix::process::test_kill_process(pid).is_err();
+  shell.retry_until("nvidia-smi stopped and reaped", gone, |_| {});
+  assert_eq!(run(&mut shell, 500), 1, "nothing wakes once it is gone");
+}
+
+#[test]
+fn without_nvidias_driver_no_nvidia_smi_runs() {
+  let dir = TempDir::new();
+  card(&dir, "card0", "0000:03:00.0", "0x1002", "0x73bf", "active");
+  let config = Config {
+    nvidia_smi: fake_nvidia_smi(&dir, "x"),
+    ..fake(&dir)
+  };
+  let mut shell = Harness::new(config);
+  let gpus = shell.cx.gpu_stats(Duration::from_millis(250));
+  run(&mut shell, 400);
+  assert_eq!(gpus.get_untracked().len(), 1);
+  assert!(!dir.path().join("args").exists());
+}
+
+#[test]
+fn nvidia_smi_lines_wake_nothing_between_samples() {
+  let dir = TempDir::new();
+  nvidia_card(&dir);
+  let line = "00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, 7, 1234, 12288, 45";
+  let config = Config {
+    nvidia_smi: fake_nvidia_smi(&dir, line),
+    ..fake(&dir)
+  };
+  let mut shell = Harness::new(config);
+  let _gpus = shell.cx.gpu_stats(Duration::from_secs(1));
+  run(&mut shell, 150);
+  // It prints every 50 ms, yet only the run's deadline wakes the loop.
+  assert_eq!(run(&mut shell, 700), 1);
+}
+
+#[test]
+fn nvidia_smi_lines_are_read_whole_and_bad_ones_skipped() {
+  use std::io::Write;
+
+  let dir = TempDir::new();
+  nvidia_card(&dir);
+  let (out, mut theirs) = std::io::pipe().unwrap();
+  rustix::io::ioctl_fionbio(&out, true).unwrap();
+  let mut sampler = sampler(&dir);
+  sampler.nvidia = Some(Arc::new(Mutex::new(NvidiaSmi {
+    out,
+    partial: Vec::new(),
+    gpus: HashMap::new(),
+  })));
+  let logs = capture_logs(|| {
+    // Half a line waits for the rest; `[N/A]` is no reading.
+    theirs
+      .write_all(b"bad line\n00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, [N/A], 1, 2, 4")
+      .unwrap();
+    assert_eq!(sampler.sample_gpus()[0].temperature, None);
+    theirs.write_all(b"0\nworse\n").unwrap();
+    let gpu = &sampler.sample_gpus()[0];
+    assert_eq!(
+      (gpu.load, gpu.vram_used, gpu.temperature),
+      (None, Some(1 << 20), Some(40.0))
+    );
+    // Once it ends, what it said last goes. Another test's child may hold
+    // the pipe open until it execs.
+    drop(theirs);
+    let give_up = Instant::now() + Duration::from_secs(5);
+    while sampler.sample_gpus()[0].vram_used.is_some() {
+      assert!(Instant::now() < give_up, "the end never came");
+      std::thread::sleep(Duration::from_millis(10));
+    }
+  });
+  assert_eq!(logs.matches("doesn't parse").count(), 1, "{logs}");
+}
+
+#[test]
+fn a_long_backlog_of_nvidia_smi_lines_keeps_the_last() {
+  use std::io::Write;
+
+  let dir = TempDir::new();
+  nvidia_card(&dir);
+  let (out, mut theirs) = std::io::pipe().unwrap();
+  rustix::io::ioctl_fionbio(&out, true).unwrap();
+  let mut sampler = sampler(&dir);
+  sampler.nvidia = Some(Arc::new(Mutex::new(NvidiaSmi {
+    out,
+    partial: Vec::new(),
+    gpus: HashMap::new(),
+  })));
+  // Over twice a pipe's 64 KiB, so a read can't take it in one go.
+  let writer = std::thread::spawn(move || {
+    let old = "00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, 1, 1, 2, 40\n";
+    for _ in 0..3000 {
+      theirs.write_all(old.as_bytes()).unwrap();
+    }
+    let new = "00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, 1, 9, 2, 40\n";
+    theirs.write_all(new.as_bytes()).unwrap();
+    theirs
+  });
+  let logs = capture_logs(|| {
+    let give_up = Instant::now() + Duration::from_secs(5);
+    while sampler.sample_gpus()[0].vram_used != Some(9 << 20) {
+      assert!(Instant::now() < give_up, "the last line never came");
+    }
+  });
+  drop(writer.join().unwrap());
+  assert!(!logs.contains("nvidia-smi"), "{logs}");
+}
+
+#[test]
+fn a_missing_nvidia_smi_is_logged_and_the_rest_still_reads() {
+  let dir = TempDir::new();
+  nvidia_card(&dir);
+  let config = Config {
+    nvidia_smi: dir.path().join("no-such-nvidia-smi"),
+    ..fake(&dir)
+  };
+  let mut shell = Harness::new(config);
+  let logs = capture_logs(|| {
+    let gpus = shell.cx.gpu_stats(Duration::from_millis(250));
+    run(&mut shell, 300);
+    assert_eq!(
+      gpus.get_untracked()[0].model.as_deref(),
+      Some("NVIDIA GeForce RTX 3080 Ti")
+    );
+  });
+  assert!(logs.contains("nvidia-smi"), "{logs}");
 }
 
 #[test]

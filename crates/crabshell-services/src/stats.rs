@@ -9,11 +9,13 @@ mod tests;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
-use std::io::Read;
+use std::io::{ErrorKind, PipeReader, Read};
+use std::os::unix::process::CommandExt;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
-use std::sync::{Once, mpsc};
+use std::sync::{Arc, Mutex, Once, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -21,10 +23,12 @@ use calloop::RegistrationToken;
 use calloop::timer::TimeoutAction;
 use crabshell_reactive::{ReadSignal, Signal};
 use crabshell_ui::Cx;
+use rustix::process::{Pid, Signal as Kill, kill_process_group};
 
 use crate::Shared;
 use crate::file::{FileError, FileErrorKind, open_file, set};
 use crate::lines::panic_message;
+use crate::spawn;
 
 /// The shortest period, so stats can't keep the shell busy.
 const MIN_PERIOD: Duration = Duration::from_millis(250);
@@ -119,7 +123,7 @@ pub struct NetworkThroughput {
 
 /// One DRM card, from `cx.gpu_stats(period)`. Its readings are `None`
 /// while it sleeps or when its driver doesn't give them; AMD's and
-/// Intel's come from sysfs.
+/// Intel's come from sysfs, NVIDIA's from `nvidia-smi`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuStats {
   /// The DRM card name, such as `card0`.
@@ -146,6 +150,11 @@ pub(crate) struct Service {
   live: RefCell<HashMap<u64, Live>>,
   next: Cell<u64>,
   worker: RefCell<Option<Worker>>,
+  /// The one `nvidia-smi` while a `cx.gpu_stats` lives on a machine with
+  /// NVIDIA's driver.
+  nvidia: RefCell<Option<Nvidia>>,
+  /// Whether `nvidia-smi` failed to start, which is logged once.
+  nvidia_failed: Cell<bool>,
   /// How many samples were asked for, for the tests.
   #[cfg(test)]
   requests: Cell<usize>,
@@ -192,6 +201,8 @@ impl Service {
       live: RefCell::default(),
       next: Cell::new(0),
       worker: RefCell::new(None),
+      nvidia: RefCell::new(None),
+      nvidia_failed: Cell::new(false),
       #[cfg(test)]
       requests: Cell::new(0),
       #[cfg(test)]
@@ -279,6 +290,68 @@ impl Service {
     }
   }
 
+  /// The output of the shell's one `nvidia-smi`, started at `period` when
+  /// none runs and NVIDIA's driver is loaded. `None` without the driver, or
+  /// when it can't start, which is logged once.
+  fn nvidia(&self, period: Duration) -> Option<Arc<Mutex<NvidiaSmi>>> {
+    if let Some(nvidia) = &*self.nvidia.borrow() {
+      return Some(Arc::clone(&nvidia.smi));
+    }
+    let config = &self.shared.config;
+    if !config.proc.join("driver/nvidia/gpus").is_dir() {
+      return None;
+    }
+    let mut command = Command::new(&config.nvidia_smi);
+    command.args([
+      NVIDIA_QUERY,
+      "--format=csv,noheader,nounits",
+      "-lms",
+      &period.as_millis().to_string(),
+    ]);
+    let started = std::io::pipe().and_then(|(out, theirs)| {
+      rustix::io::ioctl_fionbio(&out, true)?;
+      spawn::untune(&mut command);
+      let child = command
+        .stdin(Stdio::null())
+        .stdout(theirs)
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
+      Ok((child, out))
+    });
+    // Its end of the pipe goes with it, so the output ends with the child.
+    drop(command);
+    let (child, out) = match started {
+      Ok(started) => started,
+      Err(error) => {
+        if !self.nvidia_failed.replace(true) {
+          let program = config.nvidia_smi.display();
+          tracing::warn!(%error, %program, "can't start nvidia-smi, so NVIDIA GPUs show only their model");
+        }
+        return None;
+      }
+    };
+    let smi = Arc::new(Mutex::new(NvidiaSmi {
+      out,
+      partial: Vec::new(),
+      gpus: HashMap::new(),
+    }));
+    let nvidia = Nvidia {
+      child,
+      smi: Arc::clone(&smi),
+    };
+    self.nvidia.replace(Some(nvidia));
+    Some(smi)
+  }
+
+  /// Ends `nvidia-smi`, and its process group, once no GPU stats live.
+  fn stop_nvidia(&self) {
+    if let Some(Nvidia { child, .. }) = self.nvidia.take() {
+      let _ = kill_process_group(Pid::from_child(&child), Kill::TERM);
+      spawn::reap(&self.shared, child, String::from("nvidia-smi"));
+    }
+  }
+
   /// Takes the worker out of the loop. Its thread ends once a read it is
   /// in finishes.
   fn stop(&self) {
@@ -323,8 +396,12 @@ fn sample_every(cx: &Cx, period: Duration, target: Target) {
   let id = service.next.get();
   service.next.set(id + 1);
   let config = &service.shared.config;
+  let period = period.clamp(MIN_PERIOD, MAX_PERIOD);
   let mut sampler = Sampler::new(&config.proc, &config.sys, &config.root);
   sampler.gpus = matches!(target, Target::Gpus(_));
+  if sampler.gpus {
+    sampler.nvidia = service.nvidia(period);
+  }
   #[cfg(test)]
   {
     sampler.delay = config.stats_delay;
@@ -339,7 +416,6 @@ fn sample_every(cx: &Cx, period: Duration, target: Target) {
     service.live.borrow_mut().remove(&id);
     return;
   }
-  let period = period.clamp(MIN_PERIOD, MAX_PERIOD);
   let weak = Rc::downgrade(&service);
   let tick = Box::new(move || {
     let Some(service) = weak.upgrade() else {
@@ -383,11 +459,17 @@ impl Drop for Unschedule {
     if let (Some(timer), Some(event_loop)) = (self.timer, self.service.shared.event_loop()) {
       event_loop.remove(timer);
     }
-    let empty = {
+    let (empty, gpus) = {
       let mut live = self.service.live.borrow_mut();
       live.remove(&self.id);
-      live.is_empty()
+      let gpus = live
+        .values()
+        .any(|live| matches!(live.stats, Target::Gpus(_)));
+      (live.is_empty(), gpus)
     };
+    if !gpus {
+      self.service.stop_nvidia();
+    }
     if empty {
       self.service.stop();
     }
@@ -425,6 +507,9 @@ pub(crate) struct Sampler {
   gpus: bool,
   /// Each card's model by card number, looked up once.
   models: HashMap<u32, Option<String>>,
+  /// `nvidia-smi`'s output, for a GPU sampler on a machine with NVIDIA's
+  /// driver.
+  nvidia: Option<Arc<Mutex<NvidiaSmi>>>,
   /// Every CPU's counters at the last sample, then each CPU's by number.
   last: Option<(Times, Vec<(u32, Times)>)>,
   last_network: Option<(Instant, NetworkCounters)>,
@@ -450,6 +535,7 @@ impl Sampler {
       root: root.to_owned(),
       gpus: false,
       models: HashMap::new(),
+      nvidia: None,
       last: None,
       last_network: None,
       non_waking_gpu_load: None,
@@ -643,6 +729,7 @@ impl Sampler {
     if cards.len() > MAX_GPUS {
       self.once("gpu cards", "there are over 32 DRM cards");
     }
+    let nvidia = self.nvidia_readings();
     for (number, dir) in cards.into_iter().take(MAX_GPUS) {
       let device = dir.join("device");
       let active = self
@@ -683,6 +770,13 @@ impl Sampler {
         gpu.vram_total = self.gpu_metric(&device.join("mem_info_vram_total"), u64::MAX);
         gpu.temperature = self.gpu_temperature(&device);
       }
+      // NVIDIA's driver gives no readings in sysfs; nvidia-smi does.
+      if let Some(reading) = pci_address_of(&device).and_then(|at| nvidia.get(&at)) {
+        gpu.load = gpu.load.or(reading.load);
+        gpu.vram_used = gpu.vram_used.or(reading.vram_used);
+        gpu.vram_total = gpu.vram_total.or(reading.vram_total);
+        gpu.temperature = gpu.temperature.or(reading.temperature);
+      }
       gpus.push(gpu);
     }
     gpus
@@ -714,6 +808,63 @@ impl Sampler {
     ["usr/share/hwdata/pci.ids", "usr/share/misc/pci.ids"]
       .iter()
       .find_map(|path| pci_name(&self.root.join(path), vendor, chip))
+  }
+
+  /// What `nvidia-smi` printed since the last sample, read without
+  /// waiting, and its latest readings by PCI address.
+  fn nvidia_readings(&mut self) -> HashMap<String, NvidiaReading> {
+    let Some(smi) = self.nvidia.clone() else {
+      return HashMap::new();
+    };
+    let mut smi = smi.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut chunk = [0; 4096];
+    loop {
+      match smi.out.read(&mut chunk) {
+        // It ended: what it said last is no longer true.
+        Ok(0) => {
+          smi.gpus.clear();
+          break;
+        }
+        Ok(read) => {
+          smi.partial.extend_from_slice(&chunk[..read]);
+          // Whole lines go at once, so only an unfinished one counts.
+          if let Some(end) = smi.partial.iter().rposition(|byte| *byte == b'\n') {
+            let lines: Vec<u8> = smi.partial.drain(..=end).collect();
+            self.nvidia_lines(&mut smi.gpus, &lines);
+          }
+          if smi.partial.len() > MAX_NVIDIA_PENDING {
+            smi.partial.clear();
+            self.once("nvidia-smi long", "nvidia-smi wrote a line over 64 KiB");
+          }
+        }
+        Err(error) if error.kind() == ErrorKind::Interrupted => {}
+        Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+        Err(error) => {
+          self.once(
+            "nvidia-smi read",
+            format_args!("can't read nvidia-smi: {error}"),
+          );
+          break;
+        }
+      }
+    }
+    smi.gpus.clone()
+  }
+
+  /// Takes the readings of `nvidia-smi`'s whole `lines` into `gpus`.
+  fn nvidia_lines(&mut self, gpus: &mut HashMap<String, NvidiaReading>, lines: &[u8]) {
+    for line in String::from_utf8_lossy(lines).lines() {
+      match parse_nvidia(line) {
+        Some((at, reading)) if gpus.len() < MAX_GPUS || gpus.contains_key(&at) => {
+          gpus.insert(at, reading);
+        }
+        Some(_) => {}
+        None => self.once(
+          "nvidia-smi line",
+          format_args!("an nvidia-smi line doesn't parse: {line:.80}"),
+        ),
+      }
+    }
   }
 
   /// The first temperature of the card's hwmon chip, as amdgpu's `edge`.
@@ -1086,6 +1237,74 @@ fn sensor_label(dir: &Path, sensor: u32) -> String {
     .map(|label| label.trim().to_owned())
     .filter(|label| !label.is_empty())
     .unwrap_or_else(|| format!("temp{sensor}"))
+}
+
+/// What `nvidia-smi` is asked, one line per GPU in this order.
+const NVIDIA_QUERY: &str =
+  "--query-gpu=pci.bus_id,name,utilization.gpu,memory.used,memory.total,temperature.gpu";
+
+/// The most of `nvidia-smi`'s output kept while a line isn't whole.
+const MAX_NVIDIA_PENDING: usize = 64 * 1024;
+
+/// The shell's one `nvidia-smi`, which `-lms` keeps printing.
+struct Nvidia {
+  child: Child,
+  smi: Arc<Mutex<NvidiaSmi>>,
+}
+
+/// `nvidia-smi`'s output, which GPU samplers read on the stats' thread.
+pub(crate) struct NvidiaSmi {
+  /// Non-blocking, so a read never waits for the next line.
+  out: PipeReader,
+  /// A line not yet whole.
+  partial: Vec<u8>,
+  /// The latest readings by PCI address.
+  gpus: HashMap<String, NvidiaReading>,
+}
+
+/// One GPU's line from `nvidia-smi`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct NvidiaReading {
+  load: Option<f32>,
+  vram_used: Option<u64>,
+  vram_total: Option<u64>,
+  temperature: Option<f32>,
+}
+
+/// A line of `NVIDIA_QUERY`'s answer, such as
+/// `00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, 7, 1234, 12288, 45`, by
+/// its PCI address. A reading `nvidia-smi` can't give, as `[N/A]`, is
+/// `None`.
+fn parse_nvidia(line: &str) -> Option<(String, NvidiaReading)> {
+  let fields: Vec<&str> = line.split(',').map(str::trim).collect();
+  let [address, _name, load, used, total, temperature] = fields[..] else {
+    return None;
+  };
+  let mib = |field: &str| field.parse::<u64>().ok()?.checked_mul(1 << 20);
+  let reading = NvidiaReading {
+    load: load
+      .parse::<f32>()
+      .ok()
+      .map(|percent| (percent / 100.0).clamp(0.0, 1.0)),
+    vram_used: mib(used),
+    vram_total: mib(total),
+    temperature: temperature.parse().ok(),
+  };
+  Some((pci_address(address)?, reading))
+}
+
+/// A PCI address with its domain as four hex digits, as sysfs writes it:
+/// `nvidia-smi` writes `00000000:01:00.0` for `0000:01:00.0`.
+fn pci_address(address: &str) -> Option<String> {
+  let (domain, rest) = address.split_once(':')?;
+  let domain = u32::from_str_radix(domain, 16).ok()?;
+  Some(format!("{domain:04x}:{}", rest.to_ascii_lowercase()))
+}
+
+/// The PCI address of the device a DRM card's `device` link names.
+fn pci_address_of(device: &Path) -> Option<String> {
+  let link = std::fs::read_link(device).ok()?;
+  pci_address(link.file_name()?.to_str()?)
 }
 
 /// The most read of the PCI id database, about six times its size in 2026.
