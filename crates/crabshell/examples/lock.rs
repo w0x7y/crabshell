@@ -4,6 +4,7 @@
 //! unlocks, or says it was wrong.
 //!
 //! ```sh
+//! sudo crabshell setup lock
 //! cargo run --release -p crabshell --example lock
 //! crabshell ipc lock on
 //! ```
@@ -12,8 +13,9 @@ use std::path::PathBuf;
 
 use crabshell::prelude::*;
 
-/// The PAM service that checks the password, a file in `/etc/pam.d`.
-const SERVICE: &str = "login";
+/// The PAM service that checks the password: `/etc/pam.d/crabshell`,
+/// which `sudo crabshell setup lock` installs.
+const SERVICE: &str = "crabshell";
 
 const SCREEN: Style = Style::new()
   .background(Color::rgb(0x11, 0x11, 0x1b))

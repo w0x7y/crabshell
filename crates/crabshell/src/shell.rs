@@ -318,7 +318,7 @@ impl Shell {
     cx.provide(crabshell_ui::Accessibility::default());
     let state = Rc::new(RefCell::new(PerOutput::new()));
     let outputs = cx.signal(event_loop.platform().outputs().cloned().collect::<Vec<_>>());
-    cx.provide(Service {
+    let service = cx.provide(Service {
       outputs: outputs.read_only(),
       persisted: Rc::new(Persisted::new(cx.owner(), saved)),
       stored: {
@@ -346,6 +346,15 @@ impl Shell {
       alone: Cell::new(!beside),
       until_alone: RefCell::default(),
       renderer_override,
+    });
+    // Weak, so the services don't keep the shell's own service alive.
+    let kept = Rc::downgrade(&service);
+    crabshell_services::provide_launch_counts(&cx, move || {
+      let counts = kept
+        .upgrade()?
+        .stored
+        .signal(persist::LAUNCHES_KEY, Default::default());
+      counts.ok()
     });
     if beside {
       event_loop.platform().set_alone(false);
@@ -1363,6 +1372,38 @@ pub trait ShellExt {
   /// [`Image`]: crabshell_ui::Image
   #[track_caller]
   fn quantize_colors(&self, path: impl IntoProp<PathBuf>, depth: u8) -> ReadSignal<Vec<Color>>;
+
+  /// Shares the wallpaper at `path`, a value or a closure, with the
+  /// greeter: copies it into `/var/cache/crabshell-greeter`, the folder
+  /// `sudo crabshell setup greeter` makes, where the greeter reads it with
+  /// [`shared_wallpaper`](Self::shared_wallpaper). It copies when the path
+  /// changes, and at the start only when the folder doesn't hold that
+  /// picture yet, on a thread of its own; nothing runs in between. The
+  /// copy is readable by the folder's group. A PNG, JPEG, WebP, GIF or SVG
+  /// file by its extension, up to 32 MiB, is copied; anything else, an
+  /// empty path, and a missing folder are logged and skipped. A panic in
+  /// the closure is logged as `cx.share_wallpaper (called at <file:line>)`
+  /// and stops the sharing.
+  ///
+  /// ```no_run
+  /// use std::path::PathBuf;
+  ///
+  /// use crabshell::prelude::*;
+  ///
+  /// fn wallpaper(cx: &Cx) {
+  ///     let wall = cx.saved_state("wallpaper", PathBuf::from("/usr/share/backgrounds/default.png"));
+  ///     cx.share_wallpaper(move || wall.get());
+  /// }
+  /// ```
+  #[track_caller]
+  fn share_wallpaper(&self, path: impl IntoProp<PathBuf>);
+
+  /// The wallpaper a user's shell shared with
+  /// [`share_wallpaper`](Self::share_wallpaper), for a greeter to show, or
+  /// `None` when there is none: the folder is missing, which is logged
+  /// with the setup command, nothing was shared yet, or the shared file
+  /// isn't a picture of up to 32 MiB inside the folder, which is logged.
+  fn shared_wallpaper(&self) -> Option<PathBuf>;
   /// Every program's windows, with their titles, app ids, outputs and
   /// states, and requests to focus, close, maximize, minimize and
   /// fullscreen them. Every caller shares one list, started on the first
@@ -1931,6 +1972,21 @@ impl ShellExt for Cx {
       path.into_prop(),
       colors::quantizer(depth),
     )
+  }
+
+  #[track_caller]
+  fn share_wallpaper(&self, path: impl IntoProp<PathBuf>) {
+    let at = Location::caller();
+    crate::greeter::share(
+      self,
+      PathBuf::from(crate::greeter::FOLDER),
+      path.into_prop(),
+      at,
+    );
+  }
+
+  fn shared_wallpaper(&self) -> Option<PathBuf> {
+    crate::greeter::shared(std::path::Path::new(crate::greeter::FOLDER))
   }
 
   fn notification_toplevel(&self, notification: &Notification) -> Option<u64> {

@@ -57,6 +57,7 @@ mod clipboard;
 mod colors;
 mod control;
 mod desktop;
+mod greeter;
 mod icon_theme;
 mod ipc;
 mod per_output;

@@ -5,7 +5,10 @@
 //!
 //! greetd starts it inside a compositor, with `GREETD_SOCK` set, from a
 //! line in `/etc/greetd/config.toml` such as
-//! `command = "cage -s -- /usr/local/bin/greeter"`.
+//! `command = "cage -s -- /usr/local/bin/greeter"`. It shows the wallpaper
+//! the user's shell shares with `cx.share_wallpaper`, once
+//! `sudo crabshell setup greeter` has made the folder for it, and its own
+//! plain background until then.
 
 use crabshell::prelude::*;
 
@@ -20,6 +23,8 @@ const FIELD: Style = Style::new()
   .padding(8, 10)
   .radius(6.0)
   .width(280.0);
+/// Over a shared wallpaper: the same, letting the picture show through.
+const OVER_WALLPAPER: Style = SCREEN.background(Color::rgba(0x11, 0x11, 0x1b, 0x99));
 const NOTICE: Style = Style::new().color(Color::rgb(0xf3, 0x8b, 0xa8));
 
 #[allow(dead_code, reason = "the tests build the greeter, not main")]
@@ -57,6 +62,7 @@ pub fn greeter(cx: &Cx) {
       }
     });
   }
+  let wallpaper = cx.shared_wallpaper();
   cx.per_output(move |cx, output| {
     let entry = cx.signal(String::new());
     let greetd = greetd.clone();
@@ -71,12 +77,19 @@ pub fn greeter(cx: &Cx) {
       }
       entry.set(String::new());
     };
-    PanelWindow::new(output)
+    let wall = wallpaper
+      .clone()
+      .map(|path| Wallpaper::new(path).window(cx, output));
+    let greeter = PanelWindow::new(output)
       .anchors(Edge::Top | Edge::Bottom | Edge::Left | Edge::Right)
       .layer(Layer::Overlay)
       .keyboard_focus(KeyboardFocus::Exclusive)
       .exclusive_zone(-1)
-      .style(SCREEN)
+      .style(if wall.is_some() {
+        OVER_WALLPAPER
+      } else {
+        SCREEN
+      })
       .child(
         Column::new()
           .gap(12)
@@ -95,6 +108,7 @@ pub fn greeter(cx: &Cx) {
               .style(FIELD),
           )
           .child(Text::new(move || notice.get()).style(NOTICE)),
-      )
+      );
+    wall.into_iter().chain([greeter]).collect::<Vec<_>>()
   });
 }

@@ -255,3 +255,35 @@ fn a_persisted_value_reaches_the_state_file_and_the_next_shell() {
   drop(shell);
   let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `DesktopEntries::search` keeps its launch counts as `cx.saved_state`
+/// under the shell's own key: asking for that key with another type
+/// afterwards is refused, as it is for any key asked for before.
+#[test]
+fn launch_counts_are_kept_with_the_saved_state() {
+  let logs = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+  let seen = std::rc::Rc::clone(&logs);
+  let (fake, stream) = Fake::start(Globals::default());
+  let connection = Connection::from_socket(stream).expect("a connection");
+  let event_loop = EventLoop::with_connection(connection).expect("the platform starts");
+  let root = move |cx: &Cx| {
+    let entries = crabshell_services::ServicesExt::desktop_entries(cx);
+    assert!(entries.search("").is_empty());
+    *seen.borrow_mut() = super::capture_logs(|| {
+      cx.saved_state("crabshell::launches", 0_u8);
+    });
+  };
+  let shell = Shell::build(
+    event_loop,
+    serde_json::Map::new(),
+    None,
+    None,
+    false,
+    None,
+    root,
+  );
+  drop(shell.expect("root runs"));
+  drop(fake);
+  let logs = logs.borrow();
+  assert!(logs.contains("another type"), "{logs}");
+}

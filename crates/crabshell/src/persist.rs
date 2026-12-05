@@ -26,6 +26,10 @@ use serde_json::{Map, Value};
 /// values, such as the notifications kept.
 pub(crate) const SERVICES_KEY: &str = "crabshell::services";
 
+/// The `cx.saved_state` key `DesktopEntries::search` keeps its launch
+/// counts under.
+pub(crate) const LAUNCHES_KEY: &str = "crabshell::launches";
+
 /// A saved value of one key, as JSON.
 type Saver = Rc<dyn Fn() -> Option<Value>>;
 
