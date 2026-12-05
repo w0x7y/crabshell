@@ -277,6 +277,17 @@ Text::rich(move || parse_markup(&amp;body.get())).on_link(open)</code></pre>
               </td>
             </tr>
             <tr>
+              <td><code>overflows(signal)</code></td>
+              <td>
+                Writes whether the text doesn't fit to a
+                <code>Signal&lt;bool&gt;</code>: it is wider than its box, an
+                ellipsis cut it, or it has more lines than
+                <code>max_lines</code> shows. Layout writes it only when it
+                changes, so a tooltip can show the whole text only when it's
+                cut.
+              </td>
+            </tr>
+            <tr>
               <td><code>selectable(bool)</code></td>
               <td>
                 Lets the pointer select the text, and Ctrl+C copy it. Inside a

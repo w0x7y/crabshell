@@ -204,12 +204,13 @@ impl Tree {
   fn select(&mut self, id: NodeId, how: Select, upstream: bool) {
     if let Some(NodeKind::Text(_)) = self.node(id).map(|node| &node.kind) {
       self.update(id, |node| match &mut node.kind {
-        NodeKind::Text(TextNode {
-          content,
-          cursor,
-          anchor,
-          ..
-        }) => {
+        NodeKind::Text(text) => {
+          let TextNode {
+            content,
+            cursor,
+            anchor,
+            ..
+          } = &mut **text;
           apply(content, cursor, anchor, how);
           Change::Paint
         }

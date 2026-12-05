@@ -167,6 +167,7 @@ pub(crate) struct TextProps {
   pub(crate) glyph: Option<Prop<String>>,
   pub(crate) elide: Option<Prop<Elide>>,
   pub(crate) trim: Option<Prop<Trim>>,
+  pub(crate) overflows: Option<Signal<bool>>,
   pub(crate) max_lines: Option<Prop<u32>>,
   pub(crate) selectable: Option<Prop<bool>>,
   pub(crate) on_link: Option<LinkHandler>,
@@ -1063,6 +1064,7 @@ impl Text {
         glyph,
         elide: None,
         trim: None,
+        overflows: None,
         max_lines: None,
         selectable: None,
         on_link: None,
@@ -1139,6 +1141,16 @@ impl Text {
   /// nor elides, and an alignment doesn't move it in its box.
   pub fn trim(mut self, trim: impl IntoProp<Trim>) -> Text {
     self.text.trim = Some(trim.into_prop());
+    self
+  }
+
+  /// Layout writes to `overflows` whether the text doesn't fit: it is
+  /// wider than its box, an ellipsis cut it, or it has more lines than
+  /// [`max_lines`](Self::max_lines) shows. It is written after each
+  /// layout that changes it, as [`geometry`](Self::geometry) is, so a
+  /// binding can show a tooltip or scroll the text.
+  pub fn overflows(mut self, overflows: Signal<bool>) -> Text {
+    self.text.overflows = Some(overflows);
     self
   }
 

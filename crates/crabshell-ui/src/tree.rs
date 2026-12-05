@@ -87,6 +87,8 @@ pub(crate) struct Tree {
   /// Rectangles the last layout moved, for the window to write to their
   /// widgets' `geometry` signals once the tree is released.
   pub(crate) geometry: Vec<(Signal<Rect>, Rect)>,
+  /// Texts' `overflows` signals to write once the tree is released.
+  pub(crate) overflows: Vec<(Signal<bool>, bool)>,
   /// The sizes to tell widgets' `measure` once the tree is released.
   pub(crate) measured: Vec<(Measure, Size)>,
   /// The widgets with a `measured` signal.
@@ -236,7 +238,7 @@ pub(crate) enum NodeKind {
   Grid(GridNode),
   Stack,
   Spacer,
-  Text(TextNode),
+  Text(Box<TextNode>),
   Icon(IconNode),
   Image(ImageNode),
   Capture(CaptureNode),
@@ -724,6 +726,7 @@ impl Tree {
       captures: Vec::new(),
       images: Vec::new(),
       geometry: Vec::new(),
+      overflows: Vec::new(),
       measured: Vec::new(),
       naturals: Vec::new(),
       reveal: None,
@@ -1088,7 +1091,8 @@ impl Tree {
       ElementKind::Text(props) => {
         let mut text = TextNode::new();
         text.on_link = props.on_link.take();
-        NodeKind::Text(text)
+        text.overflows = props.overflows.map(|signal| (signal, None));
+        NodeKind::Text(Box::new(text))
       }
       ElementKind::Input(props) => NodeKind::Input(Box::new(InputNode::new(
         props.text,

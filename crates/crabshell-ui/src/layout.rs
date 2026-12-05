@@ -714,6 +714,13 @@ impl Tree {
       NodeKind::Text(text) => {
         text.finish(content, fonts);
         painted = painted.union(text.ink_box());
+        if let Some((signal, written)) = text.overflows {
+          let now = text.overflowing(content.width);
+          if written != Some(now) {
+            text.overflows = Some((signal, Some(now)));
+            self.overflows.push((signal, now));
+          }
+        }
       }
       // A field's text is cut to its content box, so it paints only its
       // own rectangle.

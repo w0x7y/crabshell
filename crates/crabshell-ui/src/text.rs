@@ -30,6 +30,8 @@ use fontconfig::{CharSet, FC_FAMILY, FC_SLANT, FC_SLANT_ITALIC, FC_WEIGHT, Fontc
 use taffy::AvailableSpace;
 
 use crate::geometry::{Point, Rect};
+use crabshell_reactive::Signal;
+
 use crate::input::LinkHandler;
 use crate::rich::Span;
 use crate::style::{Color, Font, Style, TextAlign, TextHinting};
@@ -972,6 +974,8 @@ pub(crate) struct TextNode {
   pub(crate) focused_link: Option<usize>,
   /// The color a lit link is drawn in, from `Text::link_hover_color`.
   pub(crate) link_hover_color: Option<Color>,
+  /// `Text::overflows`, with what it was last written.
+  pub(crate) overflows: Option<(Signal<bool>, Option<bool>)>,
 }
 
 impl TextNode {
@@ -1005,6 +1009,7 @@ impl TextNode {
       hovered_link: None,
       focused_link: None,
       link_hover_color: None,
+      overflows: None,
     }
   }
 
@@ -1526,6 +1531,21 @@ impl TextNode {
 
   pub(crate) fn width(&self) -> f32 {
     self.runs().map(|run| run.line_w).fold(0.0, f32::max)
+  }
+
+  /// Whether the text, laid out in a box `width` wide, doesn't fit: it
+  /// is wider, has lines past `max_lines`, or shows an ellipsis, the
+  /// one glyph that holds no bytes of the text.
+  pub(crate) fn overflowing(&self, width: f32) -> bool {
+    self.width() > width + 0.5
+      || self
+        .buffer
+        .layout_runs()
+        .nth(self.max_lines as usize)
+        .is_some()
+      || self
+        .runs()
+        .any(|run| run.glyphs.iter().any(|glyph| glyph.start == glyph.end))
   }
 
   fn height(&self) -> f32 {
