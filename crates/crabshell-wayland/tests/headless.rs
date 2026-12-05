@@ -144,12 +144,22 @@ struct Knobs {
   opacity: Signal<f32>,
   /// The part of the bar and every [`menu`] said to hold anything to see.
   visible: Signal<Option<Region>>,
+  /// The rectangle every [`menu`] hangs from, read as it is built, in
+  /// place of its entry's or button's.
+  anchor: Signal<Option<Rect>>,
+  /// How many [`menu`]s have closed.
+  closed: Signal<u32>,
 }
 
 /// A popup with two entries: the first opens another menu beside it, and
 /// the second closes them all.
 fn menu(knobs: Knobs) -> PopupWindow {
-  PopupWindow::new()
+  let popup = match knobs.anchor.get_untracked() {
+    Some(rect) => PopupWindow::new().anchor(rect),
+    None => PopupWindow::new(),
+  };
+  popup
+    .on_close(move || knobs.closed.update(|closed| *closed += 1))
     .adjustment(move || knobs.adjust.get())
     .mask(move || knobs.menu_mask.get())
     .compositor_opacity(move || knobs.opacity.get())
@@ -350,6 +360,8 @@ impl Shell {
       menu_mask: cx.signal(None),
       opacity: cx.signal(1.0),
       visible: cx.signal(None),
+      anchor: cx.signal(None),
+      closed: cx.signal(0),
     };
     let mut event_loop = sway.connect();
     let built = Rc::new(RefCell::new(Vec::new()));
@@ -2838,6 +2850,22 @@ fn clicking_outside_a_menu_dismisses_it_and_frees_its_nodes() {
   menus.wait_for("the compositor to dismiss the menu", <[_]>::is_empty);
   menus.shell.runtime.flush();
   assert_eq!(menus.shell.runtime.node_count(), nodes);
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_menu_hangs_from_its_anchor_and_runs_on_close_once_dismissed() {
+  let sway = Sway::start();
+  let mut menus = Menus::start(&sway, "1");
+  // Under the bar's whole height, 300 pixels in, and not under the button.
+  let anchor = Rect::new(300.0, 0.0, 40.0, 30.0);
+  menus.shell.knobs.anchor.set(Some(anchor));
+  let menu = menus.open_from_bar();
+  assert_eq!(menus.info(menu).position, Some((300, 30)));
+  assert_eq!(menus.shell.knobs.closed.get_untracked(), 0);
+  menus.click((900.0, 600.0));
+  menus.wait_for("the compositor to dismiss the menu", <[_]>::is_empty);
+  assert_eq!(menus.shell.knobs.closed.get_untracked(), 1);
 }
 
 #[test]
