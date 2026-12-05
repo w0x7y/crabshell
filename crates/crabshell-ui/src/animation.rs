@@ -400,48 +400,108 @@ impl Transition {
 }
 
 /// The spring a [`Cx::spring`] value follows its target on, as Qt's
-/// `SpringAnimation`. Time is in seconds and distance in the value's own
-/// units. The target pulls the value with `stiffness` times the distance,
-/// per second squared, and friction slows it as `damping` says, as a
-/// ratio: 1 comes to rest as fast as it can without passing the target,
-/// less overshoots and bounces, more creeps in. The default, 700 and 0.9,
-/// is Material 3's default spatial spring; its expressive one is 380 and
-/// 0.8.
+/// `SpringAnimation`: the value runs true physics toward its target, so a
+/// new target while it moves keeps its speed. Time is in seconds and
+/// distance in the value's own units. The target pulls with
+/// `stiffness` times the distance, Qt's `spring`; friction slows it as
+/// `damping` says, as a ratio: 1 comes to rest as fast as it can without
+/// passing the target, less overshoots and bounces, more creeps in; and
+/// `mass` takes the pull and the friction both, so a heavier value moves
+/// slower and bounces more. It is at rest when every number is within
+/// `epsilon` of its target and moving slower than ten `epsilon`s a second;
+/// it then lands on the target, and its clock stops that frame. The
+/// default, 700 and 0.9, is Material 3's default spatial spring; its
+/// expressive one is 380 and 0.8.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
   /// How hard the target pulls, per second squared: higher is faster.
   pub stiffness: f32,
-  /// The damping ratio: 1 never passes the target, less bounces.
+  /// The damping ratio, above 0: 1 never passes the target, less bounces.
   pub damping: f32,
+  /// How heavy the value is: 1, the default, leaves the rest as they say.
+  pub mass: f32,
+  /// How close counts as there, in the value's numbers: 0.001, the
+  /// default, is too close to see for pixels, colors and scales alike. Qt
+  /// suggests 0.25 for pixel positions, which settles sooner.
+  pub epsilon: f32,
 }
 
 impl Spring {
-  /// A spring of `stiffness` and `damping` ratio.
+  /// A spring of `stiffness` and `damping` ratio, of mass 1, at rest
+  /// within 0.001.
   pub const fn new(stiffness: f32, damping: f32) -> Spring {
-    Spring { stiffness, damping }
-  }
-
-  /// Whether it can move anything: a stiffness above 0, a damping of 0
-  /// or more, both finite.
-  fn is_valid(self) -> bool {
-    self.stiffness.is_finite()
-      && self.stiffness > 0.0
-      && self.damping.is_finite()
-      && self.damping >= 0.0
-  }
-
-  /// Moves the value `x`, with speed `v`, toward `goal` over `seconds`,
-  /// in implicit Euler steps of at most a millisecond, which stay stable
-  /// whatever the spring and the step.
-  pub(crate) fn advance(self, x: &mut f64, v: &mut f64, goal: f64, seconds: f64) {
-    let k = f64::from(self.stiffness);
-    let c = 2.0 * f64::from(self.damping) * k.sqrt();
-    let steps = (seconds * 1000.0).ceil().max(1.0);
-    let dt = seconds / steps;
-    for _ in 0..steps as u32 {
-      *v = (*v - dt * k * (*x - goal)) / (1.0 + dt * c + dt * dt * k);
-      *x += dt * *v;
+    Spring {
+      stiffness,
+      damping,
+      mass: 1.0,
+      epsilon: 0.001,
     }
+  }
+
+  /// The same spring moving a value `mass` heavy.
+  pub const fn mass(self, mass: f32) -> Spring {
+    Spring { mass, ..self }
+  }
+
+  /// The same spring at rest within `epsilon` of its target.
+  pub const fn epsilon(self, epsilon: f32) -> Spring {
+    Spring { epsilon, ..self }
+  }
+
+  /// Whether it can move anything and come to rest: every setting finite
+  /// and above 0.
+  fn is_valid(self) -> bool {
+    [self.stiffness, self.damping, self.mass, self.epsilon]
+      .iter()
+      .all(|n| n.is_finite() && *n > 0.0)
+  }
+
+  /// How a value `x` from its target, going `v`, moves in `seconds`: the
+  /// coefficients `[a, b, c, d]` that make the new distance `a x + b v`
+  /// and the new speed `c x + d v`, solved exactly.
+  fn motion(self, seconds: f64) -> [f64; 4] {
+    let t = seconds;
+    let k = f64::from(self.stiffness);
+    let m = f64::from(self.mass);
+    let w = (k / m).sqrt();
+    // The friction 2 damping √k, as a ratio for this mass.
+    let z = f64::from(self.damping) / m.sqrt();
+    if (z - 1.0).abs() < 1e-4 {
+      let e = (-w * t).exp();
+      [e * (1.0 + w * t), e * t, -e * w * w * t, e * (1.0 - w * t)]
+    } else if z < 1.0 {
+      let (a, wd) = (z * w, w * (1.0 - z * z).sqrt());
+      let (e, (sin, cos)) = ((-a * t).exp(), (wd * t).sin_cos());
+      [
+        e * (cos + a / wd * sin),
+        e * sin / wd,
+        -e * w * w / wd * sin,
+        e * (cos - a / wd * sin),
+      ]
+    } else {
+      let s = (z * z - 1.0).sqrt();
+      let (r1, r2) = (-w * (z - s), -w * (z + s));
+      let (e1, e2, span) = ((r1 * t).exp(), (r2 * t).exp(), r1 - r2);
+      [
+        (r1 * e2 - r2 * e1) / span,
+        (e1 - e2) / span,
+        r1 * r2 * (e2 - e1) / span,
+        (r1 * e1 - r2 * e2) / span,
+      ]
+    }
+  }
+
+  /// Moves the value `x`, with speed `v`, toward `goal` over `seconds`.
+  pub(crate) fn advance(self, x: &mut f64, v: &mut f64, goal: f64, seconds: f64) {
+    let [a, b, c, d] = self.motion(seconds);
+    let off = *x - goal;
+    (*x, *v) = (goal + a * off + b * *v, c * off + d * *v);
+  }
+
+  /// Whether a number `off` from its target, going `speed`, is at rest.
+  fn settled(self, off: f64, speed: f64) -> bool {
+    let near = f64::from(self.epsilon);
+    off.abs() < near && speed.abs() < near * 10.0
   }
 }
 
@@ -450,14 +510,6 @@ impl Default for Spring {
     Spring::new(700.0, 0.9)
   }
 }
-
-/// The most time one tick moves a spring: a frame that comes late moves
-/// it this far and no more, so a stall can't cost a long run of steps.
-const SPRING_MAX_STEP: f64 = 0.25;
-
-/// The distance from its target a spring counts as at rest within, and the
-/// speed per second below which it counts as still.
-const SPRING_REST: (f64, f64) = (0.001, 0.01);
 
 /// One step of a [`Cx::sequence`]: a move to a value over a
 /// [`Transition`], or a hold that keeps the value for a while. Steps are
@@ -1764,16 +1816,12 @@ impl Cx {
             return false;
           }
           let seconds = previous.map_or(0.0, |previous| {
-            now
-              .saturating_duration_since(previous)
-              .as_secs_f64()
-              .min(SPRING_MAX_STEP)
+            now.saturating_duration_since(previous).as_secs_f64()
           });
           previous = Some(now);
           spring.advance(&mut x, &mut v, to, seconds);
-          let (near, slow) = SPRING_REST;
           // A value that started out not finite lands at once.
-          let rest = !(x.is_finite() && v.is_finite()) || ((x - to).abs() < near && v.abs() < slow);
+          let rest = !(x.is_finite() && v.is_finite()) || spring.settled(x - to, v);
           if rest {
             x = to;
           }

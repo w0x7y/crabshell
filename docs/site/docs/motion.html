@@ -230,9 +230,13 @@ PanelWindow::new().on_key(move |_cx, event| {
           <code>cx.spring(target, spring)</code> follows an <code>f32</code> on
           a spring, which keeps its speed when the target moves.
           <code>Spring::new(stiffness, damping)</code> takes how hard it pulls
-          and how fast it settles, and <code>Spring::default()</code> is 700 and
-          0.9, Material 3's standard spatial spring. A lower damping bounces
-          more.
+          and its damping ratio: 1 never passes the target, less bounces.
+          <code>.mass(m)</code> makes it slower and bouncier, and
+          <code>.epsilon(e)</code> says how close counts as there, 0.001 by
+          default; Qt suggests 0.25 for pixels, which settles sooner.
+          <code>Spring::default()</code> is 700 and 0.9, Material 3's standard
+          spatial spring. It runs true physics and lands exactly on the target
+          the frame it settles, when the clock stops.
         </p>
         <pre><code class="rs">let x = cx.spring(move || target.get(), Spring::new(700.0, 0.9));
 x.value();     // the ReadSignal&lt;f32&gt;
