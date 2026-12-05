@@ -554,6 +554,11 @@ API rules settled in 0.16:
 - `Reveal` is a `Copy` struct made with `Reveal::slide(edge)` or `Reveal::pop()`, with public `enter` and `exit` transitions, `Reveal::TRANSITION` (200 ms easing out) unless `const fn enter`, `exit` or `transition` (both) set another; `Transition::new(0)` shows or hides a popover at once. A panel animates in over `enter` and out over `exit`, read as each move starts, and a panic in a `reveal` closure is logged as `PanelWindow[<output>].reveal` and the panel pops.
 - `cx.popover(open, reveal, build)` gives a `Popover`, a `Copy` handle. `shown()` is a `Memo<bool>`, `true` while `open` is or the panels still move out, and `false` once they are freed: after the exit transition's `ms` plus `delay`, or in the same flush for an exit of 0. `on_close(handler)` takes an `Fn(&Cx)` that runs with `cx.popover`'s context each time the panels are freed after a close, whatever closed it; a popover opened again while moving out never closed. A panic in it is logged as `cx.popover at <call site>: on_close panicked and is disabled` and the popover runs on. A panic in a `reveal` closure is logged as `memo cx.popover at <call site>: reveal panicked`, and the popover pops over `Reveal::TRANSITION`. Closing lets go of the keyboard, the focus grab and every click by itself, as before.
 - `cx.popover_group(names)` takes an array of names and gives `[Signal<bool>; N]`, one `open` signal per name, each registered as `cx.ipc_toggle(name, open)` does. Setting a member `true` sets every other member `false`, in the same flush, so it closes as it would on Escape; two opened in one turn leave one open. Members stay separate popovers with their own layer surfaces rather than one full-screen overlay: the input region is then each open panel's own, the closed ones' windows are gone or take no clicks while moving out, focus and `hyprland-focus-grab-v1` work per window as for any popover on Sway and Hyprland, and no full-screen buffer is kept. While one member moves out and the next moves in, both show.
+- An animation on a `Transition` sleeps off the clock until it next changes what it shows: through its delay, between the jumps of `Easing::Steps`, and between the frames `Transition::max_fps` allows. That covers `cx.animate`, `cx.animation`, `cx.cycle`, sequences, `AnimationController`, style fades, `.displaced` slides and image transitions. A sleeper wakes on the timer queue, a hundred-thousandth of the transition's time past a step so f32 rounding can't land it short. An `AnimationController`'s `progress()` updates only at those ticks.
+- The animation clock runs at `cx.set_animation_speed`'s pace: `advance_animations` and the sleepers' wakeups map real time onto it from the real and clock times of the last speed change, so a value already moving goes on from where it is. Every animation counts on that clock and nothing else does. A speed that isn't finite and above 0 is logged and ignored.
+- A jump is a counter signal on the `Animation` that its effect reads, so it takes effect in the next flush whichever side of the target change it was called on, and a jump with no change lands the move under way. A target whose new value equals where the value already is starts nothing on the clock.
+- A style fade runs each `Property` group on its own clock. A change restarts only the groups whose target changed, from what showed, over that group's transition: its `transition_for`, else `transition_out` on the way back to a button's own style, else `transition`. The other groups keep their fades unless the new style gives them no fade, which lands them; a group at rest shows its style exactly, and a fade whose groups all rest ends. The clock step sleeps until the soonest group next needs a tick. `merge` keeps each group's transition from the top style that sets one.
+- A second `.style()` call on a widget lays its fields over the earlier calls', as `merge` does, except that its `transition_out` wins too. Each call keeps its value or closure, so a constant base and a closure for the field that changes can sit side by side. The calls run as one binding, so a panic in any of them is logged at the widget's `.style` path and the style stays as it was. `Video` merges its calls too.
 
 ### Keybinds
 
@@ -1903,13 +1908,6 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 - `crabshell preview --ipc` passes the words after the function, up to the next `--` option, as the call's arguments, as `crabshell ipc` does.
 - `crabshell use` copies only what a config builds from, not a showcase's videos and screenshots, and names what it left out. A backup, by `--restore` or by its path under the backups directory, is put back whole.
 
-### Breaking changes in 0.16
-
-- `Reveal` is a struct: `Reveal::Slide(edge)` is now `Reveal::slide(edge)` and `Reveal::Pop` is `Reveal::pop()`, and a `match` over it no longer compiles.
-- `cx.popover` returns a `Popover` instead of `()`, so a closure that ended with `cx.popover(...)` as its value needs a `;`.
-- A panic in a popover's `reveal` closure is logged as `PanelWindow[<output>].reveal` instead of `PanelWindow[<output>]/Stack.style`.
-- The prelude adds `Popover`, so a config that also glob-imports a module with a `Popover` of its own must import the one it means by name.
-
 ### Breaking changes in 0.15
 
 - The prelude adds `ScreenCorners`, so a config that also glob-imports a module with a `ScreenCorners` of its own must import the one it means by name.
@@ -1939,20 +1937,10 @@ On the GPU backend, a `Shadow::follow_content()` shadow is now cast from what th
 - The prelude adds `SwayWindow`, so a config that also glob-imports a module with a `SwayWindow` of its own must import the one it means by name.
 - On Hyprland and Sway the first `cx.toplevels()` now connects to the compositor's IPC as well, and on Sway reads its tree after each window event that can move a window or change its title.
 - `Platform::watch_toplevels` calls its closure with a second argument, the ids of the toplevels activated since the first watch, the last one first.
-### API rules settled in 0.16
-
-- An animation on a `Transition` sleeps off the clock until it next changes what it shows: through its delay, between the jumps of `Easing::Steps`, and between the frames `Transition::max_fps` allows. That covers `cx.animate`, `cx.animation`, `cx.cycle`, sequences, `AnimationController`, style fades, `.displaced` slides and image transitions. A sleeper wakes on the timer queue, a hundred-thousandth of the transition's time past a step so f32 rounding can't land it short. An `AnimationController`'s `progress()` updates only at those ticks.
-
-- The animation clock runs at `cx.set_animation_speed`'s pace: `advance_animations` and the sleepers' wakeups map real time onto it from the real and clock times of the last speed change, so a value already moving goes on from where it is. Every animation counts on that clock and nothing else does. A speed that isn't finite and above 0 is logged and ignored.
-
-- A jump is a counter signal on the `Animation` that its effect reads, so it takes effect in the next flush whichever side of the target change it was called on, and a jump with no change lands the move under way. A target whose new value equals where the value already is starts nothing on the clock.
-
-- A style fade runs each `Property` group on its own clock. A change restarts only the groups whose target changed, from what showed, over that group's transition: its `transition_for`, else `transition_out` on the way back to a button's own style, else `transition`. The other groups keep their fades unless the new style gives them no fade, which lands them; a group at rest shows its style exactly, and a fade whose groups all rest ends. The clock step sleeps until the soonest group next needs a tick. `merge` keeps each group's transition from the top style that sets one.
-
-- A second `.style()` call on a widget lays its fields over the earlier calls', as `merge` does, except that its `transition_out` wins too. Each call keeps its value or closure, so a constant base and a closure for the field that changes can sit side by side. The calls run as one binding, so a panic in any of them is logged at the widget's `.style` path and the style stays as it was. `Video` merges its calls too.
-
-### Breaking changes in 0.16
-
+- `Reveal` is a struct: `Reveal::Slide(edge)` is now `Reveal::slide(edge)` and `Reveal::Pop` is `Reveal::pop()`, and a `match` over it no longer compiles.
+- `cx.popover` returns a `Popover` instead of `()`, so a closure that ended with `cx.popover(...)` as its value needs a `;`.
+- A panic in a popover's `reveal` closure is logged as `PanelWindow[<output>].reveal` instead of `PanelWindow[<output>]/Stack.style`.
+- The prelude adds `Popover`, so a config that also glob-imports a module with a `Popover` of its own must import the one it means by name.
 - `Style` has a new public field, `transitions`, so a struct literal without `..Style::new()` no longer builds, and the crate and its prelude export a new `Property` enum, which a glob import can collide with.
 - `Transition` has a new public field, `max_fps`, so a struct literal without `..Transition::new(ms)` no longer builds, and `Easing` has a new variant, `Steps(u32)`, so an exhaustive `match` on it needs an arm.
 - A second `.style()` call on a widget used to replace the first; it now lays its fields over it. A field an earlier call sets can no longer be cleared by a later one, so build that widget's style in one call or one closure.
