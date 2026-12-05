@@ -47,6 +47,9 @@ impl Home {
       .env("HOME", &self.0)
       .env("XDG_CONFIG_HOME", config_home)
       .env("XDG_CACHE_HOME", self.0.join("cache"))
+      // The session may set these; unset, they fall back under the fake HOME.
+      .env_remove("XDG_STATE_HOME")
+      .env_remove("XDG_DATA_HOME")
       .env("XDG_RUNTIME_DIR", self.0.join("run"))
       // Never the desktop's bus: a test's notification must not pop up.
       .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
