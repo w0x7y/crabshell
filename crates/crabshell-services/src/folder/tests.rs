@@ -222,7 +222,9 @@ fn an_unchanged_folder_wakes_nothing_and_goes_with_its_context() {
   let dir = TempDir::new();
   let path = dir.path().join("walls");
   std::fs::create_dir(&path).unwrap();
-  touch(&path.join("a"));
+  // Made without a handle: one written here can be copied into another
+  // test's fork, whose exec closes it last, a change that wakes the loop.
+  std::fs::create_dir(path.join("a")).unwrap();
   let mut shell = Harness::new(offline());
   let nodes = Runtime::current().node_count();
   let child = shell.cx.child();

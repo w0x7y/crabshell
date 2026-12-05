@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{FileErrorKind, FileView, MAX_FILE, WRITING};
 use crate::ServicesExt;
-use crate::testing::{Harness, capture_logs, offline};
+use crate::testing::{Harness, Writer, capture_logs, offline};
 
 /// A temporary directory, gone on drop.
 struct Dir(PathBuf);
@@ -378,10 +378,12 @@ fn a_watched_file_wakes_nothing_while_it_stays_the_same_and_its_watch_goes_with_
 
 #[test]
 fn a_file_still_being_written_is_read_once_its_writes_pause() {
-  use std::io::Write;
   let dir = Dir::new();
   let path = dir.join("log");
-  std::fs::write(&path, "one").unwrap();
+  // Written by a process of its own, so each close is the last.
+  let mut file = Writer::open(&path);
+  file.write("one");
+  file.close();
   let mut shell = Harness::new(offline());
   let text = shell.cx.file_view(&path).text();
   let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -389,14 +391,11 @@ fn a_file_still_being_written_is_read_once_its_writes_pause() {
   shell.cx.effect(move || kept.borrow_mut().push(text.get()));
   Runtime::current().flush();
   // A writer that keeps the file open, as a log's does.
-  let mut file = std::fs::OpenOptions::new()
-    .append(true)
-    .open(&path)
-    .unwrap();
+  let mut file = Writer::open(&path);
   let writes = Instant::now();
-  file.write_all(b" two").unwrap();
+  file.write(" two");
   run(&mut shell, 20);
-  file.write_all(b" three").unwrap();
+  file.write(" three");
   run(&mut shell, 20);
   let shown = |text: &str| Some(String::from(text));
   // Only a machine that ran this thread on time wrote both within one
@@ -417,8 +416,8 @@ fn a_file_still_being_written_is_read_once_its_writes_pause() {
   assert_eq!(run(&mut shell, 300), 1, "no timer left");
 
   // Closed before the wait ends: read at the close, once.
-  file.write_all(b" four").unwrap();
-  drop(file);
+  file.write(" four");
+  file.close();
   run(&mut shell, 20);
   assert_eq!(seen.borrow().last(), Some(&shown("one two three four")));
   assert_eq!(run(&mut shell, 300), 1, "the timer went at the close");
@@ -426,14 +425,10 @@ fn a_file_still_being_written_is_read_once_its_writes_pause() {
 
   // A view whose context goes while a read waits takes its timer along.
   let other = dir.join("other");
-  std::fs::write(&other, "").unwrap();
+  let mut file = Writer::open(&other);
   let child = shell.cx.child();
   let _other = child.file_view(&other).text();
-  let mut file = std::fs::OpenOptions::new()
-    .append(true)
-    .open(&other)
-    .unwrap();
-  file.write_all(b"x").unwrap();
+  file.write("x");
   run(&mut shell, 20);
   child.owner().dispose();
   // The kernel says the file's removed watch is gone, once; the timer

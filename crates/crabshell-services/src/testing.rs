@@ -338,6 +338,61 @@ fn private_bus_config() -> std::path::PathBuf {
   path
 }
 
+/// A file written by a `sh` of its own, which closes it when told. A
+/// handle opened here can be copied into another test's fork until that
+/// fork's exec, so its last close, a change a watch hears, would come
+/// late.
+pub(crate) struct Writer {
+  sh: Child,
+  input: std::process::ChildStdin,
+  done: BufReader<std::process::ChildStdout>,
+}
+
+impl Writer {
+  /// Opens `path` to append to it, made if missing.
+  pub(crate) fn open(path: &Path) -> Writer {
+    let script = r#"exec 3>>"$0" && echo && while IFS= read -r line; do
+      if [ "$line" = close ]; then exec 3>&-; else printf %s "$line" >&3; fi; echo
+    done"#;
+    let mut sh = Command::new("sh")
+      .args(["-c", script])
+      .arg(path)
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .spawn()
+      .expect("sh runs");
+    let input = sh.stdin.take().expect("piped");
+    let done = BufReader::new(sh.stdout.take().expect("piped"));
+    let mut writer = Writer { sh, input, done };
+    writer.done();
+    writer
+  }
+
+  /// Appends `text`, one line without its newline.
+  pub(crate) fn write(&mut self, text: &str) {
+    writeln!(self.input, "{text}").expect("sh reads");
+    self.done();
+  }
+
+  /// Closes the file: the last close, as no other process holds it.
+  pub(crate) fn close(&mut self) {
+    self.write("close");
+  }
+
+  fn done(&mut self) {
+    let mut line = String::new();
+    self.done.read_line(&mut line).expect("sh answers");
+    assert_eq!(line, "\n", "sh stopped");
+  }
+}
+
+impl Drop for Writer {
+  fn drop(&mut self) {
+    let _ = self.sh.kill();
+    let _ = self.sh.wait();
+  }
+}
+
 /// Writes `script` at `path` as a program. `cp` writes it, as a write
 /// handle open here would be copied into another test's fork until that
 /// fork's exec, and running the program meanwhile fails with ETXTBSY.
