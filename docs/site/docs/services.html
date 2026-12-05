@@ -568,13 +568,15 @@ let playing = cx.memo(move || {
           asks the player to show its window.
         </p>
         <p>
-          MPRIS doesn't announce the position as it moves. To show it ticking,
-          read a clock and ask the player.
+          MPRIS doesn't announce the position as it moves.
+          <code>position(id)</code> works it out: a signal that moves on at each
+          whole second of playback while the player plays, and sleeps while it
+          is paused. Its ticks go with the context that asked, so ask inside the
+          window that shows it.
         </p>
-        <pre><code class="rs">let clock = cx.clock(Precision::Second);
+        <pre><code class="rs">let at = cx.mpris().position(move || player.get().map(|p| p.id));
 Text::new(move || {
-  clock.get();   // run again each second
-  let at = player.get().position_at(std::time::Instant::now());
+  let at = at.get();
   format!("{}:{:02}", at.as_secs() / 60, at.as_secs() % 60)
 })</code></pre>
         <p>

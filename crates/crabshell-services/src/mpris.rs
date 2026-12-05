@@ -16,15 +16,18 @@
 #[cfg(test)]
 mod tests;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
+use std::panic::Location;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
-use crabshell_reactive::{ReadSignal, Signal};
-use crabshell_ui::Cx;
+use calloop::RegistrationToken;
+use calloop::timer::TimeoutAction;
+use crabshell_reactive::{Owner, ReadSignal, Signal};
+use crabshell_ui::{Cx, IntoProp};
 use zbus::export::futures_core::Stream;
 use zbus::message::Type as Kind;
 use zbus::{
@@ -301,6 +304,9 @@ pub struct Mpris {
   /// `None` when the shell provided no services.
   service: Option<Rc<Service>>,
   players: ReadSignal<Vec<Player>>,
+  /// The asking context's owner, which [`position`](Self::position)'s
+  /// signal and timer go with.
+  owner: Owner,
 }
 
 impl Mpris {
@@ -308,6 +314,65 @@ impl Mpris {
   /// there is no session bus. A player shows once it is read.
   pub fn players(&self) -> ReadSignal<Vec<Player>> {
     self.players
+  }
+
+  /// Where player `id` is, an id or a closure giving one, moved on at
+  /// each whole second of playback while it plays, and at once when it
+  /// seeks, stops or changes track. Paused, stopped, at the track's end or
+  /// with no such player, nothing wakes the shell; `None` or an unknown
+  /// id gives zero. The ticks go with the context `cx.mpris()` was called
+  /// on, so ask inside the window that shows it. A panic in the closure is
+  /// logged with where `position` was called, and the value stays.
+  #[track_caller]
+  pub fn position(&self, id: impl IntoProp<Option<String>>) -> ReadSignal<Duration> {
+    let at = Location::caller();
+    let shown = self.owner.signal(Duration::ZERO);
+    let Some(event_loop) = self.service.as_ref().and_then(|s| s.shared.event_loop()) else {
+      return shown.read_only();
+    };
+    let timer: Rc<Cell<Option<RegistrationToken>>> = Rc::default();
+    let held = Rc::clone(&timer);
+    let stop: Rc<dyn Fn()> = Rc::new(move || {
+      if let Some(token) = held.take() {
+        event_loop.remove(token);
+      }
+    });
+    self.owner.signal(Stop(Rc::clone(&stop)));
+    let (players, id) = (self.players, id.into_prop().shared());
+    let Some(event_loop) = self.service.as_ref().and_then(|s| s.shared.event_loop()) else {
+      return shown.read_only();
+    };
+    let effect = self.owner.effect(move || {
+      let player = id().and_then(|id| {
+        let all = |all: &Vec<Player>| all.iter().find(|player| player.id == id).cloned();
+        players.with(all)
+      });
+      stop();
+      let now = Instant::now();
+      set_changed(
+        shown,
+        player
+          .as_ref()
+          .map_or(Duration::ZERO, |p| p.position_at(now)),
+      );
+      let Some((player, first)) = player.and_then(|p| next_tick(&p, now).map(|at| (p, at))) else {
+        return;
+      };
+      let tick = Box::new(move || {
+        let now = Instant::now();
+        let next = next_tick(&player, now);
+        match next {
+          Some(next) if shown.try_set(player.position_at(now)) => TimeoutAction::ToInstant(next),
+          _ => {
+            shown.try_set(player.position_at(now));
+            TimeoutAction::Drop
+          }
+        }
+      });
+      timer.set(event_loop.insert_timer(first, tick));
+    });
+    effect.named(format!("cx.mpris().position (called at {at})"));
+    shown.read_only()
   }
 
   /// Tells player `id` to play if it is paused, and to pause if it
@@ -446,12 +511,44 @@ pub(crate) fn mpris(cx: &Cx) -> Mpris {
     return Mpris {
       service: None,
       players: cx.signal(Vec::new()).read_only(),
+      owner: cx.owner(),
     };
   };
   let players = service.start();
   Mpris {
     service: Some(service),
     players,
+    owner: cx.owner(),
+  }
+}
+
+/// When `player`'s position, seen at `now`, next reaches a whole second:
+/// `None` while it isn't playing forward or that second is past the
+/// track's end.
+pub(crate) fn next_tick(player: &Player, now: Instant) -> Option<Instant> {
+  let rate = player.rate;
+  if player.status != PlaybackStatus::Playing || !rate.is_finite() || rate <= 0.0 {
+    return None;
+  }
+  let position = player.position_at(now).as_secs_f64();
+  let next = position.floor() + 1.0;
+  if player
+    .length
+    .is_some_and(|length| next > length.as_secs_f64())
+  {
+    return None;
+  }
+  let wait = Duration::try_from_secs_f64((next - position) / rate).ok()?;
+  now.checked_add(wait.max(Duration::from_millis(1)))
+}
+
+/// Runs its closure when the owner keeping it goes: stops a position's
+/// timer.
+struct Stop(Rc<dyn Fn()>);
+
+impl Drop for Stop {
+  fn drop(&mut self) {
+    (self.0)();
   }
 }
 

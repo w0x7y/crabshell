@@ -8,7 +8,9 @@ use crabshell_ui::Cx;
 use zbus::fdo::RequestNameFlags;
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
-use super::{LoopStatus, PATH, PLAYER, PLAYERCTLD, PlaybackStatus, Player, ROOT, title_from_url};
+use super::{
+  LoopStatus, PATH, PLAYER, PLAYERCTLD, PlaybackStatus, Player, ROOT, next_tick, title_from_url,
+};
 use crate::dbus::{BUS, BUS_PATH, PROPERTIES};
 use crate::testing::{FakeService, Harness, PrivateBus, capture_logs, offline, reply};
 use crate::{Config, ServicesExt};
@@ -405,6 +407,159 @@ fn the_position_moves_at_the_rate_while_playing_and_stops_at_the_end() {
     ..sample(at)
   };
   assert_eq!(stream.position_at(later(500)), Duration::from_secs(510));
+}
+
+#[test]
+fn the_next_tick_is_the_next_whole_second_of_playback() {
+  let at = Instant::now();
+  let player = |position_ms, rate, status| Player {
+    position: Duration::from_millis(position_ms),
+    rate,
+    status,
+    ..sample(at)
+  };
+  let tick = |player: Player| next_tick(&player, at).map(|when| when - at);
+  let playing = PlaybackStatus::Playing;
+  assert_eq!(
+    tick(player(10_400, 1.0, playing)),
+    Some(Duration::from_millis(600))
+  );
+  assert_eq!(
+    tick(player(10_000, 1.0, playing)),
+    Some(Duration::from_secs(1))
+  );
+  assert_eq!(
+    tick(player(10_400, 2.0, playing)),
+    Some(Duration::from_millis(300))
+  );
+  assert_eq!(
+    tick(player(10_400, 1.0, PlaybackStatus::Paused)),
+    None,
+    "paused"
+  );
+  assert_eq!(
+    tick(player(10_400, 0.0, playing)),
+    None,
+    "a rate of 0 stands still"
+  );
+  assert_eq!(tick(player(10_400, -1.0, playing)), None);
+  assert_eq!(
+    tick(player(59_400, 1.0, playing)),
+    Some(Duration::from_millis(600)),
+    "to the end"
+  );
+  assert_eq!(
+    tick(player(60_000, 1.0, playing)),
+    None,
+    "at the end of the track"
+  );
+  let stream = Player {
+    length: None,
+    ..player(59_400, 1.0, playing)
+  };
+  assert_eq!(tick(stream), Some(Duration::from_millis(600)));
+}
+
+#[test]
+fn a_position_ticks_each_second_while_playing_and_sleeps_while_paused_or_gone() {
+  let runtime = Runtime::current();
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let vlc = fake_player(&mut shell, &bus, VLC, "VLC");
+  let players = shell.cx.mpris().players();
+  wait_for(&mut shell, "the player", || {
+    !players.get_untracked().is_empty()
+  });
+  let nodes = runtime.node_count();
+  let cx = shell.cx.child();
+  let at = cx.mpris().position(Some(VLC.to_owned()));
+  let missing = cx.mpris().position(None);
+  shell.run_until(Instant::now() + Duration::from_millis(20));
+  assert_eq!(
+    at.get_untracked(),
+    Duration::from_secs(10),
+    "paused at 10 s"
+  );
+  assert_eq!(missing.get_untracked(), Duration::ZERO);
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(500)),
+    1,
+    "paused, nothing ticks"
+  );
+
+  vlc.add(PATH, PLAYER, &playing_at(20));
+  vlc.set(
+    &mut shell,
+    PATH,
+    PLAYER,
+    &[("PlaybackStatus", Variant::from("Playing"))],
+  );
+  wait_for(&mut shell, "playing from 20 s", || {
+    at.get_untracked() >= Duration::from_secs(20)
+  });
+  wait_for(&mut shell, "a tick past 21 s", || {
+    at.get_untracked() >= Duration::from_secs(21)
+  });
+  let ticked = at.get_untracked();
+  assert!(
+    ticked < Duration::from_millis(21_100),
+    "on the second: {ticked:?}"
+  );
+
+  vlc.set(
+    &mut shell,
+    PATH,
+    PLAYER,
+    &[("PlaybackStatus", Variant::from("Paused"))],
+  );
+  wait_for(&mut shell, "paused", || {
+    players.get_untracked()[0].status == PlaybackStatus::Paused
+  });
+  shell.run_until(Instant::now() + Duration::from_millis(50));
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(1500)),
+    1,
+    "paused again, nothing ticks"
+  );
+
+  vlc.set(
+    &mut shell,
+    PATH,
+    PLAYER,
+    &[("PlaybackStatus", Variant::from("Playing"))],
+  );
+  wait_for(&mut shell, "playing", || {
+    players.get_untracked()[0].status == PlaybackStatus::Playing
+  });
+  cx.owner().dispose();
+  assert_eq!(runtime.node_count(), nodes, "it went with its context");
+  shell.run_until(Instant::now() + Duration::from_millis(50));
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(1500)),
+    1,
+    "its timer went too"
+  );
+}
+
+#[test]
+fn a_panic_choosing_the_player_is_logged_where_position_was_called() {
+  let mut shell = Harness::new(offline());
+  let logs = capture_logs(|| {
+    let at = shell
+      .cx
+      .mpris()
+      .position(|| -> Option<String> { panic!("no player") });
+    shell.run_until(Instant::now() + Duration::from_millis(20));
+    assert_eq!(at.get_untracked(), Duration::ZERO);
+  });
+  assert!(
+    logs.contains("cx.mpris().position (called at crates/crabshell-services/src/mpris/tests.rs:"),
+    "{logs}"
+  );
+  assert!(
+    logs.contains("panicked and is disabled: no player"),
+    "{logs}"
+  );
 }
 
 #[test]

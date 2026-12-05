@@ -403,7 +403,8 @@ pub trait ServicesExt {
   /// With no session bus the list stays empty and the service never
   /// wakes the shell. It wakes the shell only when a player says
   /// something changed. MPRIS doesn't say when the position moves, so a
-  /// bar works it out with [`Player::position_at`].
+  /// bar follows it with [`Mpris::position`], or works it out with
+  /// [`Player::position_at`].
   fn mpris(&self) -> Mpris;
 
   /// Network devices and Wi-Fi networks, from NetworkManager on the
