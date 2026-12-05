@@ -497,43 +497,48 @@ fn a_position_ticks_each_second_while_playing_and_sleeps_while_paused_or_gone() 
   wait_for(&mut shell, "playing from 20 s", || {
     at.get_untracked() >= Duration::from_secs(20)
   });
+  // Each second, again and again; that they land on the second is
+  // `the_next_tick_is_the_next_whole_second_of_playback`'s, as how late a
+  // timer fires is the machine's.
   wait_for(&mut shell, "a tick past 21 s", || {
     at.get_untracked() >= Duration::from_secs(21)
   });
-  let ticked = at.get_untracked();
-  assert!(
-    ticked < Duration::from_millis(21_100),
-    "on the second: {ticked:?}"
-  );
+  wait_for(&mut shell, "a tick past 22 s", || {
+    at.get_untracked() >= Duration::from_secs(22)
+  });
 
+  // A new status has the position read, whose reply would wake the loop:
+  // a position of its own shows it landed.
+  vlc.add(PATH, PLAYER, &playing_at(30));
   vlc.set(
     &mut shell,
     PATH,
     PLAYER,
     &[("PlaybackStatus", Variant::from("Paused"))],
   );
-  wait_for(&mut shell, "paused", || {
+  wait_for(&mut shell, "paused at the position read", || {
     players.get_untracked()[0].status == PlaybackStatus::Paused
+      && at.get_untracked() == Duration::from_secs(30)
   });
-  shell.run_until(Instant::now() + Duration::from_millis(50));
   assert_eq!(
     shell.run_until(Instant::now() + Duration::from_millis(1500)),
     1,
     "paused again, nothing ticks"
   );
 
+  vlc.add(PATH, PLAYER, &playing_at(40));
   vlc.set(
     &mut shell,
     PATH,
     PLAYER,
     &[("PlaybackStatus", Variant::from("Playing"))],
   );
-  wait_for(&mut shell, "playing", || {
+  wait_for(&mut shell, "playing from the position read", || {
     players.get_untracked()[0].status == PlaybackStatus::Playing
+      && at.get_untracked() >= Duration::from_secs(40)
   });
   cx.owner().dispose();
   assert_eq!(runtime.node_count(), nodes, "it went with its context");
-  shell.run_until(Instant::now() + Duration::from_millis(50));
   assert_eq!(
     shell.run_until(Instant::now() + Duration::from_millis(1500)),
     1,

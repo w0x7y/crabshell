@@ -12,8 +12,8 @@ use super::{
   helper_path, subject,
 };
 use crate::testing::{
-  FakeService, Harness, PrivateBus, TempDir, capture_logs, capture_logs_from, offline, reply,
-  write_program,
+  FakeService, GIVE_UP, Harness, PrivateBus, TempDir, capture_logs, capture_logs_from, offline,
+  reply, write_program,
 };
 use crate::{Config, ServicesExt};
 
@@ -888,20 +888,17 @@ fn a_slow_user_lookup_never_holds_up_the_loop() {
 
 #[test]
 fn a_lookup_past_the_limit_offers_the_users_found_or_fails() {
-  let users = slow_users(Duration::from_secs(1), Duration::from_millis(150));
+  // The other user's lookup outlasts the test, so only the limit lets
+  // the request go on.
+  let users = slow_users(GIVE_UP, Duration::from_millis(150));
   let mut polkit = Polkit::with(PASSWORD, users);
   let (agent, name) = polkit.agent();
   // Not the session's user, which would be looked up first.
   let other = rustix::process::getuid().as_raw().wrapping_add(4242);
-  let started = Instant::now();
   let answer = polkit.begin(&name, "cookie-1", &[0, other]);
   polkit.wait_state(&agent, asking);
-  assert!(
-    started.elapsed() < Duration::from_millis(800),
-    "the limit held"
-  );
   let shown = agent.request().get_untracked().expect("a request");
-  assert_eq!(shown.identities, ["root"]);
+  assert_eq!(shown.identities, ["root"], "the limit held");
   agent.respond("hunter2");
   assert_eq!(polkit.answered(&answer), Ok(()));
 
@@ -929,18 +926,19 @@ fn polkit_cancelling_a_request_whose_users_are_looked_up_answers_it() {
   assert!(polkit.runs().is_empty(), "no helper ran");
 }
 
-/// The wakeups in `window` from `from`, after the loop settled for 50 ms.
-fn wakeups(polkit: &mut Polkit, from: Instant, window: Duration) -> usize {
-  polkit
-    .shell
-    .run_until(Instant::now() + Duration::from_millis(50));
-  polkit.shell.run_until(from + window)
+/// The wakeups from the loop settling until 3.5 s after `from`, which
+/// says something of what was due `first` after `from` only if the loop
+/// settled before.
+fn wakeups(polkit: &mut Polkit, from: Instant, first: Duration) -> usize {
+  polkit.shell.settle();
+  assert!(from.elapsed() < first, "settled after {first:?}");
+  polkit.shell.run_until(from + Duration::from_millis(3500))
 }
 
 #[test]
 fn a_finished_lookup_leaves_nothing_in_the_loop() {
   // A limit long enough to fall inside the window below, after the answer.
-  let users = slow_users(Duration::ZERO, Duration::from_millis(1000));
+  let users = slow_users(Duration::ZERO, Duration::from_secs(3));
   let mut polkit = Polkit::with(PASSWORD, users);
   let (agent, name) = polkit.agent();
   let started = Instant::now();
@@ -949,11 +947,7 @@ fn a_finished_lookup_leaves_nothing_in_the_loop() {
   agent.respond("hunter2");
   assert_eq!(polkit.answered(&answer), Ok(()));
   polkit.wait_helper_gone();
-  assert!(
-    started.elapsed() < Duration::from_millis(900),
-    "the window covers the limit"
-  );
-  let woke = wakeups(&mut polkit, started, Duration::from_millis(1500));
+  let woke = wakeups(&mut polkit, started, Duration::from_secs(3));
   assert_eq!(
     woke, 1,
     "only the run's own deadline: the limit's timer went"
@@ -962,7 +956,7 @@ fn a_finished_lookup_leaves_nothing_in_the_loop() {
 
 #[test]
 fn a_lookup_polkit_cancelled_leaves_nothing_in_the_loop() {
-  let users = slow_users(Duration::from_millis(500), Duration::from_millis(1000));
+  let users = slow_users(Duration::from_secs(2), Duration::from_secs(3));
   let mut polkit = Polkit::with(PASSWORD, users);
   let (_agent, name) = polkit.agent();
   let started = Instant::now();
@@ -973,11 +967,8 @@ fn a_lookup_polkit_cancelled_leaves_nothing_in_the_loop() {
   let from = polkit.authority.connection.clone();
   assert_eq!(polkit.cancel_from(&from, &name, "cookie-1"), Ok(()));
   assert_eq!(polkit.answered(&answer), Err(CANCELLED.to_owned()));
-  assert!(
-    started.elapsed() < Duration::from_millis(400),
-    "the window covers the lookup"
-  );
-  let woke = wakeups(&mut polkit, started, Duration::from_millis(1500));
+  // The names would come at 2 s, and the limit at 3 s.
+  let woke = wakeups(&mut polkit, started, Duration::from_secs(2));
   assert_eq!(
     woke, 1,
     "neither the lookup's names nor its limit wake the loop"

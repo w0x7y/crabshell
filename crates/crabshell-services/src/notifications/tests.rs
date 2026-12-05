@@ -500,6 +500,15 @@ fn popups_expire_on_one_timer_that_goes_after_the_last() {
   let (mut shell, notifications, app) = serve(&bus, config);
   let heard = listen(&mut shell, &bus);
   let server = service(&notifications);
+  let (list, popups) = (notifications.list(), notifications.popups());
+  // Each state the popups go through: a slow machine may expire the
+  // usual one before the last is sent.
+  let states = Rc::new(RefCell::new(Vec::<Vec<u32>>::new()));
+  let kept = Rc::clone(&states);
+  shell.cx.effect(move || {
+    let now: Vec<u32> = popups.with(|all| all.iter().map(|n| n.id).collect());
+    kept.borrow_mut().push(now);
+  });
   let usual = notify(&mut shell, &app, note("usual")).expect("an id");
   let mut transient = note("transient");
   transient.hints = vec![("transient", Variant::from(true))];
@@ -512,21 +521,20 @@ fn popups_expire_on_one_timer_that_goes_after_the_last() {
   critical.hints = vec![("urgency", Variant::from(2u8))];
   critical.timeout = 50;
   let critical = notify(&mut shell, &app, critical).expect("an id");
-  let (list, popups) = (notifications.list(), notifications.popups());
-  assert_eq!(ids(popups), [critical, never, transient, usual]);
 
-  wait_for(&mut shell, "the usual one to expire", || {
-    ids(popups) == [critical, never, transient]
-  });
-  assert_eq!(
-    ids(list),
-    [usual, transient, never, critical],
-    "it stays kept"
-  );
-  wait_for(&mut shell, "the transient one to expire", || {
+  wait_for(&mut shell, "the usual and transient ones to expire", || {
     ids(popups) == [critical, never]
   });
   assert_eq!(ids(list), [usual, never, critical], "a transient one goes");
+  let newest_first = [critical, never, transient, usual];
+  for state in states.borrow().iter() {
+    let mut order = newest_first.iter().filter(|id| state.contains(id));
+    assert!(state.iter().eq(&mut order), "{state:?}");
+  }
+  for id in newest_first {
+    let shown = states.borrow().iter().any(|state| state.contains(&id));
+    assert!(shown, "{id} was never a popup");
+  }
   wait_for(&mut shell, "its signal", || !heard.borrow().is_empty());
 
   let timer = || server.state.borrow().as_ref().and_then(|state| state.timer);
@@ -1715,36 +1723,42 @@ fn a_replaced_popup_counts_its_whole_timeout_again() {
 /// held, restarted and handed to the next shell.
 #[test]
 fn a_restarted_popup_counts_its_whole_timeout_again_held_or_not() {
-  let bus = PrivateBus::start();
-  let (saved, id) = {
-    let (mut shell, notifications, app) = serve(&bus, online(&bus));
-    let mut toast = note("toast");
-    toast.timeout = 400;
-    let id = notify(&mut shell, &app, toast).expect("an id");
-    shell.run_until(Instant::now() + Duration::from_millis(300));
-    notifications.restart_popup(id);
-    let (left, whole) = notifications.popup_time_left(id).expect("counting");
-    assert_eq!(whole, Duration::from_millis(400));
-    assert!(left > Duration::from_millis(350), "{left:?}");
-    shell.run_until(Instant::now() + Duration::from_millis(200));
-    assert_eq!(ids(notifications.popups()), [id], "past its first time");
+  let whole = Duration::from_millis(400);
+  let (saved, held) = {
+    let mut shell = Harness::new(offline());
+    let notifications = shell.cx.notifications();
+    let server = service(&notifications);
+    let toast = server.notify(0, timed("toast", 400));
+    // Asleep, not running the loop, which alone expires it: still up.
+    std::thread::sleep(Duration::from_millis(300));
+    let restarted = Instant::now();
+    notifications.restart_popup(toast);
+    let (left, counted) = notifications.popup_time_left(toast).expect("counting");
+    assert_eq!(counted, whole);
+    assert!(left + restarted.elapsed() >= whole, "{left:?}");
+    let popups = notifications.popups();
+    wait_for(&mut shell, "it to expire", || !ids(popups).contains(&toast));
+    assert!(restarted.elapsed() >= whole, "past its first time");
+
     // A held one stays held, with its whole timeout left.
-    notifications.hold_popup(id, true);
-    notifications.restart_popup(id);
+    let held = server.notify(0, timed("held", 400));
+    notifications.hold_popup(held, true);
+    notifications.restart_popup(held);
     notifications.restart_popup(999);
     shell.run_until(Instant::now() + Duration::from_millis(100));
-    assert_eq!(notifications.popup_time_left(id), Some((whole, whole)));
+    assert_eq!(notifications.popup_time_left(held), Some((whole, whole)));
     let saved = crate::save_state(&shell.cx).expect("something to keep");
     let saved: serde_json::Value = serde_json::from_str(&saved.to_string()).expect("JSON");
     shell.cx.owner().dispose();
-    (saved, id)
+    (saved, held)
   };
-  let mut shell = Harness::new(online(&bus));
+  let mut shell = Harness::new(offline());
+  let restored = Instant::now();
   crate::restore_state(&shell.cx, saved);
   let notifications = shell.cx.notifications();
-  let (left, whole) = notifications.popup_time_left(id).expect("counting");
-  assert_eq!(whole, Duration::from_millis(400));
-  assert!(left > Duration::from_millis(350), "{left:?}");
+  let (left, counted) = notifications.popup_time_left(held).expect("counting");
+  assert_eq!(counted, whole);
+  assert!(left + restored.elapsed() >= whole, "{left:?}");
   let started = Instant::now();
   let popups = notifications.popups();
   wait_for(&mut shell, "it to expire", || ids(popups).is_empty());

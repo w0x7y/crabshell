@@ -390,7 +390,9 @@ fn a_change_the_other_way_leaves_the_call_out() {
   let connected = |shell: &mut Harness, connected: bool| {
     let changed = [("Connected", Variant::from(connected))];
     bluez.set(shell, HEADSET, DEVICE, &changed);
-    shell.run_until(Instant::now() + Duration::from_millis(100));
+    wait_for(shell, "the change", || {
+      devices.get_untracked()[0].connected == connected
+    });
   };
 
   // The connect lands while the disconnect after it is out.

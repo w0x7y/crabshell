@@ -15,7 +15,7 @@ use zbus::{Connection, ObjectPath, OwnedObjectPath, Variant};
 
 use super::{A11Y_BUS, A11Y_PATH, REGISTRY, ROOT, STATUS, follow_accessibility};
 use crate::Config;
-use crate::testing::{FakeService, Harness, PrivateBus, capture_logs, offline, reply};
+use crate::testing::{FakeService, Harness, PrivateBus, capture_logs, offline, reply, watch_logs};
 
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const TEXT: &str = "org.a11y.atspi.Text";
@@ -352,6 +352,14 @@ fn tab_and_a_new_label_are_heard_by_a_screen_reader() {
 fn with_the_status_off_nothing_joins_until_it_turns_on_and_back() {
   let bus = PrivateBus::start();
   let (mut shell, fakes, _window, _count) = shell(&bus, false);
+  // The status's read, whose reply can land after a quiet moment.
+  let service = shell.cx.service::<super::Service>().expect("the service");
+  shell.wait_until("the status read", || {
+    let status = service.status.borrow();
+    status
+      .as_ref()
+      .is_some_and(|status| !status.props.borrow().is_empty())
+  });
   shell.settle();
   // Idle: the status read, nothing asked of the launcher or registry.
   let wakeups = shell.run_until(Instant::now() + Duration::from_millis(400));
@@ -383,7 +391,8 @@ fn with_the_status_off_nothing_joins_until_it_turns_on_and_back() {
   );
   shell.settle();
   assert_eq!(fakes.plugs.borrow().len(), 1, "embedded again");
-  let logs = capture_logs(|| {
+  let stopped = "no screen reader listens now";
+  watch_logs(|logs| {
     fakes.launcher.set(
       &mut shell,
       A11Y_PATH,
@@ -393,9 +402,9 @@ fn with_the_status_off_nothing_joins_until_it_turns_on_and_back() {
         ("ScreenReaderEnabled", Variant::from(false)),
       ],
     );
-    shell.settle();
+    shell.wait_until("the stop", || logs().contains(stopped));
   });
-  assert!(logs.contains("no screen reader listens now"), "{logs}");
+  shell.settle();
   // Its connection to the accessibility bus is gone with its name.
   let client = shell.block_on(bus.connect(&[]));
   let role = call::<u32>(
