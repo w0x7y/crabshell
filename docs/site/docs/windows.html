@@ -711,6 +711,34 @@ Region::rect(0, 0, 400, 300).subtract(Region::rect(100, 100, 200, 100))</code></
   let tall = (popups.with(Vec::len) as u32 * 64).min(400);
   Some(Region::rect(0, 0, 340, tall))
 })</code></pre>
+        <p>
+          <code>mask_content(true)</code> does that for you: while
+          <code>mask</code> is <code>None</code>, the window takes the pointer
+          only on the boxes its widgets draw (a background, gradient, border,
+          text, icon or image), where they are drawn, through translates and
+          scales, cut by clipping widgets and rounded by their radius. Hidden
+          widgets and those at opacity 0 take nothing, and the mask follows
+          every frame.
+        </p>
+        <p>
+          It also makes a window that morphs cheap. Give the panel a fixed
+          <code>width</code> and <code>height</code> as big as the content gets,
+          and let the child take its own size inside it: the surface never
+          resizes, so the compositor neither waits for a configure nor animates
+          a layer resize, and clicks beside the content go through.
+        </p>
+        <pre><code class="rs">PanelWindow::new(output)
+  .anchors(Edge::Top)
+  .width(600)
+  .height(400)
+  .mask_content(true)
+  .child(island.style(move || {
+    ISLAND
+      .width(width.get())
+      .height(height.get())
+      .align_self(Align::Start)
+      .justify_self(Align::Center)
+  }))</code></pre>
         <h2 id="blur">Blur and opacity</h2>
         <p>
           <code>blur(region)</code> asks the compositor to blur what is behind

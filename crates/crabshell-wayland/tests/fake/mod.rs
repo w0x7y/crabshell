@@ -101,7 +101,8 @@ pub struct Globals {
   pub data_device: bool,
   /// `zwlr_foreign_toplevel_manager_v1` 3 listing one window, `editor`,
   /// and those a test opens; see `foreign.rs`. The layer surfaces then log
-  /// `keyboard <interactivity>`, `layer commit` and `layer destroyed`.
+  /// `keyboard <interactivity>`, `layer commit` and `layer destroyed`, and
+  /// every surface `input <rects>`, or `input all`, for each input region set.
   pub toplevels: bool,
   /// Hyprland's `hyprland_toplevel_mapping_manager_v1` beside them.
   pub toplevel_mapping: bool,
@@ -694,6 +695,17 @@ impl Dispatch<WlSurface, Mutex<Surface>> for State {
     let mut ours = data.lock().expect("a surface");
     match request {
       wl_surface::Request::Attach { buffer, .. } => ours.buffer = buffer,
+      wl_surface::Request::SetInputRegion { region } if state.globals.toplevels => {
+        let line = match region {
+          None => String::from("input all"),
+          Some(region) => {
+            let rects = region.data::<Mutex<Vec<[i32; 4]>>>();
+            let rects = rects.expect("a region's rects").lock();
+            format!("input {:?}", *rects.expect("a region"))
+          }
+        };
+        state.log(line);
+      }
       wl_surface::Request::Frame { callback } => {
         let callback = init.init(callback, ());
         ours.callbacks.push(callback);

@@ -8,6 +8,7 @@
 mod access;
 mod animation;
 mod canvas;
+mod content_mask;
 mod displaced;
 mod dnd;
 mod drop;

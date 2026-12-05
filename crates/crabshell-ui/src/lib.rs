@@ -61,6 +61,7 @@ mod access;
 mod animation;
 mod canvas;
 mod capture;
+mod content_mask;
 mod cx;
 mod dnd;
 mod edit;

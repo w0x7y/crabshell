@@ -1718,3 +1718,51 @@ fn pointer_gestures_deliver_pinch_events_to_buttons() {
 
   cx.owner().dispose();
 }
+
+/// `mask_content` sends the region the content draws before the commit
+/// of the frame that draws it, and again as the content moves.
+#[test]
+fn a_content_mask_goes_out_with_the_frame_that_draws_it() {
+  let (fake, mut event_loop) = connect(Globals {
+    toplevels: true,
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let x = cx.signal(10_i32);
+  let body = Stack::new().style(move || {
+    Style::new()
+      .left(x.get() as f32)
+      .top(10.0)
+      .width(100.0)
+      .height(40.0)
+      .background(Color::rgb(0x20, 0x20, 0x20))
+  });
+  let panel = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Top)
+    .width(400)
+    .height(100)
+    .mask_content(true)
+    .child(Stack::new().style(Style::new().grow(1.0)).child(body));
+  let id = event_loop.platform().add_window(Window::new(&cx, panel));
+  let input = |at: i32| format!("input [[{at}, 10, 100, 40]]");
+  // The fake logs what it has handled, so wait for the commit after it.
+  let sent_then_committed = |fake: &Fake, at: i32| {
+    let log = fake.log();
+    let sent = log.iter().position(|line| *line == input(at));
+    sent.is_some_and(|sent| log[sent..].iter().any(|line| line == "layer commit"))
+  };
+  frames(&mut event_loop, id, 1);
+  wait(&mut event_loop, "the first mask", |_| {
+    sent_then_committed(&fake, 10)
+  });
+  for at in [60, 200] {
+    fake.clear();
+    x.set(at);
+    wait(&mut event_loop, "the moved mask", |_| {
+      sent_then_committed(&fake, at)
+    });
+    let log = fake.log();
+    let commits = log.iter().filter(|line| *line == "layer commit").count();
+    assert_eq!(commits, 1, "the frame's own commit carries it: {log:?}");
+  }
+}

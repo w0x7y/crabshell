@@ -206,6 +206,7 @@ pub struct PanelWindow {
   pub(crate) width: Option<Prop<u32>>,
   pub(crate) height: Option<Prop<u32>>,
   pub(crate) fit_content: Option<Prop<bool>>,
+  pub(crate) mask_content: Option<Prop<bool>>,
   pub(crate) exclusive_zone: Option<Prop<i32>>,
   pub(crate) layer: Option<Prop<Layer>>,
   pub(crate) margins: Option<Prop<Margins>>,
@@ -232,6 +233,7 @@ impl PanelWindow {
       width: None,
       height: None,
       fit_content: None,
+      mask_content: None,
       exclusive_zone: None,
       layer: None,
       margins: None,
@@ -320,6 +322,7 @@ impl PanelWindow {
 
   /// Sets the part of the window that takes pointer input; clicks outside
   /// it reach whatever is below. `None`, the default, is the whole window,
+  /// or with [`mask_content`](Self::mask_content) what its content draws,
   /// and [`Region::empty`] lets every click through.
   pub fn mask(mut self, mask: impl IntoProp<Option<Region>>) -> PanelWindow {
     self.hints.mask = Some(mask.into_prop());
@@ -610,8 +613,18 @@ impl Window {
       margins,
       keyboard_focus: surface.keyboard_focus,
       namespace: surface.namespace.clone(),
-      mask: surface.mask.clone(),
+      mask: match (&surface.mask, surface.mask_content) {
+        (None, true) => Some(tree.content_mask()),
+        (mask, _) => mask.clone(),
+      },
     }
+  }
+
+  /// Whether a panel's mask is what its content draws, as its
+  /// [`PanelWindow::mask_content`] says, so it changes with any frame.
+  pub fn masks_content(&self) -> bool {
+    let tree = self.tree.borrow();
+    tree.surface.mask_content && tree.surface.mask.is_none()
   }
 
   /// Whether a panel sizes any unset, unstretched side from its content, as

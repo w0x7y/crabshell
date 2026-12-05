@@ -1195,7 +1195,9 @@ impl Platform {
       if surface.blur_outdated() {
         surface.send_blur(effects, compositor, entry.window.blur().as_ref(), qh);
       }
-      if surface.mask_outdated() {
+      // A mask from the content follows what each frame draws, and goes
+      // out with that frame's commit.
+      if surface.mask_outdated() || entry.window.masks_content() && entry.window.has_damage() {
         surface.send_mask(compositor, entry.window.surface().mask.as_ref());
       }
       if surface.hyprland_outdated() {

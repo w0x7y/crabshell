@@ -412,6 +412,9 @@ pub(crate) struct Surface {
   pub(crate) keyboard_focus: KeyboardFocus,
   pub(crate) namespace: String,
   pub(crate) mask: Option<Region>,
+  /// Whether a `mask` of `None` is what the content draws rather than
+  /// the whole window.
+  pub(crate) mask_content: bool,
   /// A panel's or floating window's blur region.
   pub(crate) blur: Option<Region>,
   /// Whether a panel or floating window keeps the screen from idling.
@@ -453,6 +456,7 @@ impl Default for Surface {
       keyboard_focus: KeyboardFocus::None,
       namespace: String::from(DEFAULT_NAMESPACE),
       mask: None,
+      mask_content: false,
       blur: None,
       inhibit_idle: false,
       inhibit_shortcuts: false,
@@ -841,6 +845,7 @@ impl Tree {
       width,
       height,
       fit_content,
+      mask_content,
       exclusive_zone,
       layer,
       margins,
@@ -895,6 +900,9 @@ impl Tree {
         tree.surface.changed = true;
         tree.needs_layout = true;
       }
+    });
+    self.bind_opt(root, mask_content, "mask_content", |tree, _, value| {
+      tree.surface.set(|s| &mut s.mask_content, value);
     });
     self.bind_opt(root, exclusive_zone, "exclusive_zone", |tree, _, value| {
       tree.surface.set(|s| &mut s.exclusive_zone, Some(value));

@@ -1069,6 +1069,79 @@ fn a_click_in_a_screen_corner_reaches_the_bar_below_at_each_scale() {
   }
 }
 
+/// An overlay over the whole bar, masked to its content: a 60 pixel box
+/// at its right end that counts clicks. A click on the bar's button,
+/// under the overlay, reaches the bar, and one on the box the box.
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_content_mask_lets_clicks_through_beside_the_content_at_each_scale() {
+  let sway = Sway::start();
+  let hits = Rc::new(Cell::new(0));
+  let count = Rc::clone(&hits);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    let count = Rc::clone(&count);
+    cx.per_output(move |cx, output| {
+      let count = Rc::clone(&count);
+      let overlay = PanelWindow::new(output)
+        .anchors(Edge::Top | Edge::Left | Edge::Right)
+        .height(30)
+        .exclusive_zone(-1)
+        .layer(Layer::Overlay)
+        .mask_content(true)
+        .child(
+          Row::new().child(Spacer::new()).child(
+            Button::new(Spacer::new())
+              .style(
+                Style::new()
+                  .width(60.0)
+                  .height(30.0)
+                  .background(Color::rgb(0x20, 0x20, 0x20)),
+              )
+              .on_click(move |_| count.set(count.get() + 1)),
+          ),
+        );
+      vec![counter::bar(cx, output), overlay]
+    });
+  })
+  .expect("the root closure runs");
+  run_until(&mut shell, "the bar and the overlay", |platform| {
+    drawn(platform) == 2
+  });
+  let mut pointer = VirtualPointer::new(&sway);
+  for (scale, factor) in [
+    ("1", 1.0),
+    ("1.25", 1.25),
+    ("1.5", 1.5),
+    ("1.75", 1.75),
+    ("2", 2.0),
+  ] {
+    sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", scale]);
+    settle(&mut shell);
+    let layout = ((1920.0 / factor) as u32, (1080.0 / factor) as u32);
+    let id = shell
+      .platform()
+      .windows()
+      .find(|(_, window)| window.surface().layer != Layer::Overlay)
+      .map(|(id, _)| id)
+      .expect("the bar is held");
+    let (x, y) = button_center(shell.platform(), id);
+    let before = label(shell.platform(), id);
+    pointer.move_to(x, y, layout);
+    pointer.click();
+    run_until(&mut shell, "the click on the bar", |platform| {
+      label(platform, id) != before
+    });
+    let before = hits.get();
+    pointer.move_to(layout.0 - 30, 15, layout);
+    pointer.click();
+    run_until(&mut shell, "the click on the box", |_| {
+      hits.get() == before + 1
+    });
+  }
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "with a content mask at rest");
+}
+
 #[test]
 #[ignore = "needs headless Sway"]
 fn screen_corners_wake_nothing_while_idle() {
