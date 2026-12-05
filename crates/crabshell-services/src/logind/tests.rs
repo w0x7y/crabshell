@@ -57,6 +57,14 @@ impl FakeLogind {
         reply(call, &())
       });
     }
+    let log = Rc::clone(&asked);
+    fake.on("Terminate", move |call| {
+      let path = call.header().path().map(|path| path.to_string());
+      log
+        .borrow_mut()
+        .push(format!("Terminate {}", path.unwrap_or_default()));
+      reply(call, &())
+    });
     fake.own(shell);
     FakeLogind {
       fake,
@@ -226,6 +234,26 @@ fn the_power_actions_ask_logind_interactively() {
       "Suspend true",
       "Hibernate true"
     ]
+  );
+}
+
+#[test]
+fn terminate_session_ends_the_shells_own_session() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let logind = FakeLogind::start(&mut shell, &bus);
+  let handle = shell.cx.logind();
+  handle.delay_sleep_until(true);
+  shell.retry_until("logind reached", || logind.inhibitors() == 1, |_| {});
+  handle.terminate_session();
+  shell.retry_until(
+    "the terminate call",
+    || logind.asked.borrow().len() == 2,
+    |_| {},
+  );
+  assert_eq!(
+    logind.asked.borrow()[1],
+    "Terminate /org/freedesktop/login1/session/auto"
   );
 }
 

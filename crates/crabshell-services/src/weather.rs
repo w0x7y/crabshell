@@ -68,6 +68,8 @@ pub enum Units {
   Metric,
   /// °F and mph.
   Imperial,
+  /// °C and m/s, as many European forecasts give wind.
+  MetricMs,
 }
 
 /// The weather for one place, from `cx.weather`.
@@ -100,7 +102,8 @@ pub struct CurrentWeather {
   pub apparent_temperature: f64,
   /// Relative humidity in percent.
   pub humidity: f64,
-  /// At 10 m, in km/h, or mph for [`Units::Imperial`].
+  /// At 10 m, in km/h, mph for [`Units::Imperial`] or m/s for
+  /// [`Units::MetricMs`].
   pub wind_speed: f64,
   /// What the weather is like.
   pub condition: Condition,
@@ -482,6 +485,7 @@ pub(crate) fn forecast_url(base: &str, latitude: f64, longitude: f64, units: Uni
   let units = match units {
     Units::Metric => "",
     Units::Imperial => "&temperature_unit=fahrenheit&wind_speed_unit=mph",
+    Units::MetricMs => "&wind_speed_unit=ms",
   };
   format!(
     "{base}?latitude={latitude:.4}&longitude={longitude:.4}\

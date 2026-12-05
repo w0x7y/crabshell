@@ -117,6 +117,15 @@ impl Logind {
     self.manager("Hibernate");
   }
 
+  /// Ends the shell's own session, as `loginctl terminate-session`
+  /// does: logind's `Terminate` on `session/auto`, which kills every
+  /// process in it, the shell included.
+  pub fn terminate_session(&self) {
+    if let Some(service) = &self.service {
+      service.call(SESSION_PATH, SESSION, "Terminate", ());
+    }
+  }
+
   /// Calls the manager's `method` with `interactive` true.
   fn manager(&self, method: &'static str) {
     if let Some(service) = &self.service {

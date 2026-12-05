@@ -863,10 +863,12 @@ Text::new(move || if sharing.get().is_empty() { "" } else { "sharing" }.to_owned
         <h2 id="sleep">Sleep and power</h2>
         <p>
           <code>cx.logind()</code> has <code>power_off()</code>,
-          <code>reboot()</code>, <code>suspend()</code> and
-          <code>hibernate()</code>, and <code>preparing_for_sleep()</code>, true
-          while the machine goes to sleep. A lock screen locks before suspend by
-          holding the sleep until its lock shows:
+          <code>reboot()</code>, <code>suspend()</code>,
+          <code>hibernate()</code> and <code>terminate_session()</code>, which
+          logs out as <code>loginctl terminate-session</code> does, and
+          <code>preparing_for_sleep()</code>, true while the machine goes to
+          sleep. A lock screen locks before suspend by holding the sleep until
+          its lock shows:
         </p>
         <pre><code class="rs">let logind = cx.logind();
 let sleeping = logind.preparing_for_sleep();
@@ -985,10 +987,11 @@ Row::new()
           <a href="https://open-meteo.com">Open-Meteo</a>, which needs no key.
           <code>Weather</code> has <code>current</code>, <code>hourly</code> for
           the next 24 hours and <code>daily</code> for the next 7 days, each
-          with a <code>Condition</code> and the temperature in °C, or °F with
-          <code>Units::Imperial</code>. <code>Location::Coordinates</code> takes
-          a latitude and longitude, and <code>Location::Place</code> a name it
-          looks up once.
+          with a <code>Condition</code>, the temperature in °C and wind in km/h.
+          <code>Units::Imperial</code> gives °F and mph, and
+          <code>Units::MetricMs</code> °C and m/s.
+          <code>Location::Coordinates</code> takes a latitude and longitude, and
+          <code>Location::Place</code> a name it looks up once.
         </p>
         <p>
           It fetches through the system's <code>curl</code> while a context that

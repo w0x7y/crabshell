@@ -110,6 +110,9 @@ fn urls_carry_the_units_and_an_escaped_place() {
     imperial.ends_with("&temperature_unit=fahrenheit&wind_speed_unit=mph"),
     "{imperial}"
   );
+  let metric_ms = forecast_url("https://x/f", 0.0, 0.0, Units::MetricMs);
+  assert!(metric_ms.ends_with("&wind_speed_unit=ms"), "{metric_ms}");
+  assert!(!metric_ms.contains("fahrenheit"));
   assert_eq!(
     geocoding_url("https://x/s", " Zürich, CH&x=1 "),
     "https://x/s?name=Z%C3%BCrich%2C%20CH%26x%3D1&count=1&language=en&format=json"
