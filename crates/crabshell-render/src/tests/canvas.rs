@@ -334,9 +334,9 @@ fn time_a_full_screen_canvas() {
     let window = scene.window(panel, 1920.0, 1080.0);
     let whole = (0..5)
       .map(|_| {
-        let start = std::time::Instant::now();
+        let start = super::cpu_time();
         scene.full(&window, scale);
-        start.elapsed().as_secs_f64() * 1000.0
+        (super::cpu_time() - start).as_secs_f64() * 1000.0
       })
       .fold(f64::INFINITY, f64::min);
     let mut history = DamageHistory::new();
@@ -346,9 +346,9 @@ fn time_a_full_screen_canvas() {
       .map(|step| {
         open.set(step as f32 / 30.0);
         scene.frame(&window);
-        let start = std::time::Instant::now();
+        let start = super::cpu_time();
         scene.draw(&window, &mut history, &mut buffer);
-        start.elapsed().as_secs_f64() * 1000.0
+        (super::cpu_time() - start).as_secs_f64() * 1000.0
       })
       .collect();
     times.sort_by(f64::total_cmp);
@@ -386,4 +386,77 @@ fn a_prepared_stroke_draws_as_tiny_skia_strokes_it() {
       }
     }
   }
+}
+
+#[test]
+fn a_canvas_tile_fills_only_the_pieces_in_its_rows() {
+  let mut scene = Scene::new();
+  let open = scene.cx.signal(0.5_f32);
+  let panel = scene.panel().child(frame(open));
+  let window = scene.window(panel, 1920.0, 1080.0);
+  scene.full(&window, 2.0);
+  let (prepared, filled) = scene.renderer.canvas_verbs();
+  // The frame's strokes cover all 2040 tiles at scale 2. Filled whole in
+  // each, a verb would be filled 2040 times; cut to each row of tiles,
+  // only the long sides and each piece's start reach every row.
+  let per_verb = filled as f64 / prepared as f64;
+  assert!(
+    per_verb < 2040.0 / 2.0,
+    "each verb filled {per_verb:.0} times"
+  );
+}
+
+/// A random path of `contours` pieces of lines and curves over a 300 by
+/// 300 area, some closed, from a seed.
+fn random_path(seed: &mut u64, contours: usize) -> tiny_skia::Path {
+  let mut next = move || {
+    *seed = seed
+      .wrapping_mul(6_364_136_223_846_793_005)
+      .wrapping_add(1_442_695_040_888_963_407);
+    ((*seed >> 33) as f32 / (1u64 << 31) as f32) * 300.0
+  };
+  let mut builder = tiny_skia::PathBuilder::new();
+  for contour in 0..contours {
+    builder.move_to(next(), next());
+    for step in 0..8 {
+      match (step + contour) % 3 {
+        0 => builder.line_to(next(), next()),
+        1 => builder.quad_to(next(), next(), next(), next()),
+        _ => builder.cubic_to(next(), next(), next(), next(), next(), next()),
+      }
+    }
+    if contour % 2 == 0 {
+      builder.close();
+    }
+  }
+  builder.finish().expect("a random path has points")
+}
+
+#[test]
+fn a_path_cut_to_a_tiles_rows_fills_as_the_whole_path_does() {
+  let mut seed = 7;
+  let mut cuts = 0;
+  for _ in 0..40 {
+    let path = random_path(&mut seed, 3);
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+      // Tiles across the path and past it, on and off whole pixels.
+      for (tx, ty) in [
+        (0.0, 0.0),
+        (-64.0, -128.0),
+        (-192.0, -64.0),
+        (-130.5, -300.25),
+        (-37.0, -500.0),
+        (20.0, -45.75),
+      ] {
+        let at = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, tx, ty);
+        let (cut, whole) = crate::draw::canvas::filled_both_ways(&path, at, 64);
+        cuts += 1;
+        assert!(
+          cut == whole,
+          "seed {seed} at scale {scale}, tile {tx}, {ty}"
+        );
+      }
+    }
+  }
+  assert_eq!(cuts, 40 * 5 * 6);
 }

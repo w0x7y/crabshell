@@ -27,6 +27,7 @@ mod golden;
 mod gpu;
 mod icons;
 mod images;
+mod ink;
 mod kept;
 mod large;
 mod looks;
@@ -181,6 +182,19 @@ impl Scene {
       .expect("the test's canvas fits");
     buffer
   }
+}
+
+/// The time this thread has run on a CPU, from the kernel's scheduler
+/// statistics, so a timing doesn't count the time other programs held
+/// the cores.
+fn cpu_time() -> std::time::Duration {
+  let stat = std::fs::read_to_string("/proc/thread-self/schedstat").expect("Linux keeps schedstat");
+  let nanos = stat
+    .split_whitespace()
+    .next()
+    .and_then(|ns| ns.parse().ok())
+    .expect("schedstat starts with the time run, in nanoseconds");
+  std::time::Duration::from_nanos(nanos)
 }
 
 /// The node at `path` under `root`, as a list of child indexes.

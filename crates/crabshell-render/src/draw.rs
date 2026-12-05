@@ -170,6 +170,10 @@ struct Work {
   gradient_pixels: std::cell::Cell<u64>,
   /// Canvas paths built and stroked.
   canvas_paths: u64,
+  /// Path verbs canvases prepared to fill, once a draw.
+  canvas_verbs_prepared: u64,
+  /// Path verbs canvases filled, in every tile.
+  canvas_verbs_filled: u64,
 }
 
 impl Renderer {
@@ -311,6 +315,16 @@ impl Renderer {
   #[cfg(test)]
   pub(crate) fn canvas_paths(&self) -> u64 {
     self.work.canvas_paths
+  }
+
+  /// The path verbs canvases prepared to fill once a draw, and filled in
+  /// every tile, so far, for tests.
+  #[cfg(test)]
+  pub(crate) fn canvas_verbs(&self) -> (u64, u64) {
+    (
+      self.work.canvas_verbs_prepared,
+      self.work.canvas_verbs_filled,
+    )
   }
 
   /// A renderer that looks icon names up in `bases` instead of the

@@ -4,7 +4,8 @@
 
 use crabshell_ui::{CanvasOp, CanvasView, Cap, Join, Paint, Path, PathCommand, Point, Style};
 use tiny_skia::{
-  FillRule, LineCap, LineJoin, Mask, PathBuilder, PathStroker, PixmapMut, StrokeDash, Transform,
+  FillRule, LineCap, LineJoin, Mask, PathBuilder, PathSegment, PathStroker, PixmapMut, StrokeDash,
+  Transform,
 };
 
 use super::gradient::Ramp;
@@ -39,12 +40,23 @@ impl Painter<'_> {
     // The ops live in the view for the whole draw, so their address
     // names this canvas; a layer may draw it at another scale.
     let key = (canvas.ops.as_ptr() as usize, scale.to_bits());
-    if !self.canvases.contains_key(&key) {
+    // Taken out while it paints, so each op can keep its cut for the
+    // next tile.
+    let mut ready = self.canvases.remove(&key).unwrap_or_else(|| {
       let prepared: Vec<_> = canvas.ops.iter().map(|op| prepare(op, at)).collect();
       self.work.canvas_paths += prepared.iter().flatten().count() as u64;
-      self.canvases.insert(key, prepared);
-    }
-    for (op, prepared) in canvas.ops.iter().zip(&self.canvases[&key]) {
+      self.work.canvas_verbs_prepared += prepared
+        .iter()
+        .flatten()
+        .map(|prepared| {
+          prepared
+            .filled()
+            .map_or(0, |path| path.verbs().len() as u64)
+        })
+        .sum::<u64>();
+      prepared
+    });
+    for (op, prepared) in canvas.ops.iter().zip(&mut ready) {
       let Some(prepared) = prepared else {
         continue;
       };
@@ -77,28 +89,32 @@ impl Painter<'_> {
       let Some(paint) = tiny_paint(paint, ramp.as_ref(), at) else {
         continue;
       };
-      paint_prepared(pixmap, prepared, &paint, at, &mask);
+      self.work.canvas_verbs_filled += paint_prepared(pixmap, prepared, &paint, at, &mask);
     }
+    self.canvases.insert(key, ready);
   }
 }
 
 /// Paints `prepared` into `pixmap` through `at` and `mask`, as tiny-skia's
-/// `fill_path` or `stroke_path` would its op.
+/// `fill_path` or `stroke_path` would its op, and gives the path verbs it
+/// filled.
 fn paint_prepared(
   pixmap: &mut PixmapMut<'_>,
-  Prepared { path, stroke }: &Prepared,
+  prepared: &mut Prepared,
   paint: &tiny_skia::Paint<'_>,
   at: Transform,
   mask: &Mask,
-) {
-  match stroke {
-    None => pixmap.fill_path(path, paint, FillRule::Winding, at, Some(mask)),
-    // As `stroke_path` fills a stroke over a pixel wide.
-    Some(Stroked::Outline(outline)) => {
-      pixmap.fill_path(outline, paint, FillRule::Winding, at, Some(mask));
-    }
-    Some(Stroked::Hairline(stroke)) => pixmap.stroke_path(path, paint, stroke, at, Some(mask)),
+) -> u64 {
+  if let Some(Stroked::Hairline(stroke)) = &prepared.stroke {
+    pixmap.stroke_path(&prepared.path, paint, stroke, at, Some(mask));
+    return 0;
   }
+  let Some(path) = prepared.cut_for(pixmap.height(), at) else {
+    return 0;
+  };
+  // A stroke over a pixel wide is filled as `stroke_path` fills it.
+  pixmap.fill_path(path, paint, FillRule::Winding, at, Some(mask));
+  path.verbs().len() as u64
 }
 
 /// A canvas stroke `op` drawn through `at` into a clear `size` pixmap,
@@ -116,8 +132,8 @@ pub(crate) fn stroked_both_ways(op: &CanvasOp, at: Transform, size: u32) -> (Vec
   };
   let paint = tiny_paint(&stroke.paint, None, at).expect("a test's paint is a color");
   let mut prepared = tiny_skia::Pixmap::new(size, size).expect("a test's size is positive");
-  if let Some(op) = prepare(op, at) {
-    paint_prepared(&mut prepared.as_mut(), &op, &paint, at, &mask);
+  if let Some(mut op) = prepare(op, at) {
+    paint_prepared(&mut prepared.as_mut(), &mut op, &paint, at, &mask);
   }
   let mut straight = tiny_skia::Pixmap::new(size, size).expect("a test's size is positive");
   if let (Some(path), Some(stroke)) = (build(path), tiny_stroke(stroke)) {
@@ -127,10 +143,130 @@ pub(crate) fn stroked_both_ways(op: &CanvasOp, at: Transform, size: u32) -> (Vec
 }
 
 /// A canvas op ready to paint into any tile of a draw at one scale: its
-/// path and, for a stroke, how tiny-skia draws it.
+/// path, for a stroke how tiny-skia draws it, and the part of what it
+/// fills that the last row of tiles needed.
 pub(super) struct Prepared {
   path: tiny_skia::Path,
   stroke: Option<Stroked>,
+  /// The rows it was cut for, as `at`'s vertical move and the pixmap's
+  /// height, and the cut, or `None` where the whole path is needed.
+  cut: Option<((u32, u32), Option<tiny_skia::Path>)>,
+}
+
+impl Prepared {
+  /// The path it fills: the outline of a stroke over a pixel wide, or
+  /// its own path. A hairline fills none.
+  fn filled(&self) -> Option<&tiny_skia::Path> {
+    match &self.stroke {
+      None => Some(&self.path),
+      Some(Stroked::Outline(outline)) => Some(outline),
+      Some(Stroked::Hairline(_)) => None,
+    }
+  }
+
+  /// What it fills in a pixmap `height` pixels tall drawn through `at`:
+  /// the [`cut`] for those rows, kept for the next tile in the row.
+  fn cut_for(&mut self, height: u32, at: Transform) -> Option<&tiny_skia::Path> {
+    let rows = (at.ty.to_bits(), height);
+    if self.cut.as_ref().is_none_or(|(kept, _)| *kept != rows) {
+      // A pixel's margin past the rows, so rounding can't drop a piece
+      // tiny-skia would have kept. `at` scales by more than 0.
+      let top = (-1.0 - at.ty) / at.sy;
+      let bottom = (height as f32 + 1.0 - at.ty) / at.sy;
+      let cut = cut(self.filled()?, top, bottom);
+      self.cut = Some((rows, cut));
+    }
+    let part = self.cut.as_ref().and_then(|(_, cut)| cut.as_ref());
+    part.or(self.filled())
+  }
+}
+
+/// `path` without the pieces wholly above `top` or wholly below `bottom`,
+/// or `None` when it has none. A filled tile cuts a big path's edges to
+/// its own rows: tiny-skia's edge clipper drops each such piece without
+/// an edge, and each run of them becomes a line to where it ends, which
+/// it drops too, so every contour still closes where it did. That line's
+/// end lies past the rows, so tiny-skia still clips the cut path, and its
+/// edges and pixels are the same.
+fn cut(path: &tiny_skia::Path, top: f32, bottom: f32) -> Option<tiny_skia::Path> {
+  let bounds = path.bounds();
+  if bounds.top() >= top && bounds.bottom() <= bottom {
+    return None;
+  }
+  let off = |ys: &[f32]| ys.iter().all(|&y| y < top) || ys.iter().all(|&y| y > bottom);
+  let mut builder = PathBuilder::new();
+  // Where the path is, and where a run left out ends.
+  let mut at = tiny_skia::Point::zero();
+  let mut skipped = None;
+  let mut any = false;
+  let end_run = |builder: &mut PathBuilder, skipped: &mut Option<tiny_skia::Point>| {
+    if let Some(end) = skipped.take() {
+      builder.line_to(end.x, end.y);
+    }
+  };
+  for segment in path.segments() {
+    let (ys, to): (&[f32], _) = match segment {
+      PathSegment::MoveTo(to) => {
+        end_run(&mut builder, &mut skipped);
+        builder.move_to(to.x, to.y);
+        at = to;
+        continue;
+      }
+      PathSegment::Close => {
+        end_run(&mut builder, &mut skipped);
+        builder.close();
+        continue;
+      }
+      PathSegment::LineTo(to) => (&[at.y, to.y], to),
+      PathSegment::QuadTo(control, to) => (&[at.y, control.y, to.y], to),
+      PathSegment::CubicTo(first, second, to) => (&[at.y, first.y, second.y, to.y], to),
+    };
+    at = to;
+    if off(ys) {
+      skipped = Some(to);
+      any = true;
+      continue;
+    }
+    end_run(&mut builder, &mut skipped);
+    match segment {
+      PathSegment::QuadTo(control, to) => builder.quad_to(control.x, control.y, to.x, to.y),
+      PathSegment::CubicTo(first, second, to) => {
+        builder.cubic_to(first.x, first.y, second.x, second.y, to.x, to.y);
+      }
+      _ => builder.line_to(to.x, to.y),
+    }
+  }
+  end_run(&mut builder, &mut skipped);
+  if !any {
+    return None;
+  }
+  builder.finish()
+}
+
+/// `path` filled through `at` into a clear `size` pixmap whole and cut to
+/// its rows as a canvas's tile cuts it, for tests.
+#[cfg(test)]
+pub(crate) fn filled_both_ways(
+  path: &tiny_skia::Path,
+  at: Transform,
+  size: u32,
+) -> (Vec<u8>, Vec<u8>) {
+  let paint = tiny_skia::Paint {
+    anti_alias: true,
+    ..tiny_skia::Paint::default()
+  };
+  let mut prepared = Prepared {
+    path: path.clone(),
+    stroke: None,
+    cut: None,
+  };
+  let mut cut = tiny_skia::Pixmap::new(size, size).expect("a test's size is positive");
+  if let Some(part) = prepared.cut_for(size, at) {
+    cut.fill_path(part, &paint, FillRule::Winding, at, None);
+  }
+  let mut whole = tiny_skia::Pixmap::new(size, size).expect("a test's size is positive");
+  whole.fill_path(path, &paint, FillRule::Winding, at, None);
+  (cut.take(), whole.take())
 }
 
 /// A stroke as tiny-skia's `stroke_path` draws it at a scale.
@@ -169,7 +305,11 @@ fn prepare(op: &CanvasOp, at: Transform) -> Option<Prepared> {
       (path, Some(stroked))
     }
   };
-  Some(Prepared { path, stroke })
+  Some(Prepared {
+    path,
+    stroke,
+    cut: None,
+  })
 }
 
 /// `paint` as tiny-skia's, a gradient from `ramp`, laid over the box as a
