@@ -30,6 +30,7 @@ use crate::keyed::KeyedSlot;
 use crate::prop::{IntoProp, Prop, PropKind};
 use crate::region::Region;
 use crate::screencopy::CaptureNode;
+use crate::scroll::PIXELS_PER_NOTCH;
 use crate::scrolling::Motion;
 use crate::style::{Color, Padding, Property, Style};
 use crate::text::TextNode;
@@ -282,6 +283,8 @@ pub(crate) struct ScrollNode {
   pub(crate) repeat: Option<(Timer, Timer)>,
   /// What `ensure_visible` and a wheel's notch glide over.
   pub(crate) transition: Transition,
+  /// Logical pixels a wheel's notch scrolls.
+  pub(crate) wheel_step: f32,
   /// The rectangle of the child kept in view, in its own coordinates.
   pub(crate) reveal: Option<Rect>,
 }
@@ -1095,6 +1098,7 @@ impl Tree {
           moving: props.moving.take(),
           repeat: None,
           transition: Transition::new(0),
+          wheel_step: PIXELS_PER_NOTCH,
           reveal: None,
         }))
       }
@@ -1392,6 +1396,13 @@ impl Tree {
             });
           },
         );
+        self.bind_opt(id, props.wheel_step, "wheel_step", |tree, id, value| {
+          tree.update_scroll(id, |scroll| {
+            let positive = value.is_finite() && value > 0.0;
+            scroll.wheel_step = if positive { value } else { PIXELS_PER_NOTCH };
+            Change::None
+          });
+        });
         self.bind_opt(
           id,
           props.ensure_visible,

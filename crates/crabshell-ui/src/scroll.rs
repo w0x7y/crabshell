@@ -37,6 +37,7 @@ pub(crate) struct ScrollProps {
   pub(crate) mouse_drag: Option<Prop<bool>>,
   pub(crate) scroll_bar: Option<Prop<Option<Style>>>,
   pub(crate) transition: Option<Prop<Transition>>,
+  pub(crate) wheel_step: Option<Prop<f32>>,
   pub(crate) ensure_visible: Option<Prop<Option<Rect>>>,
   /// What a list moved the offset by to keep the rows shown still, which
   /// a fling takes as its own motion rather than a write that stops it.
@@ -77,6 +78,7 @@ impl ScrollView {
         mouse_drag: None,
         scroll_bar: None,
         transition: None,
+        wheel_step: None,
         ensure_visible: None,
         shifts: None,
         moving: None,
@@ -191,6 +193,18 @@ impl ScrollView {
   /// stops it where it is. Instant by default.
   pub fn scroll_transition(mut self, transition: impl IntoProp<Transition>) -> ScrollView {
     self.scroll.transition = Some(transition.into_prop());
+    self
+  }
+
+  /// How many logical pixels one notch of a mouse wheel scrolls, 48 by
+  /// default, so a list of 40-pixel rows can move one row a notch. A
+  /// [`scroll_transition`](Self::scroll_transition) glides each notch
+  /// that far, and notches during a glide add up. A horizontal view
+  /// steps this far sideways for a wheel turned up or down too. A
+  /// touchpad's motion is never scaled. A step that isn't a positive
+  /// number scrolls 48.
+  pub fn wheel_step(mut self, pixels: impl IntoProp<f32>) -> ScrollView {
+    self.scroll.wheel_step = Some(pixels.into_prop());
     self
   }
 

@@ -11,7 +11,6 @@ use crabshell_reactive::{Owner, Signal, untrack};
 use crate::animation::{self, Spring, Transition};
 use crate::geometry::{Point, Rect};
 use crate::input::{DRAG_THRESHOLD, Pointer, ScrollSource, Wheel, WheelAxis, local};
-use crate::scroll::PIXELS_PER_NOTCH;
 use crate::tree::{Axis, Change, Node, NodeId, NodeKind, ScrollNode, Tree};
 
 /// How fast a fling slows, in logical pixels a second each second: Qt's
@@ -345,12 +344,12 @@ impl ScrollNode {
   }
 
   /// How far `wheel` scrolls this view, in logical pixels along x and y: a
-  /// wheel's notches 48 pixels each, else a touchpad's pixels. A view
+  /// wheel's notches `wheel_step` pixels each, else a touchpad's pixels. A view
   /// scrolling only sideways takes a turned wheel when there is no
   /// sideways scrolling.
   pub(crate) fn wheel_pixels(&self, wheel: Wheel) -> Option<Point> {
     let notched = |axis: WheelAxis| {
-      (axis.notches != 0.0 && axis.notches.is_finite()).then_some(axis.notches * PIXELS_PER_NOTCH)
+      (axis.notches != 0.0 && axis.notches.is_finite()).then_some(axis.notches * self.wheel_step)
     };
     let smooth =
       |axis: WheelAxis| (axis.pixels != 0.0 && axis.pixels.is_finite()).then_some(axis.pixels);

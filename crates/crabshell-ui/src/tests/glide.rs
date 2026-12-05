@@ -171,3 +171,91 @@ fn a_panicking_ensure_visible_or_scroll_transition_is_logged_with_its_path() {
   }
   assert_eq!(offset.get(), 48.0, "the wheel still scrolls, at once");
 }
+
+#[test]
+fn wheel_step_sets_how_far_a_notch_scrolls_and_glides_add_up() {
+  let mut h = Harness::new();
+  let (offset, show) = (h.cx.signal(0.0), h.cx.signal(None));
+  let window = view(&mut h, offset, show, |view| view.wheel_step(20.0));
+  window.pointer_motion(Point::new(10.0, 10.0));
+  window.pointer_scroll(wheel(120));
+  h.frame(&window);
+  assert_eq!(offset.get(), 20.0, "one icon a notch");
+  window.pointer_scroll(wheel(-60));
+  h.frame(&window);
+  assert_eq!(offset.get(), 10.0, "half a notch, half a step");
+
+  let mut h = Harness::new();
+  let offset = h.cx.signal(0.0);
+  let step = h.cx.signal(20.0);
+  let column = (0..30).fold(Column::new(), |column, _| {
+    column.child(Icon::new("x").size(20))
+  });
+  let scroll = ScrollView::new(column)
+    .offset(offset)
+    .scroll_transition(GLIDE)
+    .wheel_step(move || step.get())
+    .style(Style::new().width(20.0).height(50.0));
+  let row = Row::new().align(Align::Start).child(scroll);
+  let window = h.window(h.panel().child(row), 100.0, 100.0);
+  window.pointer_motion(Point::new(10.0, 10.0));
+  window.pointer_scroll(wheel(120));
+  let start = Instant::now();
+  tick(&mut h, &window, start, 0);
+  // A second notch during the glide goes on from where it was going.
+  window.pointer_scroll(wheel(120));
+  tick(&mut h, &window, start, 20);
+  tick(&mut h, &window, start, 400);
+  assert_eq!(offset.get(), 40.0);
+  step.set(30.0);
+  h.frame(&window);
+  window.pointer_scroll(wheel(120));
+  tick(&mut h, &window, start, 420);
+  tick(&mut h, &window, start, 800);
+  assert_eq!(offset.get(), 70.0, "a closure is read again as it changes");
+  assert!(!animating());
+}
+
+#[test]
+fn a_horizontal_view_steps_sideways_for_a_turned_wheel() {
+  let mut h = Harness::new();
+  let offset = h.cx.signal(0.0);
+  let row = (0..30).fold(Row::new(), |row, _| row.child(Icon::new("x").size(20)));
+  let scroll = ScrollView::new(row)
+    .horizontal(true)
+    .offset(offset)
+    .wheel_step(20.0)
+    .style(Style::new().width(50.0).height(20.0));
+  let window = h.window(
+    h.panel()
+      .child(Row::new().align(Align::Start).child(scroll)),
+    100.0,
+    100.0,
+  );
+  window.pointer_motion(Point::new(10.0, 10.0));
+  window.pointer_scroll(wheel(240));
+  h.frame(&window);
+  assert_eq!(offset.get(), 40.0, "two notches, two icons along");
+}
+
+#[test]
+fn a_panicking_wheel_step_is_logged_and_a_notch_scrolls_48() {
+  let mut h = Harness::new();
+  let offset = h.cx.signal(0.0);
+  let logs = capture_logs(|| {
+    let column = (0..30).fold(Column::new(), |column, _| {
+      column.child(Icon::new("x").size(20))
+    });
+    let view = ScrollView::new(column)
+      .offset(offset)
+      .wheel_step(|| -> f32 { panic!("step failure") })
+      .style(Style::new().width(20.0).height(50.0));
+    let row = Row::new().align(Align::Start).child(view);
+    let window = h.window(h.panel().child(row), 100.0, 100.0);
+    window.pointer_motion(Point::new(10.0, 10.0));
+    window.pointer_scroll(wheel(120));
+  });
+  let path = "PanelWindow[DP-1]/Row/ScrollView[0].wheel_step";
+  assert!(logs.contains(path), "{logs}");
+  assert_eq!(offset.get(), 48.0);
+}
