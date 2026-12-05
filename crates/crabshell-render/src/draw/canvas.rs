@@ -146,7 +146,7 @@ impl Painter<'_> {
             side.min(x1 - cell_x) + 2 * reach,
             side.min(y1 - cell_y) + 2 * reach,
           );
-          let cast = self.cast_path(&prepared.path, layer, blur);
+          let cast = self.cast_path(&prepared.path, prepared.rule, layer, blur);
           prepared.casts.insert((column, row), cast);
         }
         let Some(Some(cast)) = prepared.casts.get(&(column, row)) else {
@@ -165,6 +165,7 @@ impl Painter<'_> {
   fn cast_path(
     &mut self,
     path: &tiny_skia::Path,
+    rule: FillRule,
     (left, top, width, height): (i64, i64, i64, i64),
     blur: f32,
   ) -> Option<Cast> {
@@ -173,7 +174,7 @@ impl Painter<'_> {
     self.work.layer_pixels += u64::from(width) * u64::from(height);
     let scale = self.grid.scale;
     let at = Transform::from_row(scale, 0.0, 0.0, scale, -left as f32, -top as f32);
-    layer.fill_path(path, FillRule::Winding, true, at);
+    layer.fill_path(path, rule, true, at);
     let size = (left, top, width as usize, height as usize);
     Some(self.blurred(layer.take(), size, blur))
   }
@@ -193,11 +194,12 @@ fn paint_prepared(
     pixmap.stroke_path(&prepared.path, paint, stroke, at, Some(mask));
     return 0;
   }
+  let rule = prepared.rule;
   let Some(path) = prepared.cut_for(pixmap.height(), at) else {
     return 0;
   };
   // A stroke over a pixel wide is filled as `stroke_path` fills it.
-  pixmap.fill_path(path, paint, FillRule::Winding, at, Some(mask));
+  pixmap.fill_path(path, paint, rule, at, Some(mask));
   path.verbs().len() as u64
 }
 
@@ -231,6 +233,9 @@ pub(crate) fn stroked_both_ways(op: &CanvasOp, at: Transform, size: u32) -> (Vec
 /// fills that the last row of tiles needed.
 pub(super) struct Prepared {
   path: tiny_skia::Path,
+  /// The rule it fills by: the path's for a fill or shadow, nonzero for
+  /// a stroke's outline.
+  rule: FillRule,
   stroke: Option<Stroked>,
   /// The rows it was cut for, as `at`'s vertical move and the pixmap's
   /// height, and the cut, or `None` where the whole path is needed.
@@ -344,6 +349,7 @@ pub(crate) fn filled_both_ways(
   };
   let mut prepared = Prepared {
     path: path.clone(),
+    rule: FillRule::Winding,
     stroke: None,
     cut: None,
     casts: HashMap::new(),
@@ -393,8 +399,17 @@ fn prepare(op: &CanvasOp, at: Transform) -> Option<Prepared> {
       (path, Some(stroked))
     }
   };
+  let rule = match op {
+    CanvasOp::Fill(path, _) | CanvasOp::Shadow(path, ..)
+      if path.rule() == crabshell_ui::FillRule::EvenOdd =>
+    {
+      FillRule::EvenOdd
+    }
+    _ => FillRule::Winding,
+  };
   Some(Prepared {
     path,
+    rule,
     stroke,
     cut: None,
     casts: HashMap::new(),

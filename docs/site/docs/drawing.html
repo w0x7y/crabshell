@@ -156,12 +156,15 @@ let ring = Canvas::new(move |pen| {
           <code>Path::rounded_polygon_corners(&amp;[(point, radius)])</code>
           gives each corner its own radius. <code>a.append(&amp;b)</code> adds
           <code>b</code>'s pieces after <code>a</code>'s, each starting its own.
-          Fills use the nonzero rule, so for a ring append an inset copy wound
-          the other way, such as the same corners reversed:
+          A fill covers what the nonzero rule says, so a piece inside another
+          fills unless it winds the other way;
+          <code>.fill_rule(FillRule::EvenOdd)</code> makes it a hole either way,
+          as Qt's fill rule does. <code>Pen::shadow</code> follows the rule too,
+          and strokes ignore it.
         </p>
-        <pre><code class="rs">let inner: Vec&lt;(Point, f32)&gt; = inset.iter().rev().copied().collect();
-let ring = Path::rounded_polygon_corners(&amp;outline)
-  .append(&amp;Path::rounded_polygon_corners(&amp;inner));
+        <pre><code class="rs">let ring = Path::rounded_polygon_corners(&amp;outline)
+  .append(&amp;Path::rounded_polygon_corners(&amp;inset))
+  .fill_rule(FillRule::EvenOdd);
 pen.fill(&amp;ring, ACCENT);</code></pre>
         <p>
           <code>length()</code>, <code>sample(t)</code> and

@@ -112,6 +112,22 @@ pub enum PathCommand {
 #[must_use]
 pub struct Path {
   commands: Vec<PathCommand>,
+  rule: FillRule,
+}
+
+/// Which points a [`Path`] covers when filled, as Qt's `Qt::FillRule`
+/// says. A stroke ignores it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FillRule {
+  /// Inside where the pieces wind around the point other than zero times
+  /// on balance, so a piece inside another fills unless it winds the
+  /// other way.
+  #[default]
+  Nonzero,
+  /// Inside where a line from the point out crosses the outline an odd
+  /// number of times, so a piece inside another is a hole whichever way
+  /// it winds.
+  EvenOdd,
 }
 
 impl Path {
@@ -160,11 +176,23 @@ impl Path {
     self.with(PathCommand::Close)
   }
 
+  /// Fills it by `rule`, [`FillRule::Nonzero`] until set.
+  pub fn fill_rule(mut self, rule: FillRule) -> Path {
+    self.rule = rule;
+    self
+  }
+
+  /// The rule it fills by.
+  pub fn rule(&self) -> FillRule {
+    self.rule
+  }
+
   /// Adds `other`'s pieces after this path's, as Qt's
-  /// `QPainterPath::addPath` does. Its first piece starts where it would
-  /// alone, never joined to this path's last. A fill uses the nonzero
-  /// rule, so for a ring wind the inner piece the other way, such as a
-  /// rounded polygon with its corners in reverse order.
+  /// `QPainterPath::addPath` does, keeping this path's fill rule. Its
+  /// first piece starts where it would alone, never joined to this path's
+  /// last. A ring is an outline with an inset copy appended, filled by
+  /// [`FillRule::EvenOdd`], or by the nonzero rule with the inset wound
+  /// the other way.
   pub fn append(mut self, other: &Path) -> Path {
     // A close before anything is drawn closes nothing alone.
     let rest = other

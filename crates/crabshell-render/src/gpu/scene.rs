@@ -1276,7 +1276,7 @@ impl Encoder<'_, '_> {
         CanvasOp::Shadow(path, blur, color) => {
           if let Some(bez) = build_canvas_path(path) {
             let key = format!("{node}/shadow[{index}]");
-            self.canvas_shadow(&bez, (*blur, *color), at, area, &key);
+            self.canvas_shadow(&bez, fill_rule(path), (*blur, *color), at, area, &key);
           }
           continue;
         }
@@ -1299,7 +1299,7 @@ impl Encoder<'_, '_> {
         CanvasOp::Fill(..) | CanvasOp::Shadow(..) => {
           self
             .scene
-            .fill(Fill::NonZero, at, &brush, brush_transform, &bez);
+            .fill(fill_rule(path), at, &brush, brush_transform, &bez);
         }
         CanvasOp::Stroke(_, stroke) => {
           if stroke.width <= 0.0 || !stroke.width.is_finite() {
@@ -1342,6 +1342,7 @@ impl Encoder<'_, '_> {
   fn canvas_shadow(
     &mut self,
     bez: &BezPath,
+    rule: Fill,
     (blur, color): (f32, crabshell_ui::Color),
     at: Affine,
     area: KurboRect,
@@ -1355,7 +1356,7 @@ impl Encoder<'_, '_> {
     }
     let mut sub_scene = Scene::new();
     sub_scene.fill(
-      Fill::NonZero,
+      rule,
       Affine::translate((-cast.x0, -cast.y0)) * at,
       &Brush::Solid(to_peniko_color(crabshell_ui::Color::rgb(255, 255, 255))),
       None,
@@ -1804,6 +1805,14 @@ fn corner_pts(rect: KurboRect, corners: Corners, index: usize) -> [Point; 4] {
 }
 
 /// `rect`'s edges as `[left, top, right, bottom]`, as the border pieces
+/// vello's fill rule for a canvas path's.
+fn fill_rule(path: &crabshell_ui::Path) -> Fill {
+  match path.rule() {
+    crabshell_ui::FillRule::Nonzero => Fill::NonZero,
+    crabshell_ui::FillRule::EvenOdd => Fill::EvenOdd,
+  }
+}
+
 /// take them.
 fn ltrb(rect: KurboRect) -> sides::Area {
   [rect.x0, rect.y0, rect.x1, rect.y1].map(|edge| edge as f32)

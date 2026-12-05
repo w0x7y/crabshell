@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use crabshell_ui::{
-  Align, BorderSide, Canvas, Color, Column, Dither, IconPixels, IconSource, Image, PanelWindow,
-  Path, Point, Quarter, Region, Row, Shadow, Stroke, Style, Text,
+  Align, BorderSide, Canvas, Color, Column, Dither, FillRule, IconPixels, IconSource, Image,
+  PanelWindow, Path, Point, Quarter, Region, Row, Shadow, Stroke, Style, Text,
 };
 
 use super::{Scene, assert_golden};
@@ -307,6 +307,53 @@ fn appended_ring() {
     scene
       .panel()
       .style(Style::new().background(Color::hex("#1e1e2e")))
+      .child(Row::new().padding(2, 2).align(Align::Start).child(canvas))
+  });
+}
+
+/// The fill rules: a pentagram filled by the nonzero rule and by the
+/// even-odd one, whose middle stays open, and a ring of two pieces wound
+/// the same way, even-odd, over a shadow that follows the same rule.
+#[test]
+fn even_odd_fills() {
+  check_within("even_odd_fills", (190.0, 64.0), 0.02, |scene| {
+    let p = Point::new;
+    let canvas = Canvas::new(move |pen| {
+      let star = |x: f32| {
+        let point = |index: usize| {
+          let angle = (index as f32 * 144.0 - 90.0).to_radians();
+          p(x + 28.0 * angle.cos(), 32.0 + 28.0 * angle.sin())
+        };
+        (1..5)
+          .fold(Path::new().move_to(point(0)), |path, index| {
+            path.line_to(point(index))
+          })
+          .close()
+      };
+      pen.fill(&star(32.0), Color::hex("#89b4fa"));
+      pen.fill(
+        &star(94.0).fill_rule(FillRule::EvenOdd),
+        Color::hex("#89b4fa"),
+      );
+      let square = |side: f32| {
+        let corner = |x: f32, y: f32| (p(156.0 + x * side, 30.0 + y * side), 4.0);
+        Path::rounded_polygon_corners(&[
+          corner(-1.0, -1.0),
+          corner(1.0, -1.0),
+          corner(1.0, 1.0),
+          corner(-1.0, 1.0),
+        ])
+      };
+      let ring = square(24.0)
+        .append(&square(14.0))
+        .fill_rule(FillRule::EvenOdd);
+      pen.shadow(&ring, 4.0, Color::rgba(0, 0, 0, 200));
+      pen.fill(&ring, Color::hex("#a6e3a1"));
+    })
+    .style(Style::new().width(186.0).height(60.0));
+    scene
+      .panel()
+      .style(Style::new().background(Color::hex("#585b70")))
       .child(Row::new().padding(2, 2).align(Align::Start).child(canvas))
   });
 }

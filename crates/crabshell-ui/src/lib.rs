@@ -114,7 +114,7 @@ pub use animation::{
   Animate, Animation, AnimationController, Easing, PathAnimation, Spring, Step, Transition,
   advance_animations, animating,
 };
-pub use canvas::{Canvas, CanvasOp, Cap, Join, Paint, Path, PathCommand, Pen, Stroke};
+pub use canvas::{Canvas, CanvasOp, Cap, FillRule, Join, Paint, Path, PathCommand, Pen, Stroke};
 pub use capture::Capture;
 #[doc(hidden)]
 pub use capture::{deliver_capture, wanted_captures};

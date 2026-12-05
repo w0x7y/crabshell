@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use super::{Counter, Harness, capture_logs, node_at};
 use crate::{
-  Canvas, CanvasOp, Color, Content, Paint, Path, PathCommand, Point, Rect, Row, ShaderEffect, Size,
-  Stroke, Style, Text, Window,
+  Canvas, CanvasOp, Color, Content, FillRule, Paint, Path, PathCommand, Point, Rect, Row,
+  ShaderEffect, Size, Stroke, Style, Text, Window,
 };
 
 const RED: Color = Color::rgb(255, 0, 0);
@@ -714,6 +714,20 @@ fn append_adds_the_other_paths_pieces_each_starting_its_own() {
       .count(),
     2
   );
+}
+
+#[test]
+fn a_path_fills_by_the_nonzero_rule_unless_it_says_even_odd() {
+  let square = Path::rect(Rect::new(0.0, 0.0, 10.0, 10.0));
+  assert_eq!(square.rule(), FillRule::Nonzero);
+  let odd = square.clone().fill_rule(FillRule::EvenOdd);
+  assert_eq!(odd.rule(), FillRule::EvenOdd);
+  assert_eq!(odd.commands(), square.commands());
+  // The rule is part of the drawing, so changing it repaints.
+  assert_ne!(odd, square);
+  // An appended path keeps the rule of the one it is added to.
+  assert_eq!(odd.clone().append(&square).rule(), FillRule::EvenOdd);
+  assert_eq!(square.append(&odd).rule(), FillRule::Nonzero);
 }
 
 /// The wallpaper's outline on a 1920 by 1080 frame, clockwise, with a
