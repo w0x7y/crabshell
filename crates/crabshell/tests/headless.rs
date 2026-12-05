@@ -838,6 +838,31 @@ fn a_hot_edge_runs_on_the_top_pixel_at_each_scale_and_lets_the_bar_be_clicked() 
   }
 }
 
+#[test]
+#[ignore = "needs headless Sway"]
+fn output_info_follows_a_scale_change() {
+  let sway = Sway::start();
+  let info = Rc::new(Cell::new(None));
+  let held = Rc::clone(&info);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    held.set(Some(cx.output_info("HEADLESS-1")));
+  })
+  .expect("the root closure runs");
+  let info = info.take().expect("root ran");
+  let size = move || {
+    info
+      .get_untracked()
+      .map(|info| (info.width, info.height, info.fractional_scale))
+  };
+  run_until(&mut shell, "HEADLESS-1", |_| size().is_some());
+  sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1.5"]);
+  run_until(&mut shell, "the new scale", |_| {
+    size() == Some((1280, 720, 1.5))
+  });
+  sway.msg(&["output", "HEADLESS-1", "mode", "1920x1080", "scale", "1"]);
+  run_until(&mut shell, "scale 1", |_| size() == Some((1920, 1080, 1.0)));
+}
+
 /// Headless outputs have no gamma, so Sway may refuse it; either way the
 /// tint goes out once and nothing wakes the shell after.
 #[test]
@@ -6882,10 +6907,7 @@ fn a_1080p_wallpaper_crossfade_holds_both_pictures_only_while_it_runs() {
   let start = first.clone();
   let mut shell = Shell::new(sway.connect(), move |cx| {
     let wallpaper = cx.signal(Some(start.clone()));
-    let outputs = cx.outputs();
-    cx.per_output(move |cx, output| {
-      dashboard::wallpaper_window(cx, output, outputs, wallpaper.read_only())
-    });
+    cx.per_output(move |cx, output| dashboard::wallpaper_window(cx, output, wallpaper.read_only()));
     into.set(Some(wallpaper));
   })
   .expect("the root closure runs");

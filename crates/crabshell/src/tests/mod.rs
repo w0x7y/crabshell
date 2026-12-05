@@ -14,6 +14,7 @@ mod icon_theme;
 mod ipc;
 mod logging;
 mod night_light;
+mod outputs;
 mod per_output;
 mod persist;
 mod placement;

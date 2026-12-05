@@ -278,13 +278,25 @@
           <code>height</code>, <code>width_mm</code>, <code>height_mm</code> and
           <code>transform</code>.
         </p>
-        <pre><code class="rs">let outputs = cx.outputs();
-let name = output.name();
-// A wallpaper sized to its monitor.
-let size = cx.memo(move || {
-  outputs.with(|all| {
-    all.iter().find(|info| info.name == name).map(|info| (info.width, info.height))
-  })
+        <p>
+          <code>cx.output_info(name)</code> gives one of them by name, a value
+          or a closure, as a memo that is <code>None</code> while there is no
+          such monitor.
+        </p>
+        <pre><code class="rs">// A wallpaper sized to its monitor.
+let info = cx.output_info(output.name());
+let size = move || info.with(|info| info.as_ref().map(|info| (info.width, info.height)));</code></pre>
+        <p>
+          <code>cx.focused_output()</code> names the monitor with the keyboard
+          focus, where a dialog or an OSD belongs. It reads the focused monitor
+          from Hyprland, niri or Sway, and elsewhere the monitor of the focused
+          window.
+        </p>
+        <pre><code class="rs">let focused = cx.focused_output();
+cx.per_output(move |_cx, output| {
+  let name = output.name();
+  let here = move || focused.get().as_deref() == Some(name.as_str());
+  PanelWindow::new(output).child(Text::new("focused").visible(here))
 });</code></pre>
         <h2 id="floating">Floating windows</h2>
         <p>

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use calloop::generic::Generic;
 use calloop::{Interest, Mode};
-use crabshell_reactive::{Owner, ReadSignal, Runtime, Signal, untrack};
+use crabshell_reactive::{Memo, Owner, ReadSignal, Runtime, Signal, untrack};
 use crabshell_render::IconLookup;
 use crabshell_services::{DesktopEntry, Notification, ServicesExt, Sway};
 use crabshell_ui::{
@@ -1123,6 +1123,43 @@ pub trait ShellExt {
   /// ```
   fn outputs(&self) -> ReadSignal<Vec<OutputInfo>>;
 
+  /// One output of [`outputs`](Self::outputs) by name, a value or a
+  /// closure: its size, place and scale in logical pixels, or `None`
+  /// while there is no such output. The memo goes with this context.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// fn bar(cx: &Cx, output: &Output) -> PanelWindow {
+  ///     let info = cx.output_info(output.name());
+  ///     let width = move || info.with(|info| info.as_ref().map_or(1920, |info| info.width));
+  ///     PanelWindow::new(output).child(Text::new(move || format!("{} px wide", width())))
+  /// }
+  /// ```
+  #[track_caller]
+  fn output_info(&self, name: impl IntoProp<String>) -> Memo<Option<OutputInfo>>;
+
+  /// The name of the output that has the keyboard focus, where a dialog
+  /// or an OSD shows: the focused monitor on Hyprland, the focused
+  /// workspace's output on niri and Sway, read from the compositor's IPC,
+  /// and elsewhere the first output of the window
+  /// `wlr-foreign-toplevel-management` says is focused. `None` until the
+  /// compositor says, and while no window has the focus elsewhere.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// crabshell::run(|cx| {
+  ///     let focused = cx.focused_output();
+  ///     cx.per_output(move |_cx, output| {
+  ///         let name = output.name();
+  ///         let here = move || focused.get().as_deref() == Some(name.as_str());
+  ///         PanelWindow::new(output).child(Text::new("focused").visible(here))
+  ///     });
+  /// });
+  /// ```
+  fn focused_output(&self) -> Memo<Option<String>>;
+
   /// Shows `window`, a floating window, for as long as this context
   /// lives: when its owner is disposed, the window goes. Its `visible`
   /// shows and hides it meanwhile.
@@ -1741,6 +1778,21 @@ impl ShellExt for Cx {
         self.signal(Vec::new()).read_only()
       }
     }
+  }
+
+  #[track_caller]
+  fn output_info(&self, name: impl IntoProp<String>) -> Memo<Option<OutputInfo>> {
+    let at = Location::caller();
+    let (outputs, name) = (self.outputs(), name.into_prop().shared());
+    let info = self.memo(move || {
+      let name = name();
+      outputs.with(|all| all.iter().find(|info| info.name == name).cloned())
+    });
+    info.named(format!("cx.output_info (called at {at})"))
+  }
+
+  fn focused_output(&self) -> Memo<Option<String>> {
+    crate::desktop::focused_output(self, crate::desktop::Ipc::from_env())
   }
 
   fn floating(&self, window: FloatingWindow) {

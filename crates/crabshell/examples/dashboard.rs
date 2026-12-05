@@ -134,8 +134,7 @@ pub fn shell(cx: &Cx, feeds: Feeds) {
     wallpaper.set(Some(wallpaper_path(args)?));
     Ok(String::new())
   });
-  let outputs = cx.outputs();
-  cx.per_output(move |cx, output| wallpaper_window(cx, output, outputs, wallpaper.read_only()));
+  cx.per_output(move |cx, output| wallpaper_window(cx, output, wallpaper.read_only()));
 
   let shown = cx.signal(true);
   cx.ipc("dashboard", "toggle", move |_| {
@@ -204,15 +203,13 @@ pub fn dashboard(cx: &Cx, shown: ReadSignal<bool>, feeds: Feeds) {
 pub fn wallpaper_window(
   cx: &Cx,
   output: &Output,
-  outputs: ReadSignal<Vec<OutputInfo>>,
   wallpaper: ReadSignal<Option<PathBuf>>,
 ) -> PanelWindow {
-  let name = output.name();
+  let info = cx.output_info(output.name());
   let size = cx.memo(move || {
-    outputs.with(|outputs| {
-      outputs
-        .iter()
-        .find(|info| info.name == name)
+    info.with(|info| {
+      info
+        .as_ref()
         .map_or((0, 0), |info| (info.width, info.height))
     })
   });

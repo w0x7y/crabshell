@@ -89,6 +89,15 @@ impl State {
     }
   }
 
+  /// Says window `name` is now on the `index`th output, `FAKE-1` first.
+  #[allow(dead_code, reason = "only crabshell's tests use it")]
+  pub fn enter_output(&mut self, name: &str, index: usize) {
+    let window = self.foreign.windows.iter().find(|(ours, ..)| ours == name);
+    let (_, toplevel, _) = window.expect("an open window");
+    toplevel.output_enter(&self.outputs[index]);
+    toplevel.done();
+  }
+
   /// Closes window `name`.
   pub fn close_toplevel(&mut self, name: &str) {
     let windows = &mut self.foreign.windows;
