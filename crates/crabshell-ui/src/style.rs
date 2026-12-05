@@ -971,6 +971,11 @@ impl Shadow {
   /// after a [`mask`](Style::mask), so it follows the masked shape. Cut
   /// out, it is left out under the content's own alpha.
   ///
+  /// It costs a blur each time the content repaints, so give a plain box
+  /// a box shadow instead. One reaching more than 64 logical pixels past
+  /// the content, its spread plus one and a half blurs, isn't drawn and
+  /// is logged once.
+  ///
   /// ```
   /// use crabshell_ui::{Color, Shadow, Style};
   ///

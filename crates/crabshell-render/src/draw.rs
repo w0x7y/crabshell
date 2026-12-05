@@ -114,7 +114,9 @@ pub enum RenderBackend {
   Cpu,
   /// Draws on the GPU with `vello` on `wgpu` when built with the `gpu`
   /// feature and a compatible adapter is available; falls back to
-  /// [`Cpu`](Self::Cpu) otherwise.
+  /// [`Cpu`](Self::Cpu) otherwise. It holds far more memory, even idle:
+  /// about 53 MiB on an AMD integrated GPU and 350 to 490 MiB with
+  /// NVIDIA's driver.
   Gpu,
 }
 

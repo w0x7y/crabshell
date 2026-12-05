@@ -1298,6 +1298,11 @@ pub trait ShellExt {
   /// adapter is present, falling back to CPU with a warning otherwise.
   /// `CRABSHELL_RENDERER=cpu|gpu` in the environment overrides this call.
   /// Every window is repainted when the active backend changes.
+  ///
+  /// The GPU backend holds its memory while nothing moves: a shell used
+  /// about 53 MiB on an AMD integrated GPU and 350 to 490 MiB with
+  /// NVIDIA's driver, against about 20 MiB on the CPU. Keep the default
+  /// unless a full-screen mask region or a `WallPicker` drops frames.
   fn set_renderer(&self, backend: RenderBackend);
 
   /// Sets the default text hinting mode for fonts that don't specify one.

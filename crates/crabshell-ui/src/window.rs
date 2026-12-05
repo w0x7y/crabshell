@@ -425,6 +425,10 @@ impl PanelWindow {
   /// while the keyboard is elsewhere is never told. `on_key` never sees
   /// a release. The event's `modifiers` are the ones the compositor last
   /// told, which may still hold the key let go, so match on `key`.
+  ///
+  /// A compositor bind takes its keys first: while Alt+Tab is bound, the
+  /// window never sees the Tab, only Alt's release, so a switcher's bind
+  /// calls `crabshell ipc` to open it or move its pick.
   pub fn on_key_release(mut self, handler: impl Fn(&Cx, &KeyEvent) + 'static) -> PanelWindow {
     self.on_key_release = Some(Rc::new(Handler::new(move |cx: &Cx, event: &KeyEvent| {
       handler(cx, event);

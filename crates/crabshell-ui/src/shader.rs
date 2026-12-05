@@ -200,6 +200,11 @@ impl Default for ShaderNode {
 /// motion is active so idle windows stay asleep. Runs on the GPU backend
 /// (`--features gpu`); on the CPU backend it logs once and renders its
 /// style background and children.
+///
+/// An animated shader redraws its box every frame. A full-screen 1080p
+/// shader animated at 20 to 30 fps took 7 to 18% of a CPU core on an RTX
+/// 3080 Ti, on top of the GPU backend's memory. Animate small areas, and
+/// use a still picture for a wallpaper.
 pub struct ShaderEffect {
   props: ShaderProps,
   children: Vec<Child>,

@@ -24,6 +24,15 @@ pub(crate) type CloseHandler = Rc<Handler<dyn Fn(&Cx)>>;
 /// `cx.floating` from the `crabshell` crate. Every property takes a value
 /// or a closure.
 ///
+/// The compositor decides where it goes: xdg-shell lets a client neither
+/// choose nor learn its window's position, so it opens where the
+/// compositor puts it and can't reopen where it was. Hyprland tiles it
+/// unless its size is fixed, by [`fit_content`](Self::fit_content) or a
+/// [`min_size`](Self::min_size) equal to its
+/// [`max_size`](Self::max_size), or a window rule floats it; Hyprland
+/// also animates it and draws its border, corners and shadow unless a
+/// rule matching its [`app_id`](Self::app_id) turns them off.
+///
 /// ```
 /// use crabshell_ui::{FloatingWindow, Text};
 ///
@@ -281,6 +290,11 @@ impl FloatingWindow {
   /// compositor for no title bar of its own. Put a close button in it
   /// with [`Cx::close_window`]; the child keeps its own height unless its
   /// style grows.
+  ///
+  /// The bar has no resize edges, minimize or maximize buttons; add
+  /// buttons calling [`Cx::start_resize`] or [`Cx::minimize`]. A compositor
+  /// without `zxdg_decoration_manager_v1` may still draw its own bar above
+  /// this one.
   ///
   /// ```
   /// use crabshell_ui::{Button, FloatingWindow, Row, Spacer, Text};
