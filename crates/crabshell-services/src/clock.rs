@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use calloop::RegistrationToken;
 use calloop::timer::TimeoutAction;
-use crabshell_reactive::{Owner, ReadSignal, Signal};
+use crabshell_reactive::{Owner, ReadSignal, Signal, untrack};
 use crabshell_ui::Cx;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
@@ -64,16 +64,41 @@ struct Clock {
   signal: Signal<Zoned>,
   /// The contexts that asked for it and are still there.
   users: usize,
-  /// Its timer in the event loop, set for the next boundary.
+  /// Those of them with a window on the screen, or outside a scope that
+  /// counts its windows. It ticks only while there is one.
+  watchers: usize,
+  /// Its timer in the event loop, set for the next boundary while it
+  /// ticks.
   timer: Option<RegistrationToken>,
 }
 
 /// `cx.clock(precision)`.
 pub(crate) fn clock(cx: &Cx, precision: Precision) -> ReadSignal<Zoned> {
   if let Some(clocks) = cx.service::<Clocks>() {
+    let watching = Rc::new(Cell::new(false));
     // Made first, so a disposed context panics before anything is counted.
-    cx.owner().signal(Release(Rc::clone(&clocks), precision));
-    return clocks.get(precision);
+    cx.owner().signal(Release {
+      clocks: Rc::clone(&clocks),
+      precision,
+      watching: Rc::clone(&watching),
+    });
+    let signal = clocks.get(precision);
+    // Paused while none of the windows this context's scope counts is on
+    // the screen: the effect follows their `shown`, so it needs no timer.
+    let on_screen = cx.on_screen();
+    // Weak, as only the user's `Release` holds the clocks.
+    let clocks = Rc::downgrade(&clocks);
+    let follow = move || {
+      let on = on_screen.get();
+      if watching.replace(on) != on
+        && let Some(clocks) = clocks.upgrade()
+      {
+        clocks.watch(precision, on);
+      }
+    };
+    untrack(follow.clone());
+    cx.effect(follow);
+    return signal;
   }
   static LOGGED: Once = Once::new();
   LOGGED.call_once(|| {
@@ -119,18 +144,55 @@ impl Clocks {
       });
       event_loop.insert_timer(Instant::now() + WATCH_AFTER, later);
     }
-    let (shown, deadline) = current(precision, &self.zone());
+    let (shown, _) = current(precision, &self.zone());
     let owner = self.shared.root.child();
     let signal = owner.signal(shown);
-    let timer = self.timer(precision, deadline);
     self.started.borrow_mut().push(Clock {
       precision,
       owner,
       signal,
       users: 1,
-      timer,
+      watchers: 0,
+      timer: None,
     });
     signal.read_only()
+  }
+
+  /// Counts one user of the `precision` clock come on the screen, or gone
+  /// off it. The first to come shows the time at once and starts the
+  /// timer; the last to go stops it.
+  fn watch(self: &Rc<Self>, precision: Precision, on: bool) {
+    let mut started = self.started.borrow_mut();
+    let Some(clock) = started
+      .iter_mut()
+      .find(|clock| clock.precision == precision)
+    else {
+      return;
+    };
+    if on {
+      clock.watchers += 1;
+      if clock.watchers == 1 {
+        let (shown, deadline) = current(precision, &self.zone());
+        // A set notifies even with the same value.
+        if clock.signal.try_with(|old| *old != shown) == Some(true) {
+          clock.signal.try_set(shown);
+        }
+        clock.timer = self.timer(precision, deadline);
+      }
+      return;
+    }
+    clock.watchers = clock.watchers.saturating_sub(1);
+    let timer = match clock.watchers {
+      0 => clock.timer.take(),
+      _ => None,
+    };
+    // Released first: removing the timer drops its hold on the clocks.
+    drop(started);
+    if let Some(timer) = timer
+      && let Some(event_loop) = self.shared.event_loop()
+    {
+      event_loop.remove(timer);
+    }
   }
 
   /// Counts one user of the `precision` clock gone, and stops the clock
@@ -158,8 +220,9 @@ impl Clocks {
     clock.owner.dispose();
   }
 
-  /// Shows the right time at once and sets every timer afresh from the
-  /// wall clock. Timers count monotonic time, which stops in a suspend.
+  /// Shows the right time at once and sets every running timer afresh
+  /// from the wall clock. Timers count monotonic time, which stops in a
+  /// suspend.
   fn resync(self: &Rc<Self>) {
     let zone = self.zone();
     let Some(event_loop) = self.shared.event_loop() else {
@@ -170,8 +233,8 @@ impl Clocks {
       clock.signal.try_set(shown);
       if let Some(old) = clock.timer.take() {
         event_loop.remove(old);
+        clock.timer = self.timer(clock.precision, deadline);
       }
-      clock.timer = self.timer(clock.precision, deadline);
     }
   }
 
@@ -229,13 +292,21 @@ impl Clocks {
   }
 }
 
-/// One user of a clock, kept in the context that asked. Dropped as that
-/// context goes, it counts the user gone.
-struct Release(Rc<Clocks>, Precision);
+/// One user of a clock, kept in the context that asked, and whether it
+/// is counted watching. Dropped as that context goes, it counts the user
+/// gone.
+struct Release {
+  clocks: Rc<Clocks>,
+  precision: Precision,
+  watching: Rc<Cell<bool>>,
+}
 
 impl Drop for Release {
   fn drop(&mut self) {
-    self.0.release(self.1);
+    if self.watching.replace(false) {
+      self.clocks.watch(self.precision, false);
+    }
+    self.clocks.release(self.precision);
   }
 }
 

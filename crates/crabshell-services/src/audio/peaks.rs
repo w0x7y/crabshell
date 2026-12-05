@@ -95,10 +95,14 @@ impl Audio {
         None
       })
     });
-    // Each run's scope holds the meter it opened, so a new target or the
-    // owner going closes it.
+    // Each run's scope holds the meter it opened, so a new target, the
+    // owner going or the last window that shows it going off the screen
+    // closes it.
+    let on_screen = self.on_screen;
     self.owner.effect_scoped(move |scope| {
-      if let Some(target) = target.get() {
+      if on_screen.get()
+        && let Some(target) = target.get()
+      {
         let id = service.meter(target, bands, shown);
         scope.signal(Unmeter(Rc::clone(&service), id));
       }

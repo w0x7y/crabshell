@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crabshell_reactive::Runtime;
+use crabshell_ui::{Output, PanelWindow, Window};
 
 use super::fake::{CREATE_RECORD_STREAM, Client, FakePulse};
 use super::{
@@ -375,4 +376,29 @@ fn each_peak_is_its_channels_loudest_sample_at_most_one() {
   let mut peaks = vec![0.0; 2];
   crate::audio::peaks::louder(&mut peaks, &bytes);
   assert_eq!(peaks, [0.75, 1.0]);
+}
+
+#[test]
+fn a_meter_no_window_shows_records_only_while_one_does() {
+  let _one = libpulse_shared();
+  let (_fake, shell, mut client) = with_nodes("meter-hidden");
+  let runtime = Runtime::current();
+  // A scope that counts its windows, as `per_output`'s do.
+  let scope = shell.cx.counting_windows();
+  let window = Window::new(&scope, PanelWindow::new(&Output::new("DP-1")));
+  let shown = window.shown_signal().expect("every panel has one");
+  let _peaks = scope.audio().peaks(sink("speakers"));
+  runtime.flush();
+  assert!(recorded(&mut client).is_empty(), "hidden, nothing records");
+  shown.set(true);
+  runtime.flush();
+  let made = recorded(&mut client);
+  assert!(
+    made.len() == 1 && made[0].contains("speakers.monitor"),
+    "{made:?}"
+  );
+  shown.set(false);
+  runtime.flush();
+  assert_eq!(open(&shell), 0, "hidden again, the meter closed");
+  assert!(shell.service().meters.borrow().is_empty());
 }

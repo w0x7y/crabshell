@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use crabshell_reactive::Runtime;
-use crabshell_ui::Cx;
+use crabshell_reactive::{Runtime, Signal};
+use crabshell_ui::{Cx, Output, PanelWindow, Window};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
 
@@ -497,4 +497,66 @@ fn logind_and_timedated_resync_the_clock() {
     |shell| shell.block_on(properties_changed(system.clone(), "Timezone")),
   );
   assert_ne!(timer(), armed);
+}
+
+/// A scope that counts its windows, as `per_output`'s do, with a panel
+/// in it and the panel's `shown`, which the platform would write.
+fn panel_scope(cx: &Cx) -> (Cx, Window, Signal<bool>) {
+  let scope = cx.counting_windows();
+  let window = Window::new(&scope, PanelWindow::new(&Output::new("DP-1")));
+  let shown = window.shown_signal().expect("every panel has one");
+  (scope, window, shown)
+}
+
+#[test]
+fn a_clock_no_window_shows_wakes_nothing_and_catches_up_once_shown() {
+  let mut shell = Harness::new(offline());
+  let clocks = shell.cx.service::<Clocks>().expect("provided");
+  let (scope, _window, shown) = panel_scope(&shell.cx);
+  let clock = scope.clock(Precision::Second);
+  Runtime::current().flush();
+  let held = Rc::strong_count(&clocks);
+  let first = clock.get_untracked().timestamp();
+  let wakeups = shell.run_until(Instant::now() + Duration::from_millis(1500));
+  assert_eq!(wakeups, 1, "only the run's own deadline");
+  assert_eq!(clock.get_untracked().timestamp(), first, "paused");
+
+  shown.set(true);
+  Runtime::current().flush();
+  let caught_up = clock.get_untracked().timestamp();
+  assert!(caught_up > first, "the time it missed shows at once");
+  assert_eq!(Rc::strong_count(&clocks), held + 1, "its timer runs");
+  shell.run_until(Instant::now() + Duration::from_millis(1200));
+  assert!(clock.get_untracked().timestamp() > caught_up, "it ticks");
+
+  shown.set(false);
+  Runtime::current().flush();
+  assert_eq!(Rc::strong_count(&clocks), held, "hidden, its timer goes");
+}
+
+#[test]
+fn a_clock_ticks_while_any_context_that_asked_is_on_screen() {
+  let mut shell = Harness::new(offline());
+  let clocks = shell.cx.service::<Clocks>().expect("provided");
+  let (hidden, _hidden_window, _) = panel_scope(&shell.cx);
+  let (seen, _seen_window, shown) = panel_scope(&shell.cx);
+  let clock = hidden.clock(Precision::Second);
+  seen.clock(Precision::Second);
+  Runtime::current().flush();
+  let held = Rc::strong_count(&clocks);
+  shown.set(true);
+  Runtime::current().flush();
+  let before = clock.get_untracked().timestamp();
+  shell.run_until(Instant::now() + Duration::from_millis(1200));
+  assert!(clock.get_untracked().timestamp() > before);
+  // The shown scope going takes its watch with it.
+  seen.owner().dispose();
+  assert_eq!(
+    Rc::strong_count(&clocks),
+    held - 1,
+    "the timer and its user went"
+  );
+  // Outside a scope that counts its windows, a clock always ticks.
+  shell.cx.child().clock(Precision::Second);
+  assert_eq!(Rc::strong_count(&clocks), held + 1);
 }

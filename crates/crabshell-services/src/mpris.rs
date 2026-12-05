@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use calloop::RegistrationToken;
 use calloop::timer::TimeoutAction;
 use crabshell_reactive::{Owner, ReadSignal, Signal};
-use crabshell_ui::{Cx, IntoProp};
+use crabshell_ui::{Cx, IntoProp, OnScreen};
 use zbus::export::futures_core::Stream;
 use zbus::message::Type as Kind;
 use zbus::{
@@ -307,6 +307,8 @@ pub struct Mpris {
   /// The asking context's owner, which [`position`](Self::position)'s
   /// signal and timer go with.
   owner: Owner,
+  /// Whether a window of the asking context's scope is on the screen.
+  on_screen: OnScreen,
 }
 
 impl Mpris {
@@ -338,7 +340,7 @@ impl Mpris {
       }
     });
     self.owner.signal(Stop(Rc::clone(&stop)));
-    let (players, id) = (self.players, id.into_prop().shared());
+    let (players, id, on_screen) = (self.players, id.into_prop().shared(), self.on_screen);
     let Some(event_loop) = self.service.as_ref().and_then(|s| s.shared.event_loop()) else {
       return shown.read_only();
     };
@@ -355,6 +357,10 @@ impl Mpris {
           .as_ref()
           .map_or(Duration::ZERO, |p| p.position_at(now)),
       );
+      // No window shows it, so only a change the player tells moves it.
+      if !on_screen.get() {
+        return;
+      }
       let Some((player, first)) = player.and_then(|p| next_tick(&p, now).map(|at| (p, at))) else {
         return;
       };
@@ -512,6 +518,7 @@ pub(crate) fn mpris(cx: &Cx) -> Mpris {
       service: None,
       players: cx.signal(Vec::new()).read_only(),
       owner: cx.owner(),
+      on_screen: cx.on_screen(),
     };
   };
   let players = service.start();
@@ -519,6 +526,7 @@ pub(crate) fn mpris(cx: &Cx) -> Mpris {
     service: Some(service),
     players,
     owner: cx.owner(),
+    on_screen: cx.on_screen(),
   }
 }
 

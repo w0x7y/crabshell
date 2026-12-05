@@ -863,6 +863,54 @@ fn output_info_follows_a_scale_change() {
   run_until(&mut shell, "scale 1", |_| size() == Some((1920, 1080, 1.0)));
 }
 
+/// A seconds clock ticks while its panel is on the screen and wakes
+/// nothing while the panel is hidden, as it would be on another
+/// workspace's output or behind `visible`.
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_hidden_panel_with_a_seconds_clock_wakes_nothing() {
+  let sway = Sway::start();
+  let wanted = Rc::new(Cell::new(None));
+  let held = Rc::clone(&wanted);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    let visible = cx.signal(true);
+    held.set(Some(visible));
+    cx.per_output(move |cx, output| {
+      let clock = cx.clock(Precision::Second);
+      let seconds = move || format!("{}", clock.get().second());
+      vec![
+        PanelWindow::new(output)
+          .height(30)
+          .visible(move || visible.get())
+          .child(Text::new(seconds)),
+      ]
+    });
+  })
+  .expect("the root closure runs");
+  let visible = wanted.take().expect("the root closure ran");
+  let surface = |platform: &Platform| {
+    let id = shown_on(platform, "HEADLESS-1")?;
+    platform.window_info(id).map(|info| info.shown)
+  };
+  run_until(&mut shell, "the panel's first frame", |platform| {
+    surface(platform) == Some(true)
+  });
+  visible.set(false);
+  run_until(&mut shell, "the panel to hide", |platform| {
+    surface(platform) == Some(false)
+  });
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "with the clock's only panel hidden");
+  visible.set(true);
+  run_until(&mut shell, "the panel back", |platform| {
+    surface(platform) == Some(true)
+  });
+  let commits = shell.platform().stats().commits;
+  run_until(&mut shell, "the clock to tick again", |platform| {
+    platform.stats().commits > commits + 1
+  });
+}
+
 /// Headless outputs have no gamma, so Sway may refuse it; either way the
 /// tint goes out once and nothing wakes the shell after.
 #[test]

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use calloop::channel::Sender;
 use calloop::timer::TimeoutAction;
 use crabshell_reactive::{Owner, ReadSignal, Signal};
-use crabshell_ui::Cx;
+use crabshell_ui::{Cx, OnScreen};
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::channelmap::{Map, Position};
 use libpulse_binding::context::introspect::{
@@ -155,6 +155,9 @@ pub struct Audio {
   lists: ReadLists,
   /// The asking context's, which owns its peak meters.
   owner: Owner,
+  /// Whether a window of the asking context's scope is on the screen,
+  /// which its meters listen only while.
+  on_screen: OnScreen,
   /// Empty and never set, for a meter that can't record.
   no_peaks: ReadSignal<Vec<f32>>,
   /// `None` on a context the shell didn't set up.
@@ -297,7 +300,7 @@ impl Audio {
 /// `cx.audio()`.
 pub(crate) fn audio(cx: &Cx) -> Audio {
   if let Some(service) = cx.service::<AudioService>() {
-    return service.audio(cx.owner());
+    return service.audio(cx.owner(), cx.on_screen());
   }
   static LOGGED: Once = Once::new();
   LOGGED.call_once(|| {
@@ -312,6 +315,7 @@ pub(crate) fn audio(cx: &Cx) -> Audio {
       default_source: cx.signal(None).read_only(),
     },
     owner: cx.owner(),
+    on_screen: cx.on_screen(),
     no_peaks: cx.signal(Vec::new()).read_only(),
     service: None,
   }
@@ -427,7 +431,7 @@ impl AudioService {
     }
   }
 
-  fn audio(self: &Rc<Self>, owner: Owner) -> Audio {
+  fn audio(self: &Rc<Self>, owner: Owner, on_screen: OnScreen) -> Audio {
     let sink = *self.sink.get_or_init(|| {
       // On the loop's next turn, so `cx.audio()` never waits on libpulse.
       self.after(Duration::ZERO, AudioService::start);
@@ -449,6 +453,7 @@ impl AudioService {
       sink: sink.read_only(),
       lists: lists.read_only(),
       owner,
+      on_screen,
       no_peaks: no_peaks.read_only(),
       service: Some(Rc::clone(self)),
     }

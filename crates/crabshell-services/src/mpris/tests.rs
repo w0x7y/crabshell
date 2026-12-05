@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crabshell_reactive::Runtime;
-use crabshell_ui::Cx;
+use crabshell_ui::{Cx, Output, PanelWindow, Window};
 use zbus::fdo::RequestNameFlags;
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
@@ -538,6 +538,53 @@ fn a_position_ticks_each_second_while_playing_and_sleeps_while_paused_or_gone() 
     shell.run_until(Instant::now() + Duration::from_millis(1500)),
     1,
     "its timer went too"
+  );
+}
+
+#[test]
+fn a_position_no_window_shows_ticks_only_while_one_does() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let vlc = fake_player(&mut shell, &bus, VLC, "VLC");
+  let players = shell.cx.mpris().players();
+  wait_for(&mut shell, "the player", || {
+    !players.get_untracked().is_empty()
+  });
+  // A scope that counts its windows, as `per_output`'s do.
+  let scope = shell.cx.counting_windows();
+  let window = Window::new(&scope, PanelWindow::new(&Output::new("DP-1")));
+  let shown = window.shown_signal().expect("every panel has one");
+  let at = scope.mpris().position(Some(VLC.to_owned()));
+  vlc.add(PATH, PLAYER, &playing_at(20));
+  vlc.set(
+    &mut shell,
+    PATH,
+    PLAYER,
+    &[("PlaybackStatus", Variant::from("Playing"))],
+  );
+  wait_for(&mut shell, "a change the player tells", || {
+    at.get_untracked() >= Duration::from_secs(20)
+  });
+  shell.run_until(Instant::now() + Duration::from_millis(50));
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(1500)),
+    1,
+    "hidden, nothing ticks"
+  );
+
+  shown.set(true);
+  Runtime::current().flush();
+  let caught_up = at.get_untracked();
+  assert!(caught_up >= Duration::from_millis(21_500), "{caught_up:?}");
+  wait_for(&mut shell, "a tick", || at.get_untracked() > caught_up);
+
+  shown.set(false);
+  Runtime::current().flush();
+  shell.run_until(Instant::now() + Duration::from_millis(50));
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(1500)),
+    1,
+    "hidden again, its timer went"
   );
 }
 
