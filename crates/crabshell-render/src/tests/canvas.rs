@@ -267,7 +267,7 @@ fn time_a_canvas_of_gradient_dots() {
 /// A full-screen frame like a desktop shell's: the screen's edge with a
 /// rounded hole and a drawer `open` of 300 pixels out of its top edge,
 /// under eight soft stroked shadows of its inner outline.
-fn frame(open: Signal<f32>) -> Canvas {
+pub(super) fn frame(open: Signal<f32>) -> Canvas {
   Canvas::new(move |pen| {
     let size = pen.size();
     let drawer = 300.0 * open.get();

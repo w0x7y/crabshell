@@ -85,7 +85,7 @@ a still bar uses about 23 MiB and wakes once a minute for its clock. these cost 
 ~ the gpu renderer holds about 53 MiB on an amd integrated gpu and 350–490 MiB with nvidia's driver, even idle, against about 20 MiB on the cpu. keep the cpu renderer unless you've measured dropped frames\
 ~ a full-screen animated shader at 20–30 fps took 7–18% of a core, on top of the gpu renderer's memory\
 ~ a 1080p video wallpaper at 24 fps took about 90% of a core, and its ffmpeg held 540 MiB. use still images for wallpapers\
-~ a screen-sized canvas that changes every frame repaints every tile it covers: nine wide strokes around a 1080p screen take 19 ms a frame on the cpu. split it into small canvases\
+~ a screen-sized canvas whose whole drawing changes every frame repaints the whole screen: nine wide strokes around a 1080p screen take 11 ms a frame at scale 1 and 33 ms at scale 2 on the cpu. one that changes in one place, like a drawer opening, repaints only there\
 ~ while anything animates, the shell draws once per frame of the fastest monitor, 144 times a second at 144 hz\
 ~ an 8K wallpaper (7680×4320) shows, halved as it decodes, but a png, jpeg or webp over 16384 pixels a side or a file over 32 MiB is refused, and a jpeg past about 33 million pixels too: it is decoded whole first. gifs keep 8192 pixels a side and 24 million pixels
 

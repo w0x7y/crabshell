@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::geometry::{Point, Rect, Size};
 use crate::style::{Color, Gradient, Style};
-use crate::tree::{Change, NodeId, NodeKind, Tree, borrow};
+use crate::tree::{NodeId, NodeKind, Tree, borrow};
 use crate::widgets::{Common, Element, ElementKind, Widget, visibility_methods};
 
 /// The most path commands and dash lengths one run of a paint closure
@@ -854,25 +854,236 @@ fn path_length(path: &Path) -> f32 {
   length
 }
 
+/// The part of a canvas, in its logical pixels, where drawing `new` in
+/// place of `old` can change a pixel, or `None` when nothing can. Ops are
+/// compared in order. Where a fill or a solid stroke keeps its paint, only
+/// the pieces of its path that changed count: outside them every point
+/// keeps its winding, so a drawer moving on a screen-sized canvas repaints
+/// around the drawer. A new paint, a dashed stroke, whose dashes all move
+/// along, or an op added or gone counts its whole path.
+pub(crate) fn changed_area(old: &[CanvasOp], new: &[CanvasOp]) -> Option<Rect> {
+  let mut area = Reach::default();
+  for index in 0..old.len().max(new.len()) {
+    match (old.get(index), new.get(index)) {
+      (Some(a), Some(b)) if a == b => {}
+      (Some(CanvasOp::Fill(a, paint)), Some(CanvasOp::Fill(b, same))) if paint == same => {
+        area.add(changed_pieces(&pieces(a, true), &pieces(b, true)), 0.0);
+      }
+      (Some(CanvasOp::Stroke(a, stroke)), Some(CanvasOp::Stroke(b, same)))
+        if stroke == same && stroke.dash.is_empty() =>
+      {
+        let changed = changed_pieces(&pieces(a, false), &pieces(b, false));
+        area.add(changed, stroke_reach(stroke));
+      }
+      (a, b) => {
+        for op in [a, b].into_iter().flatten() {
+          area.add(op_reach(op), 0.0);
+        }
+      }
+    }
+  }
+  area.rect()
+}
+
+/// How far past its path a stroke can paint: a miter's point, at most
+/// twice the width, and a pixel for a hairline's antialiasing.
+fn stroke_reach(stroke: &Stroke) -> f32 {
+  2.0 * stroke.width + 1.0
+}
+
+/// Everywhere `op` paints.
+fn op_reach(op: &CanvasOp) -> Reach {
+  match op {
+    CanvasOp::Fill(path, _) => Reach::around(&pieces(path, true), 0.0),
+    CanvasOp::Stroke(path, stroke) => Reach::around(&pieces(path, false), stroke_reach(stroke)),
+  }
+}
+
+/// The pieces of `old` and `new` past their common start and end.
+fn changed_pieces(old: &[Piece], new: &[Piece]) -> Reach {
+  let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+  let end = old[start..]
+    .iter()
+    .rev()
+    .zip(new[start..].iter().rev())
+    .take_while(|(a, b)| a == b)
+    .count();
+  let mut reach = Reach::around(&old[start..old.len() - end], 0.0);
+  reach.add(Reach::around(&new[start..new.len() - end], 0.0), 0.0);
+  reach
+}
+
+/// One piece of a path as drawn: where it starts and how it goes on, a
+/// closing line as a line back to its piece's start.
+#[derive(Clone, Copy, PartialEq)]
+struct Piece {
+  from: Point,
+  to: PathCommand,
+}
+
+/// `path`'s pieces in order, as the renderer draws it: a line or curve
+/// with no piece started starts one at its first point, and an arc starts
+/// with a line from where the path is. `fill` adds the line a fill closes
+/// each open piece with.
+fn pieces(path: &Path, fill: bool) -> Vec<Piece> {
+  let mut out = Vec::with_capacity(path.commands.len() + 1);
+  // Where the path is, where its piece started, and whether a fill must
+  // close it.
+  let (mut at, mut start, mut open) = (None::<Point>, Point::default(), false);
+  let close = |out: &mut Vec<Piece>, at: Point, start: Point, open: bool| {
+    if fill && open && at != start {
+      out.push(Piece {
+        from: at,
+        to: PathCommand::LineTo(start),
+      });
+    }
+  };
+  for &command in &path.commands {
+    let first = match command {
+      PathCommand::MoveTo(to) => {
+        if let Some(at) = at {
+          close(&mut out, at, start, open);
+        }
+        (at, start, open) = (Some(to), to, false);
+        continue;
+      }
+      PathCommand::Close => {
+        if let Some(from) = at {
+          out.push(Piece {
+            from,
+            to: PathCommand::LineTo(start),
+          });
+          (at, open) = (Some(start), false);
+        }
+        continue;
+      }
+      PathCommand::LineTo(to) => to,
+      PathCommand::QuadTo { control, .. } => control,
+      PathCommand::CubicTo { first, .. } => first,
+      PathCommand::Arc {
+        center,
+        radius,
+        start,
+        ..
+      } => arc_point(center, radius, start),
+    };
+    let from = *at.get_or_insert_with(|| {
+      start = first;
+      first
+    });
+    out.push(Piece { from, to: command });
+    open = true;
+    at = Some(match command {
+      PathCommand::LineTo(to)
+      | PathCommand::QuadTo { to, .. }
+      | PathCommand::CubicTo { to, .. } => to,
+      PathCommand::Arc {
+        center,
+        radius,
+        start,
+        sweep,
+      } => arc_point(center, radius, start + sweep.clamp(-360.0, 360.0)),
+      PathCommand::MoveTo(_) | PathCommand::Close => unreachable!("handled above"),
+    });
+  }
+  if let Some(at) = at {
+    close(&mut out, at, start, open);
+  }
+  out
+}
+
+/// The point `degrees` clockwise from 3 o'clock on the circle around
+/// `center`.
+fn arc_point(center: Point, radius: f32, degrees: f32) -> Point {
+  let (sin, cos) = degrees.to_radians().sin_cos();
+  Point::new(center.x + radius * cos, center.y + radius * sin)
+}
+
+/// The box around some pieces' points, curves' control points and arcs'
+/// whole circles, which hold every point the pieces pass, grown by how
+/// far each paints past them.
+#[derive(Default)]
+struct Reach(Option<(Point, Point)>);
+
+impl Reach {
+  fn around(pieces: &[Piece], by: f32) -> Reach {
+    let mut reach = Reach::default();
+    for piece in pieces {
+      reach.point(piece.from, by);
+      match piece.to {
+        PathCommand::MoveTo(to) | PathCommand::LineTo(to) => reach.point(to, by),
+        PathCommand::QuadTo { control, to } => {
+          reach.point(control, by);
+          reach.point(to, by);
+        }
+        PathCommand::CubicTo { first, second, to } => {
+          reach.point(first, by);
+          reach.point(second, by);
+          reach.point(to, by);
+        }
+        PathCommand::Arc { center, radius, .. } => reach.point(center, by + radius),
+        PathCommand::Close => {}
+      }
+    }
+    reach
+  }
+
+  /// Adds the square `by` around `point`.
+  fn point(&mut self, point: Point, by: f32) {
+    let (low, high) = (
+      Point::new(point.x - by, point.y - by),
+      Point::new(point.x + by, point.y + by),
+    );
+    self.0 = Some(match self.0 {
+      None => (low, high),
+      Some((a, b)) => (
+        Point::new(a.x.min(low.x), a.y.min(low.y)),
+        Point::new(b.x.max(high.x), b.y.max(high.y)),
+      ),
+    });
+  }
+
+  /// Adds `other`, grown by `by`.
+  fn add(&mut self, other: Reach, by: f32) {
+    if let Some((low, high)) = other.0 {
+      self.point(low, by);
+      self.point(high, by);
+    }
+  }
+
+  /// The box, a pixel past every side for the antialiasing, or `None` if
+  /// it holds no point.
+  fn rect(&self) -> Option<Rect> {
+    let (low, high) = self.0?;
+    Some(Rect::new(
+      low.x - 1.0,
+      low.y - 1.0,
+      high.x - low.x + 2.0,
+      high.y - low.y + 2.0,
+    ))
+  }
+}
+
 /// A box a config draws on with paths, arcs, curves and dashed strokes,
 /// for progress rings, graphs and audio visualizers.
 ///
 /// The paint closure gets a [`Pen`] and runs when the canvas is first
 /// laid out, when its laid-out size changes, and when a signal it read
-/// changes; each run replaces the drawing, and repaints only the
-/// canvas's box. Coordinates are logical pixels from the canvas's
+/// changes; each run replaces the drawing, and repaints only where the
+/// new drawing can differ. Coordinates are logical pixels from the canvas's
 /// top-left, and the drawing is cut to its box and rounded corners. Size
 /// it with its style's `width` and `height`, or let its parent stretch
 /// it, as any box. A panic in the closure is logged with the canvas's
 /// path, such as `PanelWindow[DP-1]/Row/Canvas[2].paint`, and the last
 /// drawing stays.
 ///
-/// On the CPU, a draw strokes the paths once, then every repainted
-/// 64-pixel tile the canvas covers fills all of them, so a frame costs
-/// about the drawing's length times the tiles it repaints. A small
-/// canvas is cheap. A screen-sized one whose drawing changes every frame
-/// repaints the whole screen each time, which can drop frames at scale
-/// 2; split it into canvases that each change only when their part does.
+/// A new drawing repaints only around the pieces of its paths that
+/// changed, as far as a stroke reaches, so a drawer opening out of a
+/// screen-sized frame repaints about the drawer. A new paint, a dashed
+/// stroke, or a canvas a transform turns or scales repaints its whole
+/// path or box. On the CPU, a draw strokes the paths once, and each
+/// repainted 64-pixel tile fills the pieces in its own rows, so one
+/// screen-sized canvas costs about what a grid of small ones would.
 ///
 /// ```
 /// use crabshell_ui::{Canvas, Cap, Color, Path, Point, Stroke, Style};
@@ -965,13 +1176,15 @@ impl Tree {
       let Some(tree) = tree.upgrade() else {
         return;
       };
-      borrow(&tree).update(id, |node| match &mut node.kind {
-        NodeKind::Canvas(canvas) if canvas.ops != ops => {
-          canvas.ops = ops;
-          Change::Paint
-        }
-        _ => Change::None,
-      });
+      let mut tree = borrow(&tree);
+      let Some(NodeKind::Canvas(canvas)) = tree.node_mut(id).map(|node| &mut node.kind) else {
+        return;
+      };
+      let changed = changed_area(&canvas.ops, &ops);
+      canvas.ops = ops;
+      if let Some(area) = changed {
+        tree.repaint_part(id, area);
+      }
     })
     .named(label);
   }

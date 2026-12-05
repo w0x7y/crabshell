@@ -178,6 +178,10 @@ pub(crate) struct Node {
   pub(crate) clips: bool,
   /// Whether it cast a content shadow at the last layout.
   pub(crate) casts: bool,
+  /// Whether nothing around it, its own style included, turned, scaled
+  /// or cast a content shadow from it at the last layout, so a part of
+  /// `rect` is drawn where it is.
+  pub(crate) plain: bool,
   /// Whether a content shadow it couldn't cast was logged.
   pub(crate) shadow_refused: bool,
   /// Whether a `rotate_layout` it can't take was logged.
@@ -559,6 +563,7 @@ impl Node {
       projective: None,
       clips: false,
       casts: false,
+      plain: false,
       shadow_refused: false,
       turn_refused: false,
       fade: None,
@@ -2036,6 +2041,24 @@ impl Tree {
   /// Records that node `id` needs a repaint, or the window a layout.
   pub(crate) fn invalidate(&mut self, id: NodeId, change: Change) {
     self.invalidate_drawn(id, change, true);
+  }
+
+  /// Repaints `area` of node `id`, in logical pixels from its top-left
+  /// corner, cut to its box; or the whole node when it isn't laid out or
+  /// something around it turns it or casts a shadow from it.
+  pub(crate) fn repaint_part(&mut self, id: NodeId, area: Rect) {
+    let Some(node) = self.taffy.get_node_context_mut(id) else {
+      return;
+    };
+    let Some(rect) = node.rect.filter(|_| node.plain) else {
+      self.invalidate(id, Change::Paint);
+      return;
+    };
+    let part = Rect::new(rect.x + area.x, rect.y + area.y, area.width, area.height);
+    add_damage(&mut self.damage, part.intersect(rect));
+    // As `invalidate` does: a later move repaints where it was.
+    node.drawn = node.window_painted;
+    self.touch(id, true);
   }
 
   /// [`invalidate`](Self::invalidate), touching node `id`'s own `revision`

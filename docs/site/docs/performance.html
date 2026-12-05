@@ -115,15 +115,19 @@
         </p>
         <h2 id="canvas">Large canvases</h2>
         <p>
-          On the CPU, a <a href="drawing.html#canvas"><code>Canvas</code></a>
-          strokes its paths once a draw, then every repainted 64-pixel tile it
-          covers fills all of them. A frame costs about the drawing's length
-          times the tiles repainted. A small canvas is cheap. A screen-sized one
-          whose drawing changes every frame repaints the whole screen: nine wide
-          strokes around a 1080p screen took 19 ms a frame at scale 1 and 64 ms
-          at scale 2, more than a 60 Hz frame's 16.7 ms. Split such a drawing
-          into canvases that each change only when their part does. The GPU
-          renderer has no per-tile cost.
+          A <a href="drawing.html#canvas"><code>Canvas</code></a> whose drawing
+          changes repaints only around the pieces of its paths that changed, so
+          one screen-sized canvas costs no more than a grid of small ones. On
+          the CPU it strokes its paths once a draw, and each repainted 64-pixel
+          tile fills the pieces in its own rows. Nine wide strokes around a
+          1080p screen take 2 ms a frame at scale 1 and 5 ms at scale 2 while a
+          drawer opens out of them, and the Caelestia showcase's frame 2.3 and
+          7.4 ms as one canvas against 3.1 and 9.6 as a grid of 256-pixel
+          canvases. A drawing that changes everywhere repaints the whole canvas:
+          those nine strokes take 11 ms at scale 1 and 33 ms at scale 2, near a
+          60 Hz frame's 16.7 ms at scale 2. So does a new paint, a dashed
+          stroke, whose dashes all move, or a canvas a transform turns or
+          scales. The GPU renderer has no per-tile cost.
         </p>
         <h2 id="masks">Mask regions</h2>
         <p>

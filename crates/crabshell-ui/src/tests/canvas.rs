@@ -266,7 +266,7 @@ fn shader_effect_prop_updates_only_paint_and_panics_are_contained_and_disposed()
 }
 
 #[test]
-fn a_signal_the_paint_read_repaints_only_the_canvas_box() {
+fn a_signal_the_paint_read_repaints_only_what_the_drawing_changed() {
   let mut h = Harness::new();
   let side = h.cx.signal(4.0_f32);
   let row = Row::new().child(Text::new("label")).child(
@@ -279,8 +279,13 @@ fn a_signal_the_paint_read_repaints_only_the_canvas_box() {
   side.set(8.0);
   h.runtime.flush();
   assert!(!window.needs_layout(), "a drawing is a paint change");
+  // The two squares, a pixel past them for their edges' antialiasing,
+  // cut to the canvas's box.
   let canvas = node_at(window.view().root(), &[0, 1]).bounds();
-  assert_eq!(window.take_damage(), [canvas]);
+  assert_eq!(
+    window.take_damage(),
+    [Rect::new(canvas.x, canvas.y, 9.0, 9.0)]
+  );
   assert_eq!(
     ops(&window, &[0, 1]),
     [CanvasOp::Fill(square(8.0), Paint::Color(RED))]
@@ -659,4 +664,133 @@ fn a_rounded_polygon_keeps_straight_and_unrounded_corners_sharp_and_refuses_bad_
       .commands()
       .is_empty()
   );
+}
+
+/// The wallpaper's outline on a 1920 by 1080 frame, clockwise, with a
+/// drawer `open` of its 400 pixels out of the top edge between 560 and
+/// 1360.
+fn hole(open: f32) -> Path {
+  let depth = 6.0 + 400.0 * open;
+  [
+    (560.0, 6.0),
+    (560.0, depth),
+    (1360.0, depth),
+    (1360.0, 6.0),
+    (1914.0, 6.0),
+    (1914.0, 1074.0),
+    (60.0, 1074.0),
+  ]
+  .into_iter()
+  .fold(
+    Path::new().move_to(Point::new(60.0, 6.0)),
+    |path, (x, y)| path.line_to(Point::new(x, y)),
+  )
+  .close()
+}
+
+/// A screen-sized canvas: paper around the hole, and its edge stroked
+/// `width` wide.
+fn frame(h: &mut Harness, open: crabshell_reactive::Signal<f32>, width: f32) -> Window {
+  let canvas = Canvas::new(move |pen| {
+    let paper = Path::rect(Rect::new(0.0, 0.0, 1920.0, 1080.0));
+    pen.fill(&paper, RED);
+    pen.stroke(&hole(open.get()), &Stroke::new(width, Color::rgb(0, 0, 0)));
+  })
+  .style(Style::new().width(1920.0).height(1080.0));
+  h.window(h.panel().child(canvas), 1920.0, 1080.0)
+}
+
+#[test]
+fn a_drawer_moving_on_a_screen_sized_canvas_repaints_only_around_it() {
+  let mut h = Harness::new();
+  let open = h.cx.signal(0.25_f32);
+  let window = frame(&mut h, open, 10.0);
+  window.take_damage();
+
+  open.set(0.5);
+  h.frame(&window);
+  // The drawer's three sides, old and new, as far as a miter reaches,
+  // twice the width, and a pixel.
+  let reach = 2.0 * 10.0 + 1.0 + 1.0;
+  assert_eq!(
+    window.take_damage(),
+    [Rect::new(
+      560.0 - reach,
+      0.0,
+      800.0 + 2.0 * reach,
+      206.0 + reach
+    )]
+  );
+}
+
+#[test]
+fn a_new_paint_or_a_dashed_stroke_repaints_the_whole_path() {
+  let mut h = Harness::new();
+  let color = h.cx.signal(RED);
+  let offset = h.cx.signal(0.0_f32);
+  let canvas = Canvas::new(move |pen| {
+    pen.fill(&square(10.0), color.get());
+    let line = Path::new()
+      .move_to(Point::new(0.0, 30.0))
+      .line_to(Point::new(offset.get(), 30.0))
+      .line_to(Point::new(50.0, 30.0));
+    pen.stroke(&line, &Stroke::new(2.0, RED).dash(&[4.0, 2.0], 0.0));
+  })
+  .style(Style::new().width(100.0).height(40.0));
+  let window = h.window(h.panel().child(canvas), 100.0, 40.0);
+  window.take_damage();
+
+  color.set(Color::rgb(0, 0, 255));
+  h.frame(&window);
+  assert_eq!(
+    window.take_damage(),
+    [Rect::new(-1.0, -1.0, 12.0, 12.0).intersect(Rect::new(0.0, 0.0, 100.0, 40.0))]
+  );
+
+  // A point moved at the start of a dashed line moves every dash after it.
+  offset.set(5.0);
+  h.frame(&window);
+  let reach = 2.0 * 2.0 + 1.0 + 1.0;
+  assert_eq!(
+    window.take_damage(),
+    [Rect::new(0.0, 30.0 - reach, 50.0 + reach, 2.0 * reach)]
+  );
+}
+
+#[test]
+fn moving_where_a_fill_starts_repaints_back_to_where_it_closes() {
+  let mut h = Harness::new();
+  let start = h.cx.signal(10.0_f32);
+  let canvas = Canvas::new(move |pen| {
+    let shape = Path::new()
+      .move_to(Point::new(start.get(), 10.0))
+      .line_to(Point::new(90.0, 10.0))
+      .line_to(Point::new(90.0, 50.0))
+      .line_to(Point::new(50.0, 70.0));
+    pen.fill(&shape, RED);
+  })
+  .style(Style::new().width(100.0).height(80.0));
+  let window = h.window(h.panel().child(canvas), 100.0, 80.0);
+  window.take_damage();
+
+  start.set(20.0);
+  h.frame(&window);
+  // The first line and the line the fill closes the shape with, from
+  // (50, 70) back to the start.
+  assert_eq!(window.take_damage(), [Rect::new(9.0, 9.0, 82.0, 62.0)]);
+}
+
+#[test]
+fn a_turned_canvas_repaints_its_whole_box() {
+  let mut h = Harness::new();
+  let side = h.cx.signal(4.0_f32);
+  let canvas = Canvas::new(move |pen| pen.fill(&square(side.get()), RED))
+    .style(Style::new().width(30.0).height(20.0).rotate(10.0));
+  let window = h.window(h.panel().child(canvas), 60.0, 60.0);
+  window.take_damage();
+
+  side.set(8.0);
+  h.frame(&window);
+  let canvas = node_at(window.view().root(), &[0]).bounds();
+  assert_eq!(window.take_damage(), [canvas]);
 }

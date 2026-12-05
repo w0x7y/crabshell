@@ -766,6 +766,7 @@ impl Tree {
     let moved = node.rect != Some(rect) || node.painted != painted || node.changed;
     node.clips = clips;
     node.casts = casts;
+    node.plain = chain.is_empty();
     node.rect = Some(rect);
     node.content = content;
     node.painted = painted;

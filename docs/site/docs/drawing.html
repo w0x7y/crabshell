@@ -60,8 +60,9 @@ let ring = Canvas::new(move |pen| {
         <p>
           The paint closure is a binding. It runs once the canvas has a size,
           and again when the size or a signal it read changes. Each run replaces
-          the whole drawing, and only the canvas's box repaints. Coordinates are
-          logical pixels from the canvas's top-left corner.
+          the whole drawing, and only the area the new drawing can change
+          repaints. Coordinates are logical pixels from the canvas's top-left
+          corner.
         </p>
         <h3 id="pen">The pen</h3>
         <table>
@@ -207,14 +208,14 @@ Stroke::new(1.0, GRID_LINE).dash(&amp;[3.0, 3.0], 0.0)</code></pre>
           drawing stays.
         </p>
         <p>
-          On the CPU, a frame strokes a canvas's paths once, then every
-          repainted 64-pixel tile the canvas covers fills all of them, so a
-          frame costs about the drawing's length times the tiles it repaints. A
-          small canvas is cheap. A screen-sized canvas whose drawing changes
-          every frame repaints the whole screen: nine wide strokes around a
-          1080p screen take about 19 ms a frame at scale 1 and 64 ms at scale 2,
-          which drops frames. Split such a drawing into canvases that each
-          change only when their part does.
+          A new drawing repaints only around the pieces of its paths that
+          changed, as far as a stroke reaches, so a drawer opening out of a
+          screen-sized frame repaints about the drawer, and one canvas costs no
+          more than a grid of small ones. A new paint, a dashed stroke, or a
+          canvas a transform turns or scales repaints its whole path or box. On
+          the CPU, a frame strokes a canvas's paths once, and each repainted
+          64-pixel tile fills the pieces in its own rows. See
+          <a href="performance.html#canvas">what costs memory and CPU</a>.
         </p>
         <h2 id="icons">Icons</h2>
         <p><code>Icon::new(source)</code> takes one of four things.</p>

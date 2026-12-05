@@ -215,3 +215,42 @@ fn one_canvas_draws_what_the_grid_draws() {
   // The grid's cuts, 100 pixels out, land only under the paper.
   assert!(differing < 100, "{differing} pixels differ");
 }
+
+/// A canvas repaints only around what its drawing changed, and that
+/// repaint matches a fresh draw: the ink frame's fills and strokes, and
+/// the stroked frame's arcs and curves, as their drawers open, at every
+/// scale.
+#[test]
+fn repaints_of_a_moving_drawer_match_fresh_draws() {
+  for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+    for stroked in [false, true] {
+      let mut scene = Scene::new();
+      let open = scene.cx.signal(0.1_f32);
+      let panel = if stroked {
+        scene.panel().child(super::canvas::frame(open))
+      } else {
+        scene.panel().child(one_canvas(open))
+      };
+      let window = scene.window(panel, WIDTH, HEIGHT);
+      let mut history = DamageHistory::new();
+      let mut buffer = Buffer::new(&window, scale);
+      scene.draw(&window, &mut history, &mut buffer);
+      for step in [0.35, 0.8, 0.5] {
+        open.set(step);
+        scene.frame(&window);
+        let damage = window.take_damage();
+        let area: f32 = damage.iter().map(|rect| rect.width * rect.height).sum();
+        assert!(
+          area < WIDTH * HEIGHT / 4.0,
+          "{area} pixels repainted at {step}"
+        );
+        super::repaint::repaint(&mut scene, &window, &damage, &mut history, &mut buffer);
+        let full = scene.full(&window, scale);
+        assert!(
+          buffer.pixels == full.pixels,
+          "stroked {stroked} at {step}, scale {scale}"
+        );
+      }
+    }
+  }
+}
