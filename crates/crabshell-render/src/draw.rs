@@ -127,11 +127,14 @@ pub struct Renderer {
   theme: u64,
   /// Active rendering engine.
   backend: RenderBackend,
-  /// The GPU device and its caches, opened by the first
-  /// [`RenderBackend::Gpu`] draw with the `gpu` feature and closed by
-  /// [`close_gpu`](Renderer::close_gpu).
+  /// The GPU device and its caches, opened on a helper thread once
+  /// [`RenderBackend::Gpu`] is asked for with the `gpu` feature, and
+  /// closed by [`close_gpu`](Renderer::close_gpu).
   #[cfg(feature = "gpu")]
   gpu: Option<crate::gpu::GpuRenderer>,
+  /// The helper opening the device, until it is done.
+  #[cfg(feature = "gpu")]
+  opening: Option<crate::gpu::Opening>,
   /// Set once the GPU couldn't be used, which is logged then.
   gpu_unavailable: bool,
   /// Logs a `ShaderEffect` drawn on the CPU backend once per renderer.
@@ -178,41 +181,39 @@ impl Renderer {
       backend: RenderBackend::Cpu,
       #[cfg(feature = "gpu")]
       gpu: None,
+      #[cfg(feature = "gpu")]
+      opening: None,
       gpu_unavailable: false,
       warned_shader_cpu: false,
     }
   }
 
-  /// A renderer initialized with `backend`. Asking for [`RenderBackend::Gpu`]
-  /// without the `gpu` Cargo feature, or when no compatible GPU adapter is
-  /// available, logs once and falls back to [`RenderBackend::Cpu`].
+  /// A renderer initialized with `backend`, waiting for the GPU device
+  /// to open. Asking for [`RenderBackend::Gpu`] without the `gpu` Cargo
+  /// feature, or when no compatible GPU adapter is available, logs once
+  /// and falls back to [`RenderBackend::Cpu`].
   pub fn with_backend(backend: RenderBackend) -> Renderer {
     let mut renderer = Renderer::new();
-    renderer.set_backend(backend);
+    renderer.set_backend_now(backend);
     renderer
   }
 
   /// Sets the engine the next draws use and returns the one in use.
-  /// [`RenderBackend::Gpu`] opens the GPU device if it isn't open. Without
-  /// the `gpu` feature or a compatible adapter it stays on
+  /// [`RenderBackend::Gpu`] starts opening the GPU device on a helper
+  /// thread if nothing opens it, and draws on the CPU until it is open:
+  /// [`wake_when_gpu_opens`](Self::wake_when_gpu_opens) says when to ask
+  /// again. Without the `gpu` feature or a compatible adapter it stays on
   /// [`RenderBackend::Cpu`], logged once: a device that failed to open is
   /// never asked for again, since each try costs a Vulkan instance.
   pub fn set_backend(&mut self, backend: RenderBackend) -> RenderBackend {
     self.backend = RenderBackend::Cpu;
     if backend == RenderBackend::Gpu && !self.gpu_unavailable {
       #[cfg(feature = "gpu")]
-      if self.gpu.is_none() {
-        match crate::gpu::GpuRenderer::try_new() {
-          Ok(gpu) => self.gpu = Some(gpu),
-          Err(error) => {
-            tracing::warn!(%error, "GPU renderer unavailable; falling back to CPU");
-            self.gpu_unavailable = true;
-          }
+      {
+        self.open_gpu();
+        if self.gpu.is_some() {
+          self.backend = RenderBackend::Gpu;
         }
-      }
-      #[cfg(feature = "gpu")]
-      if self.gpu.is_some() {
-        self.backend = RenderBackend::Gpu;
       }
       #[cfg(not(feature = "gpu"))]
       {
@@ -225,11 +226,80 @@ impl Renderer {
     self.backend
   }
 
-  /// Closes the GPU device, if open, and draws on the CPU until
+  /// As [`set_backend`](Self::set_backend), but blocks until the GPU
+  /// device opening is done, for tools that draw one picture.
+  pub fn set_backend_now(&mut self, backend: RenderBackend) -> RenderBackend {
+    let set = self.set_backend(backend);
+    #[cfg(feature = "gpu")]
+    if let Some(opening) = self.opening.take() {
+      self.opened(opening.wait());
+      return self.set_backend(backend);
+    }
+    set
+  }
+
+  /// Starts opening the GPU device, or takes it once the helper is done.
+  #[cfg(feature = "gpu")]
+  fn open_gpu(&mut self) {
+    if self.gpu.is_some() {
+      return;
+    }
+    match &self.opening {
+      None => match crate::gpu::Opening::start() {
+        Ok(opening) => self.opening = Some(opening),
+        Err(error) => self.opened(Err(error)),
+      },
+      Some(opening) => {
+        if let Some(opened) = opening.take() {
+          self.opening = None;
+          self.opened(opened);
+        }
+      }
+    }
+  }
+
+  #[cfg(feature = "gpu")]
+  fn opened(&mut self, opened: Result<crate::gpu::GpuRenderer, String>) {
+    match opened {
+      Ok(gpu) => self.gpu = Some(gpu),
+      Err(error) => {
+        tracing::warn!(%error, "GPU renderer unavailable; falling back to CPU");
+        self.gpu_unavailable = true;
+      }
+    }
+  }
+
+  /// Whether a helper thread is opening the GPU device.
+  pub fn gpu_opening(&self) -> bool {
+    #[cfg(feature = "gpu")]
+    let opening = self.opening.is_some();
+    #[cfg(not(feature = "gpu"))]
+    let opening = false;
+    opening
+  }
+
+  /// Calls `wake` once, from the helper thread, when it is done opening
+  /// the GPU device, or at once if it is done or nothing opens it. It
+  /// replaces a `wake` given before.
+  pub fn wake_when_gpu_opens(&mut self, wake: impl FnOnce() + Send + 'static) {
+    #[cfg(feature = "gpu")]
+    if let Some(opening) = &self.opening {
+      opening.wake_when_done(Box::new(wake));
+      return;
+    }
+    wake();
+  }
+
+  /// Closes the GPU device, or gives up on the one opening, which its
+  /// helper thread then closes before it ends, and draws on the CPU until
   /// [`set_backend`](Self::set_backend) asks for the GPU again, which
   /// opens a new one. The driver's threads end with the device.
   pub fn close_gpu(&mut self) {
     self.backend = RenderBackend::Cpu;
+    #[cfg(feature = "gpu")]
+    if self.opening.take().is_some() {
+      tracing::info!("gave up opening the GPU renderer");
+    }
     #[cfg(feature = "gpu")]
     if self.gpu.take().is_some() {
       tracing::info!("closed the GPU renderer");
@@ -243,6 +313,13 @@ impl Renderer {
     #[cfg(not(feature = "gpu"))]
     let open = false;
     open
+  }
+
+  /// Dies once the device being opened is closed and its helper is done
+  /// with it, for tests.
+  #[cfg(all(test, feature = "gpu"))]
+  pub(crate) fn gpu_opening_watch(&self) -> Option<std::sync::Weak<impl Sized + use<>>> {
+    self.opening.as_ref().map(crate::gpu::Opening::watch)
   }
 
   /// The rendering engine currently in use.
@@ -334,10 +411,9 @@ impl Renderer {
   /// environment's directories, for tests.
   #[cfg(test)]
   pub(crate) fn with_icon_dirs(bases: Vec<std::path::PathBuf>) -> Renderer {
-    Renderer {
-      icons: Icons::with_themes(crate::theme::Themes::new(bases)),
-      ..Renderer::new()
-    }
+    let mut renderer = Renderer::new();
+    renderer.icons = Icons::with_themes(crate::theme::Themes::new(bases));
+    renderer
   }
 
   /// Sets the icon theme names are looked up in. Every window's kept
@@ -661,6 +737,36 @@ impl Default for Renderer {
   fn default() -> Self {
     Self::new()
   }
+}
+
+impl Drop for Renderer {
+  fn drop(&mut self) {
+    // Its helper, and any it gave up on, may still be in the driver.
+    #[cfg(feature = "gpu")]
+    {
+      self.opening.take();
+      join_gpu_threads();
+    }
+  }
+}
+
+/// How long [`join_gpu_threads`] waits: an open took up to 6.4 s on a
+/// loaded machine, and a supervisor or session manager waits longer than
+/// this for a shell told to end.
+#[cfg(feature = "gpu")]
+const GPU_THREADS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Waits, at most 5 s, for every thread still opening a GPU device or
+/// closing one given up on, and says whether they all ended. Call it
+/// before `std::process::exit`, which skips drops: a thread still in the
+/// driver while the process exits crashes or hangs the exit. Dropping a
+/// [`Renderer`] calls it too.
+pub fn join_gpu_threads() -> bool {
+  #[cfg(feature = "gpu")]
+  let joined = crate::gpu::join_threads(GPU_THREADS_WAIT);
+  #[cfg(not(feature = "gpu"))]
+  let joined = true;
+  joined
 }
 
 /// Copies an area drawn in RGBA into the buffer, converting byte order.

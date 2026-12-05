@@ -24,8 +24,11 @@ use crate::damage::{BufferAge, DamageHistory, PixelRect};
 use crate::draw::{CanvasError, PixelFormat};
 use crate::icons::Icons;
 
+mod opening;
 mod scene;
 mod shader;
+
+pub(crate) use opening::{Opening, join_threads};
 
 /// How many GPU draws an uploaded image blob stays cached before eviction.
 pub(super) const IMAGE_RECENT: u64 = 64;

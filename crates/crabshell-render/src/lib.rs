@@ -85,7 +85,7 @@ pub use capture::{Turn, capture_frame, frame_size};
 pub use colors::quantize_colors;
 pub use crabshell_ui::RenderBackend;
 pub use damage::{BufferAge, DamageHistory, PixelRect};
-pub use draw::{Canvas, CanvasError, PixelFormat, Renderer};
+pub use draw::{Canvas, CanvasError, PixelFormat, Renderer, join_gpu_threads};
 pub use icons::DEFAULT_THEME as DEFAULT_ICON_THEME;
 pub use images::image_extension;
 pub use theme::IconLookup;

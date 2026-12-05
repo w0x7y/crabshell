@@ -60,7 +60,7 @@ fn gpu_matches(
   for (scale, suffix) in SCALES {
     let mut scene = Scene::new();
     assert_eq!(
-      scene.renderer.set_backend(crate::RenderBackend::Gpu),
+      scene.renderer.set_backend_now(crate::RenderBackend::Gpu),
       crate::RenderBackend::Gpu
     );
     let window = scene.window(build(&scene), width, height);

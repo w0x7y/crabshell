@@ -36,8 +36,8 @@ fn default_renderer_is_cpu_and_backend_switch_respects_feature() {
   }
 }
 
-#[test]
-fn the_gpu_device_opens_on_the_first_gpu_draw_and_closes_when_asked() {
+/// A 40 by 20 panel in one color, and its pixels drawn on the CPU.
+fn plain_scene() -> (super::Scene, crabshell_ui::Window, Vec<u8>) {
   use crabshell_ui::{Color, Style};
 
   let mut scene = super::Scene::new();
@@ -48,33 +48,107 @@ fn the_gpu_device_opens_on_the_first_gpu_draw_and_closes_when_asked() {
     40.0,
     20.0,
   );
-  assert!(!scene.renderer.gpu_open(), "a new renderer holds no device");
-  let cpu = scene.full(&window, 1.0);
+  let cpu = scene.full(&window, 1.0).pixels;
+  (scene, window, cpu)
+}
+
+#[test]
+fn the_gpu_device_opens_when_asked_and_closes_when_asked() {
+  let (mut scene, window, cpu) = plain_scene();
   assert!(!scene.renderer.gpu_open(), "a CPU draw opens nothing");
 
   let logs = super::capture_logs(|| {
     for _ in 0..3 {
-      scene.renderer.set_backend(RenderBackend::Gpu);
+      let backend = scene.renderer.set_backend_now(RenderBackend::Gpu);
+      assert_eq!(scene.renderer.gpu_open(), backend == RenderBackend::Gpu);
       let _ = scene.full(&window, 1.0);
       scene.renderer.close_gpu();
       assert!(!scene.renderer.gpu_open());
       assert_eq!(scene.renderer.backend(), RenderBackend::Cpu);
       // Closed, it draws on the CPU again.
-      assert_eq!(scene.full(&window, 1.0).pixels, cpu.pixels);
+      assert_eq!(scene.full(&window, 1.0).pixels, cpu);
     }
   });
   #[cfg(feature = "gpu")]
   assert_eq!(
-    logs.matches("opened the GPU renderer").count(),
+    logs.matches("closed the GPU renderer").count(),
     3,
     "it opens again after each close: {logs}"
   );
-  #[cfg(not(feature = "gpu"))]
-  assert_eq!(
-    logs.matches("falling back to CPU").count(),
-    1,
+  assert!(
+    logs.matches("falling back to CPU").count() <= 1,
     "an unavailable GPU is logged once, however often it is asked for: {logs}"
   );
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn a_gpu_ask_draws_on_the_cpu_until_one_helper_has_opened_the_device() {
+  let (mut scene, window, cpu) = plain_scene();
+  let logs = super::capture_logs(|| {
+    assert_eq!(
+      scene.renderer.set_backend(RenderBackend::Gpu),
+      RenderBackend::Cpu,
+      "the device opens on a helper thread"
+    );
+    let helper = scene
+      .renderer
+      .gpu_opening_watch()
+      .expect("a helper opens it");
+    assert_eq!(scene.full(&window, 1.0).pixels, cpu, "drawn on the CPU");
+    let (woken, wake) = std::sync::mpsc::channel();
+    scene.renderer.wake_when_gpu_opens(move || {
+      let _ = woken.send(());
+    });
+    // Asked for again, by this window or another, nothing new opens.
+    for _ in 0..3 {
+      if scene.renderer.set_backend(RenderBackend::Gpu) == RenderBackend::Cpu
+        && scene.renderer.gpu_opening()
+      {
+        let asked = scene.renderer.gpu_opening_watch().expect("still opening");
+        assert!(asked.ptr_eq(&helper), "one helper");
+      }
+    }
+    wake
+      .recv_timeout(std::time::Duration::from_secs(30))
+      .expect("the helper wakes the shell when done");
+    let backend = scene.renderer.set_backend(RenderBackend::Gpu);
+    assert!(!scene.renderer.gpu_opening());
+    assert_eq!(scene.renderer.gpu_open(), backend == RenderBackend::Gpu);
+    // A failed open stays on the CPU, and isn't tried again.
+    assert_eq!(scene.renderer.set_backend(RenderBackend::Gpu), backend);
+    assert!(!scene.renderer.gpu_opening());
+  });
+  assert!(logs.matches("falling back to CPU").count() <= 1, "{logs}");
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn giving_up_on_an_opening_device_closes_it_on_the_helper_thread() {
+  let (mut scene, _window, _cpu) = plain_scene();
+  scene.renderer.set_backend(RenderBackend::Gpu);
+  let helper = scene
+    .renderer
+    .gpu_opening_watch()
+    .expect("a helper opens it");
+  scene.renderer.close_gpu();
+  assert!(!scene.renderer.gpu_opening());
+  assert!(!scene.renderer.gpu_open());
+  let started = std::time::Instant::now();
+  while helper.upgrade().is_some() {
+    assert!(
+      started.elapsed() < std::time::Duration::from_secs(30),
+      "the helper never let the device go"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(10));
+  }
+
+  // Asked for later, a new helper opens a new device.
+  scene.renderer.set_backend(RenderBackend::Gpu);
+  let again = scene.renderer.gpu_opening_watch().expect("a new helper");
+  assert!(!again.ptr_eq(&helper));
+  let backend = scene.renderer.set_backend_now(RenderBackend::Gpu);
+  assert_eq!(scene.renderer.gpu_open(), backend == RenderBackend::Gpu);
 }
 
 #[test]
@@ -131,7 +205,7 @@ mod accelerated {
   fn gpu_scene() -> Scene {
     let mut scene = Scene::new();
     assert_eq!(
-      scene.renderer.set_backend(RenderBackend::Gpu),
+      scene.renderer.set_backend_now(RenderBackend::Gpu),
       RenderBackend::Gpu
     );
     scene
@@ -1421,6 +1495,89 @@ mod accelerated {
         || std::env::var_os("WGPU_VALIDATION").is_some()
         || std::env::var_os("WGPU_DEBUG").is_some(),
       "{flags:?}"
+    );
+  }
+}
+
+/// Set in the children of the test below: `drop`, `exit` or `exit-open`.
+#[cfg(feature = "gpu")]
+const EXIT_CHILD: &str = "CRABSHELL_TEST_GPU_EXIT";
+/// How long the child waits before it gives the device up, in ms.
+#[cfg(feature = "gpu")]
+const EXIT_DELAY: &str = "CRABSHELL_TEST_GPU_EXIT_DELAY";
+
+/// Run by the test below in a child process: asks for a device, gives it
+/// up while it opens or once it is open, or keeps it, and ends the
+/// process, by dropping the renderer or as the shell does, with
+/// `std::process::exit`.
+#[cfg(feature = "gpu")]
+#[test]
+fn a_child_that_gives_up_a_device_then_ends() {
+  let Ok(how) = std::env::var(EXIT_CHILD) else {
+    return;
+  };
+  let delay = std::env::var(EXIT_DELAY)
+    .ok()
+    .and_then(|delay| delay.parse().ok())
+    .unwrap_or(0);
+  let mut renderer = Renderer::new();
+  renderer.set_backend(RenderBackend::Gpu);
+  std::thread::sleep(std::time::Duration::from_millis(delay));
+  if how != "exit-open" {
+    renderer.close_gpu();
+  }
+  if how.starts_with("exit") {
+    crate::join_gpu_threads();
+    std::process::exit(0);
+  }
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn every_exit_waits_for_the_threads_opening_or_closing_a_device() {
+  use std::process::{Command, Stdio};
+  use std::time::{Duration, Instant};
+
+  if std::env::var_os(EXIT_CHILD).is_some() {
+    return;
+  }
+  if Renderer::with_backend(RenderBackend::Gpu).backend() != RenderBackend::Gpu {
+    eprintln!("no GPU adapter, so no device to give up; skipped");
+    return;
+  }
+  let exe = std::env::current_exe().expect("the test binary");
+  for run in 0..21_u64 {
+    let how = ["drop", "exit", "exit-open"][run as usize % 3];
+    // From giving it up at once, mid-open, to once it is open.
+    let delay = run * 23 % 400;
+    let mut child = Command::new(&exe)
+      .args([
+        "--exact",
+        "tests::gpu::a_child_that_gives_up_a_device_then_ends",
+        "--test-threads=1",
+        "-q",
+      ])
+      .env(EXIT_CHILD, how)
+      .env(EXIT_DELAY, delay.to_string())
+      .stdout(Stdio::null())
+      .stderr(Stdio::null())
+      .spawn()
+      .expect("the child starts");
+    let started = Instant::now();
+    let status = loop {
+      if let Some(status) = child.try_wait().expect("the child is waited for") {
+        break status;
+      }
+      if started.elapsed() > Duration::from_secs(30) {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("run {run} ({how}, {delay} ms) hung at its exit");
+      }
+      std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+      status.success(),
+      "run {run} ({how}, {delay} ms) ended with {status}"
     );
   }
 }

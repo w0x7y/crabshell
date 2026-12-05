@@ -89,7 +89,7 @@ pub fn run(root: impl FnOnce(&Cx)) -> ! {
     Ok(event_loop) => event_loop,
     Err(error) => {
       tracing::error!(%error, "the shell couldn't start");
-      std::process::exit(EXIT_NO_COMPOSITOR);
+      exit_process(EXIT_NO_COMPOSITOR);
     }
   };
   // Before root, whose own `set_icon_theme` lands later and wins.
@@ -138,7 +138,7 @@ pub fn run(root: impl FnOnce(&Cx)) -> ! {
     Ok(shell) => shell,
     Err(error) => {
       tracing::error!(%error, "the shell couldn't start");
-      std::process::exit(EXIT_ROOT_PANICKED);
+      exit_process(EXIT_ROOT_PANICKED);
     }
   };
   shell.started = started;
@@ -531,7 +531,7 @@ impl Shell {
           tracing::info!("the new shell is ready; exiting");
         }
       }
-      std::process::exit(0);
+      exit_process(0);
     });
   }
 
@@ -573,7 +573,7 @@ impl Shell {
           if let Err(error) = signal_hook::low_level::emulate_default_handler(signal) {
             tracing::error!(%error, "couldn't end by the signal");
           }
-          std::process::exit(128 + signal);
+          exit_process(128 + signal);
         });
       if let Err(error) = added {
         tracing::warn!(%error, signal, "can't follow a signal, so it ends the shell at once");
@@ -663,14 +663,14 @@ impl Shell {
       if let Err(error) = self.dispatch(None) {
         stop_services(&self.cx);
         tracing::error!(%error, "the shell stops");
-        std::process::exit(EXIT_NO_COMPOSITOR);
+        exit_process(EXIT_NO_COMPOSITOR);
       }
       if self.startup == Startup::NothingToShow {
         stop_services(&self.cx);
         tracing::error!(
           "every per_output closure panicked at startup, so the shell has nothing to show; exiting"
         );
-        std::process::exit(EXIT_ROOT_PANICKED);
+        exit_process(EXIT_ROOT_PANICKED);
       }
     }
   }
@@ -2270,7 +2270,7 @@ impl ShellExt for Cx {
     }
     crabshell_services::stop_programs(self);
     remove_clipboard_files(self);
-    std::process::exit(code)
+    exit_process(code)
   }
 
   fn reload(&self) {
@@ -2467,4 +2467,12 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
   } else {
     String::from("(panic payload is not a string)")
   }
+}
+
+/// Exits with `code` once no thread is left opening or closing a GPU
+/// device: `std::process::exit` skips drops, and a thread still in the
+/// driver while the process exits crashes or hangs the exit.
+fn exit_process(code: i32) -> ! {
+  crabshell_render::join_gpu_threads();
+  std::process::exit(code)
 }

@@ -165,7 +165,7 @@ fn bold_is_drawn_on_the_gpu_too() {
 
   let mut scene = scene();
   assert_eq!(
-    scene.renderer.set_backend(RenderBackend::Gpu),
+    scene.renderer.set_backend_now(RenderBackend::Gpu),
     RenderBackend::Gpu
   );
   let regular = draw(&mut scene, REGULAR, 1.0);

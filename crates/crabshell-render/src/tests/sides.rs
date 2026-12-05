@@ -25,7 +25,7 @@ fn backends() -> Vec<RenderBackend> {
 /// A 30 by 20 box styled `style`, with `child` inside, at `scale`.
 fn boxed(backend: RenderBackend, style: Style, child: Option<Row>, scale: f32) -> Buffer {
   let mut scene = Scene::new();
-  assert_eq!(scene.renderer.set_backend(backend), backend);
+  assert_eq!(scene.renderer.set_backend_now(backend), backend);
   let mut inner = Row::new().align(Align::Start).style(
     Style::new()
       .width(30.0)

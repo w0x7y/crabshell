@@ -112,7 +112,7 @@ fn a_custom_axis_changes_the_gpu_glyph() {
 
   let mut scene = scene();
   assert_eq!(
-    scene.renderer.set_backend(RenderBackend::Gpu),
+    scene.renderer.set_backend_now(RenderBackend::Gpu),
     RenderBackend::Gpu
   );
   let light = darkness(&draw(&mut scene, LIGHT, 1.0));

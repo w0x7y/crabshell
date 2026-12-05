@@ -164,16 +164,18 @@ fn a_gpu_window_without_the_feature_or_an_adapter_falls_back_with_one_warning() 
       });
     }));
   }));
-  let (_fake, mut shell) = built.expect("the shell");
-  if !shell.platform().gpu_open() {
+  let _ = built.expect("the shell");
+  // With the feature, the device opens on a helper thread, which
+  // crabshell-render's tests follow.
+  #[cfg(not(feature = "gpu"))]
+  {
     assert_eq!(
       logs.matches("falling back to CPU").count(),
       1,
       "logged once for every window: {logs}"
     );
+    assert!(logs.contains("without the `gpu` feature"), "{logs}");
   }
-  #[cfg(not(feature = "gpu"))]
-  assert!(logs.contains("without the `gpu` feature"), "{logs}");
 }
 
 #[test]
