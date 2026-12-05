@@ -1,12 +1,15 @@
 //! The slider: dragging, the wheel, the keys, steps, the range and how
 //! the handle and fill follow the value.
 
+use std::time::{Duration, Instant};
+
 use crabshell_reactive::Signal;
 
 use super::{Counter, Harness, capture_logs, pixels, rect_at, wheel};
+use crate::animation::next_wake;
 use crate::{
-  Align, Column, Key, KeyEvent, Modifiers, Point, PointerButton, Rect, Row, Slider, Stack, Style,
-  Window,
+  Align, Column, Easing, Key, KeyEvent, Modifiers, Point, PointerButton, Rect, Row, Slider, Spring,
+  Stack, Style, Transition, Window, advance_animations, animating, fire_timers,
 };
 
 /// The horizontal body's track and handle layer, under the slider's
@@ -228,7 +231,8 @@ fn dropping_a_slider_frees_everything_it_made() {
     &mut h,
     pixels_slider(value)
       .step(4.0)
-      .vertical(move || vertical.get()),
+      .vertical(move || vertical.get())
+      .transition(Transition::new(100)),
   );
   press(&window, 60.0, 8.0);
   window.pointer_scroll(wheel(-120));
@@ -611,4 +615,91 @@ fn a_panicking_style_or_vertical_is_logged_with_its_path_and_the_window_runs_on(
     "{logs}"
   );
   assert_eq!(other.get(), 52.0, "the other slider still works");
+}
+
+fn tick(start: Instant, ms: u64) -> bool {
+  let at = start + Duration::from_millis(ms);
+  fire_timers(at);
+  advance_animations(at)
+}
+
+#[test]
+fn a_transition_glides_a_value_set_from_outside_and_a_held_slider_follows_at_once() {
+  let mut h = Harness::new();
+  let value = h.cx.signal(0.0);
+  let glide = Transition::new(100).easing(Easing::Linear);
+  let window = window(&mut h, pixels_slider(value).transition(glide));
+  value.set(52.0);
+  h.frame(&window);
+  assert_eq!(handle(&window).x, 0.0, "it doesn't jump");
+  let start = Instant::now();
+  tick(start, 0);
+  tick(start, 50);
+  h.frame(&window);
+  let x = handle(&window).x;
+  assert!(x > 0.0 && x < 52.0, "it glides: {x}");
+  assert_eq!(fill(&window).width, x + 8.0, "and the fill with it");
+  tick(start, 100);
+  h.frame(&window);
+  assert_eq!(handle(&window).x, 52.0);
+
+  // Held, the handle stays under the pointer.
+  press(&window, 30.0, 8.0);
+  h.frame(&window);
+  assert_eq!(value.get(), 22.0);
+  assert_eq!(handle(&window).x, 22.0);
+  window.pointer_motion(Point::new(90.0, 8.0));
+  h.frame(&window);
+  assert_eq!(handle(&window).x, 82.0);
+  release(&window);
+
+  // Let go, the wheel glides again.
+  window.pointer_scroll(wheel(120));
+  h.frame(&window);
+  assert!(value.get() < 82.0);
+  assert_eq!(handle(&window).x, 82.0, "the wheel glides");
+}
+
+#[test]
+fn a_springing_slider_stops_waking_the_loop_the_frame_it_settles() {
+  let mut h = Harness::new();
+  let value = h.cx.signal(0.0);
+  let spring = Transition::spring(Spring::new(300.0, 0.8));
+  let window = window(&mut h, pixels_slider(value).transition(spring));
+  value.set(104.0);
+  h.frame(&window);
+  let start = Instant::now();
+  let mut between = false;
+  for frame in 0..200_u64 {
+    let still = tick(start, frame * 16);
+    h.frame(&window);
+    let x = handle(&window).x;
+    between |= x > 0.0 && x < 104.0;
+    if !still {
+      assert!(between, "it moved through the middle");
+      assert_eq!(x, 104.0, "it lands");
+      assert!(!animating(), "and the clock stops that frame");
+      assert_eq!(next_wake(), None, "with nothing asleep");
+      assert!(frame > 10, "it took a while: {frame}");
+      return;
+    }
+  }
+  panic!("it never settled");
+}
+
+#[test]
+fn a_panicking_transition_is_logged_with_its_path_and_the_value_jumps() {
+  let mut h = Harness::new();
+  let value = h.cx.signal(0.0);
+  let broken = pixels_slider(value).transition(|| -> Transition { panic!("transition failure") });
+  let logs = capture_logs(|| {
+    let window = window(&mut h, broken);
+    value.set(52.0);
+    h.frame(&window);
+    assert_eq!(handle(&window).x, 52.0);
+    press(&window, 30.0, 8.0);
+    assert_eq!(value.get(), 22.0, "it still moves");
+  });
+  assert!(logs.contains("PanelWindow[DP-1]/Row/Slider[0]"), "{logs}");
+  assert!(logs.contains("transition failure"), "{logs}");
 }

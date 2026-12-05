@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use crabshell_reactive::{Memo, Signal, untrack};
 
+use crate::animation::Transition;
 use crate::cx::Cx;
 use crate::input::{Drag, DragPhase, PIXELS_PER_STEP, Wheel};
 use crate::keyboard::{Key, KeyEvent};
@@ -77,6 +78,7 @@ struct SliderProps {
   fill_style: Option<Prop<Style>>,
   handle_style: Option<Prop<Style>>,
   dragging: Option<Signal<bool>>,
+  transition: Option<Prop<Transition>>,
   parts: [Option<Part>; 3],
 }
 
@@ -107,6 +109,7 @@ impl Slider {
         fill_style: None,
         handle_style: None,
         dragging: None,
+        transition: None,
         parts: [None, None, None],
       },
       common: Common::default(),
@@ -217,6 +220,16 @@ impl Slider {
   /// until the release, as Qt's `pressed`. Written only on a change.
   pub fn dragging(mut self, dragging: Signal<bool>) -> Slider {
     self.props.dragging = Some(dragging);
+    self
+  }
+
+  /// Glides the handle and the fill to a value set from outside, such as
+  /// a volume changed by a key, the wheel or the arrow keys, over
+  /// `transition`, a spring keeping its speed when the value changes
+  /// again. While held, they follow the pointer at once. By default, or
+  /// when `transition` panics, they jump.
+  pub fn transition(mut self, transition: impl IntoProp<Transition>) -> Slider {
+    self.props.transition = Some(transition.into_prop());
     self
   }
 
@@ -448,6 +461,7 @@ fn build(cx: &Cx, props: SliderProps, style: StyleFn, vertical: Rc<dyn Fn() -> b
     fill_style,
     handle_style,
     dragging,
+    transition,
     parts,
   } = props;
   let range = Range {
@@ -474,9 +488,29 @@ fn build(cx: &Cx, props: SliderProps, style: StyleFn, vertical: Rc<dyn Fn() -> b
         .shrink(0.0)
     })
   };
-  let fraction = cx.memo(move || range.fraction());
+  let held = cx.signal(false);
+  let fraction = match transition {
+    None => cx.memo(move || range.fraction()),
+    Some(transition) => {
+      let transition = transition.shared();
+      let transition = cx.memo(move || transition());
+      let instant = Transition::new(0);
+      let glide = cx.animate(
+        move || range.fraction(),
+        move || {
+          if held.get_untracked() {
+            instant
+          } else {
+            transition.try_get().unwrap_or(instant)
+          }
+        },
+      );
+      cx.memo(move || glide.get())
+    }
+  };
 
   let on_drag = move |_: &Cx, drag: Drag| {
+    held.set(drag.phase != DragPhase::End);
     if let Some(dragging) = dragging {
       let held = drag.phase != DragPhase::End;
       if untrack(|| dragging.try_get()) != Some(held) {

@@ -828,6 +828,14 @@ Slider::new(volume)
                 is held.
               </td>
             </tr>
+            <tr>
+              <td><code>transition(transition)</code></td>
+              <td>
+                Glides the handle and the fill to a value set from outside, or
+                moved by the wheel or the keys. While held, they follow the
+                pointer at once. Without it, they jump.
+              </td>
+            </tr>
           </tbody>
         </table>
         <p>A press, a drag, the wheel and the arrow keys all move it.</p>
@@ -836,13 +844,15 @@ Slider::new(volume)
           track. A brightness slider held to half in a power saver mode still
           shows 0 to 100, and nothing moves it past 50.
           <code>wheel_step</code> lets drags give whole values while the wheel
-          moves 5.
+          moves 5, and <code>transition</code> glides the handle on a spring
+          when a key changes the brightness.
         </p>
         <pre><code class="rs">Slider::new(brightness)
   .range(0.0, 100.0)
   .step(1.0)
   .wheel_step(5.0)
-  .limit(move || if saver.get() { Some(50.0) } else { None })</code></pre>
+  .limit(move || if saver.get() { Some(50.0) } else { None })
+  .transition(Transition::spring(Spring::new(600.0, 0.8)))</code></pre>
         <p>
           To bind a slider to a sink's volume or a backlight, copy the outside
           value in and send the slider's value out only when it differs. A set
