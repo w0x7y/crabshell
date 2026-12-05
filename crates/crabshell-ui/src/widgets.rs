@@ -97,6 +97,7 @@ pub(crate) struct Common {
   pub(crate) visible: Option<Prop<bool>>,
   pub(crate) geometry: Option<Signal<Rect>>,
   pub(crate) mapped_geometry: Option<Signal<Rect>>,
+  pub(crate) measured: Option<Signal<Size>>,
   pub(crate) accessible_name: Option<Prop<String>>,
   pub(crate) mask_region: Option<Prop<Option<crate::Region>>>,
   /// Told the widget's size after each layout that changes it, with the
@@ -511,7 +512,7 @@ macro_rules! container_methods {
   };
 }
 
-/// The `visible`, `geometry`, `mapped_geometry`, `accessible_name` and
+/// The `visible`, `geometry`, `measured`, `mapped_geometry`, `accessible_name` and
 /// `mask_region` methods every widget has.
 macro_rules! visibility_methods {
   () => {
@@ -534,6 +535,18 @@ macro_rules! visibility_methods {
     /// moves.
     pub fn geometry(mut self, geometry: ::crabshell_reactive::Signal<$crate::Rect>) -> Self {
       self.common.geometry = Some(geometry);
+      self
+    }
+
+    /// Shares the widget's natural size: what it would take with nothing
+    /// limiting it, as a row with room to spare lays it out, written
+    /// after each layout that changes it. It is written while the widget
+    /// is hidden too, sized as if shown, and while its parent squeezes
+    /// or stretches it, so a panel can size itself from content it
+    /// hasn't shown yet. Its own style's sizes still count. Hidden
+    /// widgets inside it take no room, as on screen.
+    pub fn measured(mut self, measured: ::crabshell_reactive::Signal<$crate::Size>) -> Self {
+      self.common.measured = Some(measured);
       self
     }
 

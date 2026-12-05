@@ -77,6 +77,7 @@ mod layout;
 mod lifetime;
 mod lock;
 mod menu;
+mod natural;
 mod panel_move;
 mod popover;
 mod popup;

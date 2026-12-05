@@ -39,6 +39,7 @@ mod lock;
 mod markup;
 mod mask_region;
 mod measure;
+mod measured;
 mod menu;
 mod on_change;
 mod pacing;

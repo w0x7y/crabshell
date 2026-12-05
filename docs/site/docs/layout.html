@@ -268,6 +268,24 @@ Stack::new().child(Icon::new("mail-unread")).child(Row::new().style(BADGE))</cod
           read. Neither says where the window is on its output, since Wayland
           doesn't tell a client.
         </p>
+        <h3 id="measured">Natural size</h3>
+        <p>
+          <code>measured(signal)</code> writes the size a widget takes with
+          nothing limiting it, as a row with room to spare would lay it out, to
+          a <code>Signal&lt;Size&gt;</code>. It is written while the widget is
+          hidden too, sized as if shown, and while its parent stretches or
+          squeezes it, so a panel can grow to a page before showing it, with no
+          widths added up by hand. Its own style's sizes count, so a column with
+          a fixed width measures how tall its wrapped text makes it. Hidden
+          widgets inside take no room, as on screen. It is written only when it
+          changes.
+        </p>
+        <pre><code class="rs">let page = cx.signal(Size::default());
+let island = cx.memo(move || page.get().height + 44.0);
+Column::new()
+  .style(Style::new().width(480.0))
+  .visible(move || open.get())
+  .measured(page)</code></pre>
       </article>
     </main>
   </body>

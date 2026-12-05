@@ -84,6 +84,9 @@ impl Tree {
       self.focus_shown_field(shown);
     }
     self.sync(root, Parent::Flex, Font::DEFAULT.into(), text);
+    // Before taffy's pass: measuring a text lays its buffer out, and
+    // placing lays the shown ones out again in their boxes.
+    self.measure_naturals(text.font_system());
 
     let fonts = text.font_system();
     if self.popup.is_some() {
@@ -750,7 +753,7 @@ pub(crate) enum Step {
 /// Rounds `layout` as taffy's own rounding would, from `cumulative`, where
 /// taffy put its parent's corner. taffy's pass is off: in 0.15.1 it reads
 /// absolute children a container no longer has and panics.
-fn rounded(layout: &taffy::Layout, cumulative: Point) -> taffy::Layout {
+pub(crate) fn rounded(layout: &taffy::Layout, cumulative: Point) -> taffy::Layout {
   let round = |value: f32| (value + 0.5).floor();
   let (x, y) = (
     cumulative.x + layout.location.x,
@@ -911,7 +914,7 @@ fn bar_width(bar: Style) -> f32 {
 
 /// Measures a leaf: text through its buffer, an icon as a square, an
 /// image at its size.
-fn measure(
+pub(crate) fn measure(
   node: Option<&mut Node>,
   fonts: &mut FontSystem,
   known: taffy::Size<Option<f32>>,
@@ -986,11 +989,11 @@ fn taffy_style(node: &Node, parent: Parent, size: crate::Size) -> taffy::Style {
     // taffy's default, static, isn't a containing block, so an absolute
     // child would be placed from the window instead of its parent.
     position: Position::Relative,
+    display: shown_display(node),
     ..taffy::Style::default()
   };
   match &node.kind {
     NodeKind::Root => {
-      style.display = Display::Grid;
       style.size = definite(size);
       style.grid_template_columns = vec![taffy::prelude::fr(1.0)];
       style.grid_template_rows = vec![taffy::prelude::fr(1.0)];
@@ -1028,7 +1031,6 @@ fn taffy_style(node: &Node, parent: Parent, size: crate::Size) -> taffy::Style {
       };
     }
     NodeKind::Grid(grid) => {
-      style.display = Display::Grid;
       // `minmax(0, 1fr)`: equal widths, whatever the content wants.
       let column = taffy::prelude::minmax(
         taffy::MinTrackSizingFunction::length(0.0),
@@ -1045,7 +1047,7 @@ fn taffy_style(node: &Node, parent: Parent, size: crate::Size) -> taffy::Style {
         height: gap(grid.row_gap),
       };
     }
-    NodeKind::Stack | NodeKind::Shader(_) => style.display = Display::Grid,
+    NodeKind::Stack | NodeKind::Shader(_) => {}
     NodeKind::Scroll(scroll) => {
       // As in CSS, a scroll container isn't held to its content's size.
       if scroll.both {
@@ -1122,6 +1124,15 @@ fn taffy_style(node: &Node, parent: Parent, size: crate::Size) -> taffy::Style {
     };
   }
   style
+}
+
+/// The display `node` has while shown: the window, grids and stacks are
+/// grids, the rest flex boxes.
+pub(crate) fn shown_display(node: &Node) -> Display {
+  match node.kind {
+    NodeKind::Root | NodeKind::Grid(_) | NodeKind::Stack | NodeKind::Shader(_) => Display::Grid,
+    _ => Display::Flex,
+  }
 }
 
 /// What a widget's own style says about its place: sizes, flex fields,

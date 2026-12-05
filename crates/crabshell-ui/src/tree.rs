@@ -27,6 +27,7 @@ use crate::image::{ImageTransition, Leaving};
 use crate::input::{CursorShape, DragValue, Handlers, Pointer};
 use crate::keyboard::{Clipboard, Keyboard};
 use crate::keyed::KeyedSlot;
+use crate::natural::Natural;
 use crate::prop::{IntoProp, Prop, PropKind};
 use crate::region::Region;
 use crate::screencopy::CaptureNode;
@@ -85,6 +86,8 @@ pub(crate) struct Tree {
   pub(crate) geometry: Vec<(Signal<Rect>, Rect)>,
   /// The sizes to tell widgets' `measure` once the tree is released.
   pub(crate) measured: Vec<(Measure, Size)>,
+  /// The widgets with a `measured` signal.
+  pub(crate) naturals: Vec<Natural>,
   /// The focused field changed, so the next layout scrolls the views
   /// around it to show its caret.
   pub(crate) reveal: Option<NodeId>,
@@ -709,6 +712,7 @@ impl Tree {
       images: Vec::new(),
       geometry: Vec::new(),
       measured: Vec::new(),
+      naturals: Vec::new(),
       reveal: None,
       offsets: Vec::new(),
       revealing: Vec::new(),
@@ -1146,6 +1150,9 @@ impl Tree {
       node.geometry = common.geometry;
       node.mapped = common.mapped_geometry;
       node.measure = common.measure;
+    }
+    if let Some(signal) = common.measured {
+      self.naturals.push(Natural::new(id, signal));
     }
 
     self.bind_opt(id, common.style, "style", set_style);
