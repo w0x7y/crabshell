@@ -17,7 +17,8 @@ impl PanelWindow {
   /// Gives the window a surface only while `visible` is `true`, and for
   /// its [`exit`](Self::exit) after it turns false. Hidden, the window
   /// keeps its widgets, bindings and state, so it shows again as it was;
-  /// build it with `cx.popover` or in a child context to free them too.
+  /// build it with `cx.popover`, or its content with a container's
+  /// `child_when`, to free them too.
   /// While it moves out it takes no keys and lets every click through.
   /// `true` by default.
   pub fn visible(mut self, visible: impl IntoProp<bool>) -> PanelWindow {

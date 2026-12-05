@@ -527,8 +527,8 @@ pub struct IconPixels {
   pub pixel_art: bool,
 }
 
-/// The methods every container has: `child`, `children_keyed`, `exit`
-/// and `displaced`.
+/// The methods every container has: `child`, `children_keyed`,
+/// `child_when`, `exit` and `displaced`.
 macro_rules! container_methods {
   () => {
     /// Adds `child` after the children added so far.
@@ -563,6 +563,31 @@ macro_rules! container_methods {
         .children
         .push(Child::Keyed(keyed::mount(items, key, view)));
       self
+    }
+
+    /// Adds the child `view` builds while `active` is true, after the
+    /// children added so far, as Qt's `Loader { active }` and
+    /// Quickshell's `LazyLoader` do. It is built in a context of its own
+    /// each time `active` turns true, and when it turns false the child
+    /// and everything `view` made, its signals, effects, timers and
+    /// services, are freed, at once or after an [`exit`](Self::exit).
+    /// So a panel's content built this way stops its polling and drops
+    /// what it held while the panel is closed. It is a
+    /// [`children_keyed`](Self::children_keyed) list of one, so `exit`
+    /// and [`displaced`](Self::displaced) after it apply to it, and a
+    /// panic in `view` is logged with the container's path and shows
+    /// nothing.
+    pub fn child_when<W: Widget>(
+      self,
+      active: impl IntoProp<bool>,
+      mut view: impl FnMut(&Cx) -> W + 'static,
+    ) -> Self {
+      let active = active.into_prop().shared();
+      self.children_keyed(
+        move || if active() { vec![()] } else { Vec::new() },
+        |_| (),
+        move |cx, _| view(cx),
+      )
     }
 
     /// Lets the children of the last [`children_keyed`](Self::children_keyed)
@@ -633,8 +658,8 @@ macro_rules! visibility_methods {
     /// Shows or hides the widget. Hidden, it is taken out of the layout,
     /// so its space goes to the others, and it isn't drawn, hit or
     /// reached by Tab; it drops the keyboard focus and the pointer. Its
-    /// bindings and state stay, so it shows again as it was. Shown by
-    /// default.
+    /// bindings and state stay, so it shows again as it was; a
+    /// container's `child_when` frees them instead. Shown by default.
     pub fn visible(mut self, visible: impl $crate::IntoProp<bool>) -> Self {
       self.common.visible = Some(visible.into_prop());
       self

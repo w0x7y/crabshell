@@ -244,8 +244,9 @@ Stack::new().child(Icon::new("mail-unread")).child(Row::new().style(BADGE))</cod
         <p>
           <code>visible(false)</code> removes a widget from the layout. Its
           bindings, state and children stay, so showing it again is cheap. To
-          free those too, build it in a
-          <a href="reactivity.html#contexts">child context</a>.
+          free those too, build it with
+          <a href="reactivity.html#child-when"><code>child_when</code></a
+          >.
         </p>
         <pre><code class="rs">Text::new("away").visible(move || away.get())</code></pre>
         <h2 id="no-layout">What moves without a layout</h2>

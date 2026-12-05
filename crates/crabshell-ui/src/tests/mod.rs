@@ -8,6 +8,7 @@
 mod access;
 mod animation;
 mod canvas;
+mod child_when;
 mod content_mask;
 mod displaced;
 mod dnd;
