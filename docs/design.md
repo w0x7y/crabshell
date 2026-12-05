@@ -574,6 +574,7 @@ API rules settled in 0.16:
 - `Image::thumbnail(size)` takes a value or a closure of `Option<(u32, u32)>` and reads a PNG, JPEG or WebP file's picture from its freedesktop thumbnail, as the Thumbnail Managing Standard lays them out in `$XDG_CACHE_HOME/thumbnails`, for a box of `size` logical pixels. The thumbnail is the smallest of `normal` (128), `large` (256), `x-large` (512) and `xx-large` (1024) that holds the longer side times the scale; the picture then fits the box and runs the filters as the file's would. A thumbnail whose `Thumb::URI`, `Thumb::MTime` or `Thumb::Size` doesn't match the file, that is broken or that is larger than its size is made from the file and kept, so file managers share it. A side past 1024 pixels at the scale, a GIF, an SVG, bytes and pixels read the file. `crabshell::run` turns it on with the disk cache; `Shell::new` and tests read the file. `None`, the default, reads the file. `ImageFilters::thumbnail` carries it to the renderer.
 - `Image::preload(on)` takes a value or a closure of `bool`. On, the image takes no room (it measures 0 by 0 unless its style sets a size, and a row's or column's stretch still applies across), paints nothing and repaints nothing, and its picture is loaded at its `width` and `height` at the window's scale, with its fit and filters, in the loop turn that sets its source, size or `preload`, as a waiting `status` image's is, and tells its `status`. The renderer keeps that picture cached while the image preloads, so another image of the same source, size, fit and filters draws it at once. `image_preloads(id)` says which images preload, and `ImageView::preload` marks them in `WindowView::loading_images`. False, the default, draws the image.
 - `FloatingWindow::focused(signal)` writes `true` when the compositor gives the window the keyboard and `false` when it goes elsewhere, the window hides or the window is dropped, only on a change, so a taskbar tells which of the shell's dialogs is active without tracking clicks. It follows `wl_keyboard` enter and leave, not `xdg_toplevel`'s `activated` state, so a shell popover that takes the keyboard takes it from the dialog too. The compositor tells no leave for a surface the shell destroyed, so `Window::unmapped` lets go of the keyboard itself.
+- `cx.window_switcher()` gives a `WindowSwitcher`, a `Copy` handle shared by every caller and kept under the root owner, so a config draws only the tiles. `open()` is a `Signal<bool>` to pass to `cx.popover`; `windows()` a `Memo<Vec<Toplevel>>` of the ids `cx.toplevels().recent()` gave as it opened, in that order, with each window's current fields, so a new title shows and a closed window leaves, but the order holds while it is open and the last windows stay after a close for a popover moving out; `picked()` a `Signal<Option<u64>>` of the picked id, which a tile may write on hover or click. `step(by)` opens it picking the window `by` places along the focus order, 1 the one focused before and -1 the oldest, or moves the pick around the ends while open; with no window it stays closed. Setting `open` `true` from outside opens it as `step(1)` does. `accept()` closes it and calls `cx.toplevels().activate` on the pick, giving the id, and does nothing while closed; `cancel()` closes it. A picked window that closes passes the pick to the next one in the order, else the last, and the last window closing closes it. The first call registers `crabshell ipc switcher next`, `prev`, `toggle` (closes an open one, else `next`), `accept` and `close`, and has the platform tell it every key let go in any of the shell's windows through `Platform::watch_key_releases`, after the window's own `on_key_release`, so Alt's release accepts wherever its window is. That window must hold the keyboard before Alt comes up, as a popover's does; after a quick Alt+Tab let go before then, it stays open until Alt is pressed and let go again or Escape closes it.
 - On niri, `cx.toplevels()` pairs each toplevel with `cx.niri().windows()` by app id and title, as on Sway, a missing app id or title counting as empty, and its `workspace` is the paired window's `workspace_id` as text, so it matches `NiriWorkspace::id`. A window with no match keeps the workspace it last had; `rect` stays `None` and `hidden` `false`. The first `cx.toplevels()` under niri starts `cx.niri()`.
 
 ### Keybinds
@@ -605,6 +606,22 @@ binds {
 ```
 
 For a signal that opens something, `cx.ipc_toggle("launcher", open)` registers `toggle`, `open` and `close` in one call.
+
+A window switcher binds Alt+Tab and Alt+Shift+Tab to the functions `cx.window_switcher()` registers, and the shell accepts when Alt comes up:
+
+```text
+# Sway: ~/.config/sway/config
+bindsym Mod1+Tab exec crabshell ipc switcher next
+bindsym Mod1+Shift+Tab exec crabshell ipc switcher prev
+
+# Hyprland before 0.57: ~/.config/hypr/hyprland.conf
+bind = ALT, Tab, exec, crabshell ipc switcher next
+bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev
+
+-- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
+hl.bind("ALT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher next"))
+hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))
+```
 
 On Hyprland, `cx.global_shortcut(app_id, name, description)` registers a shortcut over `hyprland-global-shortcuts-v1` and gives a `ReadSignal<bool>`, true while the key is held. The `global` dispatcher binds it as `app_id:name`:
 
@@ -1974,6 +1991,7 @@ Rules settled while building `crabshell-render` (0.16, goldens):
 - The prelude adds `Popover`, so a config that also glob-imports a module with a `Popover` of its own must import the one it means by name.
 - `Style` has a new public field, `transitions`, so a struct literal without `..Style::new()` no longer builds, and the crate and its prelude export a new `Property` enum, which a glob import can collide with.
 - `Transition` has a new public field, `max_fps`, so a struct literal without `..Transition::new(ms)` no longer builds, and `Easing` has a new variant, `Steps(u32)`, so an exhaustive `match` on it needs an arm.
+- The prelude adds `WindowSwitcher`, so a config that also glob-imports a module with a `WindowSwitcher` of its own must import the one it means by name.
 - A second `.style()` call on a widget used to replace the first; it now lays its fields over it. A field an earlier call sets can no longer be cleared by a later one, so build that widget's style in one call or one closure.
 - `Units` has the new variant `MetricMs`, so an exhaustive `match` over it needs an arm for it.
 - Struct literals of `SystemStats` need the new `sampled` and `cpu_temp` fields, or `..SystemStats::default()`.

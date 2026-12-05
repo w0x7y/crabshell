@@ -345,6 +345,10 @@ Button::new(Text::new("Drop here"))
           needs: the compositor's Alt+Tab bind opens it, and letting go of Alt
           focuses the window it shows picked, a
           <a href="compositors.html#toplevels"><code>Toplevel</code></a> id.
+          <a href="compositors.html#window-switcher"
+            ><code>cx.window_switcher()</code></a
+          >
+          does this on its own; a window's handler is for anything else.
         </p>
         <pre><code class="rs">PanelWindow::new(output)
   .keyboard_focus(KeyboardFocus::Exclusive)
@@ -415,6 +419,22 @@ hl.bind("SUPER + D", hl.dsp.exec_cmd("crabshell ipc launcher toggle"))
 binds {
   Mod+D { spawn "crabshell" "ipc" "launcher" "toggle"; }
 }</code></pre>
+        <p>
+          A
+          <a href="compositors.html#window-switcher">window switcher</a> binds
+          Alt+Tab and Alt+Shift+Tab, and the shell accepts when Alt comes up:
+        </p>
+        <pre><code># Sway: ~/.config/sway/config
+bindsym Mod1+Tab exec crabshell ipc switcher next
+bindsym Mod1+Shift+Tab exec crabshell ipc switcher prev
+
+# Hyprland before 0.57: ~/.config/hypr/hyprland.conf
+bind = ALT, Tab, exec, crabshell ipc switcher next
+bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev
+
+-- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
+hl.bind("ALT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher next"))
+hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))</code></pre>
         <p>
           For a signal that opens something,
           <a href="windows.html#popovers"

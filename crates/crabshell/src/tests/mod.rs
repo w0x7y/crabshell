@@ -21,6 +21,7 @@ mod prelude;
 mod renderer;
 mod startup;
 mod switch_log;
+mod switcher;
 #[cfg(target_env = "gnu")]
 mod tuned;
 mod window_manager;

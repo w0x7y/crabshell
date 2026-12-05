@@ -8,7 +8,7 @@ use crabshell_reactive::Runtime;
 use crabshell_render::{
   BufferAge, Canvas, DamageHistory, IconLookup, PixelFormat, PixelRect, RenderBackend, Renderer,
 };
-use crabshell_ui::{CursorShape, Size, TextSystem, Window};
+use crabshell_ui::{CursorShape, KeyEvent, Size, TextSystem, Window};
 use smithay_client_toolkit::compositor::CompositorState;
 use smithay_client_toolkit::output::OutputState;
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
@@ -319,6 +319,9 @@ pub(crate) struct SeatTouch {
   pub(crate) state: crate::pointer::Touch,
 }
 
+/// What `watch_key_releases` calls.
+type KeyReleases = Box<dyn FnMut(&KeyEvent)>;
+
 /// Everything the event loop's callbacks reach: the compositor's globals,
 /// outputs, pointers and windows, and the renderer and text system they
 /// draw with.
@@ -347,6 +350,8 @@ pub struct Platform {
   pub(crate) pointers: Vec<SeatPointer>,
   pub(crate) touches: Vec<SeatTouch>,
   pub(crate) keyboards: Vec<SeatKeyboard>,
+  /// What `watch_key_releases` set: told every key let go in any window.
+  pub(crate) key_releases: Option<KeyReleases>,
   /// Present when the compositor offers a clipboard.
   pub(crate) data_devices_manager: Option<DataDeviceManagerState>,
   pub(crate) data_devices: Vec<(WlSeat, DataDevice)>,
@@ -513,6 +518,7 @@ impl Platform {
       pointers: Vec::new(),
       touches: Vec::new(),
       keyboards: Vec::new(),
+      key_releases: None,
       text_inputs_manager,
       effects,
       idle,

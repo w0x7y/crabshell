@@ -65,6 +65,7 @@ mod placement;
 mod popover;
 mod shell;
 mod switch_log;
+mod switcher;
 #[cfg(target_env = "gnu")]
 mod tuned;
 mod wallpaper;
@@ -93,6 +94,7 @@ pub use serde_json;
 pub use shell::{
   EXIT_NO_COMPOSITOR, EXIT_ROOT_PANICKED, Error, Shell, ShellExt, Toplevels, WindowManager, run,
 };
+pub use switcher::WindowSwitcher;
 pub use wallpaper::Wallpaper;
 
 /// What a bar uses, in one `use crabshell::prelude::*`.
@@ -100,7 +102,7 @@ pub mod prelude {
   pub use crate::Wallpaper;
   pub use crate::{
     Clipboard, ClipboardContent, ClipboardEntry, IntoPanels, Popover, ShellExt, Toplevels,
-    WindowManager,
+    WindowManager, WindowSwitcher,
   };
   pub use crabshell_reactive::{Effect, Memo, ReadSignal, Signal, untrack};
   pub use crabshell_services::Locale;

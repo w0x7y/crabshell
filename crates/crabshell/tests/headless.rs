@@ -2677,6 +2677,21 @@ fn run_as_child() {
         PanelWindow::new(output).width(100).height(100)
       });
     }),
+    // A window switcher in a popover that says each key it gets.
+    Ok("switcher") => crabshell::run(|cx| {
+      let switcher = cx.window_switcher();
+      cx.effect(move || eprintln!("switcher open is {}", switcher.open().get()));
+      let instant = Reveal::pop().transition(Transition::new(0));
+      cx.popover(switcher.open(), instant, |_cx, output| {
+        PanelWindow::new(output)
+          .width(200)
+          .height(100)
+          .on_key(|_, event| {
+            eprintln!("the switcher got {:?}", event.key);
+            false
+          })
+      });
+    }),
     Ok("popover group") => crabshell::run(|cx| {
       let [a, b] = cx.popover_group(["a", "b"]);
       cx.effect(move || eprintln!("open are {} {}", a.get(), b.get()));
@@ -4506,6 +4521,68 @@ fn cx_toplevels_places_sways_windows_and_orders_them_by_focus() {
   wait(&format!("{placed} | one,two"));
   sway.msg(&["[title=two]", "move", "scratchpad"]);
   wait("two! __i3_scratch ");
+}
+
+/// The title of the window Sway focuses.
+fn focused_title(sway: &Sway) -> Option<String> {
+  let tree: serde_json::Value =
+    serde_json::from_str(&sway.msg(&["-t", "get_tree", "-r"])).expect("swaymsg prints the tree");
+  fn find(node: &serde_json::Value) -> Option<String> {
+    if node["focused"] == true {
+      return node["name"].as_str().map(str::to_owned);
+    }
+    let mut kids = node["nodes"].as_array().into_iter().flatten();
+    kids.find_map(find)
+  }
+  find(&tree)
+}
+
+/// Waits until Sway focuses the window titled `title`.
+fn wait_for_focus(sway: &Sway, title: &str) {
+  let deadline = Instant::now() + TIMEOUT;
+  while focused_title(sway).as_deref() != Some(title) {
+    assert!(Instant::now() < deadline, "never focused {title}");
+    std::thread::sleep(Duration::from_millis(50));
+  }
+}
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn the_window_switcher_opens_over_ipc_and_alts_release_focuses_its_pick() {
+  run_as_child();
+  let sway = Sway::start();
+  let _one = AppWindow::new(&sway, "app", "one");
+  let _two = AppWindow::new(&sway, "app", "two");
+  let shell = ExampleBar::spawn(
+    &sway,
+    this_as_shell("the_window_switcher_opens_over_ipc_and_alts_release_focuses_its_pick"),
+    &[(CHILD, "switcher")],
+  );
+  shell.wait_for("switcher open is false");
+  sway.msg(&["[title=one]", "focus"]);
+  sway.msg(&["[title=two]", "focus"]);
+  wait_for_focus(&sway, "two");
+  let mut keyboard = VirtualKeyboard::new(&sway);
+
+  // Alt goes down, then the compositor's Alt+Tab bind would call this.
+  keyboard.alt(true);
+  assert_eq!(ipc_call(&sway, "switcher", "next"), "{\"ok\":\"\"}\n");
+  shell.wait_for("switcher open is true");
+  // A key the popover gets says it holds the keyboard.
+  keyboard.shift(true);
+  keyboard.shift(false);
+  shell.wait_for("the switcher got Shift");
+  keyboard.alt(false);
+  shell.wait_for("switcher open is false");
+  wait_for_focus(&sway, "one");
+
+  // Closed without a pick, nothing moves.
+  ipc_call(&sway, "switcher", "toggle");
+  shell.wait_for("switcher open is true");
+  ipc_call(&sway, "switcher", "close");
+  shell.wait_for("switcher open is false");
+  std::thread::sleep(Duration::from_millis(200));
+  assert_eq!(focused_title(&sway).as_deref(), Some("one"));
 }
 
 /// `cx.exit(code)` ends the shell with that status, its programs stopped

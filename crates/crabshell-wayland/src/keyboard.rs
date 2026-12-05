@@ -145,6 +145,17 @@ impl Platform {
       ..key_event(event, ours.modifiers, false)
     };
     entry.window.key_release(&event);
+    if let Some(watch) = self.key_releases.as_mut() {
+      watch(&event);
+    }
+  }
+
+  /// Calls `on_release` with each key let go while any of the shell's
+  /// windows has the keyboard, after that window's own `on_key_release`,
+  /// as a window switcher accepts on Alt's release wherever its window
+  /// is. A later call replaces the earlier closure.
+  pub fn watch_key_releases(&mut self, on_release: impl FnMut(&KeyEvent) + 'static) {
+    self.key_releases = Some(Box::new(on_release));
   }
 
   /// Takes `keyboard` out of the window it was in.

@@ -552,6 +552,50 @@ let in_order = move || {
           <code>recent()</code> falls back to list order for windows not focused
           since the start.
         </p>
+        <h3 id="window-switcher">Window switcher</h3>
+        <p>
+          <code>cx.window_switcher()</code> keeps an Alt+Tab switcher's state,
+          shared by every caller, so a config draws only the tiles.
+          <code>open()</code> is the signal to give a
+          <a href="windows.html#popovers">popover</a>, which shows the switcher
+          while it is true and closes it on Escape. <code>windows()</code> lists
+          the windows in the order <code>recent()</code> gave when it opened,
+          with their current titles; a window that closes leaves, and the order
+          holds while it is open. <code>picked()</code> is the picked window's
+          id, which a tile may set on hover or click.
+        </p>
+        <pre><code class="rs">let switcher = cx.window_switcher();
+cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
+  PanelWindow::new(output).fit_content(true).child(Row::new().children_keyed(
+    move || switcher.windows().get(),
+    |window| window.id,
+    move |_cx, window| {
+      let id = window.get_untracked().id;
+      let picked = move || switcher.picked().get() == Some(id);
+      Button::new(Text::new(move || window.get().title))
+        .style(move || if picked() { PICKED } else { TILE })
+        .on_click(move |_| {
+          switcher.picked().set(Some(id));
+          switcher.accept();
+        })
+    },
+  ))
+});</code></pre>
+        <p>
+          <code>step(1)</code> opens it on the window focused before the current
+          one, and <code>step(-1)</code> on the oldest; open, they move the pick
+          around the ends. <code>accept()</code> closes it and activates the
+          pick, and <code>cancel()</code> closes it. The first call registers
+          <code>crabshell ipc switcher next</code>, <code>prev</code>,
+          <code>toggle</code>, <code>accept</code> and <code>close</code>, so
+          bind Alt+Tab to <code>next</code> and Alt+Shift+Tab to
+          <code>prev</code>, as in
+          <a href="input.html#keybinds-ipc">Keybinds</a>. Letting go of Alt in
+          any of the shell's windows accepts, so the switcher's window must hold
+          the keyboard, as a popover's does. An Alt+Tab let go before the window
+          takes the keyboard leaves it open until Alt is pressed and let go
+          again, or Escape.
+        </p>
         <p>
           For a window's icon,
           <a href="system.html#app-icons"><code>cx.app_icon</code></a> looks its

@@ -35,6 +35,7 @@ use crate::persist::{self, Persisted, Stored};
 use crate::placement::Placement;
 use crate::popover::Popover;
 use crate::switch_log::SwitchLog;
+use crate::switcher::{self, WindowSwitcher};
 
 /// The exit status when the config is broken: the root closure panicked,
 /// or every `per_output` closure panicked at startup and no other window
@@ -337,6 +338,7 @@ impl Shell {
       root: cx.owner(),
       toplevels: Cell::new(None),
       window_manager: Cell::new(None),
+      window_switcher: Cell::new(None),
       clipboard: Cell::new(None),
       control: OnceCell::new(),
       locked: Cell::new(false),
@@ -723,6 +725,8 @@ struct Service {
   toplevels: Cell<Option<Toplevels>>,
   /// `cx.window_manager()`, once a config asked.
   window_manager: Cell<Option<WindowManager>>,
+  /// `cx.window_switcher()`, once a config asked.
+  window_switcher: Cell<Option<WindowSwitcher>>,
   /// `cx.clipboard()`, once a config asked.
   clipboard: Cell<Option<Clipboard>>,
   /// The supervisor's socket, to write to, under `crabshell run`.
@@ -827,6 +831,19 @@ impl Toplevels {
     self.send("toplevels.activate", move |platform| {
       platform.activate_toplevel(id);
     });
+  }
+
+  /// A list with no shell behind it, whose requests go nowhere.
+  #[cfg(test)]
+  pub(crate) fn detached(
+    list: ReadSignal<Vec<Toplevel>>,
+    recent: ReadSignal<Vec<u64>>,
+  ) -> Toplevels {
+    Toplevels {
+      list,
+      recent,
+      requests: None,
+    }
   }
 
   /// Asks window `id` to close. Its program may ask the user first.
@@ -1335,6 +1352,44 @@ pub trait ShellExt {
   /// ```
   fn notification_toplevel(&self, notification: &Notification) -> Option<u64>;
 
+  /// The Alt+Tab window switcher's state, shared by every caller: whether
+  /// it is open, the windows it offers in focus order and the one picked,
+  /// so a config only draws the tiles. The first call registers
+  /// `crabshell ipc switcher next`, `prev`, `toggle`, `accept` and
+  /// `close`, which a compositor's Alt+Tab and Alt+Shift+Tab binds call,
+  /// and accepts when Alt is let go in any of the shell's windows, so show
+  /// the switcher in one that takes the keyboard, as `cx.popover` does.
+  /// It lives as long as the shell.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// const TILE: Style = Style::new().padding(8, 12).radius(6.0);
+  /// const PICKED: Style = TILE.background(Color::rgb(0x45, 0x47, 0x5a));
+  ///
+  /// crabshell::run(|cx| {
+  ///     let switcher = cx.window_switcher();
+  ///     cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
+  ///         PanelWindow::new(output).fit_content(true).child(Row::new().children_keyed(
+  ///             move || switcher.windows().get(),
+  ///             |window| window.id,
+  ///             move |_cx, window| {
+  ///                 let id = window.get_untracked().id;
+  ///                 let picked = move || switcher.picked().get() == Some(id);
+  ///                 Button::new(Text::new(move || window.get().title))
+  ///                     .style(move || if picked() { PICKED } else { TILE })
+  ///                     .on_click(move |_| {
+  ///                         switcher.picked().set(Some(id));
+  ///                         switcher.accept();
+  ///                     })
+  ///             },
+  ///         ))
+  ///     });
+  /// });
+  /// ```
+  #[track_caller]
+  fn window_switcher(&self) -> WindowSwitcher;
+
   /// The compositor's workspaces through `ext-workspace-v1`, as
   /// Quickshell's `WindowManager`: windowsets, the projections they are
   /// shown in, and requests to activate, deactivate, remove, move and
@@ -1840,6 +1895,33 @@ impl ShellExt for Cx {
       });
     });
     toplevels
+  }
+
+  #[track_caller]
+  fn window_switcher(&self) -> WindowSwitcher {
+    let toplevels = self.toplevels();
+    let Some(service) = self.service::<Service>() else {
+      // `toplevels` logged why there is no shell.
+      return WindowSwitcher::new(self, toplevels);
+    };
+    if let Some(switcher) = service.window_switcher.get() {
+      return switcher;
+    }
+    // Under the root owner, so every caller can share it.
+    let root = Cx::new(service.root);
+    let switcher = WindowSwitcher::new(&root, toplevels);
+    service.window_switcher.set(Some(switcher));
+    let at = Location::caller();
+    for function in switcher::COMMANDS {
+      let handler = Box::new(move |_: &[String]| switcher.command(function));
+      service
+        .ipc
+        .register(&root, "switcher", function, handler, at);
+    }
+    service.with_platform("cx.window_switcher", move |platform| {
+      platform.watch_key_releases(move |event| switcher.key_released(event));
+    });
+    switcher
   }
 
   fn window_manager(&self) -> WindowManager {
