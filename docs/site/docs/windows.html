@@ -312,8 +312,22 @@ cx.floating(
               <td>The title the compositor shows.</td>
             </tr>
             <tr>
+              <td><code>app_id(text)</code></td>
+              <td>
+                The id compositor window rules and task lists match,
+                <code>"crabshell"</code> unless you set one.
+              </td>
+            </tr>
+            <tr>
               <td><code>width(px)</code>, <code>height(px)</code></td>
               <td>The size it asks for.</td>
+            </tr>
+            <tr>
+              <td><code>fit_content(bool)</code></td>
+              <td>
+                Sizes each unset side from the content and fixes it there. See
+                <a href="#title-bars">Title bars</a>.
+              </td>
             </tr>
             <tr>
               <td>
@@ -334,6 +348,16 @@ cx.floating(
             <tr>
               <td><code>on_close(handler)</code></td>
               <td>Runs when the user or the compositor asks it to close.</td>
+            </tr>
+            <tr>
+              <td>
+                <code>on_key(handler)</code>,
+                <code>on_key_release(handler)</code>
+              </td>
+              <td>
+                Get the keys it has, as on a panel, but with no
+                <code>keyboard_focus</code> to set.
+              </td>
             </tr>
             <tr>
               <td><code>title_bar(widget)</code></td>
@@ -392,11 +416,19 @@ cx.ipc_toggle("notepad", open);
 cx.floating(
   FloatingWindow::new()
     .title("Notepad")
-    // The same minimum and maximum float it on Sway and Hyprland.
-    .min_size((320, 240))
-    .max_size((320, 240))
+    .app_id("my-shell.notepad")
+    // Sized from its content and fixed there, which floats it on Sway
+    // and Hyprland.
+    .fit_content(true)
     .visible(move || open.get())
     .on_close(move |_| open.set(false))
+    .on_key(|cx, event| {
+      let escape = event.key == Key::Escape;
+      if escape {
+        cx.close_window();
+      }
+      escape
+    })
     .style(FRAME)
     .title_bar(
       Row::new()
@@ -419,12 +451,17 @@ cx.floating(
         <p>
           Hyprland tiles a new window unless it has a fixed size: a minimum set
           on both sides that equals the maximum on at least one. Sway floats the
-          same windows. Fix only the width, as
+          same windows. <code>fit_content(true)</code> fixes each side you leave
+          unset at the size of the content, title bar included, and follows the
+          content when it grows or shrinks, so a dialog fits its text with any
+          theme or font. Set a <code>width</code> and only the height fits. With
+          a hand-picked size, set <code>min_size</code> and
+          <code>max_size</code> to it; fix only the width, as
           <code>.min_size((320, 240)).max_size((320, 0))</code>, and the height
-          stays resizable. For a fully resizable floating window, match its
-          title in a compositor window rule instead. The child keeps its own
-          height below the bar; give its style <code>.grow(1.0)</code> to fill
-          the rest.
+          stays resizable. For a fully resizable floating window, match its app
+          id in a compositor window rule instead. The child keeps its own height
+          below the bar; give its style <code>.grow(1.0)</code> to fill the
+          rest.
         </p>
         <p>
           What it doesn't do: it has no resize edges, minimize or maximize
@@ -437,6 +474,32 @@ cx.floating(
           bar is a Tab stop, which Enter and Space leave alone. It costs three
           extra widgets and nothing while the window moves; only a change to
           what the bar shows repaints it.
+        </p>
+        <h3 id="floating-limits">What the compositor decides</h3>
+        <p>
+          Wayland lets a program neither choose nor learn where its window is,
+          so a floating window opens where the compositor puts it, centered on
+          Hyprland, and can't reopen where the user left it.
+          <code>cx.start_move()</code> lets the user move it.
+        </p>
+        <p>
+          Hyprland animates floating windows opening and closing and gives them
+          its border, rounded corners and shadow. A window rule turns those off,
+          and the app id lets the rule match only the shell's windows. This one
+          matches every window that keeps the default id:
+        </p>
+        <pre><code>-- Hyprland's Lua config: ~/.config/hypr/hyprland.lua
+hl.window_rule({
+    name = "crabshell-windows",
+    match = { class = "crabshell" },
+    no_anim = true,
+    border_size = 0,
+    rounding = 0,
+    no_shadow = true,
+})</code></pre>
+        <p>
+          On Sway, match <code>[app_id="crabshell"]</code> in a
+          <code>for_window</code> rule.
         </p>
         <h2 id="popups">Popups</h2>
         <p>
