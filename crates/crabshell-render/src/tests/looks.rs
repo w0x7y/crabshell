@@ -132,6 +132,7 @@ fn halftone_least_dots() {
     width,
     height,
     data: Rc::from(data),
+    pixel_art: false,
   });
   check("halftone_least_dots", (140.0, 30.0), |scene| {
     let image = || {
