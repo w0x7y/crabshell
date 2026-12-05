@@ -5,7 +5,8 @@ use crabshell_reactive::Signal;
 
 use super::{Counter, Harness, capture_logs, pixels, rect_at, wheel};
 use crate::{
-  Align, Key, KeyEvent, Modifiers, Point, PointerButton, Rect, Row, Slider, Stack, Style, Window,
+  Align, Column, Key, KeyEvent, Modifiers, Point, PointerButton, Rect, Row, Slider, Stack, Style,
+  Window,
 };
 
 /// The horizontal body's track and handle layer, under the slider's
@@ -523,4 +524,91 @@ fn a_panicking_part_is_logged_with_its_path_and_the_slider_still_moves() {
     "{logs}"
   );
   assert_eq!(value.get(), 52.0);
+}
+
+#[test]
+fn a_growing_slider_takes_its_rows_free_space_and_the_track_follows() {
+  let mut h = Harness::new();
+  let value = h.cx.signal(1.0);
+  let row = Row::new()
+    .align(Align::Start)
+    .child(Slider::new(value).style(Style::new().grow(1.0)))
+    .child(Stack::new().style(Style::new().width(40.0).height(16.0)));
+  let window = h.window(h.panel().child(row), 200.0, 40.0);
+  assert_eq!(rect_at(&window, &[0, 0]), Rect::new(0.0, 0.0, 160.0, 16.0));
+  assert_eq!(rect_at(&window, &at(&[0])), Rect::new(0.0, 6.0, 160.0, 4.0));
+  assert_eq!(handle(&window).x, 144.0);
+  press(&window, 80.0, 8.0);
+  assert_eq!(value.get(), 0.5);
+  release(&window);
+}
+
+#[test]
+fn a_growing_vertical_slider_takes_its_columns_free_space() {
+  let mut h = Harness::new();
+  let value = h.cx.signal(0.0);
+  let column = Column::new()
+    .align(Align::Start)
+    .child(
+      Slider::new(value)
+        .vertical(true)
+        .style(Style::new().width(6.0).grow(1.0)),
+    )
+    .child(Stack::new().style(Style::new().width(16.0).height(40.0)));
+  let window = h.window(h.panel().child(column), 40.0, 200.0);
+  assert_eq!(rect_at(&window, &[0, 0]), Rect::new(0.0, 0.0, 16.0, 160.0));
+  // The vertical body shows alone, so its track is the first body's.
+  assert_eq!(rect_at(&window, &at(&[0])), Rect::new(5.0, 0.0, 6.0, 160.0));
+  assert_eq!(rect_at(&window, &at(&[1, 1])).y, 144.0);
+}
+
+#[test]
+fn a_set_width_sizes_the_slider_and_its_track() {
+  let mut h = Harness::new();
+  let value = h.cx.signal(1.0);
+  let window = window(&mut h, Slider::new(value).style(Style::new().width(180.0)));
+  assert_eq!(rect_at(&window, &[0, 0]).width, 180.0);
+  assert_eq!(rect_at(&window, &at(&[0])), Rect::new(0.0, 6.0, 180.0, 4.0));
+  assert_eq!(handle(&window).x, 164.0);
+}
+
+#[test]
+fn a_slider_in_a_narrow_row_shrinks_with_its_track() {
+  let mut h = Harness::new();
+  let value = h.cx.signal(1.0);
+  let row = Row::new()
+    .align(Align::Start)
+    .child(Slider::new(value))
+    .child(Stack::new().style(Style::new().width(40.0).height(16.0).shrink(0.0)));
+  let window = h.window(h.panel().child(row), 100.0, 40.0);
+  assert_eq!(rect_at(&window, &[0, 0]).width, 60.0);
+  assert_eq!(rect_at(&window, &at(&[0])).width, 60.0);
+  assert_eq!(handle(&window).x, 44.0);
+}
+
+#[test]
+fn a_panicking_style_or_vertical_is_logged_with_its_path_and_the_window_runs_on() {
+  let mut h = Harness::new();
+  let (a, b, other) = (h.cx.signal(0.0), h.cx.signal(0.0), h.cx.signal(0.0));
+  let logs = capture_logs(|| {
+    let row = Row::new()
+      .align(Align::Start)
+      .child(Slider::new(a).style(|| -> Style { panic!("style failure") }))
+      .child(Slider::new(b).vertical(|| -> bool { panic!("vertical failure") }))
+      .child(pixels_slider(other));
+    let window = h.window(h.panel().child(row), 400.0, 140.0);
+    h.frame(&window);
+    let last = rect_at(&window, &[0, 2]);
+    press(&window, last.x + 60.0, last.y + 8.0);
+    release(&window);
+  });
+  assert!(
+    logs.contains("PanelWindow[DP-1]/Row/Slider[0].style") && logs.contains("style failure"),
+    "{logs}"
+  );
+  assert!(
+    logs.contains("PanelWindow[DP-1]/Row/Slider[1]") && logs.contains("vertical failure"),
+    "{logs}"
+  );
+  assert_eq!(other.get(), 52.0, "the other slider still works");
 }

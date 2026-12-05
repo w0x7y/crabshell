@@ -790,7 +790,13 @@ Slider::new(volume)
             </tr>
             <tr>
               <td><code>style(style)</code></td>
-              <td>The track, 120 by 4 pixels unless the style sets a size.</td>
+              <td>
+                The track, 4 pixels thick unless the style sets that size. Its
+                size along the track, 120 by default, <code>grow</code>,
+                <code>shrink</code>, <code>basis</code>, alignment and an
+                absolute place size and place the whole slider, as on any
+                widget, so <code>grow(1.0)</code> stretches it along a row.
+              </td>
             </tr>
             <tr>
               <td><code>fill_style(style)</code></td>

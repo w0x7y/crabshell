@@ -33,12 +33,17 @@ type Part = Rc<dyn Fn(&Cx) -> Box<dyn Widget>>;
 /// the limit, and on a step, and only a change is written. A value set
 /// from outside the range shows at that end, and NaN at the start.
 ///
-/// It draws nothing until styled: `style` sets the track's box, 120 by 4
-/// logical pixels unless it sets a size, `fill_style` the part from the
-/// start to the handle, and `handle_style` the handle, 16 by 16 unless it
-/// sets a size. The slider is as large as the track, or the handle where
-/// that is larger. [`track`](Self::track), [`fill`](Self::fill) and
-/// [`handle`](Self::handle) lay widgets of your own over those parts.
+/// It draws nothing until styled: `style` sets the track, 4 logical
+/// pixels thick unless it sets a size across, `fill_style` the part from
+/// the start to the handle, and `handle_style` the handle, 16 by 16
+/// unless it sets a size. The slider places itself as any widget does
+/// from `style`'s size along the track, 120 by default, and its `grow`,
+/// `shrink`, `basis`, alignment and absolute place, and the track
+/// stretches along it, so `grow(1.0)` fills a row's free space as Qt's
+/// `Layout.fillWidth` does. Across, it is as thick as the track or the
+/// handle, whichever is larger. [`track`](Self::track),
+/// [`fill`](Self::fill) and [`handle`](Self::handle) lay widgets of your
+/// own over those parts.
 ///
 /// ```
 /// use crabshell_ui::{Color, Cx, Slider, Style};
@@ -160,7 +165,9 @@ impl Slider {
     self
   }
 
-  /// Sets the track's style, its size included.
+  /// Sets the track's style and the slider's place: the size along the
+  /// track, `grow`, `shrink`, `basis`, alignment and an absolute place are
+  /// the slider's own, and the rest is the track's.
   pub fn style(mut self, style: impl IntoProp<Style>) -> Slider {
     crate::prop::add_style(&mut self.props.style, style.into_prop());
     self
@@ -218,18 +225,28 @@ impl Slider {
 
 impl Widget for Slider {
   fn into_element(self: Box<Self>) -> Element {
-    let Slider { props, common } = *self;
-    let mut once = Some(props);
+    let Slider {
+      mut props,
+      mut common,
+    } = *self;
+    let style = shared_style(props.style.take());
+    let vertical: Rc<dyn Fn() -> bool> = match props.vertical.take() {
+      Some(vertical) => vertical.shared(),
+      None => Rc::new(|| false),
+    };
+    // The slider's own box takes what places it, so it grows and shrinks
+    // in its row as any widget does, and the track stretches along it.
+    let (place, shared) = (Rc::clone(&style), Rc::clone(&vertical));
+    common.style = Some((move || placement(place(), shared())).into_prop());
+    let mut once = Some((props, style, vertical));
     // A keyed list of one gives the slider a context for its memos.
     let mut element = Box::new(Stack::new().children_keyed(
       || vec![()],
       |_| (),
       move |cx, _| {
-        Built(
-          once
-            .take()
-            .map(|props| Box::new(build(cx, props)).into_element()),
-        )
+        Built(once.take().map(|(props, style, vertical)| {
+          Box::new(build(cx, props, style, vertical)).into_element()
+        }))
       },
     ))
     .into_element();
@@ -347,7 +364,77 @@ impl Range {
   }
 }
 
-fn build(cx: &Cx, props: SliderProps) -> Button {
+/// The fields of a slider's `style` that place the slider in its parent:
+/// its size along the track, at least, at most and by default 120, how it
+/// grows and shrinks, its alignment and an absolute place.
+fn placement(style: Style, vertical: bool) -> Style {
+  let place = Style {
+    grow: style.grow,
+    shrink: style.shrink,
+    basis: style.basis,
+    align_self: style.align_self,
+    justify_self: style.justify_self,
+    left: style.left,
+    top: style.top,
+    right: style.right,
+    bottom: style.bottom,
+    ..Style::new()
+  };
+  if vertical {
+    Style {
+      height: Some(style.height.unwrap_or(TRACK.0)),
+      min_height: style.min_height,
+      max_height: style.max_height,
+      ..place
+    }
+  } else {
+    Style {
+      width: Some(style.width.unwrap_or(TRACK.0)),
+      min_width: style.min_width,
+      max_width: style.max_width,
+      ..place
+    }
+  }
+}
+
+/// The track's own style: `style` without what places the slider, as
+/// long as the slider and as thick as `style` says, by default 4.
+fn track_style(style: Style, column: bool) -> Style {
+  let style = Style {
+    grow: None,
+    shrink: None,
+    basis: None,
+    left: None,
+    top: None,
+    right: None,
+    bottom: None,
+    ..style
+  };
+  let across = TRACK.1;
+  if column {
+    Style {
+      width: Some(style.width.unwrap_or(across)),
+      height: None,
+      min_height: None,
+      max_height: None,
+      align_self: Some(Align::Stretch),
+      justify_self: Some(Align::Center),
+      ..style
+    }
+  } else {
+    Style {
+      height: Some(style.height.unwrap_or(across)),
+      width: None,
+      min_width: None,
+      max_width: None,
+      align_self: Some(Align::Center),
+      justify_self: Some(Align::Stretch),
+      ..style
+    }
+  }
+}
+
+fn build(cx: &Cx, props: SliderProps, style: StyleFn, vertical: Rc<dyn Fn() -> bool>) -> Button {
   let SliderProps {
     value,
     min,
@@ -355,9 +442,9 @@ fn build(cx: &Cx, props: SliderProps) -> Button {
     step,
     limit,
     wheel_step,
-    vertical,
     enabled,
-    style,
+    style: _,
+    vertical: _,
     fill_style,
     handle_style,
     dragging,
@@ -375,8 +462,7 @@ fn build(cx: &Cx, props: SliderProps) -> Button {
     // Kept under the slider's context, so it drops when the slider goes.
     cx.signal(LetGo(dragging));
   }
-  let vertical = cx.memo(shared_or(vertical, false));
-  let style = shared_style(style);
+  let vertical = cx.memo(move || vertical());
   let fill_style = shared_style(fill_style);
   let handle = {
     let handle_style = shared_style(handle_style);
@@ -469,7 +555,13 @@ fn build(cx: &Cx, props: SliderProps) -> Button {
     };
     parts.area().visible(move || vertical.get() == column)
   };
-  let mut button = Button::new(Stack::new().child(body(false)).child(body(true)))
+  // A button centers its child, so the bodies stretch to it by hand.
+  const FILL: Style = Style::new().grow(1.0).align_self(Align::Stretch);
+  let bodies = Stack::new()
+    .style(FILL)
+    .child(body(false))
+    .child(body(true));
+  let mut button = Button::new(bodies)
     .on_drag(on_drag)
     .on_wheel(on_wheel)
     .on_key(on_key);
@@ -515,12 +607,6 @@ impl Parts {
       column,
       layers: [track, over_fill, over_handle],
     } = self;
-    let (along, across) = TRACK;
-    let size = if column {
-      Style::new().width(across).height(along)
-    } else {
-      Style::new().width(along).height(across)
-    };
     let half = move || {
       let handle = handle.get();
       let size = if column { handle.height } else { handle.width };
@@ -534,12 +620,7 @@ impl Parts {
       None => fill,
     };
     let rest = Stack::new().style(move || Style::new().basis(half()).grow(1.0 - fraction.get()));
-    let track_style = move || {
-      size
-        .align_self(Align::Center)
-        .justify_self(Align::Center)
-        .merge(style())
-    };
+    let track_style = move || track_style(style(), column);
     let before = Stack::new().style(move || Style::new().basis(0.0).grow(fraction.get()));
     let after = Stack::new().style(move || Style::new().basis(0.0).grow(1.0 - fraction.get()));
     let knob = Stack::new().style(move || handle.get());
