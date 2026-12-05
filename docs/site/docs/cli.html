@@ -6,7 +6,7 @@
     <title>The crabshell command | Crabshell docs</title>
     <meta
       name="description"
-      content="The crabshell CLI: init, run, check, ipc, use and preview, how a reload works, what happens on a crash, and the files and environment variables involved."
+      content="The crabshell CLI: init, run, check, ipc, use, preview and setup, how a reload works, what happens on a crash, and the files and environment variables involved."
     />
     <script>
       try {
@@ -49,7 +49,9 @@
                 <code>~/.config/crabshell</code>. It refuses if the directory
                 exists. The Sway and Hyprland templates hold an Alt+Tab window
                 switcher, and <code>init</code> prints the compositor binds it
-                needs.
+                needs. For Hyprland it also prints a layer rule that keeps
+                Hyprland from animating the shell's windows on top of their own
+                animations; blur needs no rule.
               </td>
             </tr>
             <tr>
@@ -118,6 +120,26 @@
                 Builds the config, or the one at <code>DIR</code>, runs it in a
                 private headless Sway and saves a screenshot. See
                 <a href="#preview">Previewing a config</a>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>sudo crabshell setup lock</code></td>
+              <td>
+                Prints and writes <code>/etc/pam.d/crabshell</code>, the PAM
+                rules <code>cx.pam("crabshell")</code> checks a lock screen's
+                password with. See
+                <a href="lock.html#pam">the lock screen's PAM</a>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>sudo crabshell setup greeter [--group NAME]</code></td>
+              <td>
+                Makes <code>/var/cache/crabshell-greeter</code>, yours and
+                readable by the greeter's group (<code>greeter</code> unless
+                named), where <code>cx.share_wallpaper</code> leaves your
+                wallpaper for the greeter. See
+                <a href="lock.html#greeter-wallpaper">the greeter's wallpaper</a
+                >.
               </td>
             </tr>
             <tr>
@@ -346,6 +368,20 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
               <td>
                 Your config: <code>Cargo.toml</code> and <code>src/</code>.
                 Follows <code>XDG_CONFIG_HOME</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>/etc/pam.d/crabshell</code></td>
+              <td>
+                The lock screen's PAM rules, from
+                <code>sudo crabshell setup lock</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>/var/cache/crabshell-greeter/</code></td>
+              <td>
+                The wallpaper your shell shares with the greeter, from
+                <code>sudo crabshell setup greeter</code>.
               </td>
             </tr>
             <tr>

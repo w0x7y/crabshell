@@ -162,11 +162,23 @@ cx.ipc("lock", "on", move |_| {
         <h3 id="pam">PAM</h3>
         <p>
           <code>cx.pam(service)</code> checks a password through PAM. The
-          service is the name of a file in <code>/etc/pam.d</code>, such as
-          <code>login</code>. <code>start(None)</code> checks the shell's own
-          user, found through NSS, so users from LDAP or systemd-homed work.
+          service is the name of a file in <code>/etc/pam.d</code>. Use
+          <code>crabshell</code>, whose file one command installs, once, as
+          root.
         </p>
-        <pre><code class="rs">let pam = cx.pam("login");
+        <pre><code class="sh">$ sudo crabshell setup lock</code></pre>
+        <p>
+          It prints the file and where it goes, then writes
+          <code>/etc/pam.d/crabshell</code>, owned by root so nothing in your
+          config folder can change how the lock screen checks passwords. Its
+          rules include your system's <code>login</code> service, so the lock
+          checks a password as a console login does. Until the file is there,
+          <code>cx.pam("crabshell")</code> logs a line naming the command, and
+          PAM refuses every password. <code>start(None)</code> checks the
+          shell's own user, found through NSS, so users from LDAP or
+          systemd-homed work.
+        </p>
+        <pre><code class="rs">let pam = cx.pam("crabshell");
 let state = pam.state();</code></pre>
         <table>
           <thead>
@@ -423,6 +435,36 @@ let notice = cx.signal(String::new());
           normal binary. Build it with cargo and install it where greetd's
           config points. The
           <a href="examples.html#greeter">greeter example</a> is complete.
+        </p>
+        <h3 id="greeter-wallpaper">Your wallpaper on the greeter</h3>
+        <p>
+          The greeter runs as greetd's own user, which can't read your home
+          folder. Make a folder it can read, once, from your own account:
+        </p>
+        <pre><code class="sh">$ sudo crabshell setup greeter</code></pre>
+        <p>
+          It prints what it does, then makes
+          <code>/var/cache/crabshell-greeter</code>, owned by you and readable
+          by the <code>greeter</code> group; <code>--group NAME</code> names
+          another greeter's group. Your shell copies its wallpaper there
+          whenever it changes, and the greeter reads it.
+        </p>
+        <pre><code class="rs">// In your shell.
+let wall = cx.saved_state("wallpaper", PathBuf::from("/usr/share/backgrounds/default.png"));
+cx.share_wallpaper(move || wall.get());
+
+// In the greeter: the shared picture, or None.
+let wallpaper = cx.shared_wallpaper();
+cx.per_output(move |cx, output| {
+  let wall = wallpaper.clone().map(|path| Wallpaper::new(path).window(cx, output));
+  // The greeter's own window, as above.
+  wall.into_iter().chain([greeter(cx, output)]).collect::&lt;Vec&lt;_&gt;&gt;()
+});</code></pre>
+        <p>
+          Without the folder, <code>shared_wallpaper</code> gives
+          <code>None</code> and logs a line naming the setup command, so the
+          greeter shows its own background. A PNG, JPEG, WebP, GIF or SVG up to
+          32 MiB is shared; anything else is logged and skipped.
         </p>
         <h2 id="polkit">Polkit agent</h2>
         <p>

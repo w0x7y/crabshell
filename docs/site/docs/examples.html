@@ -505,7 +505,8 @@ $ printf '{"name":"crimson","background":"#2b0f18","accent":"#f38ba8","font":"De
           A lock screen. Every monitor shows a password field, and Enter checks
           the password with PAM. Try it in a nested compositor first.
         </p>
-        <pre><code class="sh">$ crabshell ipc lock on</code></pre>
+        <pre><code class="sh">$ sudo crabshell setup lock
+$ crabshell ipc lock on</code></pre>
         <p>
           It shows
           <a href="lock.html#session-lock"><code>cx.session_lock</code></a
@@ -522,12 +523,16 @@ $ printf '{"name":"crimson","background":"#2b0f18","accent":"#f38ba8","font":"De
           A login screen for greetd. One field on every monitor asks for a user
           name, then for whatever greetd asks. Once the user is authenticated it
           starts the session and exits. greetd starts it inside a compositor
-          such as cage, so it doesn't run from a terminal like the others.
+          such as cage, so it doesn't run from a terminal like the others. It
+          shows the wallpaper your shell shares once
+          <code>sudo crabshell setup greeter</code> has made its folder.
         </p>
         <p>
           It shows <a href="lock.html#greeter"><code>cx.greetd()</code></a
-          >, a full-screen panel with <code>KeyboardFocus::Exclusive</code>, and
-          <a href="system.html#exit"><code>cx.exit</code></a
+          >, a full-screen panel with <code>KeyboardFocus::Exclusive</code>,
+          <a href="lock.html#greeter-wallpaper"
+            ><code>cx.shared_wallpaper</code></a
+          >, and <a href="system.html#exit"><code>cx.exit</code></a
           >.
           <a
             href="https://github.com/w0x7y/crabshell/blob/main/crates/crabshell/examples/greeter.rs"
