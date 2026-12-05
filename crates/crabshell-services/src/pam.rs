@@ -6,8 +6,9 @@ mod tests;
 use std::cell::{Cell, RefCell};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Arc, Once, mpsc};
+use std::sync::{Arc, Mutex, Once, mpsc};
 
 use calloop::RegistrationToken;
 use calloop::channel::Event as Arrived;
@@ -212,6 +213,9 @@ pub(crate) fn wipe(bytes: &mut Vec<u8>) {
 /// `cx.pam(service)`.
 pub(crate) fn pam(cx: &Cx, service: &str) -> Pam {
   let shared = cx.service::<Service>().map(|service| Rc::clone(&service.0));
+  if let Some(shared) = &shared {
+    log_missing(&shared.config.root, service);
+  }
   if shared.is_none() {
     static LOGGED: Once = Once::new();
     LOGGED.call_once(|| {
@@ -231,6 +235,38 @@ pub(crate) fn pam(cx: &Cx, service: &str) -> Pam {
   // Dropped with the asking context's owner, which ends the attempt.
   cx.owner().signal(EndOnDrop(Rc::clone(&inner)));
   Pam { inner }
+}
+
+/// The service whose file `sudo crabshell setup lock` installs.
+const OWN_SERVICE: &str = "crabshell";
+
+/// Logs once per service when neither `/etc/pam.d` nor `/usr/lib/pam.d`
+/// under `root` holds its file, since libpam then uses `other`, which
+/// usually refuses everyone, and a lock screen could never unlock.
+fn log_missing(root: &Path, service: &str) {
+  static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+  let found = ["etc/pam.d", "usr/lib/pam.d"]
+    .iter()
+    .any(|dir| root.join(dir).join(service).is_file());
+  let mut logged = LOGGED
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  if found || logged.iter().any(|name| name == service) {
+    return;
+  }
+  logged.push(service.to_owned());
+  if service == OWN_SERVICE {
+    tracing::warn!(
+      "/etc/pam.d/crabshell is missing, so PAM falls back to its `other` service, which \
+       usually refuses every password; install it with `sudo crabshell setup lock`"
+    );
+  } else {
+    tracing::warn!(
+      service,
+      "/etc/pam.d/{service} is missing, so PAM falls back to its `other` service, which \
+       usually refuses every password"
+    );
+  }
 }
 
 /// Ends the attempt when the asking context's owner drops it.

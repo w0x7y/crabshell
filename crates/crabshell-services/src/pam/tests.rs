@@ -482,3 +482,32 @@ fn a_service_or_user_with_a_nul_is_refused_before_libpam() {
     assert!(message.contains("NUL"), "{message}");
   }
 }
+
+#[test]
+fn a_missing_service_file_is_logged_once_naming_the_setup_command() {
+  let root = crate::testing::TempDir::new();
+  let dir = root.path().join("etc/pam.d");
+  std::fs::create_dir_all(&dir).expect("pam.d");
+  std::fs::write(dir.join("present"), "auth include login\n").expect("a service");
+  let vendor = root.path().join("usr/lib/pam.d");
+  std::fs::create_dir_all(&vendor).expect("the vendor pam.d");
+  std::fs::write(vendor.join("vendored"), "auth include login\n").expect("a service");
+  let mut config = offline();
+  config.root = root.path().to_owned();
+  let shell = Harness::new(config);
+  let first = capture_logs(|| drop(shell.cx.pam("crabshell")));
+  assert!(
+    first.contains("/etc/pam.d/crabshell") && first.contains("sudo crabshell setup lock"),
+    "{first}"
+  );
+  let again = capture_logs(|| drop(shell.cx.pam("crabshell")));
+  assert!(!again.contains("pam.d"), "{again}");
+  let other = capture_logs(|| drop(shell.cx.pam("missing-elsewhere")));
+  assert!(other.contains("/etc/pam.d/missing-elsewhere"), "{other}");
+  assert!(!other.contains("setup lock"), "{other}");
+  let found = capture_logs(|| {
+    drop(shell.cx.pam("present"));
+    drop(shell.cx.pam("vendored"));
+  });
+  assert!(!found.contains("pam.d"), "{found}");
+}

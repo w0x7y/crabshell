@@ -1,0 +1,115 @@
+//! Fuzzy matching for `DesktopEntries::search`: each query character in
+//! order, scored higher at word starts and in runs, lower for each
+//! character skipped.
+
+use std::collections::BTreeMap;
+
+use super::DesktopEntry;
+
+/// Each matched character.
+const MATCH: f32 = 10.0;
+/// A match right after the one before.
+const RUN: f32 = 8.0;
+/// A match at the start of the text.
+const FIRST: f32 = 16.0;
+/// A match at the start of a word.
+const WORD: f32 = 12.0;
+/// Each character skipped between two matches.
+const GAP: f32 = 1.0;
+/// A launch's weight, up to [`MOST_LAUNCHES`] of them.
+const LAUNCH: f32 = 0.4;
+const MOST_LAUNCHES: u32 = 20;
+
+/// The apps a launcher shows from `apps` for `query`, best first. An empty
+/// query gives them all, most launched first, then by name.
+pub(super) fn search(
+  apps: &[DesktopEntry],
+  query: &str,
+  launches: &BTreeMap<String, u32>,
+) -> Vec<DesktopEntry> {
+  let query: Vec<char> = query.trim().chars().map(lower).collect();
+  let launched = |app: &DesktopEntry| launches.get(&app.id).copied().unwrap_or(0);
+  let mut found: Vec<(f32, &DesktopEntry)> = apps
+    .iter()
+    .filter(|app| !app.no_display)
+    .filter_map(|app| {
+      if query.is_empty() {
+        return Some((launched(app) as f32, app));
+      }
+      let program = app
+        .command
+        .first()
+        .map(|path| path.rsplit('/').next().unwrap_or(path));
+      let other = [app.generic_name.as_str()]
+        .into_iter()
+        .map(|text| (text, 0.7))
+        .chain(app.keywords.iter().map(|word| (word.as_str(), 0.55)))
+        .chain(program.map(|program| (program, 0.55)));
+      let best = std::iter::once((app.name.as_str(), 1.0))
+        .chain(other)
+        .filter_map(|(text, weight)| Some(score(&query, text)? * weight))
+        .reduce(f32::max)?;
+      Some((best + launched(app).min(MOST_LAUNCHES) as f32 * LAUNCH, app))
+    })
+    .collect();
+  // Stable, so ties keep the list's order, by name.
+  found.sort_by(|a, b| b.0.total_cmp(&a.0));
+  found.into_iter().map(|(_, app)| app.clone()).collect()
+}
+
+/// How well `query`, already lowercase, matches `text` as a subsequence
+/// ignoring case, or `None` when it doesn't. The best placement wins:
+/// `best[j]` is the best score with the current query character at `j`.
+fn score(query: &[char], text: &str) -> Option<f32> {
+  let text: Vec<char> = text.chars().collect();
+  let (m, n) = (query.len(), text.len());
+  if m == 0 || m > n {
+    return None;
+  }
+  let lowered: Vec<char> = text.iter().copied().map(lower).collect();
+  let bonus = |j: usize| match j.checked_sub(1).map(|i| text[i]) {
+    None => FIRST,
+    Some(before) if !before.is_alphanumeric() && text[j].is_alphanumeric() => WORD,
+    Some(before) if before.is_lowercase() && text[j].is_uppercase() => WORD - 2.0,
+    _ => 0.0,
+  };
+  let at = |j: usize, c: char| lowered[j] == c;
+  let mut best: Vec<Option<f32>> = (0..n)
+    .map(|j| at(j, query[0]).then(|| MATCH + bonus(j) - (j as f32 * 0.5).min(6.0)))
+    .collect();
+  for &c in &query[1..] {
+    let mut next = vec![None; n];
+    // The best `best[k] + GAP * k` over every k at least two before j.
+    let mut far: Option<f32> = None;
+    for j in 1..n {
+      if j >= 2
+        && let Some(score) = best[j - 2]
+      {
+        let reach = score + GAP * (j - 2) as f32;
+        far = Some(far.map_or(reach, |far| far.max(reach)));
+      }
+      if !at(j, c) {
+        continue;
+      }
+      let run = best[j - 1].map(|score| score + RUN);
+      let gap = far.map(|far| far - GAP * (j - 1) as f32);
+      let Some(before) = [run, gap].into_iter().flatten().reduce(f32::max) else {
+        continue;
+      };
+      next[j] = Some(before + MATCH + bonus(j));
+    }
+    best = next;
+  }
+  // A shorter text matched as well ranks first.
+  let top = best.into_iter().flatten().reduce(f32::max)?;
+  Some(top - 0.05 * (n - m) as f32)
+}
+
+/// `c` lowercase when that is one character, else as it is.
+fn lower(c: char) -> char {
+  let mut lower = c.to_lowercase();
+  match (lower.next(), lower.next()) {
+    (Some(one), None) => one,
+    _ => c,
+  }
+}

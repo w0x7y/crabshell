@@ -2,11 +2,12 @@
 //! launcher lists, and where a window's app id finds its icon.
 
 mod parse;
+mod search;
 #[cfg(test)]
 mod tests;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
@@ -166,6 +167,7 @@ impl Sources {
 pub struct DesktopEntries {
   service: Option<Rc<Service>>,
   applications: ReadSignal<Vec<DesktopEntry>>,
+  loaded: ReadSignal<bool>,
 }
 
 impl DesktopEntries {
@@ -173,6 +175,38 @@ impl DesktopEntries {
   /// until the loop's next turn after the first `cx.desktop_entries()`.
   pub fn applications(&self) -> ReadSignal<Vec<DesktopEntry>> {
     self.applications
+  }
+
+  /// `true` once the first read of the list is done, a moment after the
+  /// first frame, so a launcher can tell "no apps" from "not read yet".
+  /// It stays `true` through later reads.
+  pub fn loaded(&self) -> ReadSignal<bool> {
+    self.loaded
+  }
+
+  /// The apps a launcher shows for `query`, best match first. Each
+  /// character of `query`, trimmed, must appear in order, ignoring case,
+  /// in the name, the generic name, a keyword or the name of the program
+  /// `command` runs; a match scores more at word starts and in runs, less
+  /// for each character skipped, and the name counts most. Each launch
+  /// through [`launch`](Self::launch) or
+  /// [`launch_action`](Self::launch_action), up to 20, raises an app. An
+  /// empty query gives every app, most launched first, then by name. Apps
+  /// with [`no_display`](DesktopEntry::no_display) are left out. It reads
+  /// the list and the launch counts as `get` does, so a binding that calls
+  /// it runs again when either changes. The counts are kept with
+  /// `cx.saved_state` under the shell's own key, so they survive restarts.
+  pub fn search(&self, query: &str) -> Vec<DesktopEntry> {
+    let Some(service) = &self.service else {
+      return Vec::new();
+    };
+    let launches = service.counts();
+    let found = self.applications.try_with(|apps| {
+      launches
+        .try_with(|launches| search::search(apps, query, launches))
+        .unwrap_or_default()
+    });
+    found.unwrap_or_default()
   }
 
   /// The application a window's app id names, as a task bar finds the
@@ -266,6 +300,7 @@ fn launch(service: &Rc<Service>, app: &DesktopEntry, action: Option<&str>) {
       }
     },
   };
+  service.count(id);
   let (shared, then) = (&service.shared, Rc::clone(service));
   let (app, exec, action) = (app.clone(), exec.clone(), action.map(str::to_owned));
   activation::with_token(shared, Some(id), move |token| {
@@ -456,6 +491,7 @@ pub(crate) fn desktop_entries(cx: &Cx) -> DesktopEntries {
     return DesktopEntries {
       service: None,
       applications: cx.signal(Vec::new()).read_only(),
+      loaded: cx.signal(false).read_only(),
     };
   };
   service.start()
@@ -467,10 +503,19 @@ pub(crate) struct Service {
   state: RefCell<Option<State>>,
   /// The IDs whose `Exec` was split as a shell would, each logged once.
   split_logged: RefCell<HashSet<String>>,
+  /// How many times each app was launched, by ID, made on first use.
+  counts: RefCell<Option<Signal<BTreeMap<String, u32>>>>,
+  /// Where the counts are kept, from [`crate::provide_launch_counts`].
+  /// Without it they live as long as the shell.
+  saved_counts: RefCell<Option<SavedCounts>>,
 }
+
+/// Gives the signal the shell keeps launch counts in, if it can.
+pub(crate) type SavedCounts = Box<dyn FnOnce() -> Option<Signal<BTreeMap<String, u32>>>>;
 
 struct State {
   applications: Signal<Vec<DesktopEntry>>,
+  loaded: Signal<bool>,
   /// A watch on each directory read, and on the parent of each
   /// `applications` directory that isn't there yet.
   watches: Vec<Watch>,
@@ -495,26 +540,64 @@ impl Service {
       shared,
       state: RefCell::new(None),
       split_logged: RefCell::default(),
+      counts: RefCell::default(),
+      saved_counts: RefCell::default(),
     }
   }
 
+  pub(crate) fn keep_counts_in(&self, saved: SavedCounts) {
+    *self.saved_counts.borrow_mut() = Some(saved);
+  }
+
+  /// The launch counts, from where the shell keeps them, else a signal
+  /// of the shell's own.
+  pub(crate) fn counts(&self) -> Signal<BTreeMap<String, u32>> {
+    if let Some(counts) = *self.counts.borrow() {
+      return counts;
+    }
+    let saved = self.saved_counts.borrow_mut().take();
+    let counts = saved
+      .and_then(|saved| saved())
+      .unwrap_or_else(|| self.shared.root.signal(BTreeMap::new()));
+    *self.counts.borrow_mut() = Some(counts);
+    counts
+  }
+
+  /// Counts one more launch of `id`, written only as it changes.
+  fn count(&self, id: &str) {
+    let counts = self.counts();
+    untrack(|| {
+      counts.try_update(|counts| {
+        let count = counts.entry(id.to_owned()).or_default();
+        *count = count.saturating_add(1);
+      })
+    });
+  }
+
   fn start(self: &Rc<Self>) -> DesktopEntries {
-    let started = self.state.borrow().as_ref().map(|state| state.applications);
-    let applications = started.unwrap_or_else(|| {
+    let started = self
+      .state
+      .borrow()
+      .as_ref()
+      .map(|state| (state.applications, state.loaded));
+    let (applications, loaded) = started.unwrap_or_else(|| {
       let applications = self.shared.root.signal(Vec::new());
+      let loaded = self.shared.root.signal(false);
       *self.state.borrow_mut() = Some(State {
         applications,
+        loaded,
         watches: Vec::new(),
         waiting: false,
         changed_at: None,
         logged: Logged::default(),
       });
       self.read_later();
-      applications
+      (applications, loaded)
     });
     DesktopEntries {
       service: Some(Rc::clone(self)),
       applications: applications.read_only(),
+      loaded: loaded.read_only(),
     }
   }
 
@@ -568,14 +651,14 @@ impl Service {
 
   /// Reads every directory and shows what it holds.
   fn read(self: &Rc<Self>) {
-    let (applications, logged) = {
+    let (applications, loaded, logged) = {
       let mut state = self.state.borrow_mut();
       let Some(state) = state.as_mut() else {
         return;
       };
       state.waiting = false;
       state.changed_at = None;
-      (state.applications, state.logged)
+      (state.applications, state.loaded, state.logged)
     };
     // Gone with the shell.
     if applications.try_with(|_| ()).is_none() {
@@ -615,6 +698,7 @@ impl Service {
     // watch.
     drop(old);
     set_changed(applications, entries);
+    set_changed(loaded, true);
   }
 }
 

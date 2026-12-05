@@ -786,3 +786,119 @@ fn a_d_bus_application_gets_the_activation_token_in_its_platform_data() {
     }
   }
 }
+
+#[test]
+fn loaded_turns_true_once_the_first_read_is_done() {
+  let dirs = Dirs::new();
+  let (mut shell, entries) = shell(dirs.sources());
+  assert!(!entries.loaded().get_untracked());
+  run(&mut shell, 50);
+  // An empty list read is still a read.
+  assert!(entries.loaded().get_untracked());
+  assert!(shell.cx.desktop_entries().loaded().get_untracked());
+}
+
+/// The IDs `search(query)` gives, in order.
+fn found(entries: &DesktopEntries, query: &str) -> Vec<String> {
+  let apps = crabshell_reactive::untrack(|| entries.search(query));
+  apps.into_iter().map(|app| app.id).collect()
+}
+
+fn search_dirs() -> Dirs {
+  let dirs = Dirs::new();
+  write(
+    &dirs.user(),
+    "files.desktop",
+    &app("File Manager", "nautilus", ""),
+  );
+  write(
+    &dirs.user(),
+    "firefox.desktop",
+    &app(
+      "Firefox",
+      "/usr/lib/firefox/firefox %u",
+      "GenericName=Web Browser\nKeywords=internet;www;",
+    ),
+  );
+  write(
+    &dirs.user(),
+    "reset.desktop",
+    &app("Wi-Fi Reset Fire", "reset", ""),
+  );
+  write(&dirs.user(), "term.desktop", &app("Terminal", "foot", ""));
+  write(
+    &dirs.user(),
+    "hidden.desktop",
+    &app("Fire Hidden", "x", "NoDisplay=true"),
+  );
+  dirs
+}
+
+#[test]
+fn search_ranks_word_starts_runs_and_every_field() {
+  let dirs = search_dirs();
+  let (mut shell, entries) = shell(dirs.sources());
+  run(&mut shell, 50);
+  assert_eq!(found(&entries, "fm"), ["files"]);
+  assert_eq!(found(&entries, "fire"), ["firefox", "reset"]);
+  assert_eq!(found(&entries, "  FIRE "), ["firefox", "reset"]);
+  assert_eq!(found(&entries, "fi"), ["firefox", "files", "reset"]);
+  // The generic name, a keyword and the program run count too.
+  assert_eq!(found(&entries, "browser"), ["firefox"]);
+  assert_eq!(found(&entries, "www"), ["firefox"]);
+  assert_eq!(found(&entries, "foot"), ["term"]);
+  assert_eq!(found(&entries, "zzz"), Vec::<String>::new());
+  // An empty query lists every app a launcher shows, by name.
+  assert_eq!(found(&entries, ""), ["files", "firefox", "term", "reset"]);
+}
+
+#[test]
+fn launches_are_counted_and_rank_an_app_higher() {
+  let dirs = search_dirs();
+  write(&dirs.user(), "fire2.desktop", &app("Fire", "true", ""));
+  let (mut shell, entries) = shell(dirs.sources());
+  run(&mut shell, 50);
+  assert_eq!(found(&entries, "fire")[0], "fire2");
+  assert_eq!(found(&entries, "")[0], "files");
+  entries.launch("term");
+  entries.launch("term");
+  entries.launch_action("term", "nothing-such");
+  entries.launch("no-such-app");
+  assert_eq!(found(&entries, "")[0], "term");
+  let counts = shell.cx.service::<Service>().expect("provided").counts();
+  let counts = counts.get_untracked();
+  assert_eq!(
+    counts.into_iter().collect::<Vec<_>>(),
+    [("term".to_owned(), 2)]
+  );
+}
+
+#[test]
+fn launch_counts_live_in_the_signal_the_shell_provides() {
+  let dirs = search_dirs();
+  let mut shell = Harness::new(Config {
+    desktop_entries: dirs.sources(),
+    ..offline()
+  });
+  let saved = shell.cx.signal(std::collections::BTreeMap::from([(
+    "reset".to_owned(),
+    20_u32,
+  )]));
+  crate::provide_launch_counts(&shell.cx, move || Some(saved));
+  let entries = shell.cx.desktop_entries();
+  run(&mut shell, 50);
+  // Without launches Firefox leads; see the test above.
+  assert_eq!(found(&entries, "fi")[0], "reset");
+  entries.launch("files");
+  assert_eq!(saved.get_untracked().get("files"), Some(&1));
+}
+
+#[test]
+fn a_match_at_word_starts_beats_one_with_fewer_skips() {
+  let dirs = Dirs::new();
+  write(&dirs.user(), "firmware.desktop", &app("Firmware", "fw", ""));
+  write(&dirs.user(), "fax.desktop", &app("Fax Machine", "fax", ""));
+  let (mut shell, entries) = shell(dirs.sources());
+  run(&mut shell, 50);
+  assert_eq!(found(&entries, "fm"), ["fax", "firmware"]);
+}

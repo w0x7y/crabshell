@@ -182,6 +182,20 @@ pub fn provide_activation_tokens(
   }
 }
 
+/// Has `DesktopEntries::search` keep its launch counts in the signal
+/// `counts` gives, called once on first use, so they survive restarts.
+/// The shell calls this once, with its `cx.saved_state`; `None` from
+/// `counts`, or no call, keeps them for as long as the shell runs.
+#[doc(hidden)]
+pub fn provide_launch_counts(
+  cx: &Cx,
+  counts: impl FnOnce() -> Option<Signal<std::collections::BTreeMap<String, u32>>> + 'static,
+) {
+  if let Some(service) = cx.service::<desktop_entries::Service>() {
+    service.keep_counts_in(Box::new(counts));
+  }
+}
+
 /// Stops every program a config started with `cx.process` and every curl
 /// `cx.http_get` and `cx.cover_art` run, and starts every program still
 /// waiting for its activation token, without it. The
