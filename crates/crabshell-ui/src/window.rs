@@ -577,10 +577,14 @@ impl Window {
   /// [`Runtime::flush`]: crabshell_reactive::Runtime::flush
   pub fn new(cx: &Cx, mut panel: PanelWindow) -> Window {
     let path: Rc<str> = format!("PanelWindow[{}]", panel.output.name).into();
+    let on_screen = cx.on_screen();
     let cx = cx
       .child()
       .named(path.to_string())
       .at(Rc::new(Anchor::default()));
+    // Every panel has one, so the feeds it shows know when it is hidden.
+    let shown = *panel.shown.get_or_insert_with(|| cx.signal(false));
+    on_screen.add(shown);
     untrack(|| {
       crate::popover::mount(&cx, &mut panel, &path);
       crate::lifetime::mount(&cx, &mut panel, &path);

@@ -428,10 +428,13 @@ impl Window {
     };
     let child = untrack(|| child.map(|child| child.into_element()));
     let path: Rc<str> = "FloatingWindow".into();
+    let on_screen = cx.on_screen();
     let cx = cx
       .child()
       .named(path.to_string())
       .at(Rc::new(Anchor::default()));
+    // No `shown` says when a floating window is on the screen.
+    on_screen.add(cx.signal(true));
     let owner = cx.owner();
     let on_close = cx.signal(window.on_close.take());
     let tree = Rc::new_cyclic(|this| {

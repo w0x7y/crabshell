@@ -289,7 +289,7 @@ fn build<H: Host>(state: &RefCell<PerOutput<H::Id>>, host: &mut H, builder: usiz
   let made = panic::catch_unwind(AssertUnwindSafe(|| {
     // Inside the catch: a context disposed since the check above panics
     // here, and is logged like any other failure.
-    let cx = parent.child();
+    let cx = parent.counting_windows();
     // The name shows in the reactive core's log lines about this owner.
     owner = Some(cx.owner().named(path.clone()));
     untrack(|| {

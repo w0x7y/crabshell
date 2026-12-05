@@ -39,6 +39,45 @@ pub struct Cx {
   /// The count of animations in the innermost item of a list with an
   /// exit this context is in, which that item's exit waits for.
   pub(crate) activity: Option<Rc<Activity>>,
+  /// The windows of the scope this context is in, if it counts them.
+  on_screen: OnScreen,
+}
+
+/// Whether any window built in a scope that counts its windows, as
+/// `per_output`'s do, is on the screen: what a service reads to pause a
+/// feed nothing shows, such as a clock's ticks. Outside such a scope it
+/// is always `true`.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OnScreen(Option<Signal<Vec<Signal<bool>>>>);
+
+impl OnScreen {
+  /// Whether a window of the scope is on the screen, tracked, so an
+  /// effect that reads it runs again when that changes.
+  pub fn get(self) -> bool {
+    let Some(windows) = self.0 else {
+      return true;
+    };
+    let windows = windows.try_get().unwrap_or_default();
+    windows.iter().any(|shown| shown.try_get() == Some(true))
+  }
+
+  /// How many windows it counts.
+  #[cfg(test)]
+  pub(crate) fn windows(self) -> usize {
+    self.0.map_or(0, |list| list.with_untracked(Vec::len))
+  }
+
+  /// Counts a window whose `shown` is `shown`, dropping those disposed.
+  pub(crate) fn add(self, shown: Signal<bool>) {
+    let Some(list) = self.0 else {
+      return;
+    };
+    let mut windows = untrack(|| list.try_get()).unwrap_or_default();
+    windows.retain(|window| untrack(|| window.try_get()).is_some());
+    windows.push(shown);
+    list.try_set(windows);
+  }
 }
 
 /// Where a widget is: its window's tree and its node. Set once the node
@@ -83,6 +122,7 @@ impl Cx {
       services: Rc::default(),
       anchor: None,
       activity: None,
+      on_screen: OnScreen::default(),
     }
   }
 
@@ -102,7 +142,26 @@ impl Cx {
       anchor: self.anchor.clone(),
       leaving: self.leaving,
       activity: self.activity.clone(),
+      on_screen: self.on_screen,
     }
+  }
+
+  /// A child context whose windows, and those of its children, are
+  /// counted for [`on_screen`](Self::on_screen), as `per_output` makes.
+  #[doc(hidden)]
+  pub fn counting_windows(&self) -> Cx {
+    let cx = self.child();
+    let windows = cx.signal(Vec::new());
+    Cx {
+      on_screen: OnScreen(Some(windows)),
+      ..cx
+    }
+  }
+
+  /// Whether a window this context's scope counts is on the screen.
+  #[doc(hidden)]
+  pub fn on_screen(&self) -> OnScreen {
+    self.on_screen
   }
 
   /// Whether the keyed item this context is in is leaving: `true` from

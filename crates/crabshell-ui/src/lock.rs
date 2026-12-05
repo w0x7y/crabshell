@@ -147,8 +147,12 @@ impl Lock {
   ///
   /// If `cx`'s owner was disposed, as [`Cx::signal`] does.
   pub fn new(cx: &Cx, lock: SessionLock) -> Lock {
+    let on_screen = cx.on_screen();
     let cx = cx.child().named("SessionLock");
     let wanted = cx.signal(false);
+    let locked = cx.signal(false);
+    // Its surfaces are on the screen while the session is locked.
+    on_screen.add(locked);
     match lock.locked.map(|locked| locked.0) {
       None => {}
       Some(PropKind::Value(value)) => wanted.set(value),
@@ -159,7 +163,7 @@ impl Lock {
     }
     Lock {
       wanted,
-      locked: cx.signal(false),
+      locked,
       refused: lock.refused,
       parts: cx.signal((
         lock.style.map(Prop::shared),

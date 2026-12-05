@@ -118,7 +118,7 @@ pub use canvas::{Canvas, CanvasOp, Cap, Join, Paint, Path, PathCommand, Pen, Str
 pub use capture::Capture;
 #[doc(hidden)]
 pub use capture::{deliver_capture, wanted_captures};
-pub use cx::Cx;
+pub use cx::{Cx, OnScreen};
 pub use dnd::{DragContent, DragOut, DropSpot};
 pub use floating::{FloatingConfig, FloatingWindow, WindowRequest};
 pub use geometry::{Affine, Matrix4, Point, Projective, Rect, Size};
