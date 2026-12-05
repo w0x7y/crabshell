@@ -89,6 +89,12 @@ impl Owner {
   /// included. Their values and closures are dropped and their effects
   /// stop. Afterwards their handles' `get()` panics and `try_get()` returns
   /// `None`. Disposing an owner twice does nothing.
+  ///
+  /// Children go before their owner and siblings newest first, as Rust
+  /// drops a scope's locals, so a value's `Drop` still reads the signals
+  /// made before it, in its owner and above. From the start, the owner and
+  /// everything under it count as disposed: nothing new can be created
+  /// under them and their effects don't run.
   pub fn dispose(self) {
     runtime::dispose(self.id);
   }

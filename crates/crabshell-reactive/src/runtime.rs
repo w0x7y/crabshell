@@ -101,6 +101,9 @@ struct Node {
   /// Set once the closure panicked or was caught in a cycle. A disabled
   /// node never runs again.
   disabled: bool,
+  /// Set when a dispose takes this node's subtree, which then counts as
+  /// disposed while its values are dropped one by one.
+  disposing: bool,
   /// The memo's or effect's closure. `None` for signals and owners, while
   /// the closure is running, and once the node is disabled.
   compute: Option<Compute>,
@@ -418,7 +421,8 @@ pub(crate) fn new_scope() -> NodeId {
 
 #[track_caller]
 fn create(owner: Option<NodeId>, kind: Kind, compute: Option<Compute>) -> NodeId {
-  let owner_alive = try_graph(|g| owner.is_none_or(|owner| g.nodes.contains_key(owner)));
+  let owner_alive =
+    try_graph(|g| owner.is_none_or(|owner| g.nodes.get(owner).is_some_and(|node| !node.disposing)));
   if owner_alive != Some(true) {
     let what = kind.name();
     // `kind` and `compute` can hold user values. Drop them now, so a
@@ -446,6 +450,7 @@ fn create(owner: Option<NodeId>, kind: Kind, compute: Option<Compute>) -> NodeId
       name: None,
       state,
       disabled: false,
+      disposing: false,
       compute,
       children: Vec::new(),
       sources: Vec::new(),
@@ -488,7 +493,7 @@ pub(crate) fn nearest_name(id: NodeId) -> Option<String> {
 
 /// Whether `id` is gone, or the runtime with it.
 pub(crate) fn is_disposed(id: NodeId) -> bool {
-  try_graph(|g| !g.nodes.contains_key(id)).unwrap_or(true)
+  try_graph(|g| g.nodes.get(id).is_none_or(|node| node.disposing)).unwrap_or(true)
 }
 
 /// Reads a signal's or memo's value. A stale memo is recomputed first. If
@@ -659,42 +664,67 @@ fn downcast<T: 'static>(value: Rc<dyn Any>) -> Rc<RefCell<Option<T>>> {
 }
 
 /// Disposes an owner and everything created under it, child owners and
-/// effect scopes included. Their values and closures are dropped after the
-/// borrow ends.
+/// effect scopes included. The whole subtree counts as disposed from the
+/// start, then goes children first and siblings newest first, one node at a
+/// time, so a `Drop` still reads what was made before it and above it, as
+/// Rust drops a scope's locals. Each value is dropped with no borrow held.
 pub(crate) fn dispose(owner: NodeId) {
-  // If the runtime is gone, its nodes are already being dropped.
-  let Some(removed) = try_graph(|g| {
+  let started = try_graph(|g| {
+    if g.nodes.get(owner).is_none_or(|node| node.disposing) {
+      return false;
+    }
     if let Some(parent) = g.nodes.get(owner).and_then(|node| node.owner)
       && let Some(parent) = g.nodes.get_mut(parent)
     {
       parent.children.retain(|&child| child != owner);
     }
-    let mut removed = Vec::new();
     let mut stack = vec![owner];
     while let Some(id) = stack.pop() {
-      if matches!(
-        g.nodes.get(id).map(|node| &node.kind),
-        Some(Kind::Signal {
-          notify_on_dispose: true,
-          ..
-        })
-      ) {
-        mark_subscribers(g, id, State::Dirty);
+      if let Some(node) = g.nodes.get_mut(id) {
+        node.disposing = true;
+        stack.extend_from_slice(&node.children);
       }
-      let Some(node) = g.nodes.remove(id) else {
-        continue;
-      };
-      stack.extend_from_slice(&node.children);
-      unsubscribe_all(g, id, &node.sources);
-      removed.push(node);
     }
-    removed
-  }) else {
+    true
+  });
+  if started != Some(true) {
     return;
-  };
-  for node in removed {
+  }
+  // `None`: the runtime is gone, and its nodes with it.
+  while let Some(Some(node)) = try_graph(|g| remove_deepest_last(g, owner)) {
     drop_isolated(node);
   }
+}
+
+/// Removes the last child's last child and so on down from `owner`, or
+/// `owner` itself once it has no children left, and returns it to drop.
+/// `None` once `owner` is gone.
+fn remove_deepest_last(g: &mut Graph, owner: NodeId) -> Option<Node> {
+  let mut id = owner;
+  while let Some(&last) = g.nodes.get(id)?.children.last() {
+    if g.nodes.contains_key(last) {
+      id = last;
+    } else if let Some(node) = g.nodes.get_mut(id) {
+      node.children.pop();
+    }
+  }
+  if matches!(
+    g.nodes.get(id).map(|node| &node.kind),
+    Some(Kind::Signal {
+      notify_on_dispose: true,
+      ..
+    })
+  ) {
+    mark_subscribers(g, id, State::Dirty);
+  }
+  let node = g.nodes.remove(id)?;
+  if id != owner
+    && let Some(parent) = node.owner.and_then(|parent| g.nodes.get_mut(parent))
+  {
+    parent.children.pop();
+  }
+  unsubscribe_all(g, id, &node.sources);
+  Some(node)
 }
 
 #[track_caller]
@@ -727,10 +757,11 @@ fn flush() {
         Some(Node {
           kind: Kind::Effect { queued },
           disabled,
+          disposing,
           ..
         }) => {
           *queued = false;
-          !*disabled
+          !*disabled && !*disposing
         }
         _ => false,
       });

@@ -534,8 +534,10 @@ fn handles_into_reused_slots_do_not_alias() {
   let doomed = rt.new_owner();
   let old = doomed.signal(1);
   doomed.dispose();
-  // The last slot freed is the first one reused, so this signal lands in
-  // the slot `old` points to. Only the key's version tells them apart.
+  // The last slot freed is the first one reused. `doomed` went after
+  // `old`, so the second new signal lands in the slot `old` points to.
+  // Only the key's version tells them apart.
+  keep.signal(0);
   let fresh = keep.signal(2);
   let (old_slot, old_version) = old.slot();
   let (fresh_slot, fresh_version) = fresh.slot();
@@ -569,6 +571,98 @@ fn user_values_and_closures_are_dropped_with_no_runtime_borrow() {
   });
   owner.dispose(); // drops the signal's value and the effect's closure
   assert_eq!(drops.get_untracked(), 3);
+}
+
+/// Each `Drop` by name, with what it could still read.
+type DropLog = Rc<RefCell<Vec<(&'static str, Vec<Option<u32>>)>>>;
+
+/// Logs what a `Drop` could still read of `reads`, under `name`.
+struct LogReadsOnDrop {
+  name: &'static str,
+  reads: Vec<Signal<u32>>,
+  log: DropLog,
+}
+
+impl Drop for LogReadsOnDrop {
+  fn drop(&mut self) {
+    let seen = self.reads.iter().map(|s| s.try_get()).collect();
+    self.log.borrow_mut().push((self.name, seen));
+  }
+}
+
+#[test]
+fn dispose_drops_children_first_and_siblings_newest_first() {
+  let rt = Runtime::current();
+  let before = rt.node_count();
+  let log = Rc::new(RefCell::new(Vec::new()));
+  let guard = |name, reads: Vec<Signal<u32>>| LogReadsOnDrop {
+    name,
+    reads,
+    log: Rc::clone(&log),
+  };
+  let root = rt.new_owner();
+  let adapter = root.signal(7_u32);
+  let child = root.child();
+  let local = child.signal(8_u32);
+  child.signal(guard("child", vec![adapter, local]));
+  root.signal(guard("newer sibling", vec![adapter]));
+
+  root.dispose();
+  // Each `Drop` still reads what was made before it in its owner and in
+  // the owners above it, as Rust drops a scope's locals.
+  assert_eq!(
+    *log.borrow(),
+    [
+      ("newer sibling", vec![Some(7)]),
+      ("child", vec![Some(7), Some(8)])
+    ]
+  );
+  assert_eq!(rt.node_count(), before);
+}
+
+#[test]
+fn a_drop_cannot_create_under_the_owner_being_disposed() {
+  let rt = Runtime::current();
+  let before = rt.node_count();
+  let root = rt.new_owner();
+  let made = Rc::new(Cell::new(None));
+  let child = root.child();
+  struct MakeOnDrop(Owner, Rc<Cell<Option<bool>>>);
+  impl Drop for MakeOnDrop {
+    fn drop(&mut self) {
+      self.1.set(Some(self.0.is_disposed()));
+      self.0.signal(1_u32);
+    }
+  }
+  child.signal(MakeOnDrop(root, Rc::clone(&made)));
+  let logs = capture_logs(|| root.dispose());
+  assert_eq!(made.get(), Some(true), "the owner counts as disposed");
+  assert!(logs.contains("already disposed"), "{logs}");
+  assert_eq!(rt.node_count(), before);
+}
+
+#[test]
+fn a_flush_from_a_drop_skips_effects_being_disposed() {
+  let rt = Runtime::current();
+  let root = rt.new_owner();
+  let n = root.signal(0_u32);
+  let runs = Counter::default();
+  let counter = runs.clone();
+  root.effect(move || {
+    counter.hit();
+    n.get();
+  });
+  rt.flush();
+  struct SetAndFlush(Signal<u32>);
+  impl Drop for SetAndFlush {
+    fn drop(&mut self) {
+      self.0.set(1);
+      Runtime::current().flush();
+    }
+  }
+  root.signal(SetAndFlush(n));
+  root.dispose();
+  assert_eq!(runs.get(), 1);
 }
 
 // ---- Memos and untrack ----

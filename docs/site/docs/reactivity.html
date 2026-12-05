@@ -234,6 +234,12 @@ cx.effect(move || {
           <code>None</code> instead, and <code>try_set()</code> returns
           <code>false</code>.
         </p>
+        <p>
+          A context goes the way Rust drops a scope: what was made under it goes
+          before it, the newest first. So a value whose
+          <code>Drop</code> stops something, such as a scan, can still read the
+          signals made before it in its context and the ones above it.
+        </p>
         <h3 id="shared">One value for the whole shell</h3>
         <p>
           <code>cx.provide(value)</code> makes one value of a type reachable
