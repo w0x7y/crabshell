@@ -617,6 +617,7 @@ API rules settled in 0.16:
 - Disposing an owner takes everything under it out of use at once: it counts as disposed, nothing new can be created under it, and its effects don't run, even in a flush a `Drop` starts. Then it frees one node at a time with no borrow held, children before their owner and siblings newest first, as Rust drops a scope's locals, so a `Drop` still reads the signals made before it in its owner and above it.
 - In a `TextInput` or `TextArea`, Delete with nothing selected and the caret at the end of the text deletes nothing, so it goes on to the window's `on_key` as an unused key does.
 - `Button::on_hover(handler)` runs, outermost first, for each button on the path to the hovered one that the pointer wasn't over at its last motion, when a `wl_pointer` motion moves it to a new place. Entering the window, a motion to the same place, a layout, a scroll or a change of `visible` moves the hover and `hovered` but runs nothing, and leaving the window forgets the path. A panic in it is logged as `<path>.on_hover`, the button's path, and disables the handler.
+- `cx.on_change(value, handler)` is an effect, named with the context's path and `.on_change`, that runs `handler` untracked with each `Some` that `value` gives unlike the last `Some` it gave. The first `Some` is the value at startup and runs nothing, and `None` runs nothing and is passed over, so a value that goes and comes back unchanged runs nothing either.
 
 ### Keybinds
 

@@ -136,6 +136,18 @@ cx.effect(move || {
     parent.audio().set_sink_volume(&amp;name, percent);
   }
 });</code></pre>
+        <p>
+          <code>cx.on_change(value, handler)</code> runs the handler with each
+          new <code>Some</code> value, but not with the first one. That is the
+          value at startup, so an OSD shows when the volume changes, not when
+          the shell first reaches the audio server. <code>None</code> runs
+          nothing.
+        </p>
+        <pre><code class="rs">let sink = cx.audio().default_sink();
+cx.on_change(
+  move || sink.with(|s| s.as_ref().map(|s| (s.volume_percent, s.muted))),
+  move |_cx, _level| osd.set(true),
+);</code></pre>
         <h2 id="lists">Lists</h2>
         <pre><code class="rs">Column::new().children_keyed(
   move || notifications.get(),                 // the items

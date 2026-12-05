@@ -204,6 +204,46 @@ impl Cx {
     self.owner.effect(f)
   }
 
+  /// Runs `handler` with each new value `value` gives, but not with the
+  /// first, the value at startup, so an OSD shows for a volume key and not
+  /// as the audio server is reached. `None`, a value not read yet or gone,
+  /// runs nothing and is passed over: a change is a `Some` unlike the last
+  /// `Some`. `value` is tracked as an effect's closure is, and `handler`
+  /// isn't. A panic in either is logged as this context's path with
+  /// `.on_change` and stops both.
+  ///
+  /// ```
+  /// # use crabshell_reactive::Runtime;
+  /// # use crabshell_ui::Cx;
+  /// # let cx = Cx::new(Runtime::current().new_owner());
+  /// let volume = cx.signal(None::<u32>);
+  /// cx.on_change(move || volume.get(), |_cx, percent| println!("now {percent}%"));
+  /// ```
+  #[track_caller]
+  pub fn on_change<T: PartialEq + 'static>(
+    &self,
+    mut value: impl FnMut() -> Option<T> + 'static,
+    handler: impl Fn(&Cx, &T) + 'static,
+  ) -> Effect {
+    let cx = self.clone();
+    let mut last = None;
+    let name = match self.owner.name() {
+      Some(path) => format!("{path}.on_change"),
+      None => String::from("on_change"),
+    };
+    self
+      .effect(move || {
+        let Some(now) = value() else {
+          return;
+        };
+        if last.as_ref().is_some_and(|last| *last != now) {
+          untrack(|| handler(&cx, &now));
+        }
+        last = Some(now);
+      })
+      .named(name)
+  }
+
   /// Measures `text` as a [`Text`](crate::Text) with `font` lays it out,
   /// with the same fonts and fallbacks. Each line break starts another
   /// line: the width is the widest line's and the height a line height per
