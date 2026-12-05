@@ -13,6 +13,7 @@ mod desktop;
 mod icon_theme;
 mod ipc;
 mod logging;
+mod night_light;
 mod per_output;
 mod persist;
 mod placement;

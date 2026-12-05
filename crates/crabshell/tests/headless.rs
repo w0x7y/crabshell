@@ -838,6 +838,24 @@ fn a_hot_edge_runs_on_the_top_pixel_at_each_scale_and_lets_the_bar_be_clicked() 
   }
 }
 
+/// Headless outputs have no gamma, so Sway may refuse it; either way the
+/// tint goes out once and nothing wakes the shell after.
+#[test]
+#[ignore = "needs headless Sway"]
+fn a_counter_bar_with_night_light_on_wakes_nothing() {
+  let sway = Sway::start();
+  let mut shell = Shell::new(sway.connect(), |cx| {
+    cx.night_light(Some(4500));
+    cx.per_output(counter::bar);
+  })
+  .expect("the root closure runs");
+  run_until(&mut shell, "the bar's first frame", |platform| {
+    shown_on(platform, "HEADLESS-1").is_some()
+  });
+  settle(&mut shell);
+  wakes_nothing(&mut shell, "with night light on");
+}
+
 #[test]
 #[ignore = "needs headless Sway"]
 fn a_hot_edge_wakes_nothing_while_the_pointer_is_elsewhere_or_rests_on_it() {

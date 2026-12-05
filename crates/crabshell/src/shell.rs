@@ -1217,6 +1217,31 @@ pub trait ShellExt {
   /// and that is logged.
   fn idle_monitor(&self, timeout: Duration) -> ReadSignal<bool>;
 
+  /// Tints every output toward `kelvin`, a value or a closure, while it
+  /// gives `Some`: 6500 shows colors as they are and lower is warmer, from
+  /// 1000, as `wlsunset -t 4500` gives a constant 4500 K. `None`, or this
+  /// context going, gives the outputs back their own colors. It changes
+  /// the gamma only when the value does, so it wakes nothing at rest. The
+  /// compositor lets one program hold an output's gamma: one it refuses,
+  /// as while wlsunset runs, is logged and skipped, and a shell a reload
+  /// starts waits until the old one is gone. One night light at a time;
+  /// the last value set wins. Without `wlr-gamma-control-unstable-v1`
+  /// nothing changes, and that is logged once.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// crabshell::run(|cx| {
+  ///     let night = cx.saved_state("night", false);
+  ///     cx.night_light(move || night.get().then_some(4500));
+  ///     cx.ipc("night", "toggle", move |_| {
+  ///         night.update(|on| *on = !*on);
+  ///         Ok(String::new())
+  ///     });
+  /// });
+  /// ```
+  fn night_light(&self, kelvin: impl IntoProp<Option<u32>>);
+
   /// Whether the user holds the compositor's binding for `app_id`'s
   /// global shortcut `name`: `true` from press to release, and a press
   /// shows for at least one flush. On Hyprland,
@@ -1767,6 +1792,29 @@ impl ShellExt for Cx {
       },
       Platform::unwatch_idle,
     )
+  }
+
+  fn night_light(&self, kelvin: impl IntoProp<Option<u32>>) {
+    let Some(service) = self.service::<Service>() else {
+      tracing::error!("cx.night_light needs the shell crabshell::run starts; it does nothing");
+      return;
+    };
+    let (idle, signal) = (Rc::clone(&service.idle), service.signal.clone());
+    let gone = OnDispose(Some(Box::new(move || {
+      schedule(&idle, &signal, "cx.night_light's cleanup", |platform| {
+        platform.set_night_light(None);
+      });
+    })));
+    self.owner().signal(gone);
+    let (idle, signal) = (Rc::clone(&service.idle), service.signal.clone());
+    let kelvin = kelvin.into_prop().shared();
+    let effect = self.effect(move || {
+      let kelvin = kelvin();
+      schedule(&idle, &signal, "cx.night_light", move |platform| {
+        platform.set_night_light(kelvin);
+      });
+    });
+    effect.named("cx.night_light");
   }
 
   fn global_shortcut(&self, app_id: &str, name: &str, description: &str) -> ReadSignal<bool> {

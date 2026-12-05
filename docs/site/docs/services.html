@@ -6,7 +6,7 @@
     <title>Desktop services | Crabshell docs</title>
     <meta
       name="description"
-      content="The clock, audio and visualizers, the tray, notifications, media players, networks, Bluetooth, batteries, power profiles, idle time, system info and weather in Crabshell."
+      content="The clock, audio and visualizers, the tray, notifications, media players, networks, Bluetooth, batteries, power profiles, idle time, night light, system info and weather in Crabshell."
     />
     <script>
       try {
@@ -926,6 +926,22 @@ logind.delay_sleep_until(move || shown.get());</code></pre>
           <code>set(name, value)</code> goes through logind, so it needs no
           root. The value shows at once, as an audio set does, and while a call
           is unanswered only the latest value waits to go next.
+        </p>
+        <h2 id="night-light">Night light</h2>
+        <p>
+          <code>cx.night_light(kelvin)</code> tints every output toward a color
+          temperature while <code>kelvin</code>, a value or a closure, gives
+          <code>Some</code>: 6500 shows colors as they are, and lower is warmer,
+          down to 1000. <code>None</code>, or the context going, gives the
+          screens their own colors back.
+        </p>
+        <pre><code class="rs">let night = cx.saved_state("night", false);
+cx.night_light(move || night.get().then_some(4500));</code></pre>
+        <p>
+          It sets the gamma once per change and wakes nothing at rest. The
+          compositor lets one program hold an output's gamma, so stop
+          <code>wlsunset</code> or <code>gammastep</code> first; an output the
+          compositor refuses is logged and skipped.
         </p>
         <h2 id="stats">CPU, memory, temperatures and disks</h2>
         <pre><code class="rs">let stats = cx.system_stats(Duration::from_secs(2));
