@@ -29,7 +29,7 @@ use crate::damage::{BufferAge, DamageHistory, PixelRect};
 use crate::icons::{Drawn, Icons};
 use crate::theme::IconLookup;
 
-mod canvas;
+pub(crate) mod canvas;
 mod effects;
 mod gradient;
 mod kept;
@@ -164,6 +164,8 @@ struct Work {
   /// Pixels gradients were worked out for. A `Cell`, since a ramp is
   /// worked out while painting reads the rest.
   gradient_pixels: std::cell::Cell<u64>,
+  /// Canvas paths built and stroked.
+  canvas_paths: u64,
 }
 
 impl Renderer {
@@ -299,6 +301,12 @@ impl Renderer {
   #[cfg(test)]
   pub(crate) fn gradient_pixels(&self) -> u64 {
     self.work.gradient_pixels.get()
+  }
+
+  /// The canvas paths built and stroked so far, for tests.
+  #[cfg(test)]
+  pub(crate) fn canvas_paths(&self) -> u64 {
+    self.work.canvas_paths
   }
 
   /// A renderer that looks icon names up in `bases` instead of the
@@ -521,6 +529,7 @@ impl Renderer {
     tiles.dedup();
     let mut casts = HashMap::new();
     let mut projected = HashMap::new();
+    let mut canvases = HashMap::new();
     let mut fonts = text.font_system();
     for &(row, column) in &tiles {
       self.icons.start_tile((row, column));
@@ -559,6 +568,7 @@ impl Renderer {
         work: &mut self.work,
         casts: &mut casts,
         projected: &mut projected,
+        canvases: &mut canvases,
         kept: &mut history.kept,
         warned_shader_cpu: &mut self.warned_shader_cpu,
         clip: Some(Rect::new(0.0, 0.0, view.size().width, view.size().height)),
@@ -754,6 +764,8 @@ struct Painter<'a> {
   /// Local layers rendered once per draw for 3D projective subtrees so every
   /// tile samples the exact same pixels without seams.
   projected: &'a mut HashMap<ProjectedKey, Rc<Pixmap>>,
+  /// Canvases' paths built and stroked in this draw, by canvas and scale.
+  canvases: &'a mut HashMap<CanvasKey, Vec<Option<canvas::Prepared>>>,
   /// The window's layers kept from its last draw, for this one.
   kept: &'a mut Kept,
   /// Logs a `ShaderEffect` on CPU once per renderer.
@@ -776,6 +788,10 @@ type CastKey = (String, i64, i64);
 /// rectangle `(x, y, width, height)`.
 type ProjectedKey = (String, i32, i32, u32, u32);
 
+/// A canvas drawn in a draw: the address of its ops, and the bits of the
+/// scale it is drawn at.
+type CanvasKey = (usize, u32);
+
 impl Painter<'_> {
   /// A painter for a pixmap on `grid`, in the same space.
   fn on(&mut self, grid: Grid) -> Painter<'_> {
@@ -789,6 +805,7 @@ impl Painter<'_> {
       work: &mut *self.work,
       casts: &mut *self.casts,
       projected: &mut *self.projected,
+      canvases: &mut *self.canvases,
       kept: &mut *self.kept,
       warned_shader_cpu: &mut *self.warned_shader_cpu,
       clip: self.clip,

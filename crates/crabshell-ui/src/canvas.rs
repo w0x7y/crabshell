@@ -781,6 +781,13 @@ fn path_length(path: &Path) -> f32 {
 /// path, such as `PanelWindow[DP-1]/Row/Canvas[2].paint`, and the last
 /// drawing stays.
 ///
+/// On the CPU, a draw strokes the paths once, then every repainted
+/// 64-pixel tile the canvas covers fills all of them, so a frame costs
+/// about the drawing's length times the tiles it repaints. A small
+/// canvas is cheap. A screen-sized one whose drawing changes every frame
+/// repaints the whole screen each time, which can drop frames at scale
+/// 2; split it into canvases that each change only when their part does.
+///
 /// ```
 /// use crabshell_ui::{Canvas, Cap, Color, Path, Point, Stroke, Style};
 ///

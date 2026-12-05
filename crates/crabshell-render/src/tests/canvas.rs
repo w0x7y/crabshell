@@ -263,3 +263,127 @@ fn time_a_canvas_of_gradient_dots() {
     fastest.as_secs_f64() * 1000.0
   );
 }
+
+/// A full-screen frame like a desktop shell's: the screen's edge with a
+/// rounded hole and a drawer `open` of 300 pixels out of its top edge,
+/// under eight soft stroked shadows of its inner outline.
+fn frame(open: Signal<f32>) -> Canvas {
+  Canvas::new(move |pen| {
+    let size = pen.size();
+    let drawer = 300.0 * open.get();
+    let (left, top, right, bottom) = (12.0, 12.0, size.width - 12.0, size.height - 12.0);
+    let (middle, half, round) = (size.width / 2.0, 260.0, 18.0);
+    let inner = Path::new()
+      .move_to(Point::new(left + round, top))
+      .line_to(Point::new(middle - half - round, top))
+      .cubic_to(
+        Point::new(middle - half, top),
+        Point::new(middle - half, top + drawer),
+        Point::new(middle - half + round, top + drawer),
+      )
+      .line_to(Point::new(middle + half - round, top + drawer))
+      .cubic_to(
+        Point::new(middle + half, top + drawer),
+        Point::new(middle + half, top),
+        Point::new(middle + half + round, top),
+      )
+      .line_to(Point::new(right - round, top))
+      .arc(Point::new(right - round, top + round), round, -90.0, 90.0)
+      .line_to(Point::new(right, bottom - round))
+      .arc(Point::new(right - round, bottom - round), round, 0.0, 90.0)
+      .line_to(Point::new(left + round, bottom))
+      .arc(Point::new(left + round, bottom - round), round, 90.0, 90.0)
+      .line_to(Point::new(left, top + round))
+      .arc(Point::new(left + round, top + round), round, 180.0, 90.0)
+      .close();
+    for step in 1..=8 {
+      let shadow = Color::rgba(0, 0, 0, 12);
+      pen.stroke(
+        &inner,
+        &Stroke::new(3.0 * step as f32, shadow).join(Join::Round),
+      );
+    }
+    pen.stroke(&inner, &Stroke::new(2.0, BLUE).join(Join::Round));
+  })
+  .style(Style::new().width(1920.0).height(1080.0))
+}
+
+#[test]
+fn a_canvas_is_prepared_once_a_draw_whatever_its_tiles() {
+  let mut scene = Scene::new();
+  let open = scene.cx.signal(0.5_f32);
+  let panel = scene.panel().child(frame(open));
+  let window = scene.window(panel, 1920.0, 1080.0);
+  let before = scene.renderer.canvas_paths();
+  scene.full(&window, 2.0);
+  // Nine strokes, over 2040 tiles at scale 2.
+  assert_eq!(scene.renderer.canvas_paths() - before, 9);
+}
+
+/// How long [`frame`] takes to draw at scales 1 and 2: whole, and as its
+/// drawer opens frame by frame into one buffer, the median and slowest.
+/// Run it in a release build:
+/// `cargo test --release -p crabshell-render --lib time_a_full_screen_canvas -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn time_a_full_screen_canvas() {
+  for scale in [1.0, 2.0] {
+    let mut scene = Scene::new();
+    let open = scene.cx.signal(0.0_f32);
+    let panel = scene.panel().child(frame(open));
+    let window = scene.window(panel, 1920.0, 1080.0);
+    let whole = (0..5)
+      .map(|_| {
+        let start = std::time::Instant::now();
+        scene.full(&window, scale);
+        start.elapsed().as_secs_f64() * 1000.0
+      })
+      .fold(f64::INFINITY, f64::min);
+    let mut history = DamageHistory::new();
+    let mut buffer = Buffer::new(&window, scale);
+    scene.draw(&window, &mut history, &mut buffer);
+    let mut times: Vec<f64> = (1..=30)
+      .map(|step| {
+        open.set(step as f32 / 30.0);
+        scene.frame(&window);
+        let start = std::time::Instant::now();
+        scene.draw(&window, &mut history, &mut buffer);
+        start.elapsed().as_secs_f64() * 1000.0
+      })
+      .collect();
+    times.sort_by(f64::total_cmp);
+    println!(
+      "scale {scale}: {whole:.1} ms whole, opening {:.1} ms median, {:.1} ms slowest",
+      times[times.len() / 2],
+      times[times.len() - 1]
+    );
+  }
+}
+
+#[test]
+fn a_prepared_stroke_draws_as_tiny_skia_strokes_it() {
+  let path = Path::new()
+    .move_to(Point::new(3.0, 4.0))
+    .cubic_to(
+      Point::new(20.0, 2.0),
+      Point::new(4.0, 26.0),
+      Point::new(27.0, 24.0),
+    )
+    .line_to(Point::new(6.0, 28.0));
+  // Around a pixel wide, where tiny-skia switches to hairlines, at every
+  // scale, solid and dashed.
+  for width in [0.0, 0.5, 0.75, 0.8, 1.0, 1.2, 1.5, 3.0] {
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+      for dash in [&[][..], &[4.0, 2.0][..]] {
+        let stroke = Stroke::new(width, BLUE).join(Join::Round).dash(dash, 1.0);
+        let op = crabshell_ui::CanvasOp::Stroke(path.clone(), stroke);
+        let at = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, 1.0, 2.0);
+        let (prepared, straight) = crate::draw::canvas::stroked_both_ways(&op, at, 72);
+        assert!(
+          prepared == straight,
+          "width {width} at scale {scale}, dashes {dash:?}"
+        );
+      }
+    }
+  }
+}

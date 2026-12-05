@@ -202,6 +202,16 @@ Stroke::new(1.0, GRID_LINE).dash(&amp;[3.0, 3.0], 0.0)</code></pre>
           <code>&lt;path&gt;/Canvas.paint</code> and disabled, and the last
           drawing stays.
         </p>
+        <p>
+          On the CPU, a frame strokes a canvas's paths once, then every
+          repainted 64-pixel tile the canvas covers fills all of them, so a
+          frame costs about the drawing's length times the tiles it repaints. A
+          small canvas is cheap. A screen-sized canvas whose drawing changes
+          every frame repaints the whole screen: nine wide strokes around a
+          1080p screen take about 19 ms a frame at scale 1 and 64 ms at scale 2,
+          which drops frames. Split such a drawing into canvases that each
+          change only when their part does.
+        </p>
         <h2 id="icons">Icons</h2>
         <p><code>Icon::new(source)</code> takes one of four things.</p>
         <pre><code class="rs">Icon::new("firefox")                               // a name from the icon theme

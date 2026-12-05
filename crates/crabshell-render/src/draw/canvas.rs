@@ -3,15 +3,23 @@
 //! the canvas's box, in the order the paint closure drew them.
 
 use crabshell_ui::{CanvasOp, CanvasView, Cap, Join, Paint, Path, PathCommand, Point, Style};
-use tiny_skia::{FillRule, LineCap, LineJoin, PathBuilder, PixmapMut, StrokeDash, Transform};
+use tiny_skia::{
+  FillRule, LineCap, LineJoin, Mask, PathBuilder, PathStroker, PixmapMut, StrokeDash, Transform,
+};
 
 use super::gradient::Ramp;
 use super::{Painter, visible};
 
 impl Painter<'_> {
   /// `canvas`'s drawing, through a mask of its box with `style`'s
-  /// corners. A path or dash pattern tiny-skia refuses is left out.
-  pub(super) fn canvas(&self, pixmap: &mut PixmapMut<'_>, canvas: &CanvasView<'_>, style: &Style) {
+  /// corners. A path or dash pattern tiny-skia refuses is left out. Its
+  /// paths are built and stroked once a draw, in its first tile.
+  pub(super) fn canvas(
+    &mut self,
+    pixmap: &mut PixmapMut<'_>,
+    canvas: &CanvasView<'_>,
+    style: &Style,
+  ) {
     if canvas.ops.is_empty() {
       return;
     }
@@ -28,13 +36,20 @@ impl Painter<'_> {
     // From the canvas's logical pixels to this pixmap's, its corner on
     // the pixel its box starts at.
     let at = Transform::from_row(scale, 0.0, 0.0, scale, area.left(), area.top());
-    for op in canvas.ops {
-      let (path, paint) = match op {
-        CanvasOp::Fill(path, paint)
-        | CanvasOp::Stroke(path, crabshell_ui::Stroke { paint, .. }) => (path, paint),
-      };
-      let Some(path) = build(path) else {
+    // The ops live in the view for the whole draw, so their address
+    // names this canvas; a layer may draw it at another scale.
+    let key = (canvas.ops.as_ptr() as usize, scale.to_bits());
+    if !self.canvases.contains_key(&key) {
+      let prepared: Vec<_> = canvas.ops.iter().map(|op| prepare(op, at)).collect();
+      self.work.canvas_paths += prepared.iter().flatten().count() as u64;
+      self.canvases.insert(key, prepared);
+    }
+    for (op, prepared) in canvas.ops.iter().zip(&self.canvases[&key]) {
+      let Some(prepared) = prepared else {
         continue;
+      };
+      let paint = match op {
+        CanvasOp::Fill(_, paint) | CanvasOp::Stroke(_, crabshell_ui::Stroke { paint, .. }) => paint,
       };
       let ramp = match paint {
         Paint::Color(_) => None,
@@ -45,7 +60,8 @@ impl Painter<'_> {
             // A miter reaches at most twice the width past the line.
             CanvasOp::Stroke(_, stroke) => 2.0 * stroke.width.abs(),
           };
-          let within = path
+          let within = prepared
+            .path
             .bounds()
             .outset(reach, reach)
             .and_then(|bounds| bounds.transform(at))
@@ -61,19 +77,99 @@ impl Painter<'_> {
       let Some(paint) = tiny_paint(paint, ramp.as_ref(), at) else {
         continue;
       };
-      match op {
-        CanvasOp::Fill(..) => {
-          pixmap.fill_path(&path, &paint, FillRule::Winding, at, Some(&mask));
-        }
-        CanvasOp::Stroke(_, stroke) => {
-          let Some(stroke) = tiny_stroke(stroke) else {
-            continue;
-          };
-          pixmap.stroke_path(&path, &paint, &stroke, at, Some(&mask));
-        }
-      }
+      paint_prepared(pixmap, prepared, &paint, at, &mask);
     }
   }
+}
+
+/// Paints `prepared` into `pixmap` through `at` and `mask`, as tiny-skia's
+/// `fill_path` or `stroke_path` would its op.
+fn paint_prepared(
+  pixmap: &mut PixmapMut<'_>,
+  Prepared { path, stroke }: &Prepared,
+  paint: &tiny_skia::Paint<'_>,
+  at: Transform,
+  mask: &Mask,
+) {
+  match stroke {
+    None => pixmap.fill_path(path, paint, FillRule::Winding, at, Some(mask)),
+    // As `stroke_path` fills a stroke over a pixel wide.
+    Some(Stroked::Outline(outline)) => {
+      pixmap.fill_path(outline, paint, FillRule::Winding, at, Some(mask));
+    }
+    Some(Stroked::Hairline(stroke)) => pixmap.stroke_path(path, paint, stroke, at, Some(mask)),
+  }
+}
+
+/// A canvas stroke `op` drawn through `at` into a clear `size` pixmap,
+/// prepared as a canvas draws it and straight by tiny-skia's
+/// `stroke_path`, for tests.
+#[cfg(test)]
+pub(crate) fn stroked_both_ways(op: &CanvasOp, at: Transform, size: u32) -> (Vec<u8>, Vec<u8>) {
+  let CanvasOp::Stroke(path, stroke) = op else {
+    panic!("a test passes a stroke");
+  };
+  let mask = {
+    let mut mask = Mask::new(size, size).expect("a test's size is positive");
+    mask.data_mut().fill(255);
+    mask
+  };
+  let paint = tiny_paint(&stroke.paint, None, at).expect("a test's paint is a color");
+  let mut prepared = tiny_skia::Pixmap::new(size, size).expect("a test's size is positive");
+  if let Some(op) = prepare(op, at) {
+    paint_prepared(&mut prepared.as_mut(), &op, &paint, at, &mask);
+  }
+  let mut straight = tiny_skia::Pixmap::new(size, size).expect("a test's size is positive");
+  if let (Some(path), Some(stroke)) = (build(path), tiny_stroke(stroke)) {
+    straight.stroke_path(&path, &paint, &stroke, at, Some(&mask));
+  }
+  (prepared.take(), straight.take())
+}
+
+/// A canvas op ready to paint into any tile of a draw at one scale: its
+/// path and, for a stroke, how tiny-skia draws it.
+pub(super) struct Prepared {
+  path: tiny_skia::Path,
+  stroke: Option<Stroked>,
+}
+
+/// A stroke as tiny-skia's `stroke_path` draws it at a scale.
+enum Stroked {
+  /// The outline of a stroke over a pixel wide, dashed first, to fill.
+  Outline(tiny_skia::Path),
+  /// A stroke at most a pixel wide, drawn as a hairline from the path.
+  Hairline(tiny_skia::Stroke),
+}
+
+/// `op` ready to paint through `at`, whose scale alone matters here, or
+/// `None` for a path or dash pattern tiny-skia refuses. Stroking the
+/// outline once, as `stroke_path` would in every tile, is what keeps a big
+/// canvas from costing a full stroke per tile.
+fn prepare(op: &CanvasOp, at: Transform) -> Option<Prepared> {
+  let (path, stroke) = match op {
+    CanvasOp::Fill(path, _) => (build(path)?, None),
+    CanvasOp::Stroke(path, stroke) => {
+      let path = build(path)?;
+      let stroke = tiny_stroke(stroke)?;
+      // `stroke_path`'s choice for a transform that only scales and moves.
+      let stroked = if stroke.width * at.sx <= 1.0 {
+        Stroked::Hairline(stroke)
+      } else {
+        let res_scale = PathStroker::compute_resolution_scale(&at);
+        let dashed;
+        let line = match &stroke.dash {
+          Some(dash) => {
+            dashed = path.dash(dash, res_scale)?;
+            &dashed
+          }
+          None => &path,
+        };
+        Stroked::Outline(line.stroke(&stroke, res_scale)?)
+      };
+      (path, Some(stroked))
+    }
+  };
+  Some(Prepared { path, stroke })
 }
 
 /// `paint` as tiny-skia's, a gradient from `ramp`, laid over the box as a
