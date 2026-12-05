@@ -20,6 +20,12 @@ fn main() {
   // or, before Hyprland 0.57, in ~/.config/hypr/hyprland.conf:
   //   bind = ALT, Tab, exec, crabshell ipc switcher next
   //   bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev
+  // Hyprland animates every layer window opening and closing, on top of
+  // the switcher's own animation, unless a layer rule turns that off for
+  // the shell's windows, whose namespace is "crabshell" unless a window
+  // sets another, in ~/.config/hypr/hyprland.lua:
+  //   hl.layer_rule({ name = "crabshell", match = { namespace = "^crabshell" }, no_anim = true })
+  // Blur needs no rule: `blur` on a window asks Hyprland for it.
   crabshell::run(|cx| {
     cx.per_output(bar);
     switcher(cx);

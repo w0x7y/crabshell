@@ -19,6 +19,8 @@ doc = false
 [dependencies]
 calloop.workspace = true
 inotify.workspace = true
+# Users and groups by name through NSS, for `crabshell setup greeter`.
+nix.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 zbus.workspace = true

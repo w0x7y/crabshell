@@ -11,6 +11,7 @@ mod ipc;
 mod notify;
 mod policy;
 mod preview;
+mod setup;
 mod supervise;
 mod switch;
 mod watch;
@@ -45,6 +46,13 @@ commands:
                      (default crabshell-preview.png), and one more after each
                      IPC call, whose arguments run up to the next -- option.
                      Needs sway and grim; Hyprland can't preview
+  setup lock         as root: write /etc/pam.d/crabshell, the PAM rules the
+                     lock screen's cx.pam(\"crabshell\") checks passwords with
+  setup greeter [--group NAME]
+                     as root through sudo: make /var/cache/crabshell-greeter,
+                     yours and readable by the greeter's group (default
+                     greeter), where cx.share_wallpaper leaves the wallpaper
+                     for the greeter
   help               show this
 ";
 
@@ -93,7 +101,10 @@ impl Template {
          hl.bind(\"ALT + SHIFT + Tab\", hl.dsp.exec_cmd(\"crabshell ipc switcher prev\"))\n\
          or before Hyprland 0.57 in ~/.config/hypr/hyprland.conf:\n  \
          bind = ALT, Tab, exec, crabshell ipc switcher next\n  \
-         bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev",
+         bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev\n\
+         and keep Hyprland from animating the shell's windows on top of their own\n\
+         animations, in ~/.config/hypr/hyprland.lua:\n  \
+         hl.layer_rule({ name = \"crabshell\", match = { namespace = \"^crabshell\" }, no_anim = true })",
       ),
       Template::Niri | Template::Minimal => None,
     }
@@ -131,6 +142,7 @@ enum Task {
   Ipc(ipc::Ask),
   Use(switch::Use),
   Preview(preview::Ask),
+  Setup(setup::Setup),
   Help,
 }
 
@@ -157,6 +169,7 @@ fn main() -> ExitCode {
     Task::Ipc(ask) => ipc::run(&ask),
     Task::Use(what) => use_config(&what),
     Task::Preview(ask) => show_preview(&ask),
+    Task::Setup(what) => set_up(&what),
     Task::Help => {
       print!("{USAGE}");
       Ok(ExitCode::SUCCESS)
@@ -184,10 +197,19 @@ fn parse(args: &[String]) -> Result<Task, String> {
     ["use", "--list"] => Ok(Task::Use(switch::Use::List)),
     ["use", dir] if !dir.starts_with('-') => Ok(Task::Use(switch::Use::Dir(PathBuf::from(dir)))),
     ["preview", rest @ ..] => parse_preview(rest, args),
+    ["setup", "lock"] => Ok(Task::Setup(setup::Setup::Lock)),
+    ["setup", "greeter"] => Ok(Task::Setup(setup::Setup::Greeter {
+      group: setup::GREETER_GROUP.to_owned(),
+    })),
+    ["setup", "greeter", "--group", group] if !group.is_empty() => {
+      Ok(Task::Setup(setup::Setup::Greeter {
+        group: (*group).to_owned(),
+      }))
+    }
     ["help" | "--help" | "-h"] => Ok(Task::Help),
     [] => Err(String::from("no command given")),
     [
-      "check" | "run" | "ipc" | "use" | "help" | "--help" | "-h",
+      "check" | "run" | "ipc" | "use" | "setup" | "help" | "--help" | "-h",
       ..,
     ] => Err(format!("can't make sense of `{}`", args.join(" "))),
     [command, ..] => Err(format!("unknown command `{command}`")),
@@ -403,6 +425,17 @@ fn show_preview(ask: &preview::Ask) -> Result<ExitCode, String> {
   let target = target_dir()?;
   let apart = target.with_file_name("preview-target");
   preview::run(ask, &config_dir()?, &target, &apart)
+}
+
+/// Runs `crabshell setup` on this system, as whoever ran it.
+fn set_up(what: &setup::Setup) -> Result<ExitCode, String> {
+  let sudo_user = std::env::var("SUDO_USER").ok();
+  let host = setup::Host {
+    root: Path::new("/"),
+    is_root: rustix::process::geteuid().is_root(),
+    sudo_user: sudo_user.as_deref(),
+  };
+  setup::run(what, &host).map(|()| ExitCode::SUCCESS)
 }
 
 /// Runs `cargo check` on the config, its output passed straight through.

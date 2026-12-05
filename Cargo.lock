@@ -260,6 +260,7 @@ dependencies = [
  "crabshell-services",
  "crabshell-wayland",
  "inotify",
+ "nix",
  "png",
  "rustix",
  "serde_json",

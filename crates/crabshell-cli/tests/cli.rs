@@ -125,6 +125,15 @@ fn init_with_a_template_picks_that_compositors_bar() {
       }
       None => assert!(!printed.contains("switcher"), "{name}:\n{printed}"),
     }
+    // Hyprland animates layer surfaces on its own unless a rule says not.
+    let rule = "match = { namespace = \"^crabshell\" }";
+    let ruled = name == "hyprland";
+    assert_eq!(
+      main.contains(rule) && main.contains("no_anim = true"),
+      ruled,
+      "{name}:\n{main}"
+    );
+    assert_eq!(printed.contains(rule), ruled, "{name}:\n{printed}");
   }
 
   let bad = Home::new("template-bad");

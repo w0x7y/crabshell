@@ -585,3 +585,170 @@ fn only_a_started_program_counts_as_a_shell_while_use_follows_a_reload() {
   // Ended before its name was read.
   assert_eq!(child(""), Child::Unknown);
 }
+
+#[test]
+fn setup_parses_and_anything_else_is_refused() {
+  use super::setup::Setup;
+  assert_eq!(parse(&args("setup lock")), Ok(Task::Setup(Setup::Lock)));
+  assert_eq!(
+    parse(&args("setup greeter")),
+    Ok(Task::Setup(Setup::Greeter {
+      group: String::from("greeter"),
+    }))
+  );
+  assert_eq!(
+    parse(&args("setup greeter --group lightdm")),
+    Ok(Task::Setup(Setup::Greeter {
+      group: String::from("lightdm"),
+    }))
+  );
+  for line in [
+    "setup",
+    "setup greeter --group",
+    "setup lock now",
+    "setup pam",
+  ] {
+    assert!(parse(&args(line)).is_err(), "{line}");
+  }
+}
+
+/// A root of the test's own with the folders `setup` writes in, and a
+/// `login` service for the lock's rules to include.
+struct Root(PathBuf);
+
+impl Root {
+  fn new(name: &str) -> Root {
+    let root = std::env::temp_dir().join(format!("crabshell-setup-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["etc/pam.d", "var/cache"] {
+      std::fs::create_dir_all(root.join(dir)).expect("a folder");
+    }
+    std::fs::write(
+      root.join("etc/pam.d/login"),
+      "auth include system-local-login\n",
+    )
+    .expect("login");
+    Root(root)
+  }
+
+  fn host<'a>(&'a self, is_root: bool, sudo_user: Option<&'a str>) -> super::setup::Host<'a> {
+    super::setup::Host {
+      root: &self.0,
+      is_root,
+      sudo_user,
+    }
+  }
+}
+
+impl Drop for Root {
+  fn drop(&mut self) {
+    let _ = std::fs::remove_dir_all(&self.0);
+  }
+}
+
+#[test]
+fn setup_lock_writes_the_rules_once_as_root_and_keeps_other_rules() {
+  use super::setup::{PAM_SERVICE, Setup, run};
+  use std::os::unix::fs::PermissionsExt;
+  let root = Root::new("lock");
+  let target = root.0.join("etc/pam.d/crabshell");
+  let refused = run(&Setup::Lock, &root.host(false, None)).expect_err("refused");
+  assert!(refused.contains("sudo crabshell setup lock"), "{refused}");
+  assert!(!target.exists());
+
+  run(&Setup::Lock, &root.host(true, None)).expect("written");
+  assert_eq!(
+    std::fs::read_to_string(&target).expect("written"),
+    PAM_SERVICE
+  );
+  let mode = std::fs::metadata(&target)
+    .expect("written")
+    .permissions()
+    .mode();
+  assert_eq!(mode & 0o777, 0o644);
+  assert!(PAM_SERVICE.contains("auth      include   login"));
+  assert!(PAM_SERVICE.contains("account   include   login"));
+  // Again changes nothing.
+  run(&Setup::Lock, &root.host(true, None)).expect("in place");
+
+  std::fs::write(&target, "auth required pam_unix.so\n").expect("edited");
+  let kept = run(&Setup::Lock, &root.host(true, None)).expect_err("kept");
+  assert!(kept.contains("other rules"), "{kept}");
+  assert_eq!(
+    std::fs::read_to_string(&target).expect("kept"),
+    "auth required pam_unix.so\n"
+  );
+
+  // Without a `login` to include, nothing is written.
+  std::fs::remove_file(&target).expect("removed");
+  std::fs::remove_file(root.0.join("etc/pam.d/login")).expect("removed");
+  let missing = run(&Setup::Lock, &root.host(true, None)).expect_err("no login");
+  assert!(missing.contains("/etc/pam.d/login"), "{missing}");
+  assert!(!target.exists());
+  std::fs::create_dir_all(root.0.join("usr/lib/pam.d")).expect("the vendor folder");
+  std::fs::write(root.0.join("usr/lib/pam.d/login"), "").expect("login");
+  run(&Setup::Lock, &root.host(true, None)).expect("written");
+}
+
+#[test]
+fn setup_greeter_makes_the_users_folder_readable_by_the_group() {
+  use super::setup::{Setup, run};
+  use std::os::unix::fs::{MetadataExt, PermissionsExt};
+  let root = Root::new("greeter");
+  let folder = root.0.join("var/cache/crabshell-greeter");
+  // The test's own user and group stand in for the sudo user and greeter.
+  let uid = nix::unistd::getuid();
+  let gid = nix::unistd::getgid();
+  let user = nix::unistd::User::from_uid(uid)
+    .ok()
+    .flatten()
+    .expect("a user")
+    .name;
+  let group = nix::unistd::Group::from_gid(gid)
+    .ok()
+    .flatten()
+    .expect("a group")
+    .name;
+  let setup = Setup::Greeter {
+    group: group.clone(),
+  };
+
+  let refused = run(&setup, &root.host(false, Some(&user))).expect_err("refused");
+  assert!(
+    refused.contains("sudo crabshell setup greeter"),
+    "{refused}"
+  );
+  for who in [None, Some("root"), Some("")] {
+    let refused = run(&setup, &root.host(true, who)).expect_err("no user");
+    assert!(
+      refused.contains("sudo crabshell setup greeter"),
+      "{refused}"
+    );
+  }
+  assert!(!folder.exists());
+
+  run(&setup, &root.host(true, Some(&user))).expect("made");
+  let meta = std::fs::metadata(&folder).expect("made");
+  assert!(meta.is_dir());
+  assert_eq!((meta.uid(), meta.gid()), (uid.as_raw(), gid.as_raw()));
+  assert_eq!(meta.permissions().mode() & 0o7777, 0o2750);
+  // Again sets the mode back.
+  std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("changed");
+  run(&setup, &root.host(true, Some(&user))).expect("again");
+  let mode = std::fs::metadata(&folder)
+    .expect("there")
+    .permissions()
+    .mode();
+  assert_eq!(mode & 0o7777, 0o2750);
+
+  let unknown = Setup::Greeter {
+    group: String::from("no-such-group-crabshell"),
+  };
+  let refused = run(&unknown, &root.host(true, Some(&user))).expect_err("no group");
+  assert!(refused.contains("--group"), "{refused}");
+
+  std::fs::remove_dir(&folder).expect("removed");
+  std::os::unix::fs::symlink(&root.0, &folder).expect("a link");
+  let refused = run(&setup, &root.host(true, Some(&user))).expect_err("a link");
+  assert!(refused.contains("isn't a folder"), "{refused}");
+}
