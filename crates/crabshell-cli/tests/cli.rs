@@ -384,7 +384,13 @@ fn main() {
     append(dir.join("besides"), format!("{}\n", std::process::id()));
   }
   match mode.trim() {
-    "crash" => std::process::exit(1),
+    "crash" => {
+      // In ms since boot, the clock a process's start in /proc counts.
+      let uptime = std::fs::read_to_string("/proc/uptime").expect("the uptime");
+      let seconds: f64 = uptime.split(' ').next().and_then(|s| s.parse().ok()).expect("seconds");
+      append(dir.join("crashes"), format!("{}\n", (seconds * 1000.0) as u128));
+      std::process::exit(1)
+    }
     "logout" => std::process::exit(2),
     "deaf" => {}
     "late" => {
@@ -491,6 +497,15 @@ impl Home {
       .collect()
   }
 
+  /// When each crashing fake ended, in ms since boot.
+  fn crashes(&self) -> Vec<u128> {
+    let text = std::fs::read_to_string(self.config().join("crashes")).unwrap_or_default();
+    text
+      .lines()
+      .map(|line| line.parse().expect("a time"))
+      .collect()
+  }
+
   /// Waits up to `limit` for `count` starts.
   fn wait_for_starts(&self, count: usize, limit: Duration) -> Vec<(String, u32, u128)> {
     let deadline = Instant::now() + limit;
@@ -561,9 +576,11 @@ fn three_quick_crashes_fall_back_to_last_good() {
   let starts = home.wait_for_starts(4, Duration::from_secs(60));
   let names: Vec<&str> = starts.iter().map(|(name, ..)| name.as_str()).collect();
   assert_eq!(names, ["build", "build", "build", "last-good"]);
-  let fallback = starts[3].2 - starts[2].2;
-  assert!((1000..2000).contains(&fallback), "{fallback} ms");
   let last_good = starts[3].1;
+  // From the third crash to last-good's fork, not to its first line,
+  // which a busy machine runs late. Both clocks tick every 10 ms.
+  let fallback = forked_at(last_good) - home.crashes()[2];
+  assert!((990..2000).contains(&fallback), "{fallback} ms");
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
@@ -921,9 +938,12 @@ fn edits_that_change_nothing_dont_reload() {
   // A new directory builds, and so does a file in it once that build is
   // done, but the program stays the same.
   std::fs::create_dir(home.config().join("src/more")).expect("a directory");
-  std::thread::sleep(Duration::from_millis(1500));
+  let same = "nothing in the build changed";
+  wait_in_log_times(&supervised, same, 1, Duration::from_secs(60));
   std::fs::write(home.config().join("src/more/unused.rs"), "// mine").expect("written");
-  std::thread::sleep(Duration::from_millis(1500));
+  wait_in_log_times(&supervised, same, 2, Duration::from_secs(60));
+  // Time for a third build, which mustn't come.
+  std::thread::sleep(Duration::from_secs(1));
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
@@ -1165,13 +1185,32 @@ fn stopping_while_the_new_shell_starts_ends_both() {
   assert!(children.iter().all(|&child| !alive(child)), "{log}");
 }
 
+/// When process `pid` was forked, in ms since boot.
+fn forked_at(pid: u32) -> u128 {
+  let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("its stat");
+  let (_, fields) = stat.rsplit_once(')').expect("a stat line");
+  // The 22nd field, in USER_HZ ticks: 100 a second on Linux.
+  let ticks: u128 = fields
+    .split_whitespace()
+    .nth(19)
+    .expect("a start")
+    .parse()
+    .expect("ticks");
+  ticks * 10
+}
+
 /// Waits up to `limit` for `needle` in the supervisor's log.
 fn wait_in_log(supervised: &common::Supervised, needle: &str, limit: Duration) {
+  wait_in_log_times(supervised, needle, 1, limit);
+}
+
+/// Waits up to `limit` for `needle` to be in the log `times` times.
+fn wait_in_log_times(supervised: &common::Supervised, needle: &str, times: usize, limit: Duration) {
   let deadline = Instant::now() + limit;
-  while !plain(&supervised.log()).contains(needle) {
+  while plain(&supervised.log()).matches(needle).count() < times {
     assert!(
       Instant::now() < deadline,
-      "no {needle:?}: {}",
+      "no {needle:?} {times} times: {}",
       supervised.log()
     );
     std::thread::sleep(Duration::from_millis(50));
@@ -1857,7 +1896,7 @@ fn use_reloads_the_running_shell_and_says_how_it_went() {
   assert!(said.contains("; the shell runs it now"), "{said}");
   assert!(!alive(first), "the old shell is gone");
   // The new config's own record, since the old one's went with it.
-  let second = home.wait_for_starts(1, Duration::from_secs(5))[0].1;
+  let second = home.wait_for_starts(1, Duration::from_secs(60))[0].1;
   assert!(alive(second));
 
   let broken = home.0.join("broken");
