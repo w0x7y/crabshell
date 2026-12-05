@@ -316,6 +316,7 @@ struct FilterKey {
   numbers: [u32; 4],
   stylized: [usize; 3],
   decode_size: Option<(u32, u32)>,
+  wash: Option<Color>,
 }
 
 impl FilterKey {
@@ -335,6 +336,7 @@ impl FilterKey {
         filters.dither as usize,
       ],
       decode_size: filters.decode_size,
+      wash: filters.wash,
     }
   }
 }

@@ -78,7 +78,8 @@ pub(crate) enum ElementKind {
   Spacer,
   Text(TextProps),
   Icon(IconProps),
-  Image(ImageProps),
+  // Boxed: a prop for each filter makes it large.
+  Image(Box<ImageProps>),
   Capture(ScreencopyProps),
   Canvas(Box<dyn FnMut(&mut crate::canvas::Pen)>),
   Shader(Box<crate::shader::ShaderProps>),
@@ -189,6 +190,7 @@ pub(crate) struct ImageProps {
   pub(crate) halftone: Option<Prop<f32>>,
   pub(crate) dither: Option<Prop<u32>>,
   pub(crate) decode_size: Option<Prop<Option<(u32, u32)>>>,
+  pub(crate) wash: Option<Prop<Option<Color>>>,
   pub(crate) playing: Option<Prop<bool>>,
   pub(crate) transition: Option<Prop<ImageTransition>>,
   pub(crate) status: Option<Signal<crate::ImageStatus>>,
@@ -223,6 +225,8 @@ pub struct ImageFilters {
   /// before the other filters run, from [`Image::decode_size`]; a side of
   /// 0 doesn't limit that side.
   pub decode_size: Option<(u32, u32)>,
+  /// The color [`Image::wash`] lays over the picture at its alpha.
+  pub wash: Option<Color>,
 }
 
 impl Default for ImageFilters {
@@ -237,6 +241,7 @@ impl Default for ImageFilters {
       halftone: 0.0,
       dither: 0,
       decode_size: None,
+      wash: None,
     }
   }
 }
@@ -1124,6 +1129,7 @@ impl Image {
         halftone: None,
         dither: None,
         decode_size: None,
+        wash: None,
         playing: None,
         transition: None,
         status: None,
@@ -1276,6 +1282,17 @@ impl Image {
     self
   }
 
+  /// Lays `color` over the picture at the color's alpha, only where the
+  /// picture is, as a translucent sheet of it would cover an opaque
+  /// picture: `Color::hex("#1e1e2e").with_alpha(0.4)` washes a wallpaper
+  /// toward a theme's base. It runs after the tint and the color filters
+  /// and before the blur and the stylizing ones, so a dithered picture
+  /// is dithered in the washed colors. `None`, the default, is off.
+  pub fn wash(mut self, color: impl IntoProp<Option<Color>>) -> Image {
+    self.image.wash = Some(color.into_prop());
+    self
+  }
+
   /// Whether an animated GIF plays, true by default. False pauses it on
   /// the frame it shows.
   pub fn playing(mut self, playing: impl IntoProp<bool>) -> Image {
@@ -1333,7 +1350,7 @@ impl Widget for Image {
     Element {
       name: "Image",
       common: self.common,
-      kind: ElementKind::Image(self.image),
+      kind: ElementKind::Image(Box::new(self.image)),
       children: Vec::new(),
     }
   }

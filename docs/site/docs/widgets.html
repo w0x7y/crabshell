@@ -481,6 +481,13 @@ Icon::new(move || IconSource::Name(if muted.get() { "audio-volume-muted" } else 
               <td>A Gaussian blur.</td>
             </tr>
             <tr>
+              <td><code>wash(color)</code></td>
+              <td>
+                Lays a color over the picture at the color's alpha. See
+                <a href="drawing.html#filters">filters</a>.
+              </td>
+            </tr>
+            <tr>
               <td>
                 <code>pixelate(px)</code>, <code>halftone(px)</code>,
                 <code>dither(levels)</code>

@@ -395,6 +395,15 @@ Image::new(picture)
               <td>Paints every pixel in one color and keeps its alpha.</td>
             </tr>
             <tr>
+              <td><code>wash(color)</code></td>
+              <td>
+                Lays the color over the picture at the color's alpha, only where
+                the picture is, as
+                <code>Color::hex("#1e1e2e").with_alpha(0.4)</code> washes a
+                wallpaper toward a theme's base.
+              </td>
+            </tr>
+            <tr>
               <td><code>pixelate(px)</code></td>
               <td>
                 Fills square blocks this many logical pixels a side with each
@@ -420,9 +429,10 @@ Image::new(picture)
         </table>
         <p>
           Filters run once on the scaled picture, and the result is cached, in
-          the order tint, brightness, contrast, saturation, blur, pixelate,
-          halftone, dither. A blurred GIF shows its first frame, still. A blur
-          here is twice as strong as the same number in a <code>Shadow</code>.
+          the order tint, brightness, contrast, saturation, wash, blur,
+          pixelate, halftone, dither. A blurred GIF shows its first frame,
+          still. A blur here is twice as strong as the same number in a
+          <code>Shadow</code>.
         </p>
         <p>
           For a large blurred picture such as a lock-screen wallpaper,
@@ -551,6 +561,17 @@ cx.per_output(move |cx, output| Wallpaper::new(move || wall.get()).window(cx, ou
           once. A source of <code>None</code> plays the transition backward on
           the old picture, so a crossfade fades it out.
         </p>
+        <p>
+          A wallpaper takes the <a href="#filters">filters</a> an image does:
+          <code>wash</code>, <code>brightness</code>, <code>contrast</code>,
+          <code>saturation</code>, <code>blur</code>, <code>pixelate</code>,
+          <code>halftone</code> and <code>dither</code>. A filtered picture is
+          made once at the monitor's size.
+        </p>
+        <pre><code class="rs">Wallpaper::new(move || wall.get())
+  .wash(Color::hex("#1e1e2e").with_alpha(0.35))
+  .dither(6)
+  .window(cx, output)</code></pre>
         <p>
           An 8K wallpaper shows, halved to the monitor's size as it decodes. A
           file past an <a href="#images">image's limits</a> is refused: the

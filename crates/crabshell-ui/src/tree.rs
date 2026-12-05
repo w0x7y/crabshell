@@ -1360,7 +1360,7 @@ impl Tree {
           }
         }
       }
-      ElementKind::Image(props) => self.bind_image(id, props),
+      ElementKind::Image(props) => self.bind_image(id, *props),
       ElementKind::Capture(props) => self.bind_capture(id, props),
       ElementKind::Canvas(paint) => self.bind_canvas(id, paint),
       ElementKind::Shader(props) => self.bind_shader(id, *props),

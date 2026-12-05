@@ -1,5 +1,5 @@
 //! Image filters: a tint, brightness, contrast and saturation as CSS's
-//! filter functions define them, a Gaussian blur, then the stylizing
+//! filter functions define them, a wash, a Gaussian blur, then the stylizing
 //! ones: pixelation, a halftone and ordered dithering. They run once on a
 //! picture at the size it is drawn, in buffer pixels, and the cache keeps
 //! the result.
@@ -8,7 +8,7 @@ use crabshell_ui::{Color, ImageFilters};
 use tiny_skia::Pixmap;
 
 /// Runs `filters` on `pixmap` in place, in their order: the tint, then
-/// brightness, contrast and saturation, then the blur, whose standard
+/// brightness, contrast and saturation, then the wash, then the blur, whose standard
 /// deviation is `filters.blur` logical pixels at `scale`, then
 /// [`stylize`].
 pub(crate) fn apply(pixmap: &mut Pixmap, filters: &ImageFilters, scale: f32) {
@@ -16,6 +16,9 @@ pub(crate) fn apply(pixmap: &mut Pixmap, filters: &ImageFilters, scale: f32) {
     self::tint(pixmap.data_mut(), tint);
   }
   colors(pixmap.data_mut(), filters);
+  if let Some(color) = filters.wash {
+    wash(pixmap.data_mut(), color);
+  }
   let sigma = filters.blur * scale;
   if sigma > 0.0 {
     let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
@@ -167,6 +170,18 @@ pub(crate) fn tint(data: &mut [u8], tint: Color) {
       mul(tint.b, alpha),
       alpha,
     ];
+  }
+}
+
+/// Lays `color` over every premultiplied pixel at the color's alpha,
+/// covering as much of the pixel as the pixel covers, keeping its alpha.
+fn wash(data: &mut [u8], color: Color) {
+  let keep = 255 - color.a;
+  for pixel in data.as_chunks_mut::<4>().0 {
+    let cover = mul(color.a, pixel[3]);
+    for (channel, value) in pixel.iter_mut().zip([color.r, color.g, color.b]) {
+      *channel = mul(*channel, keep) + mul(value, cover);
+    }
   }
 }
 

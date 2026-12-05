@@ -17,6 +17,7 @@ const NONE: ImageFilters = ImageFilters {
   halftone: 0.0,
   dither: 0,
   decode_size: None,
+  wash: None,
 };
 
 /// One premultiplied pixel run through `filters`.
@@ -41,6 +42,35 @@ fn a_tint_paints_every_pixel_and_keeps_its_alpha() {
     ..NONE
   };
   assert_eq!(filtered([255, 255, 255, 255], faint), [0, 0, 128, 128]);
+}
+
+#[test]
+fn a_wash_lays_its_color_over_the_picture_only_where_it_is() {
+  let wash = |color| ImageFilters {
+    wash: Some(color),
+    ..NONE
+  };
+  // A quarter of red over white.
+  let red = wash(Color::rgba(255, 0, 0, 64));
+  assert_eq!(filtered([255, 255, 255, 255], red), [255, 191, 191, 255]);
+  // Over a half-clear pixel it covers as much of it, keeping its alpha.
+  assert_eq!(filtered([0, 0, 128, 128], red), [32, 0, 96, 128]);
+  assert_eq!(filtered([0, 0, 0, 0], red), [0, 0, 0, 0]);
+  // An opaque wash is the color; a clear one changes nothing.
+  assert_eq!(
+    filtered([10, 20, 30, 255], wash(Color::rgb(0, 0, 255))),
+    [0, 0, 255, 255]
+  );
+  assert_eq!(
+    filtered([10, 20, 30, 255], wash(Color::rgba(0, 0, 255, 0))),
+    [10, 20, 30, 255]
+  );
+  // It runs after the color filters, so dimming doesn't dim the wash.
+  let both = ImageFilters {
+    brightness: 0.0,
+    ..red
+  };
+  assert_eq!(filtered([255, 255, 255, 255], both), [64, 0, 0, 255]);
 }
 
 #[test]

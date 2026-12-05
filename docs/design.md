@@ -568,6 +568,8 @@ API rules settled in 0.16:
 - `SystemStats::cpu_temp` gives the CPU package's temperature from the sensor its driver reports it on, and `SystemStats::sampled` is `false` only before the first sample arrives.
 - `cx.network()` adds `active_connections()`, a `ReadSignal<Vec<ActiveConnection>>` of NetworkManager's `ActiveConnections` in its order, at most 64, without loopback's, each with `id`, `uuid`, `kind`, `state` as a `NetworkState`, and `vpn`, true for a VPN plugin's connection or WireGuard; `vpn_active()`, whether one with `vpn` is `Connected`; and `primary_interface()`, the `Interface` of the first device of `PrimaryConnection`, `None` for `/`. `set_radios_enabled(bool)` sets `WirelessEnabled` and `WwanEnabled`, as `nmcli radio all` does. `SavedConnection::ssid` is the `802-11-wireless` group's `ssid`, cut to 32 bytes and shown as `WifiNetwork::ssid` is, read before the settings' 1 MiB cap so it is there when `settings` is `null`.
 - The prelude adds `ActiveConnection`.
+- `Image::wash(color)` takes a value or a closure of `Option<Color>` and lays the color over the picture at the color's alpha, only where the picture is (source-atop on premultiplied pixels), keeping each pixel's alpha. It runs after the tint and the color filters and before the blur and the stylizing filters, so a dithered picture is dithered in the washed colors. `None`, the default, is off. `ImageFilters::wash` carries it to the renderer.
+- `Wallpaper` takes the filters `Image` does, each a value or a closure: `wash`, `brightness`, `contrast`, `saturation`, `blur`, `pixelate`, `halftone` and `dither`. `tint`, which paints the whole picture one color, isn't one.
 
 ### Keybinds
 
@@ -1975,6 +1977,8 @@ Rules settled while building `crabshell-render` (0.16, goldens):
 - `SystemStats::gpus` is gone: `cx.gpu_stats(period)` gives the cards, so a config that shows no GPU reads none. Struct literals of `GpuStats` need the new `model` and `temperature` fields.
 - The prelude adds `HyprlandKeyboardLayouts` and `ActiveConnection`, so a config that also glob-imports a module with one of its own must import the one it means by name.
 - Struct literals of `SavedConnection` need the new `ssid` field.
+- Struct literals of `ImageFilters` need the new `wash` field.
+
 ### Fixes in 0.16
 
 - A PNG, JPEG or WebP over 8192 pixels a side or 24 million pixels, such as an 8K wallpaper (7680×4320), is halved to about the size it is drawn at as it decodes instead of being refused. Files up to 16384 pixels a side load; a JPEG or WebP must still fit 96 MiB decoded whole, and a GIF keeps the old caps.

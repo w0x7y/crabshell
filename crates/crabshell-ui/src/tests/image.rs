@@ -465,6 +465,44 @@ fn a_decode_size_reaches_the_view_and_a_change_repaints_only_the_image() {
 }
 
 #[test]
+fn a_wash_reaches_the_view_and_a_change_repaints_only_the_image() {
+  let mut h = Harness::new();
+  let wash = h.cx.signal(None::<Color>);
+  let fail = h.cx.signal(false);
+  let row = Row::new()
+    .child(Image::new("a.png").wash(Color::rgba(255, 0, 0, 64)))
+    .child(Image::new("a.png").wash(move || wash.get()))
+    .child(Image::new("a.png").wash(move || {
+      assert!(!fail.get(), "wash failure");
+      None
+    }));
+  let window = h.window(h.panel().child(row), 300.0, 64.0);
+  assert_eq!(
+    image_at(&window, &[0, 0]).0.wash,
+    Some(Color::rgba(255, 0, 0, 64))
+  );
+  assert_eq!(image_at(&window, &[0, 1]).0.wash, None);
+  let image = super::rect_at(&window, &[0, 1]);
+  window.take_damage();
+  wash.set(Some(Color::rgb(0, 0, 255)));
+  h.runtime.flush();
+  assert!(!window.needs_layout());
+  assert_eq!(window.take_damage(), vec![image]);
+  assert_eq!(
+    image_at(&window, &[0, 1]).0.wash,
+    Some(Color::rgb(0, 0, 255))
+  );
+  let logs = capture_logs(|| {
+    fail.set(true);
+    h.frame(&window);
+  });
+  assert!(
+    logs.contains("effect PanelWindow[DP-1]/Row/Image[2].wash panicked and is disabled"),
+    "{logs}"
+  );
+}
+
+#[test]
 fn bytes_compare_by_address_and_print_their_length() {
   static BYTES: [u8; 3] = [1, 2, 3];
   let copy: &'static [u8] = Box::leak(Box::new([1, 2, 3]));

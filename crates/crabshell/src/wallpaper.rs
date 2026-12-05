@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crabshell_ui::{
-  Cx, Edge, Fit, IconSource, Image, ImageTransition, IntoProp, Layer, Output, PanelWindow,
+  Color, Cx, Edge, Fit, IconSource, Image, ImageTransition, IntoProp, Layer, Output, PanelWindow,
   Transition,
 };
 
@@ -30,6 +30,10 @@ use crate::ShellExt;
 ///
 /// Setting `wall` from anywhere, such as a [`WallPicker`](crabshell_ui::WallPicker)'s
 /// `on_apply`, crossfades every output to the new picture.
+///
+/// The filters, such as [`wash`](Wallpaper::wash) and
+/// [`dither`](Wallpaper::dither), run once on the picture at the output's
+/// size.
 ///
 /// An 8K (7680×4320) file shows, halved to the output's size as it
 /// decodes. A file past an [`Image`]'s limits is refused, and the output
@@ -69,6 +73,46 @@ impl Wallpaper {
   /// How a new source comes in, [`Wallpaper::TRANSITION`] by default.
   pub fn transition(self, transition: impl IntoProp<ImageTransition>) -> Wallpaper {
     Wallpaper(self.0.transition(transition))
+  }
+
+  /// Lays `color` over the picture at its alpha, as [`Image::wash`] does.
+  pub fn wash(self, color: impl IntoProp<Option<Color>>) -> Wallpaper {
+    Wallpaper(self.0.wash(color))
+  }
+
+  /// Scales the colors, as [`Image::brightness`] does.
+  pub fn brightness(self, brightness: impl IntoProp<f32>) -> Wallpaper {
+    Wallpaper(self.0.brightness(brightness))
+  }
+
+  /// Sets the contrast, as [`Image::contrast`] does.
+  pub fn contrast(self, contrast: impl IntoProp<f32>) -> Wallpaper {
+    Wallpaper(self.0.contrast(contrast))
+  }
+
+  /// Sets the saturation, as [`Image::saturation`] does.
+  pub fn saturation(self, saturation: impl IntoProp<f32>) -> Wallpaper {
+    Wallpaper(self.0.saturation(saturation))
+  }
+
+  /// Blurs the picture, as [`Image::blur`] does.
+  pub fn blur(self, blur: impl IntoProp<f32>) -> Wallpaper {
+    Wallpaper(self.0.blur(blur))
+  }
+
+  /// Fills square blocks with their middle pixel, as [`Image::pixelate`] does.
+  pub fn pixelate(self, size: impl IntoProp<f32>) -> Wallpaper {
+    Wallpaper(self.0.pixelate(size))
+  }
+
+  /// Redraws the picture as dots, as [`Image::halftone`] does.
+  pub fn halftone(self, cell: impl IntoProp<f32>) -> Wallpaper {
+    Wallpaper(self.0.halftone(cell))
+  }
+
+  /// Dithers each channel to `levels` values, as [`Image::dither`] does.
+  pub fn dither(self, levels: impl IntoProp<u32>) -> Wallpaper {
+    Wallpaper(self.0.dither(levels))
   }
 
   /// A window in the background layer of `output`, anchored to every
