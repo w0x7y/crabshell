@@ -738,7 +738,7 @@ impl Sampler {
       let model = match self.models.get(&number) {
         Some(model) => model.clone(),
         None => {
-          let model = self.model(&device);
+          let model = gpu_model(&self.root, &self.proc, &device);
           self.models.insert(number, model.clone());
           model
         }
@@ -780,34 +780,6 @@ impl Sampler {
       gpus.push(gpu);
     }
     gpus
-  }
-
-  /// A card's model: NVIDIA's driver's name for it, amdgpu's
-  /// `product_name`, or the PCI id database's name for its chip.
-  fn model(&mut self, device: &Path) -> Option<String> {
-    let address = std::fs::read_link(device).ok();
-    let address = address.as_ref().and_then(|link| link.file_name()?.to_str());
-    if let Some(address) = address {
-      let information = format!("driver/nvidia/gpus/{address}/information");
-      let text = read_capped(&self.proc.join(information)).ok();
-      let line = text.as_deref().into_iter().flat_map(str::lines);
-      let model = line.filter_map(|line| line.strip_prefix("Model:")).next();
-      if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
-        return Some(model.to_owned());
-      }
-    }
-    let product = read_capped(&device.join("product_name")).ok();
-    if let Some(product) = product.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
-      return Some(product.to_owned());
-    }
-    let id = |name: &str| {
-      let text = read_capped(&device.join(name)).ok()?;
-      u16::from_str_radix(text.trim().strip_prefix("0x")?, 16).ok()
-    };
-    let (vendor, chip) = (id("vendor")?, id("device")?);
-    ["usr/share/hwdata/pci.ids", "usr/share/misc/pci.ids"]
-      .iter()
-      .find_map(|path| pci_name(&self.root.join(path), vendor, chip))
   }
 
   /// What `nvidia-smi` printed since the last sample, read without
@@ -1305,6 +1277,41 @@ fn pci_address(address: &str) -> Option<String> {
 fn pci_address_of(device: &Path) -> Option<String> {
   let link = std::fs::read_link(device).ok()?;
   pci_address(link.file_name()?.to_str()?)
+}
+
+/// A DRM card's model, from its `device` link: NVIDIA's driver's name for
+/// it under `proc`, amdgpu's `product_name`, or the PCI id database's
+/// name for its chip under `root`. None of them wakes the card.
+pub(crate) fn gpu_model(root: &Path, proc: &Path, device: &Path) -> Option<String> {
+  let address = std::fs::read_link(device).ok();
+  let address = address.as_ref().and_then(|link| link.file_name()?.to_str());
+  if let Some(address) = address {
+    let information = format!("driver/nvidia/gpus/{address}/information");
+    let text = read_capped(&proc.join(information)).ok();
+    let line = text.as_deref().into_iter().flat_map(str::lines);
+    let model = line.filter_map(|line| line.strip_prefix("Model:")).next();
+    if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
+      return Some(model.to_owned());
+    }
+  }
+  let product = read_capped(&device.join("product_name")).ok();
+  if let Some(product) = product.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+    return Some(product.to_owned());
+  }
+  let (vendor, chip) = pci_ids(device)?;
+  ["usr/share/hwdata/pci.ids", "usr/share/misc/pci.ids"]
+    .iter()
+    .find_map(|path| pci_name(&root.join(path), vendor, chip))
+}
+
+/// A PCI device's vendor and device ids, from its sysfs `vendor` and
+/// `device` files.
+pub(crate) fn pci_ids(device: &Path) -> Option<(u16, u16)> {
+  let id = |name: &str| {
+    let text = read_capped(&device.join(name)).ok()?;
+    u16::from_str_radix(text.trim().strip_prefix("0x")?, 16).ok()
+  };
+  Some((id("vendor")?, id("device")?))
 }
 
 /// The most read of the PCI id database, about six times its size in 2026.

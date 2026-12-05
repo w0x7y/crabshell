@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crabshell_reactive::Runtime;
 
-use super::{SystemInfo, desktop, face, os_release, packages, read};
+use super::{SystemInfo, desktop, face, gpus, os_release, packages, read};
 use crate::testing::{Harness, TempDir, capture_logs, offline};
 use crate::{Config, ServicesExt};
 
@@ -54,7 +54,7 @@ fn everything_is_read_from_its_file() {
     "MemTotal:       16318060 kB\nMemFree: 1 kB\n",
   );
   write(root, "proc/stat", "cpu 1 2 3\nintr 1 2\nbtime 1764800000\n");
-  let info = read(root, &root.join("proc"));
+  let info = read(root, &root.join("proc"), &root.join("sys"));
   assert_eq!(info.os_name, "Arch Linux");
   assert_eq!(info.os_id, "arch");
   assert_eq!(info.os_version_id, None);
@@ -128,7 +128,7 @@ fn a_missing_os_release_falls_back_then_defaults() {
   let dir = TempDir::new();
   let root = dir.path();
   let proc = root.join("proc");
-  let info = read(root, &proc);
+  let info = read(root, &proc, &root.join("sys"));
   assert_eq!(
     (
       info.os_name.as_str(),
@@ -142,7 +142,7 @@ fn a_missing_os_release_falls_back_then_defaults() {
     (None, 0, None)
   );
   write(root, "usr/lib/os-release", "ID=fedora\nVERSION_ID=43\n");
-  let info = read(root, &proc);
+  let info = read(root, &proc, &root.join("sys"));
   assert_eq!(info.os_id, "fedora");
   assert_eq!(info.os_version_id.as_deref(), Some("43"));
 }
@@ -155,7 +155,7 @@ fn reads_are_capped() {
   let long = "é".repeat(200);
   let text = format!("NAME={long}\n{}\nID=late\n", "#".repeat(64 * 1024));
   write(root, "etc/os-release", &text);
-  let info = read(root, &root.join("proc"));
+  let info = read(root, &root.join("proc"), &root.join("sys"));
   assert_eq!(info.os_name.len(), 256);
   assert_eq!(info.os_id, "linux");
 }
@@ -197,6 +197,58 @@ fn each_package_manager_is_counted() {
   mkdir(root, "var/lib/pacman/local/glibc-2.43-1");
   write(root, "var/lib/pacman/local/ALPM_DB_VERSION", "9\n");
   assert_eq!(packages(root), Some(2));
+}
+
+/// A DRM card whose `device` links to a PCI device with these ids.
+fn card(root: &Path, card: &str, address: &str, ids: Option<(&str, &str)>) {
+  let pci = root.join("sys/devices/pci0000:00").join(address);
+  std::fs::create_dir_all(&pci).unwrap();
+  if let Some((vendor, device)) = ids {
+    write(&pci, "vendor", &format!("{vendor}\n"));
+    write(&pci, "device", &format!("{device}\n"));
+  }
+  let drm = root.join("sys/class/drm").join(card);
+  std::fs::create_dir_all(&drm).unwrap();
+  std::os::unix::fs::symlink(&pci, drm.join("device")).unwrap();
+}
+
+#[test]
+fn each_gpu_is_named_by_its_driver_or_pci_ids_else_its_vendor_and_ids() {
+  let dir = TempDir::new();
+  let root = dir.path();
+  card(root, "card0", "0000:01:00.0", Some(("0x10de", "0x2208")));
+  write(
+    root,
+    "proc/driver/nvidia/gpus/0000:01:00.0/information",
+    "Model: \t\t NVIDIA GeForce RTX 3080 Ti\nIRQ:   140\n",
+  );
+  // A connector is no card.
+  mkdir(root, "sys/class/drm/card0-DP-1");
+  card(root, "card1", "0000:03:00.0", Some(("0x1002", "0x73bf")));
+  write(
+    root,
+    "usr/share/misc/pci.ids",
+    "1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\t73bf  Navi 21\n",
+  );
+  card(root, "card10", "0000:07:00.0", Some(("0x8086", "0x46a6")));
+  card(root, "card2", "0000:05:00.0", Some(("0x1002", "0x1681")));
+  card(root, "card3", "0000:09:00.0", Some(("0x1af4", "0x1050")));
+  // No ids to name it by, and ids that aren't hex.
+  card(root, "card4", "0000:0b:00.0", None);
+  card(root, "card5", "0000:0d:00.0", Some(("0xzz", "0x1")));
+  let (proc, sys) = (root.join("proc"), root.join("sys"));
+  assert_eq!(
+    gpus(root, &proc, &sys),
+    [
+      "NVIDIA GeForce RTX 3080 Ti",
+      "Navi 21",
+      "AMD 1002:1681",
+      "1af4:1050",
+      "Intel 8086:46a6",
+    ]
+  );
+  assert_eq!(read(root, &proc, &sys).gpus.len(), 5);
+  assert!(gpus(root, &proc, &root.join("missing")).is_empty());
 }
 
 #[test]

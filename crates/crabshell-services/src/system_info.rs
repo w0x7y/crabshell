@@ -1,6 +1,7 @@
 //! What a fetch-style card shows about the machine, read once per shell
 //! on a thread of its own: the OS from os-release, the kernel, host,
-//! user, CPU, memory, boot time and how many packages are installed.
+//! user, CPU, GPUs, memory, boot time and how many packages are
+//! installed.
 
 #[cfg(test)]
 mod tests;
@@ -30,6 +31,8 @@ const MAX_DATABASE: u64 = 64 * 1024 * 1024;
 const MAX_STAT: u64 = 1024 * 1024;
 /// The most entries counted in one package directory.
 const MAX_ENTRIES: u32 = 100_000;
+/// The most GPUs named.
+const MAX_GPUS: usize = 32;
 /// The most kept of one text, in bytes, cut at a character.
 const MAX_TEXT: usize = 256;
 
@@ -71,6 +74,11 @@ pub struct SystemInfo {
   /// How many packages pacman, dpkg, portage, apk or xbps has installed,
   /// the first of them found; `None` with none of them.
   pub packages: Option<u32>,
+  /// Each GPU's model, in DRM card order, such as `NVIDIA GeForce RTX
+  /// 3080 Ti`: NVIDIA's driver's name, amdgpu's `product_name` or the PCI
+  /// id database's, else the vendor and the ids, such as `AMD 1002:73bf`.
+  /// Read once, without waking a card or starting a program.
+  pub gpus: Vec<String>,
 }
 
 /// What `cx.system_info()` shares: the one signal, made on the first call.
@@ -108,18 +116,20 @@ type Answer = (Option<SystemInfo>, Option<Waker>);
 /// Reads on a thread of its own, since NSS may ask the network for the
 /// user and a package database can be megabytes, and sets `signal`.
 fn start(shared: &Shared, signal: Signal<SystemInfo>) {
-  let (root, proc) = (shared.config.root.clone(), shared.config.proc.clone());
+  let config = &shared.config;
+  let (root, proc, sys) = (config.root.clone(), config.proc.clone(), config.sys.clone());
   let answer: Arc<Mutex<Answer>> = Arc::default();
   let filled = Arc::clone(&answer);
   let spawned = std::thread::Builder::new()
     .name(String::from("crabshell-sysinfo"))
     .spawn(move || {
-      let info =
-        panic::catch_unwind(AssertUnwindSafe(|| read(&root, &proc))).unwrap_or_else(|payload| {
+      let info = panic::catch_unwind(AssertUnwindSafe(|| read(&root, &proc, &sys))).unwrap_or_else(
+        |payload| {
           let why = panic_message(payload.as_ref());
           tracing::error!(why, "reading the system info panicked");
           SystemInfo::default()
-        });
+        },
+      );
       let mut answer = filled.lock().unwrap_or_else(PoisonError::into_inner);
       answer.0 = Some(info);
       if let Some(waker) = answer.1.take() {
@@ -145,9 +155,10 @@ fn start(shared: &Shared, signal: Signal<SystemInfo>) {
   });
 }
 
-/// Everything, from the system under `root` and procfs at `proc`. A file
-/// that can't be read is logged and leaves its fields empty.
-pub(crate) fn read(root: &Path, proc: &Path) -> SystemInfo {
+/// Everything, from the system under `root`, procfs at `proc` and sysfs
+/// at `sys`. A file that can't be read is logged and leaves its fields
+/// empty.
+pub(crate) fn read(root: &Path, proc: &Path, sys: &Path) -> SystemInfo {
   let os = read_text(&root.join("etc/os-release"))
     .or_else(|| read_text(&root.join("usr/lib/os-release")))
     .map(|text| os_release(&text))
@@ -191,7 +202,48 @@ pub(crate) fn read(root: &Path, proc: &Path) -> SystemInfo {
       .map_or(0, |kib| kib.saturating_mul(1024)),
     boot_time: boot_time(&proc.join("stat")),
     packages: packages(root),
+    gpus: gpus(root, proc, sys),
   }
+}
+
+/// Each DRM card's model under `sys`, `card0` but not its connectors such
+/// as `card0-DP-1`, in card order. A card with neither a model nor PCI
+/// ids, such as a platform device's, is skipped.
+pub(crate) fn gpus(root: &Path, proc: &Path, sys: &Path) -> Vec<String> {
+  let Ok(entries) = std::fs::read_dir(sys.join("class/drm")) else {
+    return Vec::new();
+  };
+  let mut cards: Vec<(u32, PathBuf)> = entries
+    .take(MAX_ENTRIES as usize)
+    .filter_map(|entry| {
+      let entry = entry.ok()?;
+      let number = entry
+        .file_name()
+        .to_str()?
+        .strip_prefix("card")?
+        .parse()
+        .ok()?;
+      Some((number, entry.path().join("device")))
+    })
+    .collect();
+  cards.sort_unstable();
+  let name = |device: &Path| {
+    crate::stats::gpu_model(root, proc, device).or_else(|| {
+      let (vendor, chip) = crate::stats::pci_ids(device)?;
+      let ids = format!("{vendor:04x}:{chip:04x}");
+      Some(match vendor {
+        0x1002 => format!("AMD {ids}"),
+        0x10de => format!("NVIDIA {ids}"),
+        0x8086 => format!("Intel {ids}"),
+        _ => ids,
+      })
+    })
+  };
+  cards
+    .iter()
+    .take(MAX_GPUS)
+    .filter_map(|(_, device)| name(device).map(|model| cut(&model)))
+    .collect()
 }
 
 /// The user's picture under `root`: `home`'s `.face` or `.face.icon`, else
