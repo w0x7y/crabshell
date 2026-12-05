@@ -267,9 +267,11 @@ pub struct WindowInfo {
   /// that opened it, from the last configure. `None` for a panel.
   pub position: Option<(i32, i32)>,
   /// The renderer it asked for at its last pass: the forced one, else its
-  /// own, else the default. `None` before then. It draws on the CPU when
-  /// the GPU can't be used.
+  /// own, else the default. `None` before then.
   pub renderer: Option<RenderBackend>,
+  /// The renderer it drew with at its last pass: the CPU while the GPU
+  /// device it asked for opens, or when the GPU can't be used.
+  pub backend: Option<RenderBackend>,
 }
 
 /// A window drawn whole into memory, as the compositor should show it.
@@ -424,6 +426,9 @@ pub struct Platform {
   /// The ping the renderer's decoding thread wakes the loop with, in the
   /// loop only while pictures are being decoded.
   decodes: Option<RegistrationToken>,
+  /// The ping the thread opening the GPU device wakes the loop with, in
+  /// the loop only while it opens.
+  gpu_opens: Option<RegistrationToken>,
   /// An unconfigured window still held a Loading watched image at the last
   /// `load_waiting_images`, so check again once it configures.
   deferred_image_loads: bool,
@@ -567,6 +572,7 @@ impl Platform {
       timers: None,
       images: None,
       decodes: None,
+      gpu_opens: None,
       deferred_image_loads: false,
       renderer: Renderer::new(),
       default_renderer: RenderBackend::Cpu,
@@ -771,6 +777,36 @@ impl Platform {
     }
   }
 
+  /// Puts a ping in the loop while a helper thread opens the GPU device.
+  /// It only wakes the loop: the next pass takes the device, and each
+  /// window that asked for it repaints whole on it.
+  fn arm_gpu_open(&mut self) {
+    if self.gpu_opens.is_some() || !self.renderer.gpu_opening() {
+      return;
+    }
+    let (ping, source) = match calloop::ping::make_ping() {
+      Ok(made) => made,
+      Err(error) => {
+        tracing::warn!(%error, "couldn't wait for the GPU device");
+        return;
+      }
+    };
+    let inserted = self
+      .handle
+      .insert_source(source, |(), &mut (), platform: &mut Platform| {
+        if let Some(token) = platform.gpu_opens.take() {
+          platform.handle.remove(token);
+        }
+      });
+    match inserted {
+      Ok(token) => {
+        self.gpu_opens = Some(token);
+        self.renderer.wake_when_gpu_opens(move || ping.ping());
+      }
+      Err(error) => tracing::warn!(%error, "couldn't wait for the GPU device"),
+    }
+  }
+
   /// Gives each window whose first frame is held for pictures a one-shot
   /// timer that ends the wait at [`FIRST_FRAME_HOLD`], and takes it out
   /// once the window commits.
@@ -904,6 +940,7 @@ impl Platform {
         .and_then(Surface::popup)
         .and_then(|popup| popup.position),
       renderer: surface.and_then(|surface| surface.frames.renderer),
+      backend: surface.and_then(|surface| surface.frames.backend),
     })
   }
 
@@ -1000,6 +1037,12 @@ impl Platform {
   /// adapter, while [`gpu_wanted`](Self::gpu_wanted).
   pub fn gpu_open(&self) -> bool {
     self.renderer.gpu_open()
+  }
+
+  /// Whether a helper thread is opening the GPU device, while the windows
+  /// that asked for it draw on the CPU.
+  pub fn gpu_opening(&self) -> bool {
+    self.renderer.gpu_opening()
   }
 
   /// Sets the default text hinting mode for fonts that don't override it.
@@ -1124,7 +1167,11 @@ impl Platform {
     // The windows that went this turn may have been the last on the GPU.
     if !self.gpu_wanted() {
       self.renderer.close_gpu();
+      if let Some(token) = self.gpu_opens.take() {
+        self.handle.remove(token);
+      }
     }
+    self.arm_gpu_open();
     // After every destroy this iteration sent.
     self.sync_gone();
     if let Err(error) = self.connection.flush() {
@@ -1249,10 +1296,12 @@ impl Platform {
       let asked = forced_renderer
         .or(entry.window.renderer())
         .unwrap_or(*default_renderer);
-      surface.frames.set_renderer(asked);
+      // Asked once, just before drawing: a device that opens between two
+      // asks would draw on the GPU without the whole repaint.
+      let backend = renderer.set_backend(asked);
+      surface.frames.set_renderer(asked, backend);
       if surface.frames.pacing.should_draw(entry.window.has_damage()) {
         let started = Instant::now();
-        renderer.set_backend(asked);
         renderer.set_subpixel_order(resolve_subpixel(*subpixel, entry.output.as_ref(), known));
         if surface.draw(&entry.window, renderer, text, shm, qh) {
           stats.commits += 1;

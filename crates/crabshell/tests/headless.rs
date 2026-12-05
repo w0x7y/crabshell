@@ -8538,6 +8538,10 @@ fn the_gpu_renderer_draws_a_bar_matches_cpu_pixels_and_sleeps_when_idle() {
   run_until(&mut shell, "the GPU bar's first frame", |platform| {
     shown_on(platform, "HEADLESS-1").is_some()
   });
+  // The device opens on a helper thread, while the bar draws on the CPU.
+  run_until(&mut shell, "the GPU device", |platform| {
+    !platform.gpu_opening()
+  });
   settle(&mut shell);
   assert!(shell.platform().gpu_open(), "GPU backend activated");
 

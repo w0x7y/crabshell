@@ -133,6 +133,9 @@ pub(crate) struct Frames {
   /// The renderer the window asked for at its last pass, `None` before
   /// its first.
   pub(crate) renderer: Option<RenderBackend>,
+  /// The renderer its pixels come from: the CPU while the GPU device it
+  /// asked for opens, or when it can't.
+  pub(crate) backend: Option<RenderBackend>,
 }
 
 impl Frames {
@@ -142,13 +145,16 @@ impl Frames {
       pacing: Pacing::default(),
       scale,
       renderer: None,
+      backend: None,
     }
   }
 
-  /// The window asks for `renderer`. Another renderer draws other pixels,
-  /// so a change repaints the whole buffer, at once.
-  pub(crate) fn set_renderer(&mut self, renderer: RenderBackend) {
-    if self.renderer.replace(renderer) != Some(renderer) {
+  /// The window asks for `renderer` and draws with `backend`. Another
+  /// backend draws other pixels, so a change repaints the whole buffer,
+  /// at once.
+  pub(crate) fn set_renderer(&mut self, renderer: RenderBackend, backend: RenderBackend) {
+    self.renderer = Some(renderer);
+    if self.backend.replace(backend) != Some(backend) {
       self.repaint_whole();
     }
   }
