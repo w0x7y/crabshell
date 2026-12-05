@@ -94,7 +94,7 @@ pub(crate) fn build(config: &Path, target: &Path) -> Result<Built, String> {
   report.built
 }
 
-/// Builds the config in `dir` for `preview`: the user's own
+/// Builds the config in `dir` for `preview` or `measure`: the user's own
 /// config, in `config`, into `target`; any other into `apart`, so its
 /// program never replaces the one `crabshell run` runs, which may have
 /// the same name.

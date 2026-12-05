@@ -1,7 +1,7 @@
 //! A private headless compositor with a private session bus, and a shell
-//! started on it, for `crabshell preview`. What it starts never sees the
-//! desktop's compositor, buses or audio, and it stops all of it when
-//! dropped, after an error or a SIGINT or SIGTERM.
+//! started on it, for `crabshell preview` and `crabshell measure`. What it
+//! starts never sees the desktop's compositor, buses or audio, and it
+//! stops all of it when dropped, after an error or a SIGINT or SIGTERM.
 
 use std::ffi::OsStr;
 use std::io::{ErrorKind, Read};
@@ -327,9 +327,15 @@ impl Session {
     }
   }
 
-  /// Starts `program`, the shell, on the private compositor and waits
-  /// for its `ready`. Returns its process id.
-  pub(crate) fn start_shell(&mut self, program: &Path) -> Result<u32, String> {
+  /// Starts `program`, the shell, on the private compositor with its
+  /// stderr to `stderr`, `CRABSHELL_LOG` set to `log` when given, and
+  /// waits for its `ready`. Returns its process id.
+  pub(crate) fn start_shell(
+    &mut self,
+    program: &Path,
+    stderr: Stdio,
+    log: Option<&str>,
+  ) -> Result<u32, String> {
     let control = self.dir.join("control.sock");
     let listener = UnixListener::bind(&control)
       .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
@@ -357,6 +363,9 @@ impl Session {
         command.env(name, value);
       }
     }
+    if let Some(level) = log {
+      command.env("CRABSHELL_LOG", level);
+    }
     if let Some(swaysock) = &self.swaysock {
       command.env("SWAYSOCK", swaysock);
     }
@@ -379,7 +388,8 @@ impl Session {
       )
       .env("CRABSHELL_CONTROL", &control)
       .env("GLIBC_TUNABLES", supervise::tunables(None))
-      .stdin(Stdio::null());
+      .stdin(Stdio::null())
+      .stderr(stderr);
     let child = self
       .spawn(&mut command)
       .map_err(|error| format!("can't start {}: {error}", program.display()))?;

@@ -1,5 +1,5 @@
-//! `crabshell preview`, which runs a config in a private headless
-//! compositor.
+//! `crabshell preview` and `crabshell measure`, which run a config in a
+//! private headless compositor.
 //! The ignored tests build the toolkit into `target/tmp/exit-check`, which
 //! the exit check shares and later runs reuse. Run them as
 //!
@@ -124,9 +124,12 @@ fn session_dir(pid: u32) -> PathBuf {
 }
 
 fn assert_cleaned(pid: u32) {
-  let dir = session_dir(pid);
+  assert_gone(&session_dir(pid));
+}
+
+fn assert_gone(dir: &Path) {
   assert!(!dir.exists(), "{dir:?} is left");
-  let left = processes_naming(&dir);
+  let left = processes_naming(dir);
   assert!(left.is_empty(), "still running: {left:?}");
 }
 
@@ -405,4 +408,100 @@ fn without_sway_preview_runs_labwc_and_wlr_randr_apart_from_the_desktop() {
     "labwc still runs"
   );
   assert_cleaned(pid);
+}
+
+/// A shell that says it drew its first frame in 12.5 ms and is ready,
+/// wakes every 100 ms for 61.5 s, past the minute `measure` lets it
+/// settle, then sleeps; with a file `tick` beside the config, it sleeps
+/// through that minute instead and wakes every 200 ms from 63 s on.
+const QUIET_SHELL: &str = r#"
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+fn main() {
+  let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+  let path = std::env::var("CRABSHELL_CONTROL").expect("a control socket");
+  let mut control = std::os::unix::net::UnixStream::connect(path).expect("connected");
+  eprintln!("INFO crabshell::shell: first frame committed 12.5 ms after the shell started");
+  control.write_all(b"ready\n").expect("said");
+  if dir.join("tick").exists() {
+    std::thread::sleep(Duration::from_secs(63));
+    loop {
+      std::thread::sleep(Duration::from_millis(200));
+    }
+  }
+  let busy = Instant::now();
+  while busy.elapsed() < Duration::from_millis(61_500) {
+    std::thread::sleep(Duration::from_millis(100));
+  }
+  std::thread::sleep(Duration::from_secs(3600));
+}
+"#;
+
+/// Runs `crabshell measure --seconds <seconds>` on the quiet shell, and
+/// returns its stdout once it has cleaned up.
+fn measure(home: &Home, seconds: &str) -> String {
+  let bin = fake_labwc(home);
+  let child = start(
+    home,
+    on_fakes(home, &bin, &["measure", "--seconds", seconds]),
+  );
+  let pid = child.id();
+  let (code, stdout, stderr) = wait(home, child, Duration::from_secs(300));
+  assert_eq!(code, Some(0), "{stderr}");
+  assert_eq!(
+    lines(&home.0.join("randr.args"))[3],
+    "1920x1080",
+    "the targets' output"
+  );
+  let dir = format!("/tmp/crabshell-measure-{pid}");
+  let labwc = lines(&home.0.join("labwc.env"));
+  assert!(
+    labwc.contains(&format!("XDG_RUNTIME_DIR={dir}")),
+    "{labwc:?}"
+  );
+  assert_gone(Path::new(&dir));
+  stdout
+}
+
+#[test]
+fn measure_reports_the_first_frame_wakeups_and_memory_of_a_quiet_shell() {
+  let home = Home::new("measure-quiet");
+  small_config(&home, QUIET_SHELL);
+  let said = measure(&home, "2");
+  assert!(
+    said.contains("first frame: 12.5 ms after the shell started"),
+    "{said}"
+  );
+  assert!(
+    said.contains("idle: 0 wakeups (0 context switches) in 2 s; counted from"),
+    "{said}"
+  );
+  // Busy for its first 61.5 s, so quiet only a second after.
+  let counted: f64 = said
+    .split("counted from ")
+    .nth(1)
+    .and_then(|rest| rest.split(' ').next()?.parse().ok())
+    .unwrap_or_else(|| panic!("no start of the count in {said}"));
+  assert!(counted >= 62.4, "{said}");
+  let rss: u64 = said
+    .split("memory: ")
+    .nth(1)
+    .and_then(|rest| rest.split(" KiB").next()?.parse().ok())
+    .unwrap_or_else(|| panic!("no memory in {said}"));
+  assert!((100..100_000).contains(&rss), "{rss} KiB");
+}
+
+#[test]
+fn measure_counts_a_shell_that_keeps_waking() {
+  let home = Home::new("measure-tick");
+  small_config(&home, QUIET_SHELL);
+  std::fs::write(home.config().join("tick"), "").expect("written");
+  let said = measure(&home, "6");
+  let wakeups: usize = said
+    .split("idle: ")
+    .nth(1)
+    .and_then(|rest| rest.split(' ').next()?.parse().ok())
+    .unwrap_or_else(|| panic!("no wakeups in {said}"));
+  assert!(wakeups >= 5, "{said}");
 }

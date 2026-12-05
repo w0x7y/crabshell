@@ -579,6 +579,59 @@ fn preview_parses_its_options_and_refuses_bad_ones() {
 }
 
 #[test]
+fn measure_parses_a_directory_and_seconds() {
+  use super::measure::Ask;
+  assert_eq!(
+    parse(&args("measure")),
+    Ok(Task::Measure(Ask {
+      dir: None,
+      seconds: 60,
+    }))
+  );
+  assert_eq!(
+    parse(&args("measure /src/aether --seconds 5")),
+    Ok(Task::Measure(Ask {
+      dir: Some(PathBuf::from("/src/aether")),
+      seconds: 5,
+    }))
+  );
+  for line in [
+    "measure --seconds 0",
+    "measure --seconds 3601",
+    "measure --seconds",
+    "measure a b",
+    "measure --seconds 5 dir",
+    "measure --size 800x600",
+  ] {
+    assert!(parse(&args(line)).is_err(), "{line}");
+  }
+}
+
+#[test]
+fn measure_reads_the_shells_log_and_threads() {
+  use super::measure::{first_frame_ms, new_switches, switches};
+  let log = "2026-12-05T14:17:51Z  INFO crabshell::shell: first frame committed 42.5 ms after the shell started\n";
+  assert_eq!(first_frame_ms(&format!("starting\n{log}")), Some(42.5));
+  assert_eq!(first_frame_ms("starting\n"), None);
+  let status = "Name:\tbar\nvoluntary_ctxt_switches:\t12\nnonvoluntary_ctxt_switches:\t3\n";
+  assert_eq!(switches(status), 15);
+  let threads = |pairs: &[(&str, u64)]| -> std::collections::HashMap<String, u64> {
+    pairs
+      .iter()
+      .map(|(id, count)| ((*id).to_owned(), *count))
+      .collect()
+  };
+  // A new thread's switches all count; one that exited drops out.
+  assert_eq!(
+    new_switches(
+      &threads(&[("1", 10), ("2", 5)]),
+      &threads(&[("1", 12), ("3", 4)])
+    ),
+    6
+  );
+}
+
+#[test]
 fn only_a_started_program_counts_as_a_shell_while_use_follows_a_reload() {
   use super::switch::{Child, child};
   assert_eq!(child("my-shell\n"), Child::Shell);

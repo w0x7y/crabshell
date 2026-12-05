@@ -32,7 +32,7 @@ to start it with sway, add `exec ~/.cargo/bin/crabshell run` to your sway config
 
 change `~/.config/crabshell/src/main.rs` while `crabshell run` runs. each save rebuilds it and swaps the bar in about a second (or waits until unlock if the session is locked). if the edit doesn't build, the old bar stays and the error shows in the terminal and a notification. a crashing bar restarts, and after three quick crashes `crabshell run` goes back to the last build that worked. `crabshell check` checks a config without running it. for colors, fonts and spacing that update live with no rebuild at all, load a json theme through `cx.json_file` (see the `theme` example)
 
-to try someone else's config, `crabshell use <dir>` backs yours up to `~/.local/state/crabshell/backups`, moves in what theirs builds from and waits for `crabshell run` to swap it in. `crabshell use --restore` puts yours back. `crabshell preview <dir>` builds a config, runs it in a private headless sway and saves a screenshot, without touching your session; add `--ipc <target> <function> [args...]` to shoot it again after a call. it needs sway, or labwc and wlr-randr, plus grim and dbus-daemon, even if you run hyprland
+to try someone else's config, `crabshell use <dir>` backs yours up to `~/.local/state/crabshell/backups`, moves in what theirs builds from and waits for `crabshell run` to swap it in. `crabshell use --restore` puts yours back. `crabshell preview <dir>` builds a config, runs it in a private headless sway and saves a screenshot, without touching your session; add `--ipc <target> <function> [args...]` to shoot it again after a call. it needs sway, or labwc and wlr-randr, plus grim and dbus-daemon, even if you run hyprland. `crabshell measure <dir>` runs a config the same way and reports its first frame, its wakeups while idle and its memory
 
 crabshell is young and changes its api whenever that makes it better, so a new release can break your config. before upgrading, read that release's breaking changes at the end of [the design doc](docs/design.md) and update your config to match
 
@@ -96,7 +96,7 @@ some things it can't do, from [known limits](docs/site/docs/limits.html)
 ~ key releases reach only a window holding the keyboard, and a compositor bind on alt+tab takes the tab before the shell sees it\
 ~ on hyprland, a hot edge that appears under a still pointer waits for the pointer to move\
 ~ `cx.hyprland().focus_window` and global shortcuts work on hyprland only\
-~ `crabshell preview` needs sway, or labwc and wlr-randr, plus grim and dbus-daemon, even on hyprland\
+~ `crabshell preview` and `crabshell measure` need sway, or labwc and wlr-randr, plus dbus-daemon, and preview grim, even on hyprland\
 ~ the test suites run on sway and labwc; hyprland (0.42 and later) and niri are checked by hand
 
 ### docs
@@ -117,7 +117,7 @@ on headless sway with one 1920×1080 output, the counter example uses 20.0 MiB a
 ~ [crabshell-render](crates/crabshell-render/), drawing on the cpu with tiny-skia (plus an optional `gpu` feature using vello on wgpu), and damage tracking\
 ~ [crabshell-wayland](crates/crabshell-wayland/), the event loop, windows, input and monitors\
 ~ [crabshell-services](crates/crabshell-services/), workspaces, audio, the tray, d-bus services, programs, files and logins\
-~ [crabshell-cli](crates/crabshell-cli/), the `crabshell` command: `init`, `check`, `ipc`, `use`, `preview` and `run`\
+~ [crabshell-cli](crates/crabshell-cli/), the `crabshell` command: `init`, `check`, `ipc`, `use`, `preview`, `measure`, `setup` and `run`\
 ~ [spike](spike/) and [baseline](baseline/), the phase 0 prototype and the quickshell bar it was measured against
 
 ### development

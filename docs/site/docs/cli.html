@@ -6,7 +6,7 @@
     <title>The crabshell command | Crabshell docs</title>
     <meta
       name="description"
-      content="The crabshell CLI: init, run, check, ipc, use, preview and setup, how a reload works, what happens on a crash, and the files and environment variables involved."
+      content="The crabshell CLI: init, run, check, ipc, use, preview, measure and setup, how a reload works, what happens on a crash, and the files and environment variables involved."
     />
     <script>
       try {
@@ -120,6 +120,14 @@
                 Builds the config, or the one at <code>DIR</code>, runs it in a
                 private headless Sway, or labwc, and saves a screenshot. See
                 <a href="#preview">Previewing a config</a>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>crabshell measure [DIR] [--seconds N]</code></td>
+              <td>
+                Runs the config the same way and reports its first frame, its
+                wakeups while idle and its memory. See
+                <a href="#measure">Measuring a config</a>.
               </td>
             </tr>
             <tr>
@@ -336,6 +344,30 @@ saved aether-2.png</code></pre>
           <code>~/.cache/crabshell/preview-target</code>, so the first preview
           of one builds the toolkit. Ctrl-C stops everything it started.
         </p>
+        <h2 id="measure">Measuring a config</h2>
+        <p>
+          <code>crabshell measure</code> runs a config the way
+          <code>preview</code> does, on one 1920×1080 output at scale 1, and
+          reports the numbers Crabshell's own bar is held to: the time to the
+          first frame, the wakeups while nothing changes, and the memory in use.
+        </p>
+        <pre><code class="sh">$ crabshell measure --seconds 60
+the shell is ready; counting its wakeups from a minute after its start, once it is quiet
+counting its wakeups for 60 s
+one 1920x1080 headless output at scale 1:
+first frame: 9.8 ms after the shell started
+idle: 1 wakeups (2 context switches) in 60 s; counted from 61.0 s after the start, once it was quiet
+  at 0.0 s past the minute
+memory: 16589 KiB (16.2 MiB) resident 121 s after the start</code></pre>
+        <p>
+          It counts nothing in the shell's first minute, since in the private
+          session a service that finds no server, such as audio, tries again for
+          that long, and then waits for the shell to rest for a second. A wakeup
+          is any tenth of a second in which one of the shell's threads ran. A
+          clock showing minutes wakes once a minute, at the minute; any other
+          wakeup is a timer, poll or animation worth finding. It exits 0
+          whatever the numbers are.
+        </p>
         <h2 id="logs">Logs</h2>
         <p>
           Everything goes to standard error. Lines from
@@ -400,9 +432,9 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
             <tr>
               <td><code>~/.cache/crabshell/preview-target/</code></td>
               <td>
-                Where <code>preview</code> builds a config other than yours.
-                <code>crabshell run</code> removes it once nothing has built
-                there for 30 days.
+                Where <code>preview</code> and <code>measure</code> build a
+                config other than yours. <code>crabshell run</code> removes it
+                once nothing has built there for 30 days.
               </td>
             </tr>
             <tr>
@@ -563,13 +595,13 @@ overflow-checks = false</code></pre>
           profile sections compile every dependency with full optimization and
           without debug assertions or overflow checks, once, and your own crate
           lightly, so an edit rebuilds in about a second while drawing runs at
-          release speed. <code>run</code>, <code>check</code> and
-          <code>preview</code> give cargo these settings themselves, with only
-          line tables as the dependencies' debug info, so a config without the
-          sections builds the same way. They beat the same keys in your
-          <code>Cargo.toml</code>; to change one package, name it in
-          <code>[profile.dev.package.NAME]</code>. The sections keep a plain
-          <code>cargo build</code> the same.
+          release speed. <code>run</code>, <code>check</code>,
+          <code>preview</code> and <code>measure</code> give cargo these
+          settings themselves, with only line tables as the dependencies' debug
+          info, so a config without the sections builds the same way. They beat
+          the same keys in your <code>Cargo.toml</code>; to change one package,
+          name it in <code>[profile.dev.package.NAME]</code>. The sections keep
+          a plain <code>cargo build</code> the same.
         </p>
         <p>
           The package name is yours, and so is anything under

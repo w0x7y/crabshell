@@ -8,6 +8,7 @@
 
 mod build;
 mod ipc;
+mod measure;
 mod notify;
 mod policy;
 mod preview;
@@ -48,6 +49,11 @@ commands:
                      (default crabshell-preview.png), and one more after each
                      IPC call, whose arguments run up to the next -- option.
                      Needs sway and grim; Hyprland can't preview
+  measure [DIR] [--seconds N]
+                     build the config (or the one at DIR), run it in a
+                     private headless compositor as preview does, and report
+                     its first frame, its wakeups over N idle seconds
+                     (default 60) and its memory
   setup lock         as root: write /etc/pam.d/crabshell, the PAM rules the
                      lock screen's cx.pam(\"crabshell\") checks passwords with
   setup greeter [--group NAME]
@@ -151,6 +157,7 @@ enum Task {
   Ipc(ipc::Ask),
   Use(switch::Use),
   Preview(preview::Ask),
+  Measure(measure::Ask),
   Setup(setup::Setup),
   Help,
 }
@@ -178,6 +185,7 @@ fn main() -> ExitCode {
     Task::Ipc(ask) => ipc::run(&ask),
     Task::Use(what) => use_config(&what),
     Task::Preview(ask) => show_preview(&ask),
+    Task::Measure(ask) => measure_config(&ask),
     Task::Setup(what) => set_up(&what),
     Task::Help => {
       print!("{USAGE}");
@@ -206,6 +214,7 @@ fn parse(args: &[String]) -> Result<Task, String> {
     ["use", "--list"] => Ok(Task::Use(switch::Use::List)),
     ["use", dir] if !dir.starts_with('-') => Ok(Task::Use(switch::Use::Dir(PathBuf::from(dir)))),
     ["preview", rest @ ..] => parse_preview(rest, args),
+    ["measure", rest @ ..] => parse_measure(rest, args),
     ["setup", "lock"] => Ok(Task::Setup(setup::Setup::Lock)),
     ["setup", "greeter"] => Ok(Task::Setup(setup::Setup::Greeter {
       group: setup::GREETER_GROUP.to_owned(),
@@ -305,6 +314,32 @@ fn parse_preview(rest: &[&str], full: &[String]) -> Result<Task, String> {
     i += 2;
   }
   Ok(Task::Preview(ask))
+}
+
+fn parse_measure(rest: &[&str], full: &[String]) -> Result<Task, String> {
+  let mut ask = measure::Ask {
+    dir: None,
+    seconds: 60,
+  };
+  let mut words = rest;
+  if let [dir, after @ ..] = words
+    && !dir.starts_with('-')
+  {
+    ask.dir = Some(PathBuf::from(dir));
+    words = after;
+  }
+  match words {
+    [] => {}
+    ["--seconds", seconds] => {
+      ask.seconds = seconds
+        .parse()
+        .ok()
+        .filter(|seconds| (1..=3600).contains(seconds))
+        .ok_or_else(|| format!("--seconds takes a whole number from 1 to 3600, not `{seconds}`"))?;
+    }
+    _ => return Err(format!("can't make sense of `{}`", full.join(" "))),
+  }
+  Ok(Task::Measure(ask))
 }
 
 /// `$XDG_CONFIG_HOME/crabshell`, or `~/.config/crabshell`.
@@ -445,6 +480,12 @@ fn use_config(what: &switch::Use) -> Result<ExitCode, String> {
 fn show_preview(ask: &preview::Ask) -> Result<ExitCode, String> {
   let target = target_dir()?;
   preview::run(ask, &config_dir()?, &target, &preview_target(&target))
+}
+
+/// Runs `crabshell measure`, which builds as `preview` does.
+fn measure_config(ask: &measure::Ask) -> Result<ExitCode, String> {
+  let target = target_dir()?;
+  measure::run(ask, &config_dir()?, &target, &preview_target(&target))
 }
 
 /// Runs `crabshell setup` on this system, as whoever ran it.
