@@ -173,6 +173,14 @@ let shown = cx.memo({
               </td>
             </tr>
             <tr>
+              <td><code>DesktopEntries::matched(query, text)</code></td>
+              <td>
+                Where the query matched a name, as <code>search</code> placed
+                it: the byte offset of each matched character, for highlighting,
+                or <code>None</code> when it doesn't match.
+              </td>
+            </tr>
+            <tr>
               <td><code>loaded()</code></td>
               <td>
                 A signal that turns true once the list was first read, a moment
@@ -220,6 +228,15 @@ let shown = cx.memo({
           installed application shows up without a restart, and so does a NixOS
           profile swapped behind a link.
         </p>
+        <pre><code class="rs">// An app's name with the letters the query matched in bold.
+Text::rich(move || {
+  let hits = DesktopEntries::matched(&amp;query.get(), &amp;name).unwrap_or_default();
+  let span = |(at, c): (usize, char)| {
+    let span = Span::new(c.to_string());
+    if hits.contains(&amp;at) { span.bold() } else { span }
+  };
+  name.char_indices().map(span).collect::&lt;Vec&lt;_&gt;&gt;()
+})</code></pre>
         <p>
           An entry with <code>DBusActivatable=true</code> is started over D-Bus,
           as the spec asks, and its <code>Exec</code> runs only when the app

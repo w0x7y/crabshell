@@ -209,6 +209,35 @@ impl DesktopEntries {
     found.unwrap_or_default()
   }
 
+  /// Where `query` matched `text`, for a launcher to highlight those
+  /// characters: the byte offset in `text` of each matched character, in
+  /// order, placed as [`search`](Self::search) scores them, so each
+  /// starts a character of `text`. `None` when `query` doesn't match it,
+  /// and no offsets for an empty query. Call it with the field shown,
+  /// such as the name; an app [`search`](Self::search) found by a keyword
+  /// may not match its name.
+  ///
+  /// ```no_run
+  /// use crabshell_reactive::ReadSignal;
+  /// use crabshell_services::DesktopEntries;
+  /// use crabshell_ui::{Span, Text};
+  ///
+  /// // An app's name with the letters the query matched in bold.
+  /// fn name(query: ReadSignal<String>, name: String) -> Text {
+  ///     Text::rich(move || {
+  ///         let hits = DesktopEntries::matched(&query.get(), &name).unwrap_or_default();
+  ///         let span = |(at, c): (usize, char)| {
+  ///             let span = Span::new(c.to_string());
+  ///             if hits.contains(&at) { span.bold() } else { span }
+  ///         };
+  ///         name.char_indices().map(span).collect::<Vec<_>>()
+  ///     })
+  /// }
+  /// ```
+  pub fn matched(query: &str, text: &str) -> Option<Vec<usize>> {
+    search::matched(query, text)
+  }
+
   /// The application a window's app id names, as a task bar finds the
   /// window's icon: the one with that ID, else one whose ID differs only
   /// in case, else one whose `StartupWMClass` matches ignoring case,

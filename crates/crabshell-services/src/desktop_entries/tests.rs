@@ -902,3 +902,23 @@ fn a_match_at_word_starts_beats_one_with_fewer_skips() {
   run(&mut shell, 50);
   assert_eq!(found(&entries, "fm"), ["fax", "firmware"]);
 }
+
+#[test]
+fn matched_gives_the_bytes_search_scored_for_highlighting() {
+  assert_eq!(
+    DesktopEntries::matched("fm", "File Manager"),
+    Some(vec![0, 5])
+  );
+  // The best placement, as search scores it: word starts over one run.
+  assert_eq!(
+    DesktopEntries::matched(" FIRE ", "Wi-Fi Reset Fire"),
+    Some(vec![3, 4, 6, 7])
+  );
+  // Byte offsets, so each one starts a character of the text.
+  assert_eq!(DesktopEntries::matched("ab", "éab"), Some(vec![2, 3]));
+  assert_eq!(DesktopEntries::matched("zz", "File Manager"), None);
+  assert_eq!(
+    DesktopEntries::matched("", "File Manager"),
+    Some(Vec::new())
+  );
+}

@@ -57,10 +57,29 @@ pub(super) fn search(
   found.into_iter().map(|(_, app)| app.clone()).collect()
 }
 
+/// The byte offset in `text` of each character `query` matched, as
+/// [`score`] placed them; `Some` of none for an empty query.
+pub(super) fn matched(query: &str, text: &str) -> Option<Vec<usize>> {
+  let query: Vec<char> = query.trim().chars().map(lower).collect();
+  if query.is_empty() {
+    return Some(Vec::new());
+  }
+  let (_, places) = placed(&query, text)?;
+  let offsets: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+  Some(places.into_iter().map(|j| offsets[j]).collect())
+}
+
 /// How well `query`, already lowercase, matches `text` as a subsequence
-/// ignoring case, or `None` when it doesn't. The best placement wins:
-/// `best[j]` is the best score with the current query character at `j`.
+/// ignoring case, or `None` when it doesn't.
 fn score(query: &[char], text: &str) -> Option<f32> {
+  placed(query, text).map(|(score, _)| score)
+}
+
+/// [`score`], with the character index each query character matched.
+/// The best placement wins: `best[j]` is the best score with the current
+/// query character at `j`, and `from[i][j]` where query character `i - 1`
+/// was then.
+fn placed(query: &[char], text: &str) -> Option<(f32, Vec<usize>)> {
   let text: Vec<char> = text.chars().collect();
   let (m, n) = (query.len(), text.len());
   if m == 0 || m > n {
@@ -77,32 +96,48 @@ fn score(query: &[char], text: &str) -> Option<f32> {
   let mut best: Vec<Option<f32>> = (0..n)
     .map(|j| at(j, query[0]).then(|| MATCH + bonus(j) - (j as f32 * 0.5).min(6.0)))
     .collect();
+  let mut from = vec![Vec::new()];
   for &c in &query[1..] {
-    let mut next = vec![None; n];
-    // The best `best[k] + GAP * k` over every k at least two before j.
-    let mut far: Option<f32> = None;
+    let (mut next, mut came) = (vec![None; n], vec![0; n]);
+    // The best `best[k] + GAP * k` over every k at least two before j,
+    // and that k.
+    let mut far: Option<(f32, usize)> = None;
     for j in 1..n {
       if j >= 2
         && let Some(score) = best[j - 2]
       {
         let reach = score + GAP * (j - 2) as f32;
-        far = Some(far.map_or(reach, |far| far.max(reach)));
+        if far.is_none_or(|(far, _)| reach > far) {
+          far = Some((reach, j - 2));
+        }
       }
       if !at(j, c) {
         continue;
       }
-      let run = best[j - 1].map(|score| score + RUN);
-      let gap = far.map(|far| far - GAP * (j - 1) as f32);
-      let Some(before) = [run, gap].into_iter().flatten().reduce(f32::max) else {
+      let run = best[j - 1].map(|score| (score + RUN, j - 1));
+      let gap = far.map(|(far, k)| (far - GAP * (j - 1) as f32, k));
+      let Some((before, k)) = [run, gap]
+        .into_iter()
+        .flatten()
+        .reduce(|a, b| if b.0 > a.0 { b } else { a })
+      else {
         continue;
       };
-      next[j] = Some(before + MATCH + bonus(j));
+      (next[j], came[j]) = (Some(before + MATCH + bonus(j)), k);
     }
     best = next;
+    from.push(came);
+  }
+  let (mut j, top) = (best.into_iter().enumerate())
+    .filter_map(|(j, score)| Some((j, score?)))
+    .reduce(|a, b| if b.1 > a.1 { b } else { a })?;
+  let mut places = vec![j; m];
+  for i in (1..m).rev() {
+    j = from[i][j];
+    places[i - 1] = j;
   }
   // A shorter text matched as well ranks first.
-  let top = best.into_iter().flatten().reduce(f32::max)?;
-  Some(top - 0.05 * (n - m) as f32)
+  Some((top - 0.05 * (n - m) as f32, places))
 }
 
 /// `c` lowercase when that is one character, else as it is.
