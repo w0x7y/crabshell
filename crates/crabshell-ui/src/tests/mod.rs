@@ -18,6 +18,7 @@ mod field_options;
 mod floating;
 mod flow;
 mod geometry;
+mod glide;
 mod grid;
 mod grid_view;
 mod hot_edge;

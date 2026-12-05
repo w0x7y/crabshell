@@ -6,9 +6,9 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use crabshell_reactive::{Signal, untrack};
+use crabshell_reactive::{Owner, Signal, untrack};
 
-use crate::animation::{self, Spring};
+use crate::animation::{self, Spring, Transition};
 use crate::geometry::{Point, Rect};
 use crate::input::{DRAG_THRESHOLD, Pointer, ScrollSource, Wheel, WheelAxis, local};
 use crate::scroll::PIXELS_PER_NOTCH;
@@ -63,6 +63,8 @@ pub(crate) struct Motion {
   /// Counts motions started and stopped: a motion on the clock whose
   /// number is no longer this one stops.
   generation: u64,
+  /// Where the glide on the clock goes, while one does.
+  glide: Option<f32>,
 }
 
 /// What a motion on the clock is doing.
@@ -72,6 +74,14 @@ enum Phase {
   Fling { v: f32 },
   /// Springing back from `x` past an end, at `v`.
   Spring { x: f32, v: f32 },
+  /// Gliding from offset `from` to `to` over `transition`, from `start`
+  /// on the clock, its first tick.
+  Glide {
+    from: f32,
+    to: f32,
+    start: Option<Instant>,
+    transition: Transition,
+  },
 }
 
 /// A left press over scroll views, which a move past the threshold turns
@@ -244,7 +254,13 @@ impl Axis {
     self.motion.generation += 1;
     self.motion.samples.clear();
     self.motion.raw = 0.0;
+    self.motion.glide = None;
     std::mem::replace(&mut self.overshoot, 0.0) != 0.0
+  }
+
+  /// Where the glide on the clock goes, while one does.
+  pub(crate) fn gliding_to(&self) -> Option<f32> {
+    self.motion.glide
   }
 
   /// Whether `delta` can still move the offset, rather than only push
@@ -264,6 +280,7 @@ impl ScrollNode {
     for axis in &mut self.axes {
       axis.motion.generation += 1;
       axis.motion.samples.clear();
+      axis.motion.glide = None;
       axis.motion.raw = axis.unrubber(axis.overshoot);
     }
   }
@@ -409,18 +426,46 @@ impl Tree {
       self.push_view(id, pixels, time);
       return;
     }
-    let mut writes = [None; 2];
+    let (mut writes, mut transition) = ([None; 2], Transition::new(0));
     self.update_scroll(id, |scroll| {
-      let change = scroll.stop_overshoot();
+      transition = scroll.transition;
       for (slot, axis) in writes.iter_mut().zip(scroll.active()) {
         if let Some(now) = axis.current() {
-          let offset = (now + axis.part(pixels)).clamp(0.0, axis.most);
+          // A notch during a glide goes on from where the glide goes.
+          let from = axis.motion.glide.unwrap_or(now);
+          let offset = (from + axis.part(pixels)).clamp(0.0, axis.most);
           *slot = (offset != now).then_some((axis.signal, offset));
         }
       }
-      change
+      scroll.stop_overshoot()
     });
-    write(writes);
+    if transition.is_instant() {
+      write(writes);
+      return;
+    }
+    for (axis, slot) in writes.into_iter().enumerate() {
+      if let Some((_, to)) = slot {
+        self.glide(id, axis, to, transition);
+      }
+    }
+  }
+
+  /// Glides view `id` along `axis` from where it is to offset `to` over
+  /// `transition`, on the animation clock.
+  pub(crate) fn glide(&mut self, id: NodeId, axis: usize, to: f32, transition: Transition) {
+    let Some(from) = self
+      .scroll_node(id)
+      .and_then(|scroll| scroll.axes[axis].current())
+    else {
+      return;
+    };
+    let phase = Phase::Glide {
+      from,
+      to,
+      start: None,
+      transition,
+    };
+    self.start_motion(id, axis, phase);
   }
 
   /// The view `wheel` scrolls and by how much along x and y: the
@@ -523,7 +568,12 @@ impl Tree {
     }
     let motion = &mut scroll.axes[axis].motion;
     motion.generation += 1;
+    motion.glide = match phase {
+      Phase::Glide { to, .. } => Some(to),
+      _ => None,
+    };
     let generation = motion.generation;
+    let owner = node.cx.owner();
     let mut previous: Option<Instant> = None;
     animation::start(
       label,
@@ -547,6 +597,8 @@ impl Tree {
           axis,
           generation,
           seconds,
+          now,
+          owner,
         };
         tree.step_motion(step, &mut phase, &mut written)
       }),
@@ -614,6 +666,28 @@ impl Tree {
           *v = v64 as f32;
           overshoot = *x;
           running = !rest;
+        }
+        Phase::Glide {
+          from,
+          to: end,
+          start,
+          transition,
+        } => {
+          let begun = *start.get_or_insert(step.now);
+          let (t, ended) = transition.progress(begun, step.now);
+          let at = if ended {
+            *end
+          } else {
+            *from + (*end - *from) * t
+          };
+          to = at.clamp(0.0, axis.most);
+          running = !ended;
+          if ended {
+            axis.motion.glide = None;
+          } else {
+            let until = transition.rest_until(begun, step.now);
+            animation::rest(until, step.now, Some(step.owner), None);
+          }
         }
       }
       if to != offset {
@@ -938,10 +1012,13 @@ fn page_again(tree: &Weak<RefCell<Tree>>, id: NodeId) -> bool {
 }
 
 /// What one tick of a motion moves: view `id` along `axis`, in its motion
-/// number `generation`, `seconds` after the last tick.
+/// number `generation`, `seconds` after the last tick, at `now` on the
+/// clock. `owner` is the view's, whose going frees a glide asleep.
 struct Step {
   id: NodeId,
   axis: usize,
   generation: u64,
   seconds: f32,
+  now: Instant,
+  owner: Owner,
 }

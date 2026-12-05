@@ -90,6 +90,9 @@ pub(crate) struct Tree {
   /// Scroll offsets that showing a caret moved, for the window to write
   /// to the views' signals once the tree is released.
   pub(crate) offsets: Vec<(Signal<f32>, f32)>,
+  /// Scroll views whose `ensure_visible` changed, for the next placing to
+  /// scroll, each with whether it was drawn then and so may glide.
+  pub(crate) revealing: Vec<(NodeId, bool)>,
   /// Widgets shown again since the last layout, which gives the focus to
   /// a field in them that asks for it.
   pub(crate) shown_since_layout: Vec<NodeId>,
@@ -277,6 +280,10 @@ pub(crate) struct ScrollNode {
   /// The timers that page again while the bar's track is held: the
   /// first wait, then the repeat.
   pub(crate) repeat: Option<(Timer, Timer)>,
+  /// What `ensure_visible` and a wheel's notch glide over.
+  pub(crate) transition: Transition,
+  /// The rectangle of the child kept in view, in its own coordinates.
+  pub(crate) reveal: Option<Rect>,
 }
 
 /// One way a scroll view scrolls.
@@ -701,6 +708,7 @@ impl Tree {
       measured: Vec::new(),
       reveal: None,
       offsets: Vec::new(),
+      revealing: Vec::new(),
       shown_since_layout: Vec::new(),
       primary: None,
       access,
@@ -1084,6 +1092,8 @@ impl Tree {
           shifts: props.shifts.take(),
           moving: props.moving.take(),
           repeat: None,
+          transition: Transition::new(0),
+          reveal: None,
         }))
       }
       ElementKind::Image(_) => NodeKind::Image(ImageNode::new()),
@@ -1369,6 +1379,36 @@ impl Tree {
             Change::Layout
           });
         });
+        self.bind_opt(
+          id,
+          props.transition,
+          "scroll_transition",
+          |tree, id, value| {
+            tree.update_scroll(id, |scroll| {
+              scroll.transition = value;
+              Change::None
+            });
+          },
+        );
+        self.bind_opt(
+          id,
+          props.ensure_visible,
+          "ensure_visible",
+          |tree, id, value| {
+            let drawn = tree.node(id).is_some_and(|node| node.rect.is_some());
+            tree.update_scroll(id, |scroll| {
+              scroll.reveal = value;
+              if value.is_some() {
+                Change::Place
+              } else {
+                Change::None
+              }
+            });
+            if value.is_some() {
+              tree.revealing.push((id, drawn));
+            }
+          },
+        );
         if let Some(NodeKind::Scroll(scroll)) = self.node(id).map(|node| &node.kind) {
           let [main, cross] = [scroll.axes[0].signal, scroll.axes[1].signal];
           self.bind(

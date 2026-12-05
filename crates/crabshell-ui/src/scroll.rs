@@ -10,7 +10,7 @@ use crabshell_reactive::{Memo, ReadSignal, Signal, untrack};
 
 use crate::animation::{Animate, Transition};
 use crate::cx::Cx;
-use crate::geometry::{Point, Size};
+use crate::geometry::{Point, Rect, Size};
 use crate::prop::{IntoProp, Prop};
 use crate::style::Style;
 use crate::widgets::{
@@ -36,6 +36,8 @@ pub(crate) struct ScrollProps {
   pub(crate) overshoot: Option<Prop<bool>>,
   pub(crate) mouse_drag: Option<Prop<bool>>,
   pub(crate) scroll_bar: Option<Prop<Option<Style>>>,
+  pub(crate) transition: Option<Prop<Transition>>,
+  pub(crate) ensure_visible: Option<Prop<Option<Rect>>>,
   /// What a list moved the offset by to keep the rows shown still, which
   /// a fling takes as its own motion rather than a write that stops it.
   pub(crate) shifts: Option<Rc<Cell<f32>>>,
@@ -74,6 +76,8 @@ impl ScrollView {
         overshoot: None,
         mouse_drag: None,
         scroll_bar: None,
+        transition: None,
+        ensure_visible: None,
         shifts: None,
         moving: None,
       },
@@ -126,7 +130,8 @@ impl ScrollView {
   /// Keeps the child moving after a touchpad fling or a drag of the child
   /// ends, slowing down by 1500 logical pixels a second each second from
   /// at most 2500 a second, as Qt's `Flickable`. On by default. A mouse
-  /// wheel's notch still moves 48 pixels at once.
+  /// wheel's notch still moves 48 pixels, at once unless a
+  /// [`scroll_transition`](Self::scroll_transition) glides it.
   pub fn kinetic(mut self, kinetic: impl IntoProp<bool>) -> ScrollView {
     self.scroll.kinetic = Some(kinetic.into_prop());
     self
@@ -165,6 +170,27 @@ impl ScrollView {
   /// `None`, the default, draws none.
   pub fn scroll_bar(mut self, style: impl IntoProp<Option<Style>>) -> ScrollView {
     self.scroll.scroll_bar = Some(style.into_prop());
+    self
+  }
+
+  /// Keeps this rectangle of the child in view, in the child's own
+  /// logical coordinates before it is scrolled: whenever it changes, the
+  /// view scrolls the least that shows it, or shows its start if it is
+  /// longer than the box. `None`, the default, scrolls nothing. A view
+  /// with a [`scroll_transition`](Self::scroll_transition) glides there,
+  /// except while it was hidden or not yet drawn, when it jumps.
+  pub fn ensure_visible(mut self, rect: impl IntoProp<Option<Rect>>) -> ScrollView {
+    self.scroll.ensure_visible = Some(rect.into_prop());
+    self
+  }
+
+  /// Glides over this transition, on the animation clock, wherever
+  /// [`ensure_visible`](Self::ensure_visible) or a mouse wheel's notch
+  /// scrolls, rather than jumping. A notch during a glide adds to where
+  /// the glide goes. A press, a touchpad, a drag or a write to the offset
+  /// stops it where it is. Instant by default.
+  pub fn scroll_transition(mut self, transition: impl IntoProp<Transition>) -> ScrollView {
+    self.scroll.transition = Some(transition.into_prop());
     self
   }
 

@@ -70,6 +70,7 @@ impl Tree {
         &mut Vec::new(),
         text.font_system(),
       );
+      self.reveal_rects(text.font_system());
       self.needs_place = false;
       // Scrolled content moved under the pointer, as a layout would.
       if std::mem::take(&mut self.scrolled) {
@@ -154,6 +155,7 @@ impl Tree {
       fonts,
     );
     self.reveal_caret(fonts);
+    self.reveal_rects(fonts);
     if font_added {
       let whole = Rect::new(0.0, 0.0, self.size.width, self.size.height);
       add_damage(&mut self.damage, whole);
@@ -218,6 +220,79 @@ impl Tree {
           fonts,
         );
       }
+    }
+  }
+
+  /// Scrolls each view whose `ensure_visible` changed the least that
+  /// shows its rectangle: a glide if it was drawn and has a transition,
+  /// else at once, placing the window again so no frame shows the jump.
+  fn reveal_rects(&mut self, fonts: &mut FontSystem) {
+    let mut jumped = false;
+    for (id, drawn) in std::mem::take(&mut self.revealing) {
+      let child = self
+        .taffy
+        .children(id)
+        .ok()
+        .and_then(|c| c.first().copied());
+      let Some(child) = child.and_then(|child| self.node(child)?.rect) else {
+        continue;
+      };
+      let Some(Node {
+        kind: NodeKind::Scroll(scroll),
+        content,
+        ..
+      }) = self.taffy.get_node_context_mut(id)
+      else {
+        continue;
+      };
+      let (Some(rect), transition) = (scroll.reveal, scroll.transition) else {
+        continue;
+      };
+      let mut glides = Vec::new();
+      for (n, axis) in scroll.active_mut().iter_mut().enumerate() {
+        // Along the axis, where the rectangle and the box are with the
+        // child at offset 0, and where the view is or is gliding to.
+        let (child, start, end, low, high) = if axis.horizontal {
+          (child.x, rect.x, rect.right(), content.x, content.right())
+        } else {
+          (child.y, rect.y, rect.bottom(), content.y, content.bottom())
+        };
+        let zero = child + axis.shown + axis.overshoot;
+        let (start, end) = (zero + start - low, zero + end - low);
+        let base = axis.gliding_to().unwrap_or(axis.shown);
+        let to = if start < base {
+          start
+        } else if end > base + (high - low) {
+          (end - (high - low)).min(start)
+        } else {
+          continue;
+        };
+        let to = to.clamp(0.0, axis.most);
+        if to == base {
+          continue;
+        }
+        if drawn && !transition.is_instant() {
+          glides.push((n, to));
+        } else {
+          axis.offset = to;
+          self.offsets.push((axis.signal, to));
+          jumped = true;
+        }
+      }
+      for (axis, to) in glides {
+        self.glide(id, axis, to, transition);
+      }
+    }
+    if jumped {
+      self.scrolled = true;
+      let root = self.root;
+      self.place(
+        root,
+        Point::default(),
+        Point::default(),
+        &mut Vec::new(),
+        fonts,
+      );
     }
   }
 

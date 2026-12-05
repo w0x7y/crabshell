@@ -867,6 +867,23 @@ Slider::new(volume)
                 paging every 50 ms.
               </td>
             </tr>
+            <tr>
+              <td><code>ensure_visible(rect)</code></td>
+              <td>
+                Scrolls the least that shows this
+                <code>Option&lt;Rect&gt;</code>
+                of the child, in its own coordinates, each time it changes.
+                <code>None</code> by default.
+              </td>
+            </tr>
+            <tr>
+              <td><code>scroll_transition(t)</code></td>
+              <td>
+                Glides <code>ensure_visible</code> moves and wheel notches over
+                <code>t</code>; notches during a glide add up. A press, a drag
+                or a write to the offset stops it. Instant by default.
+              </td>
+            </tr>
           </tbody>
         </table>
         <h2 id="listview">ListView</h2>
