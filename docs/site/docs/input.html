@@ -118,6 +118,15 @@ Button::new(
           <code>Signal&lt;Option&lt;Point&gt;&gt;</code>.
         </p>
         <p>
+          A list whose pick follows the pointer wants <code>on_hover</code>
+          instead. It runs only when the pointer itself moves onto the button,
+          so typing a query that reorders the rows doesn't pick the row that
+          slides under a pointer resting on the list.
+        </p>
+        <pre><code class="rs">Button::new(row)
+  .style(move || if picked.get() == i { PICKED } else { ROW })
+  .on_hover(move |_| picked.set(i))</code></pre>
+        <p>
           <code>cursor(shape)</code> takes any <code>CursorShape</code>, such as
           <code>Pointer</code>, <code>Default</code>, <code>Text</code>,
           <code>Grab</code>, <code>Grabbing</code>, <code>Crosshair</code>,

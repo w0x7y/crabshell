@@ -1552,6 +1552,17 @@ impl Button {
     self
   }
 
+  /// Runs `handler` when the pointer moves onto this button or anything
+  /// inside it by itself, once until it leaves. A button that a layout,
+  /// a scroll or a window opening brings under a still pointer gets it at
+  /// the pointer's next move, so a list's pick can follow the pointer
+  /// without jumping to whatever row slides under it as the list changes.
+  /// [`hovered`](Self::hovered) still follows every change.
+  pub fn on_hover(mut self, handler: impl Fn(&Cx) + 'static) -> Button {
+    self.button.handlers.hover = Some(Rc::new(Handler::new(handler)));
+    self
+  }
+
   /// Runs `handler` as the left button drags this button: a
   /// [`DragPhase::Start`](crate::DragPhase::Start) once it moves 10
   /// logical pixels from where it went down, a `Move` for each motion

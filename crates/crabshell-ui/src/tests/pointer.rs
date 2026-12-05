@@ -809,3 +809,70 @@ fn every_new_handler_and_the_focus_binding_is_logged_when_it_panics() {
     "the shell runs on and the last button clicks"
   );
 }
+
+#[test]
+fn on_hover_runs_only_when_the_pointer_itself_moves_onto_a_button() {
+  let mut h = Harness::new();
+  let log = log();
+  let hide = h.cx.signal(false);
+  let inner = Button::new(square()).on_hover(note(&log, "inner"));
+  let row = Row::new()
+    .align(Align::Start)
+    .child(
+      Button::new(square())
+        .on_hover(note(&log, "a"))
+        .visible(move || !hide.get()),
+    )
+    .child(Button::new(Row::new().child(inner).padding(0, 10)).on_hover(note(&log, "b")));
+  let window = h.window(h.panel().child(row), 200.0, 30.0);
+  h.frame(&window);
+
+  window.pointer_motion(Point::new(10.0, 10.0));
+  assert!(log.borrow().is_empty(), "entering isn't moving");
+  window.pointer_motion(Point::new(10.0, 10.0));
+  assert!(log.borrow().is_empty(), "nor is the same place again");
+  window.pointer_motion(Point::new(11.0, 10.0));
+  window.pointer_motion(Point::new(12.0, 10.0));
+  assert_eq!(*log.borrow(), ["a"], "once for each button moved onto");
+
+  // `b` slides under the still pointer.
+  hide.set(true);
+  h.frame(&window);
+  assert_eq!(*log.borrow(), ["a"]);
+  window.pointer_motion(Point::new(5.0, 10.0));
+  assert_eq!(*log.borrow(), ["a", "b"], "the first move over it");
+  window.pointer_motion(Point::new(25.0, 10.0));
+  assert_eq!(
+    *log.borrow(),
+    ["a", "b", "inner"],
+    "the button around it was already hovered"
+  );
+
+  window.pointer_leave();
+  window.pointer_motion(Point::new(25.0, 12.0));
+  assert_eq!(log.borrow().len(), 3, "entering again isn't moving");
+  window.pointer_motion(Point::new(25.0, 13.0));
+  assert_eq!(*log.borrow(), ["a", "b", "inner", "b", "inner"]);
+}
+
+#[test]
+fn a_panicking_on_hover_is_logged_and_the_rest_runs() {
+  let mut h = Harness::new();
+  let log = log();
+  let row = Row::new()
+    .align(Align::Start)
+    .child(Button::new(square()).on_hover(|_| panic!("hover failure")))
+    .child(Button::new(square()).on_hover(note(&log, "second")));
+  let window = h.window(h.panel().child(row), 200.0, 30.0);
+  h.frame(&window);
+  let logs = capture_logs(|| {
+    window.pointer_motion(Point::new(5.0, 10.0));
+    window.pointer_motion(Point::new(6.0, 10.0));
+    window.pointer_motion(Point::new(25.0, 10.0));
+  });
+  assert!(
+    logs.contains("handler PanelWindow[DP-1]/Row/Button[0].on_hover panicked and is disabled"),
+    "{logs}"
+  );
+  assert_eq!(*log.borrow(), ["second"]);
+}

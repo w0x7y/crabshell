@@ -103,6 +103,7 @@ pub(crate) struct Handlers {
   pub(crate) release: Option<ClickHandler>,
   pub(crate) double_click: Option<ClickHandler>,
   pub(crate) long_press: Option<ClickHandler>,
+  pub(crate) hover: Option<ClickHandler>,
   pub(crate) right_click: Option<ClickHandler>,
   pub(crate) middle_click: Option<ClickHandler>,
   pub(crate) back: Option<ClickHandler>,
@@ -360,6 +361,9 @@ pub(crate) struct Pointer {
   pub(crate) window_inside: Option<Signal<bool>>,
   /// The button under the pointer.
   pub(crate) hovered: Option<NodeId>,
+  /// The nodes from the root down to the button the pointer last moved
+  /// over by itself, which a layout under a still pointer leaves alone.
+  moved_over: Vec<NodeId>,
   /// The buttons with a `hovered` signal that the pointer is inside: the
   /// hovered one and those around it.
   inside: Vec<(NodeId, Signal<bool>)>,
@@ -407,6 +411,7 @@ impl Pointer {
     if self.hovered.is_some_and(|id| removed.contains(&id)) {
       self.hovered = None;
     }
+    self.moved_over.retain(|id| !removed.contains(id));
     let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.inside)
       .into_iter()
       .partition(|(id, _)| removed.contains(id));
@@ -512,18 +517,23 @@ impl Window {
   pub fn pointer_motion_at(&self, position: Point, time: u32) -> CursorShape {
     let calls = {
       let mut tree = borrow(&self.tree);
-      if tree.pointer.position.replace(position).is_none()
+      let was = tree.pointer.position.replace(position);
+      if was.is_none()
         && let Some(inside) = tree.pointer.window_inside
       {
         inside.try_set(true);
       }
       tree.bar_motion(position);
-      let calls = if tree.flick_motion(position, time) {
+      let mut calls = if tree.flick_motion(position, time) {
         Vec::new()
       } else {
         tree.drag_motion(position)
       };
       tree.hover_at(position);
+      // Entering isn't moving: the window may have opened under the pointer.
+      if was.is_some_and(|was| was != position) {
+        calls.extend(tree.moved_onto());
+      }
       calls
     };
     run_all(calls);
@@ -1316,6 +1326,25 @@ impl Tree {
     self.set_hovered(None, &[]);
     self.set_positions(&[], None);
     self.hover_link();
+    self.pointer.moved_over.clear();
+    calls
+  }
+
+  /// The `on_hover` calls of the buttons the pointer, having moved, is now
+  /// over and wasn't at its last move, outermost first.
+  fn moved_onto(&mut self) -> Vec<Call> {
+    let path = self
+      .pointer
+      .hovered
+      .map(|id| self.path_to(id))
+      .unwrap_or_default();
+    let calls = path
+      .iter()
+      .filter(|id| !self.pointer.moved_over.contains(id))
+      .filter(|&&id| self.has(id, |h| h.hover.is_some()))
+      .filter_map(|&id| self.call(id, Action::Hover))
+      .collect();
+    self.pointer.moved_over = path;
     calls
   }
 
@@ -1563,6 +1592,7 @@ pub(crate) enum Action {
   Release,
   DoubleClick,
   LongPress,
+  Hover,
   RightClick,
   MiddleClick,
   Back,
@@ -1630,6 +1660,7 @@ impl Call {
           Action::Release => plain(&h.release, "on_release"),
           Action::DoubleClick => plain(&h.double_click, "on_double_click"),
           Action::LongPress => plain(&h.long_press, "on_long_press"),
+          Action::Hover => plain(&h.hover, "on_hover"),
           Action::RightClick => plain(&h.right_click, "on_right_click"),
           Action::MiddleClick => plain(&h.middle_click, "on_middle_click"),
           Action::Back => plain(&h.back, "on_back"),
