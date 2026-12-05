@@ -80,12 +80,14 @@
           <a href="windows.html#wall-picker"><code>WallPicker</code></a> on the
           GPU held 17 MiB and woke once a minute while the picker was closed.
           The picker open held about 260 MiB, and the shell kept about 80 MiB
-          more after it closed. Opening the device stops the whole shell for 1.5
-          s the first time and 0.2 s after, seconds more on a busy machine, each
-          time the picker opens. It pays off only for full-screen effects: a
-          1080p <code>WallPicker</code> slide repaints the whole window in about
-          28 ms on the CPU and 4.9 ms on the AMD GPU. Give the GPU only to the
-          window that drops frames, with
+          more after it closed. The device opens on a thread of its own each
+          time the picker opens, in 0.15 to 1.3 s, seconds more on a busy
+          machine. The picker's first frame came 7 to 64 ms after it was asked
+          for, 0.3 to 0.4 s the first time, drawn on the CPU until the device
+          was ready, and the shell kept answering within 0.35 s. It pays off
+          only for full-screen effects: a 1080p <code>WallPicker</code> slide
+          repaints the whole window in about 28 ms on the CPU and 4.9 ms on the
+          AMD GPU. Give the GPU only to the window that drops frames, with
           <code>.renderer(RenderBackend::Gpu)</code>.
         </p>
         <h2 id="shaders">Shaders</h2>

@@ -1625,11 +1625,12 @@ pub trait ShellExt {
   /// environment beats this call and every window's own. Each window it
   /// moves is repainted whole.
   ///
-  /// The GPU device opens when the first window drawn on the GPU is drawn
-  /// and closes once no shown window is, so a GPU picker costs its memory
-  /// while open. With NVIDIA's driver an open device held about 260 MiB
-  /// for one config's picker and woke the shell about 4 times a second,
-  /// and the whole shell waits 0.2 to 1.5 s while it opens. Keep the default and give the
+  /// The GPU device opens on a helper thread when the first window drawn on
+  /// the GPU is drawn, which draws on the CPU until it is ready, and closes
+  /// once no shown window is, so a GPU picker costs its memory while open.
+  /// With NVIDIA's driver an open device held about 260 MiB for one
+  /// config's picker and woke the shell about 4 times a second. Keep the
+  /// default and give the
   /// GPU only to a window whose frames are too slow on the CPU, such as a
   /// full-screen `WallPicker`.
   fn set_renderer(&self, backend: RenderBackend);

@@ -231,12 +231,13 @@
             needs the whole bar on the GPU.
           </li>
           <li>
-            The GPU device opens on the shell's one thread, when the first
-            window drawn on the GPU is drawn, and every window waits for it: 1.5
-            s the first time and 0.2 s after on an RTX 3080 Ti, longer on a busy
-            machine. It closes with the last such window, so a picker that opens
-            and closes pays this each time, and the shell keeps about 80 MiB
-            more after the first close than before the first open.
+            The GPU device opens on a thread of its own when the first window
+            drawn on the GPU is drawn, in 0.15 to 1.3 s on an RTX 3080 Ti,
+            longer on a busy machine. That window draws on the CPU until then,
+            and repaints whole when it moves to the GPU. It closes with the last
+            such window, so a picker that opens and closes pays this each time,
+            and the shell keeps about 80 MiB more after the first close than
+            before the first open.
           </li>
           <li>
             <a href="drawing.html#video"><code>Video</code></a> needs

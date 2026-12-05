@@ -643,10 +643,10 @@ Icon::new(move || {
           own from the default CPU renderer to the optional GPU renderer, when
           <code>crabshell</code> is built with
           <code>features = ["gpu"]</code> and a compatible adapter is available.
-          Each window it moves repaints whole. Prefer giving the GPU only to the
-          window that needs it. <code>CRABSHELL_RENDERER=cpu</code> or
-          <code>gpu</code> in the environment beats this call and every window's
-          own.
+          Each window it moves repaints whole once it draws on the GPU. Prefer
+          giving the GPU only to the window that needs it.
+          <code>CRABSHELL_RENDERER=cpu</code> or <code>gpu</code> in the
+          environment beats this call and every window's own.
         </p>
         <p>
           <code>cx.set_text_hinting(TextHinting::Normal)</code> snaps glyph

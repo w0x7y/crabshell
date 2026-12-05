@@ -427,9 +427,10 @@ impl PanelWindow {
 
   /// Draws this window on the CPU or the GPU, in place of the shell's
   /// default from `cx.set_renderer`; `CRABSHELL_RENDERER` beats both. A
-  /// change repaints only this window, whole. The GPU device opens when the
-  /// first window asking for it is drawn and closes once no shown window
-  /// asks for it, so a full-screen picker can draw on the GPU while the bar
+  /// change repaints only this window, whole. The GPU device opens on a
+  /// helper thread when the first window asking for it is drawn, which
+  /// draws on the CPU until it is ready and then repaints whole on the GPU,
+  /// and it closes once no shown window asks for it, so a full-screen picker can draw on the GPU while the bar
   /// stays on the CPU and the shell holds no device while the picker is
   /// closed. [`RenderBackend::Gpu`] needs `crabshell`'s `gpu` feature and a
   /// usable adapter; without either the window draws on the CPU, logged
