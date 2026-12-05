@@ -1,10 +1,10 @@
 //! Image filters: a tint, brightness, contrast and saturation as CSS's
 //! filter functions define them, a wash, a Gaussian blur, then the stylizing
-//! ones: pixelation, a halftone and ordered dithering. They run once on a
+//! ones: pixelation, a halftone and ordered or diffused dithering. They run once on a
 //! picture at the size it is drawn, in buffer pixels, and the cache keeps
 //! the result.
 
-use crabshell_ui::{Color, ImageFilters};
+use crabshell_ui::{Color, Dither, ImageFilters};
 use tiny_skia::Pixmap;
 
 /// Runs `filters` on `pixmap` in place, in their order: the tint, then
@@ -50,7 +50,10 @@ pub(crate) fn stylize(pixmap: &mut Pixmap, filters: &ImageFilters, scale: f32) {
   if filters.dither > 1 {
     // The pattern's step is a block, or a logical pixel.
     let step = if block > 1 { block } else { pixels(1.0, scale) };
-    dither(data, width, filters.dither, step);
+    match filters.dither_mode {
+      Dither::Ordered => dither(data, width, filters.dither, step),
+      Dither::Diffuse => diffuse(data, width, height, filters.dither, step),
+    }
   }
 }
 
@@ -148,6 +151,61 @@ fn dither(data: &mut [u8], width: usize, levels: u32, step: usize) {
       let level = (f32::from(*channel) / alpha * steps + threshold).floor();
       *channel = (level.min(steps) / steps * alpha).round() as u8;
     }
+  }
+}
+
+/// Reduces each channel to `levels` evenly spaced values of its pixel's
+/// alpha by Floyd–Steinberg error diffusion over squares `step` pixels a
+/// side: each square rounds its mean color plus the error carried to it,
+/// and hands 7, 3, 5 and 1 sixteenths of its own error to the square on
+/// its right and the three below. A clear square drops what it's handed.
+fn diffuse(data: &mut [u8], width: usize, height: usize, levels: u32, step: usize) {
+  let steps = (levels - 1) as f32;
+  let columns = width.div_ceil(step);
+  // This row's and the next row's carried errors, with a spare square on
+  // each side so the edges need no checks.
+  let mut errors = vec![[0.0_f32; 3]; columns + 2];
+  let mut below = errors.clone();
+  for top in (0..height).step_by(step) {
+    let bottom = (top + step).min(height);
+    for column in 0..columns {
+      let (left, right) = (column * step, (column * step + step).min(width));
+      let mut sum = [0.0_f32; 4];
+      for y in top..bottom {
+        for pixel in data[(y * width + left) * 4..(y * width + right) * 4]
+          .as_chunks::<4>()
+          .0
+        {
+          for (total, byte) in sum.iter_mut().zip(pixel) {
+            *total += f32::from(*byte);
+          }
+        }
+      }
+      if sum[3] == 0.0 {
+        continue;
+      }
+      let level: [f32; 3] = std::array::from_fn(|channel| {
+        let wanted = sum[channel] / sum[3] + errors[column + 1][channel];
+        let rounded = (wanted * steps).round().clamp(0.0, steps) / steps;
+        let error = wanted - rounded;
+        errors[column + 2][channel] += error * 7.0 / 16.0;
+        below[column][channel] += error * 3.0 / 16.0;
+        below[column + 1][channel] += error * 5.0 / 16.0;
+        below[column + 2][channel] += error / 16.0;
+        rounded
+      });
+      for y in top..bottom {
+        let row = &mut data[(y * width + left) * 4..(y * width + right) * 4];
+        for pixel in row.as_chunks_mut::<4>().0 {
+          let alpha = f32::from(pixel[3]);
+          for (byte, level) in pixel[..3].iter_mut().zip(level) {
+            *byte = (level * alpha).round() as u8;
+          }
+        }
+      }
+    }
+    std::mem::swap(&mut errors, &mut below);
+    below.fill([0.0; 3]);
   }
 }
 

@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use crabshell_ui::{
-  Color, Cx, Edge, Fit, IconSource, Image, ImageTransition, IntoProp, Layer, Output, PanelWindow,
-  Transition,
+  Color, Cx, Dither, Edge, Fit, IconSource, Image, ImageTransition, IntoProp, Layer, Output,
+  PanelWindow, Transition,
 };
 
 use crate::ShellExt;
@@ -119,6 +119,11 @@ impl Wallpaper {
   /// Dithers each channel to `levels` values, as [`Image::dither`] does.
   pub fn dither(self, levels: impl IntoProp<u32>) -> Wallpaper {
     Wallpaper(self.0.dither(levels))
+  }
+
+  /// Picks ordered or diffused dithering, as [`Image::dither_mode`] does.
+  pub fn dither_mode(self, mode: impl IntoProp<Dither>) -> Wallpaper {
+    Wallpaper(self.0.dither_mode(mode))
   }
 
   /// A window in the background layer of `output`, anchored to every

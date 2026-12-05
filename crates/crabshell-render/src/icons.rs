@@ -322,7 +322,7 @@ enum Key {
 struct FilterKey {
   tint: Option<Color>,
   numbers: [u32; 5],
-  stylized: [usize; 3],
+  stylized: [usize; 4],
   decode_size: Option<(u32, u32)>,
   wash: Option<Color>,
   thumbnail: Option<(u32, u32)>,
@@ -344,6 +344,7 @@ impl FilterKey {
         crate::filters::pixels(filters.pixelate, scale),
         crate::filters::pixels(filters.halftone, scale),
         filters.dither as usize,
+        filters.dither_mode as usize,
       ],
       decode_size: filters.decode_size,
       wash: filters.wash,

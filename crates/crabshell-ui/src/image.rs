@@ -509,6 +509,9 @@ impl Tree {
       let value = if (2..=255).contains(&value) { value } else { 0 };
       tree.update_image(id, |image| repaint(&mut image.filters.dither, value));
     });
+    self.bind_opt(id, props.dither_mode, "dither_mode", |tree, id, value| {
+      tree.update_image(id, |image| repaint(&mut image.filters.dither_mode, value));
+    });
     self.bind_opt(id, props.decode_size, "decode_size", |tree, id, value| {
       tree.update_image(id, |image| repaint(&mut image.filters.decode_size, value));
     });

@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crabshell_ui::{Align, Fit, Image, ImageFilters, Row};
+use crabshell_ui::{Align, Dither, Fit, Image, ImageFilters, Row};
 use tiny_skia::Pixmap;
 
 use super::{Scene, fixture};
@@ -70,6 +70,7 @@ const THUMBNAIL: ImageFilters = ImageFilters {
   halftone: 0.0,
   min_dot: 0.0,
   dither: 0,
+  dither_mode: Dither::Ordered,
   decode_size: None,
   wash: None,
   thumbnail: Some((200, 100)),

@@ -3,7 +3,9 @@
 //! of a GIF's next frame.
 
 use super::{Harness, capture_logs, node_at};
-use crate::{Color, Content, Icon, IconSource, Image, ImageFilters, Row, Stack, Style, Window};
+use crate::{
+  Color, Content, Dither, Icon, IconSource, Image, ImageFilters, Row, Stack, Style, Window,
+};
 
 /// The filters, id and playing flag of the image at `path`.
 fn image_at(window: &Window, path: &[usize]) -> (ImageFilters, u64, bool) {
@@ -144,6 +146,29 @@ fn stylizing_filters_reach_the_view_and_silly_values_count_as_off() {
 }
 
 #[test]
+fn the_dither_mode_reaches_the_view_ordered_by_default() {
+  let mut h = Harness::new();
+  let mode = h.cx.signal(Dither::Diffuse);
+  let row = Row::new().child(Image::new("a.png").dither(2)).child(
+    Image::new("a.png")
+      .dither(2)
+      .dither_mode(move || mode.get()),
+  );
+  let window = h.window(h.panel().child(row), 200.0, 64.0);
+  let mode_at = |index| image_at(&window, &[0, index]).0.dither_mode;
+  assert_eq!(mode_at(0), Dither::Ordered);
+  assert_eq!(mode_at(1), Dither::Diffuse);
+  // A change repaints the image without a layout.
+  let rect = super::rect_at(&window, &[0, 1]);
+  window.take_damage();
+  mode.set(Dither::Ordered);
+  h.runtime.flush();
+  assert!(!window.needs_layout());
+  assert_eq!(window.take_damage(), vec![rect]);
+  assert_eq!(mode_at(1), Dither::Ordered);
+}
+
+#[test]
 fn a_panicking_stylizing_filter_is_logged_with_its_path() {
   let mut h = Harness::new();
   let fail = h.cx.signal(false);
@@ -159,6 +184,10 @@ fn a_panicking_stylizing_filter_is_logged_with_its_path() {
         .dither(move || {
           assert!(!fail.get(), "dither failure");
           2
+        })
+        .dither_mode(move || {
+          assert!(!fail.get(), "dither_mode failure");
+          Dither::Diffuse
         }),
     )
     .child(Image::new("b.png"));
@@ -167,7 +196,7 @@ fn a_panicking_stylizing_filter_is_logged_with_its_path() {
     fail.set(true);
     h.frame(&window);
   });
-  for name in ["halftone", "dither"] {
+  for name in ["halftone", "dither", "dither_mode"] {
     assert!(
       logs.contains(&format!(
         "effect PanelWindow[DP-1]/Row/Image[0].{name} panicked and is disabled"

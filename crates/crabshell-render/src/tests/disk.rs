@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use crabshell_ui::{Align, Color, Fit, Image, ImageFilters, Row};
+use crabshell_ui::{Align, Color, Dither, Fit, Image, ImageFilters, Row};
 
 use super::{Scene, fixture};
 use crate::disk::{MAGIC, evict, kept_or_filtered};
@@ -42,6 +42,7 @@ const WASHED: ImageFilters = ImageFilters {
   halftone: 0.0,
   min_dot: 0.0,
   dither: 4,
+  dither_mode: Dither::Ordered,
   decode_size: None,
   wash: Some(Color::rgba(0, 0, 255, 64)),
   thumbnail: None,

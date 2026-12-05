@@ -165,7 +165,7 @@ pub use view::{
 pub use views::{PathView, SwipeView, TableColumn, TableView};
 pub use wall_picker::{WallPicker, WallPickerKeys, WallPickerStyle};
 pub use widgets::{
-  Align, Button, Column, Element, Elide, Fit, Grid, Icon, IconPixels, IconSource, Image,
+  Align, Button, Column, Dither, Element, Elide, Fit, Grid, Icon, IconPixels, IconSource, Image,
   ImageFilters, Justify, Row, Spacer, Stack, Text, Trim, Widget,
 };
 pub use window::{

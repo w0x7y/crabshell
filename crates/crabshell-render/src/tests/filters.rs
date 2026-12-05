@@ -1,7 +1,7 @@
 //! Image filters: the tint, the color filters CSS defines, and the blur,
 //! on pixels and through the picture cache.
 
-use crabshell_ui::{Color, Fit, ImageFilters, ImageView, Rect};
+use crabshell_ui::{Color, Dither, Fit, ImageFilters, ImageView, Rect};
 use tiny_skia::Pixmap;
 
 use super::fixture;
@@ -17,6 +17,7 @@ const NONE: ImageFilters = ImageFilters {
   halftone: 0.0,
   min_dot: 0.0,
   dither: 0,
+  dither_mode: Dither::Ordered,
   decode_size: None,
   wash: None,
   thumbnail: None,
@@ -559,20 +560,85 @@ fn dither_leaves_n_levels_averaging_the_color() {
 
 #[test]
 fn pixelated_and_dithered_blocks_stay_whole() {
-  let mut picture = pixmap(16, 16, |x, y| [(x * 16) as u8, (y * 16) as u8, 128, 255]);
-  let filters = ImageFilters {
-    pixelate: 4.0,
-    dither: 2,
-    ..NONE
+  for dither_mode in [Dither::Ordered, Dither::Diffuse] {
+    let mut picture = pixmap(16, 16, |x, y| [(x * 16) as u8, (y * 16) as u8, 128, 255]);
+    let filters = ImageFilters {
+      pixelate: 4.0,
+      dither: 2,
+      dither_mode,
+      ..NONE
+    };
+    apply(&mut picture, &filters, 1.0);
+    for y in 0..16 {
+      for x in 0..16 {
+        assert_eq!(
+          at(&picture, x, y),
+          at(&picture, x / 4 * 4, y / 4 * 4),
+          "{dither_mode:?} {x}, {y}"
+        );
+      }
+    }
+  }
+}
+
+#[test]
+fn diffuse_dither_carries_each_rounding_to_the_next_pixels() {
+  let diffused = |picture: &mut Pixmap, levels, scale| {
+    let filters = ImageFilters {
+      dither: levels,
+      dither_mode: Dither::Diffuse,
+      ..NONE
+    };
+    apply(picture, &filters, scale);
   };
-  apply(&mut picture, &filters, 1.0);
-  for y in 0..16 {
-    for x in 0..16 {
-      assert_eq!(
-        at(&picture, x, y),
-        at(&picture, x / 4 * 4, y / 4 * 4),
-        "{x}, {y}"
-      );
+  // Worked by hand with Floyd–Steinberg's 7, 3, 5 and 1 sixteenths: 0.4
+  // rounds down and pushes the next pixel over the middle, which pushes
+  // back on the row below. The ordered pattern lights (0, 1) instead.
+  let mut square = pixmap(2, 2, |_, _| [102, 102, 102, 255]);
+  diffused(&mut square, 2, 1.0);
+  let lit = |picture: &Pixmap, x, y| at(picture, x, y)[0] == 255;
+  assert_eq!(
+    [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, y)| lit(&square, x, y)),
+    [false, true, false, false]
+  );
+  // Over a dark flat color, the lit share is the color's.
+  let mut dark = pixmap(32, 32, |_, _| [40, 40, 40, 255]);
+  diffused(&mut dark, 2, 1.0);
+  let bytes = dark.data().as_chunks::<4>().0;
+  assert!(
+    bytes
+      .iter()
+      .all(|p| [0, 255].contains(&p[0]) && p[3] == 255)
+  );
+  let share = bytes.iter().filter(|p| p[0] == 255).count();
+  assert!((150..=171).contains(&share), "{share} of 1024 lit");
+  // Premultiplied: a half-transparent pixel's levels are of its alpha.
+  // A clear one stays clear and hands no error on, so the faint half
+  // still averages its color.
+  let mut faint = pixmap(8, 8, |x, _| if x < 4 { [0; 4] } else { [64, 64, 64, 128] });
+  diffused(&mut faint, 2, 1.0);
+  let mut lit = 0;
+  for y in 0..8 {
+    for x in 0..8 {
+      let pixel = at(&faint, x, y);
+      if x < 4 {
+        assert_eq!(pixel, [0; 4]);
+      } else {
+        assert!([0, 128].contains(&pixel[0]) && pixel[3] == 128, "{pixel:?}");
+        lit += usize::from(pixel[0] == 128);
+      }
+    }
+  }
+  assert!((12..=20).contains(&lit), "{lit} of 32 lit");
+  // At scale 2, each cell is a logical pixel: 2 by 2 alike, and the
+  // same cells light as at scale 1.
+  let mut doubled = pixmap(64, 64, |_, _| [40, 40, 40, 255]);
+  diffused(&mut doubled, 2, 2.0);
+  for y in 0..32 {
+    for x in 0..32 {
+      for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        assert_eq!(at(&doubled, x * 2 + dx, y * 2 + dy), at(&dark, x, y));
+      }
     }
   }
 }
@@ -614,11 +680,15 @@ fn a_stylized_picture_is_cached_once_per_setting_and_contained_blocks_start_at_i
     ..NONE
   };
   let dither = ImageFilters { dither: 3, ..NONE };
-  for filters in [NONE, dots, dither, dots, dither, NONE] {
+  let diffuse = ImageFilters {
+    dither_mode: Dither::Diffuse,
+    ..dither
+  };
+  for filters in [NONE, dots, dither, diffuse, dots, dither, diffuse, NONE] {
     icons.picture(&view(Fit::Fill, filters), (40, 20), 1.0);
     icons.end_frame();
   }
-  assert_eq!(icons.rasterized(), 4, "each setting is made once");
+  assert_eq!(icons.rasterized(), 5, "each setting is made once");
 }
 
 #[test]

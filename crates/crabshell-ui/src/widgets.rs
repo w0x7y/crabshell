@@ -195,6 +195,7 @@ pub(crate) struct ImageProps {
   pub(crate) halftone: Option<Prop<f32>>,
   pub(crate) min_dot: Option<Prop<f32>>,
   pub(crate) dither: Option<Prop<u32>>,
+  pub(crate) dither_mode: Option<Prop<Dither>>,
   pub(crate) decode_size: Option<Prop<Option<(u32, u32)>>>,
   pub(crate) wash: Option<Prop<Option<Color>>>,
   pub(crate) thumbnail: Option<Prop<Option<(u32, u32)>>>,
@@ -232,6 +233,9 @@ pub struct ImageFilters {
   /// The levels per channel [`Image::dither`] leaves, 2 to 255; 0 is
   /// off.
   pub dither: u32,
+  /// How [`Image::dither`] spreads the rounding, from
+  /// [`Image::dither_mode`].
+  pub dither_mode: Dither,
   /// The most logical pixels across and down the picture is made at
   /// before the other filters run, from [`Image::decode_size`]; a side of
   /// 0 doesn't limit that side.
@@ -255,11 +259,25 @@ impl Default for ImageFilters {
       halftone: 0.0,
       min_dot: 0.0,
       dither: 0,
+      dither_mode: Dither::Ordered,
       decode_size: None,
       wash: None,
       thumbnail: None,
     }
   }
+}
+
+/// How [`Image::dither`] spreads each pixel's rounding to its levels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Dither {
+  /// An 8x8 Bayer pattern tied to each pixel's place, so it stays put
+  /// while the picture changes, as an animation or a binding's wash.
+  #[default]
+  Ordered,
+  /// Floyd–Steinberg error diffusion, Qt's default: each rounding is
+  /// carried to the next pixels, so no pattern repeats, but any change
+  /// moves the whole grain after it.
+  Diffuse,
 }
 
 /// How an [`Image`] fills its box when their shapes differ, as CSS's
@@ -1287,6 +1305,7 @@ impl Image {
         halftone: None,
         min_dot: None,
         dither: None,
+        dither_mode: None,
         decode_size: None,
         wash: None,
         thumbnail: None,
@@ -1422,12 +1441,22 @@ impl Image {
   }
 
   /// Reduces each color channel to `levels` evenly spaced values with
-  /// ordered (8x8 Bayer) dithering, for a retro look; 0, the default, is
-  /// off, and so are 1 and anything past 255. The pattern repeats every
-  /// 8 logical pixels, or every 8 blocks under
-  /// [`pixelate`](Image::pixelate), so it keeps its look at any scale.
+  /// dithering, for a retro look; 0, the default, is off, and so are 1
+  /// and anything past 255. It works in logical pixels, or in blocks
+  /// under [`pixelate`](Image::pixelate), so it keeps its look at any
+  /// scale. [`dither_mode`](Image::dither_mode) picks how.
   pub fn dither(mut self, levels: impl IntoProp<u32>) -> Image {
     self.image.dither = Some(levels.into_prop());
+    self
+  }
+
+  /// How [`dither`](Image::dither) spreads the rounding:
+  /// [`Dither::Ordered`], the default, lays an 8x8 pattern that holds
+  /// still while the picture changes; [`Dither::Diffuse`] carries each
+  /// rounding to the next pixels, which keeps dark art from turning into
+  /// a regular grid at few levels.
+  pub fn dither_mode(mut self, mode: impl IntoProp<Dither>) -> Image {
+    self.image.dither_mode = Some(mode.into_prop());
     self
   }
 

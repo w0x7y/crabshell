@@ -1,13 +1,13 @@
 //! Goldens for the 0.16 looks: hard text shadows, a halftone's least dot,
-//! regions that show partly, borders with a color a side, quarter turns
+//! ordered and diffused dithering of dark art, regions that show partly, borders with a color a side, quarter turns
 //! and rounded polygons. With `--features gpu` each also checks that the
 //! GPU draws what the CPU's golden shows.
 
 use std::rc::Rc;
 
 use crabshell_ui::{
-  Align, BorderSide, Canvas, Color, Column, IconPixels, IconSource, Image, PanelWindow, Path,
-  Point, Quarter, Region, Row, Shadow, Stroke, Style, Text,
+  Align, BorderSide, Canvas, Color, Column, Dither, IconPixels, IconSource, Image, PanelWindow,
+  Path, Point, Quarter, Region, Row, Shadow, Stroke, Style, Text,
 };
 
 use super::{Scene, assert_golden};
@@ -152,6 +152,53 @@ fn halftone_least_dots() {
           .child(image())
           .child(image().min_dot(2.0)),
       )
+  });
+}
+
+/// Dark album art, as a media card shows it, dithered to 2 levels, then
+/// pixelated by 4 and dithered to 3: ordered first, then diffused. The
+/// ordered pattern turns the dark parts into a regular grid; diffusion
+/// scatters them.
+#[test]
+fn dither_dark_art() {
+  let side = 40_u32;
+  let data: Vec<u8> = (0..side * side)
+    .flat_map(|index| {
+      let (x, y) = (index % side, index / side);
+      // ARGB: a dark red to teal wash, darkest in the top left corner.
+      [
+        255,
+        (x * 90 / side) as u8,
+        (y * 50 / side) as u8,
+        ((x + y) * 70 / side / 2) as u8,
+      ]
+    })
+    .collect();
+  let art = IconSource::Pixels(IconPixels {
+    width: side,
+    height: side,
+    data: Rc::from(data),
+    pixel_art: false,
+  });
+  check("dither_dark_art", (190.0, 50.0), |scene| {
+    let image = |mode| {
+      Image::from_source(Some(art.clone()))
+        .width(40)
+        .height(40)
+        .dither_mode(mode)
+    };
+    let row = [Dither::Ordered, Dither::Diffuse].into_iter().fold(
+      Row::new().padding(5, 5).gap(6),
+      |row, mode| {
+        row
+          .child(image(mode).dither(2))
+          .child(image(mode).pixelate(4.0).dither(3))
+      },
+    );
+    scene
+      .panel()
+      .style(Style::new().background(Color::hex("#101014")))
+      .child(row)
   });
 }
 

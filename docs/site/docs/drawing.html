@@ -500,8 +500,15 @@ Image::new(picture)
             <tr>
               <td><code>dither(levels)</code></td>
               <td>
-                Cuts each color channel to this many levels with an ordered (8x8
-                Bayer) pattern, for a retro look.
+                Cuts each color channel to this many levels, for a retro look.
+              </td>
+            </tr>
+            <tr>
+              <td><code>dither_mode(mode)</code></td>
+              <td>
+                <code>Dither::Ordered</code>, the default, lays an 8x8 Bayer
+                pattern; <code>Dither::Diffuse</code> spreads each pixel's
+                rounding to the next ones (Floyd–Steinberg).
               </td>
             </tr>
           </tbody>
@@ -544,11 +551,23 @@ Image::new("/home/me/walls/forest.png")
   .pixelate(3.0)
   .dither(4)</code></pre>
         <p>
-          Under <code>pixelate</code>, the dither pattern is laid in blocks, so
-          each block stays one color. With a small <code>decode_size</code>,
-          these three run after the stretch, at the box's size. They work on an
-          <code>Image</code>; an <code>Icon</code> takes only a tint, so show an
-          icon name through <code>Image::from_source</code> to stylize it.
+          Under <code>pixelate</code>, the dither is laid in blocks, so each
+          block stays one color. The ordered pattern is tied to each pixel's
+          place, so it holds still while the picture changes, but at a few
+          levels it turns dark art into a regular grid. Diffusion scatters the
+          grain instead, and any change to the picture moves all the grain after
+          it.
+        </p>
+        <pre><code class="rs">// Dark album art at 2 levels, without a checkerboard.
+Image::new(move || art_path.get())
+  .pixelate(4.0)
+  .dither(2)
+  .dither_mode(Dither::Diffuse)</code></pre>
+        <p>
+          With a small <code>decode_size</code>, these three run after the
+          stretch, at the box's size. They work on an <code>Image</code>; an
+          <code>Icon</code> takes only a tint, so show an icon name through
+          <code>Image::from_source</code> to stylize it.
         </p>
         <h3 id="gifs">Animated GIFs</h3>
         <p>
