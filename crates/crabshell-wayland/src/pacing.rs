@@ -56,4 +56,10 @@ impl Pacing {
   pub(crate) fn should_draw(&self, damaged: bool) -> bool {
     self.configured && !self.waiting && (damaged || self.redraw)
   }
+
+  /// Whether a draw waits on an in-flight frame callback before it can
+  /// commit.
+  pub(crate) fn pending(&self, damaged: bool) -> bool {
+    self.configured && self.waiting && (damaged || self.redraw)
+  }
 }

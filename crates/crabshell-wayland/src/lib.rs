@@ -46,6 +46,7 @@
 #![warn(missing_docs)]
 
 mod activation;
+mod after_frame;
 mod blur;
 mod buffers;
 mod clipboard;
@@ -84,6 +85,7 @@ mod work_area;
 #[cfg(test)]
 mod tests;
 
+pub use after_frame::FrameWait;
 pub use calloop::{LoopHandle, LoopSignal};
 pub use crabshell_render::RenderBackend;
 pub use data_control::Selection;

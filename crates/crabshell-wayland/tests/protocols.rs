@@ -5,7 +5,7 @@
 
 mod fake;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -2338,4 +2338,319 @@ fn work_area_watches_share_the_probes_until_the_last_ends() {
   assert_eq!(work_areas(&mut event_loop)[0].1, Some((640, 480)));
   event_loop.platform().unwatch_work_areas(second);
   assert_eq!(event_loop.platform().work_area_probes(), 0);
+}
+
+/// A panel on `output` in `layer` with a solid background.
+fn layer_panel(cx: &Cx, output: &str, layer: crabshell_ui::Layer, height: u32) -> Window {
+  let panel = PanelWindow::new(&Output::new(output))
+    .anchors(Edge::Top | Edge::Left | Edge::Right)
+    .layer(layer)
+    .height(height)
+    .style(Style::new().background(Color::rgb(0x20, 0x20, 0x20)));
+  Window::new(cx, panel)
+}
+
+#[test]
+fn after_frame_waits_for_the_next_vblank_after_a_panel_destroy() {
+  let (fake, mut event_loop) = connect(Globals {
+    toplevels: true,
+    vblank: Some(Duration::from_millis(80)),
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let bar =
+    event_loop
+      .platform()
+      .add_window(layer_panel(&cx, "FAKE-1", crabshell_ui::Layer::Top, 30));
+  let panel = event_loop.platform().add_window(layer_panel(
+    &cx,
+    "FAKE-1",
+    crabshell_ui::Layer::Overlay,
+    100,
+  ));
+  wait(&mut event_loop, "both panels committed", |event_loop| {
+    let mut commits = |id| {
+      event_loop
+        .platform()
+        .window_info(id)
+        .map_or(0, |info| info.commits)
+    };
+    commits(bar) >= 1 && commits(panel) >= 1
+  });
+  // Wait for the initial frame callbacks so both panels are idle.
+  let idle_vblanks = fake.vblanks().len() + 2;
+  wait(&mut event_loop, "initial vblanks", |_| {
+    fake.vblanks().len() >= idle_vblanks
+  });
+  fake.clear();
+
+  let ran = Rc::new(Cell::new(false));
+  let done = Rc::clone(&ran);
+  let vblanks_before = fake.vblanks().len();
+  event_loop.platform().remove_window(panel);
+  event_loop.platform().after_frame(move || done.set(true));
+  let sync = event_loop.platform().sync();
+
+  // `wl_display.sync` finishes as soon as the destroy is processed, before
+  // the next vblank; `after_frame` must still be waiting for the frame.
+  wait(&mut event_loop, "the destroy synced", |event_loop| {
+    event_loop.platform().synced(sync) && fake.log().iter().any(|line| line == "layer destroyed")
+  });
+  assert!(
+    !ran.get(),
+    "must wait for the staying bar's frame callback, not just wl_display.sync"
+  );
+
+  wait(&mut event_loop, "after_frame to run", |_| ran.get());
+  assert!(
+    fake.vblanks().len() > vblanks_before,
+    "ran only after a vblank presented the frame"
+  );
+  assert_eq!(event_loop.platform().after_frame_waits(), 0);
+  let log = fake.log();
+  let destroyed = log
+    .iter()
+    .position(|line| line == "layer destroyed")
+    .expect("destroy logged");
+  let probed = log
+    .iter()
+    .position(|line| line == "layer commit")
+    .expect("staying surface probed");
+  assert!(
+    destroyed < probed,
+    "the destroy goes before the staying surface's frame probe: {log:?}"
+  );
+
+  // Idle afterwards: no more commits.
+  fake.clear();
+  run_for(&mut event_loop, Duration::from_millis(120));
+  assert!(
+    fake.log().is_empty(),
+    "stays idle after firing: {:?}",
+    fake.log()
+  );
+  cx.owner().dispose();
+}
+
+#[test]
+fn after_frame_falls_back_to_sync_without_a_staying_surface_or_if_it_goes() {
+  let (fake, mut event_loop) = connect(Globals {
+    toplevels: true,
+    vblank: Some(Duration::from_millis(200)),
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let solo =
+    event_loop
+      .platform()
+      .add_window(layer_panel(&cx, "FAKE-1", crabshell_ui::Layer::Top, 40));
+  wait(&mut event_loop, "solo panel committed", |event_loop| {
+    event_loop
+      .platform()
+      .window_info(solo)
+      .is_some_and(|info| info.commits >= 1)
+  });
+  fake.clear();
+
+  let ran = Rc::new(Cell::new(false));
+  let done = Rc::clone(&ran);
+  event_loop.platform().remove_window(solo);
+  event_loop.platform().after_frame(move || done.set(true));
+  wait(&mut event_loop, "sync fallback to run", |_| ran.get());
+  assert!(
+    fake.log().iter().any(|line| line == "layer destroyed"),
+    "destroy arrived before callback: {:?}",
+    fake.log()
+  );
+  assert_eq!(event_loop.platform().after_frame_waits(), 0);
+
+  // Now a staying bar is probed, then removed before the vblank arrives.
+  let bar =
+    event_loop
+      .platform()
+      .add_window(layer_panel(&cx, "FAKE-1", crabshell_ui::Layer::Top, 30));
+  let panel = event_loop.platform().add_window(layer_panel(
+    &cx,
+    "FAKE-1",
+    crabshell_ui::Layer::Overlay,
+    100,
+  ));
+  wait(&mut event_loop, "both committed", |event_loop| {
+    let mut commits = |id| {
+      event_loop
+        .platform()
+        .window_info(id)
+        .map_or(0, |info| info.commits)
+    };
+    commits(bar) >= 1 && commits(panel) >= 1
+  });
+  let ran2 = Rc::new(Cell::new(false));
+  let done2 = Rc::clone(&ran2);
+  event_loop.platform().remove_window(panel);
+  event_loop.platform().after_frame(move || done2.set(true));
+  // Arm the probe on `bar`.
+  event_loop
+    .dispatch(Some(Duration::from_millis(5)))
+    .expect("dispatch");
+  assert_eq!(event_loop.platform().after_frame_waits(), 1);
+  // Drop `bar` before its vblank fires: must fall back to sync, never hang.
+  event_loop.platform().remove_window(bar);
+  wait(
+    &mut event_loop,
+    "fallback after probed surface went",
+    |_| ran2.get(),
+  );
+  assert_eq!(event_loop.platform().after_frame_waits(), 0);
+  cx.owner().dispose();
+}
+
+#[test]
+fn after_frame_waits_for_a_pending_in_place_repaint_before_probing() {
+  let (fake, mut event_loop) = connect(Globals {
+    toplevels: true,
+    vblank: Some(Duration::from_millis(60)),
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let step = cx.signal(0_u8);
+  let overlay = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Top | Edge::Left | Edge::Right)
+    .height(80)
+    .style(move || {
+      let shade = step.get() * 40;
+      Style::new().background(Color::rgb(shade, shade, shade))
+    });
+  let id = event_loop.platform().add_window(Window::new(&cx, overlay));
+  wait(&mut event_loop, "initial commit", |event_loop| {
+    event_loop
+      .platform()
+      .window_info(id)
+      .is_some_and(|info| info.commits >= 1)
+  });
+  // Let the first frame callback finish so step=1 commits immediately and
+  // leaves the window mid-frame waiting on its next vblank.
+  let after_first = fake.vblanks().len() + 2;
+  wait(&mut event_loop, "first frame done", |_| {
+    fake.vblanks().len() >= after_first
+  });
+  step.set(1);
+  wait(&mut event_loop, "step 1 committed", |event_loop| {
+    event_loop
+      .platform()
+      .window_info(id)
+      .is_some_and(|info| info.commits >= 2)
+  });
+  // While commit 2's frame callback is still in flight, paint the final
+  // hidden state (step=2) and ask `after_frame`.
+  step.set(2);
+  let ran = Rc::new(Cell::new(false));
+  let done = Rc::clone(&ran);
+  event_loop.platform().after_frame(move || done.set(true));
+
+  // Commit 3 must land before `after_frame` fires, and `after_frame` must
+  // still wait for a vblank after commit 3.
+  wait(&mut event_loop, "step 2 committed", |event_loop| {
+    event_loop
+      .platform()
+      .window_info(id)
+      .is_some_and(|info| info.commits >= 3)
+  });
+  assert!(!ran.get(), "must wait for the vblank after commit 3");
+  let vblanks_at_commit3 = fake.vblanks().len();
+
+  wait(&mut event_loop, "after_frame after commit 3", |_| ran.get());
+  assert!(fake.vblanks().len() > vblanks_at_commit3);
+  assert_eq!(event_loop.platform().after_frame_waits(), 0);
+  cx.owner().dispose();
+}
+
+#[test]
+fn after_frame_cancellation_and_panic_isolation() {
+  let (_fake, mut event_loop) = connect(Globals {
+    vblank: Some(Duration::from_millis(60)),
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let bar =
+    event_loop
+      .platform()
+      .add_window(layer_panel(&cx, "FAKE-1", crabshell_ui::Layer::Top, 30));
+  wait(&mut event_loop, "bar committed", |event_loop| {
+    event_loop
+      .platform()
+      .window_info(bar)
+      .is_some_and(|info| info.commits >= 1)
+  });
+
+  let ran1 = Rc::new(Cell::new(false));
+  let ran3 = Rc::new(Cell::new(false));
+  let d1 = Rc::clone(&ran1);
+  let d3 = Rc::clone(&ran3);
+  let w1 = event_loop.platform().after_frame(move || d1.set(true));
+  event_loop.platform().after_frame(|| panic!("frame boom"));
+  event_loop.platform().after_frame(move || d3.set(true));
+  event_loop.platform().cancel_after_frame(w1);
+  assert_eq!(event_loop.platform().after_frame_waits(), 2);
+
+  let logs = capture_logs(|| {
+    wait(&mut event_loop, "remaining waiter to run", |_| ran3.get());
+  });
+  assert!(!ran1.get(), "cancelled waiter never runs");
+  assert!(ran3.get(), "later waiter runs after a panic");
+  assert!(logs.contains("frame boom"), "{logs}");
+  assert_eq!(event_loop.platform().after_frame_waits(), 0);
+  cx.owner().dispose();
+}
+
+#[test]
+fn after_frame_probes_each_output_with_a_staying_surface() {
+  let (fake, mut event_loop) = connect(Globals {
+    toplevels: true,
+    late_output: true,
+    vblank: Some(Duration::from_millis(60)),
+    ..Globals::default()
+  });
+  wait(&mut event_loop, "both outputs", |event_loop| {
+    event_loop.platform().outputs().count() == 2
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let b1 =
+    event_loop
+      .platform()
+      .add_window(layer_panel(&cx, "FAKE-1", crabshell_ui::Layer::Top, 30));
+  let b2 =
+    event_loop
+      .platform()
+      .add_window(layer_panel(&cx, "FAKE-2", crabshell_ui::Layer::Top, 30));
+  wait(&mut event_loop, "both bars committed", |event_loop| {
+    let mut commits = |id| {
+      event_loop
+        .platform()
+        .window_info(id)
+        .map_or(0, |info| info.commits)
+    };
+    commits(b1) >= 1 && commits(b2) >= 1
+  });
+  let settled = fake.vblanks().len() + 2;
+  wait(&mut event_loop, "settled", |_| {
+    fake.vblanks().len() >= settled
+  });
+  fake.clear();
+
+  let ran = Rc::new(Cell::new(false));
+  let done = Rc::clone(&ran);
+  event_loop.platform().after_frame(move || done.set(true));
+  wait(&mut event_loop, "multi-output after_frame", |_| ran.get());
+  let commits = fake
+    .log()
+    .iter()
+    .filter(|line| *line == "layer commit")
+    .count();
+  assert_eq!(
+    commits,
+    2,
+    "probed one staying surface per output: {:?}",
+    fake.log()
+  );
+  cx.owner().dispose();
 }

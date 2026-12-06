@@ -449,6 +449,8 @@ pub struct Platform {
   pub(crate) syncs_done: u64,
   /// The panels' `shown` signals and the syncs that turn them false.
   pub(crate) shown: crate::shown::Shown,
+  /// One-shot callbacks waiting for the compositor to present a frame.
+  pub(crate) after_frames: crate::after_frame::AfterFrames,
 }
 
 impl Platform {
@@ -584,6 +586,7 @@ impl Platform {
       syncs_sent: 0,
       syncs_done: 0,
       shown: crate::shown::Shown::default(),
+      after_frames: crate::after_frame::AfterFrames::default(),
     };
     platform.renderer.decode_off_thread();
     // sctk tells `new_seat` only about seats that come later.
@@ -1110,6 +1113,7 @@ impl Platform {
     self.report_windowsets();
     self.advance_at_callback();
     self.answer_gone();
+    self.fire_after_frames();
     // Effects created in a flush run in it, so every popup opened so far,
     // by a handler or an effect, has its bindings run.
     self.runtime.flush();
@@ -1172,8 +1176,9 @@ impl Platform {
       }
     }
     self.arm_gpu_open();
-    // After every destroy this iteration sent.
+    // After every destroy and commit this iteration sent.
     self.sync_gone();
+    self.arm_after_frames(&drawn);
     if let Err(error) = self.connection.flush() {
       tracing::warn!(%error, "couldn't flush the Wayland connection");
     }
