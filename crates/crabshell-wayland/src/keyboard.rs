@@ -158,6 +158,25 @@ impl Platform {
     self.key_releases = Some(Box::new(on_release));
   }
 
+  /// Takes each keyboard out of a panel that sent `KeyboardFocus::None`,
+  /// as `leave` would: layer-shell says such a surface never has the
+  /// keyboard, so keys a compositor sends on are dropped, and the next
+  /// `enter` counts. Returns whether a window lost it.
+  pub(crate) fn follow_keyboard_asks(&mut self) -> bool {
+    let mut changed = false;
+    for index in 0..self.keyboards.len() {
+      let gave_up = self.keyboards[index]
+        .focus
+        .and_then(|id| self.windows.get(id)?.surface.as_ref()?.layer_sent.as_ref())
+        .is_some_and(|sent| sent.keyboard_focus == crabshell_ui::KeyboardFocus::None);
+      if gave_up {
+        self.keyboard_leave(index);
+        changed = true;
+      }
+    }
+    changed
+  }
+
   /// Takes `keyboard` out of the window it was in.
   pub(crate) fn keyboard_leave(&mut self, index: usize) {
     // Keys let go elsewhere are never told, so none count as held.

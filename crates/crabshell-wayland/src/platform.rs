@@ -1087,6 +1087,11 @@ impl Platform {
       }
       self.run_pass(&mut drawn);
     }
+    // After the passes sent each panel's keyboard ask.
+    if self.follow_keyboard_asks() {
+      self.runtime.flush();
+      self.run_pass(&mut drawn);
+    }
     self.update_focus_grabs();
     self.update_drags();
     // A view that joined a session shows its last frame now.

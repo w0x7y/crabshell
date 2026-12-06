@@ -1313,10 +1313,22 @@ fn a_bar_takes_the_keyboard_once_its_focus_changes() {
   run_until(&mut shell.event_loop, "the a key", |_| {
     knobs.keys.with_untracked(|keys| keys.len() == 1)
   });
-  // Sway takes the keyboard back as the bar gives it up.
+  // Given up, the keyboard is gone at once, even where Sway sends keys on.
   knobs.keyboard.set(KeyboardFocus::None);
   run_until(&mut shell.event_loop, "unfocused", |_| {
     !knobs.focused.get_untracked()
+  });
+  keyboard.tap(keys::A);
+  settle(&mut shell.event_loop);
+  assert_eq!(knobs.keys.with_untracked(Vec::len), 1, "a key after None");
+  // Asked for again, it comes back.
+  knobs.keyboard.set(KeyboardFocus::Exclusive);
+  run_until(&mut shell.event_loop, "focused again", |_| {
+    knobs.focused.get_untracked()
+  });
+  keyboard.tap(keys::A);
+  run_until(&mut shell.event_loop, "a key again", |_| {
+    knobs.keys.with_untracked(|keys| keys.len() == 2)
   });
 }
 
