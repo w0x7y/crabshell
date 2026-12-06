@@ -852,9 +852,8 @@ Image::new(move || picture.get())
           The GPU device opens when the first window drawn on the GPU is drawn
           and closes once no shown window is, so a picker costs the GPU's memory
           and wakeups only while it is open. The device opens on a thread of its
-          own, in 0.15 to 1.3 s on an RTX 3080 Ti and longer while the machine
-          is busy. Meanwhile the window draws on the CPU, so it shows at once,
-          and it repaints whole on the GPU once the device is ready.
+          own. Meanwhile the window draws on the CPU, so it shows at once, and
+          it repaints whole on the GPU once the device is ready.
           <code>cx.set_renderer(RenderBackend::Gpu)</code> moves every window
           without a renderer of its own to the GPU. Without the
           <code>gpu</code> feature, or without a compatible GPU adapter,

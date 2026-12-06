@@ -803,7 +803,8 @@ Text::new(move || {
           <code>ReadSignal&lt;Option&lt;PairingRequest&gt;&gt;</code> with the
           device's path in <code>device</code> and a <code>kind</code> saying
           what BlueZ wants: a PIN code or passkey to type, one to show, a
-          passkey to confirm, or an authorization. Answer with
+          passkey to confirm, an authorization to pair, or an authorization to
+          use a service such as audio. Answer with
           <code>answer_pin_code(code)</code>, <code>answer_passkey(n)</code>,
           <code>accept()</code> or <code>reject()</code>. A pairing the shell
           starts with <code>pair</code> reaches it at once;
@@ -940,8 +941,9 @@ cx.effect(move || {
 });
 logind.delay_sleep_until(move || shown.get());</code></pre>
         <p>
-          <code>shown</code> is the signal
-          <a href="lock.html"><code>cx.session_lock</code></a> gives.
+          <code>shown</code> stands for the signal
+          <a href="lock.html"><code>cx.session_lock</code></a> returns, which is
+          true while the session is locked.
         </p>
         <h2 id="brightness">Brightness</h2>
         <p>

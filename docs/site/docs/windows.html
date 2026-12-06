@@ -490,11 +490,11 @@ cx.floating(
         <p>
           A press that a button in the bar takes, like the close button's,
           doesn't drag. The window then asks the compositor for no title bar or
-          border of its own, so there are never two; Sway honors that request
-          only for a floating window. The compositor moves the window, so a drag
-          costs the shell no redraws. Without <code>on_close</code>, closing
-          hides the window, and it shows again only after
-          <code>visible</code> turns false and then true.
+          border of its own, so there are never two, where the compositor honors
+          that request. The compositor moves the window, so a drag costs the
+          shell no redraws. Without <code>on_close</code>, closing hides the
+          window, and it shows again only after <code>visible</code> turns false
+          and then true.
         </p>
         <p>
           Hyprland tiles a new window unless it has a fixed size: a minimum set
@@ -519,9 +519,10 @@ cx.floating(
           Hyprland draws no title bars, so there a window without
           <code>title_bar</code> has none at all. A compositor without the
           decoration protocol may still draw its own title bar above yours. The
-          bar is a Tab stop, which Enter and Space leave alone. It costs three
-          extra widgets and nothing while the window moves; only a change to
-          what the bar shows repaints it.
+          bar is a button, so Tab stops on it, and Enter or Space presses it,
+          which starts a move. It costs three extra widgets (the column, the
+          button and the stack) and nothing while the window moves; only a
+          change to what the bar shows repaints it.
         </p>
         <h3 id="floating-limits">What the compositor decides</h3>
         <p>
@@ -1171,11 +1172,10 @@ WallPicker::new(output, move || walls.get())
           <code>selected</code> shares the focused card's index both ways.
         </p>
         <p>
-          Cards read their pictures from the freedesktop thumbnails file
-          managers share in <code>~/.cache/thumbnails</code>, made at the first
-          open when missing. A folder of 8K wallpapers then opens in under half
-          a second instead of several, without the 100 MiB the full decodes
-          peaked at.
+          Cards read their pictures from the freedesktop thumbnails that file
+          managers share in <code>~/.cache/thumbnails</code>. A thumbnail that
+          is missing or older than its file is made and kept there, so a later
+          open reads it from disk.
         </p>
         <p>
           To animate it out as well as in, keep its window in a
@@ -1256,11 +1256,12 @@ WallPicker::new(output, move || walls.get())
           </tbody>
         </table>
         <p>
-          Only the cards in view plus one on each side are mounted, and resting
-          side cards decode at <code>card_width</code> while focused or sliding
-          cards decode at <code>focused_width</code>. Every visible card moves
-          while the row slides or blooms, so each of those frames repaints the
-          whole screen: about 28 ms at 1080p on the CPU, or about 5 ms with the
+          Only the cards whose place lands in the window, plus one card on each
+          side, are mounted. Only the focused card and the cards sliding to or
+          from focus decode at <code>focused_width</code>; resting side cards
+          decode at <code>card_width</code>. Every visible card moves while the
+          row slides or blooms, so each of those frames repaints the whole
+          screen: about 28 ms at 1080p on the CPU, or about 5 ms with the
           optional <a href="drawing.html#gpu">GPU renderer</a>, which
           <code>.window(cx).renderer(RenderBackend::Gpu)</code> gives the picker
           alone. The cards are cut with
