@@ -1,0 +1,9 @@
+[package]
+name = "retroism-95"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+crabshell = "0.16.2"
+serde = { version = "1", features = ["derive"] }

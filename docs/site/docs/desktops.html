@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Base desktops | Crabshell docs</title>
+    <meta
+      name="description"
+      content="Six complete Hyprland desktop shells ready to copy, install and run with Crabshell: Rime, Caelestia Ink, Glyph Dots, Notch Island, Retroism 95 and Zenities Pixel."
+    />
+    <script>
+      try {
+        var t = localStorage.getItem("crabshell:theme");
+        if (t === "light" || t === "dark")
+          document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+    <link rel="icon" href="../logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../site.css" />
+    <script src="../site.js" defer></script>
+  </head>
+  <body class="docs">
+    <header class="bar">
+      <a class="brand" href="../index.html"
+        ><img src="../logo.svg" alt="" width="20" height="20" />crabshell</a
+      >
+      <a class="ws" href="../docs/index.html">Docs</a>
+    </header>
+    <main>
+      <article>
+        <h1>Base desktops</h1>
+        <p class="lede">
+          Six complete Hyprland desktop shells under <code>desktops/</code> in
+          the repository. Copy one into <code>~/.config/crabshell</code> and run
+          it out of the box, or use it as a starting point for your own shell.
+        </p>
+
+        <h2 id="use-one">Copy, install and run</h2>
+        <p>
+          Install <code>crabshell-cli</code>, clone the repository, and install
+          any desktop with <a href="cli.html#use"><code>crabshell use</code></a
+          >:
+        </p>
+        <pre><code class="sh">$ cargo install --locked crabshell-cli
+$ git clone --depth 1 https://github.com/w0x7y/crabshell
+$ crabshell use crabshell/desktops/rime
+$ crabshell run</code></pre>
+        <p>
+          Replace <code>rime</code> with <code>caelestia-ink</code>,
+          <code>glyph-dots</code>, <code>notch-island</code>,
+          <code>retroism-95</code> or <code>zenities-pixel</code>.
+        </p>
+        <ul>
+          <li>
+            <strong>Copy manually:</strong>
+            <code>cp -r crabshell/desktops/rime ~/.config/crabshell</code> and
+            then run <code>crabshell run</code> (back up any existing config
+            first).
+          </li>
+          <li>
+            <strong>Switch live:</strong> while <code>crabshell run</code> is
+            running, <code>crabshell use crabshell/desktops/&lt;name&gt;</code>
+            backs up your current config, copies the new one in, builds it, and
+            swaps it without leaving the screen blank.
+            <code>crabshell use --restore</code> puts your previous config back.
+          </li>
+          <li>
+            <strong>Preview safely:</strong>
+            <code>crabshell preview crabshell/desktops/&lt;name&gt;</code>
+            renders a screenshot in a private headless compositor without
+            touching your live session.
+          </li>
+          <li>
+            <strong>Optional setup:</strong> run
+            <code>sudo crabshell setup lock</code> for the PAM lock screen,
+            <code>sudo crabshell setup greeter</code> for greeter wallpaper
+            sharing, and install <code>grim</code>, <code>slurp</code> and
+            <code>wl-copy</code> for screenshots. Weather starts as
+            <code>UNSET</code> in every desktop until you set a city in the UI
+            or with <code>crabshell ipc weather set &lt;city&gt;</code>.
+          </li>
+        </ul>
+
+        <h2 id="overview">The six desktops</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Desktop</th>
+              <th>Style</th>
+              <th>Renderer</th>
+              <th>Highlights</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><a href="#rime">rime</a></td>
+              <td>Frosted-glass floating top islands</td>
+              <td>GPU</td>
+              <td>
+                Dark/light variants, slanted wallpaper picker, inline math + CSS
+                colors
+              </td>
+            </tr>
+            <tr>
+              <td><a href="#caelestia-ink">caelestia-ink</a></td>
+              <td>Warm ink-on-paper frame and side bar</td>
+              <td>GPU</td>
+              <td>
+                Concave drawer fillets, hot screen edges, stacked vertical clock
+              </td>
+            </tr>
+            <tr>
+              <td><a href="#glyph-dots">glyph-dots</a></td>
+              <td>Monochrome dot-matrix</td>
+              <td>CPU</td>
+              <td>
+                Dot-matrix clock ripple, circular gauges, A-Z dotted app
+                launcher
+              </td>
+            </tr>
+            <tr>
+              <td><a href="#notch-island">notch-island</a></td>
+              <td>Top-center Dynamic Island notch</td>
+              <td>CPU</td>
+              <td>
+                Single morphing island, lazy panes, live Alt+Tab thumbnails,
+                Status/Tray tab
+              </td>
+            </tr>
+            <tr>
+              <td><a href="#retroism-95">retroism-95</a></td>
+              <td>Late-1990s beveled silver taskbar</td>
+              <td>CPU</td>
+              <td>
+                Instant popups, cascading Start menu, draggable dialogs, four
+                color schemes
+              </td>
+            </tr>
+            <tr>
+              <td><a href="#zenities-pixel">zenities-pixel</a></td>
+              <td>Compact pixel-art bar and panels</td>
+              <td>CPU</td>
+              <td>
+                Hand-drawn 7x7 pixel icons, stepped-frame motion, Departure Mono
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h2 id="rime">rime</h2>
+        <figure class="shot">
+          <img
+            src="../img/desktop-rime.jpg"
+            width="960"
+            height="540"
+            alt="Rime desktop showing floating top islands and the translucent dashboard panel."
+          />
+        </figure>
+        <p>
+          Frosted-glass floating islands along the top of every monitor, with
+          dark (<code>rime</code>) and light (<code>rime-frost</code>) palettes.
+          Includes a dashboard, control center, launcher with inline math, CSS
+          color preview and clipboard history, notification center, slanted
+          wallpaper picker reading <code>~/Pictures/Wallpapers</code>, live
+          Alt+Tab switcher, OSD, polkit/Bluetooth agents, and PAM lock screen.
+          Uses <code>Maple Mono NF</code> (or another Nerd Font) and Hyprland
+          blur rules documented in
+          <a href="https://github.com/w0x7y/crabshell/tree/main/desktops/rime"
+            ><code>desktops/rime</code></a
+          >.
+        </p>
+
+        <h2 id="caelestia-ink">caelestia-ink</h2>
+        <figure class="shot">
+          <img
+            src="../img/desktop-caelestia-ink.jpg"
+            width="960"
+            height="540"
+            alt="Caelestia Ink desktop showing the cream paper frame, left vertical bar with stacked clock, and open dashboard drawer."
+          />
+        </figure>
+        <p>
+          A warm ink-on-paper frame around the display with a slim left vertical
+          bar (stacked hour-over-minute clock, workspace dots, tray, status
+          pill) and drawers that grow out of the screen edges with concave
+          fillets on hover or keybind. Bundles its fonts and wallpapers.
+          <a
+            href="https://github.com/w0x7y/crabshell/tree/main/desktops/caelestia-ink"
+            >Browse <code>desktops/caelestia-ink</code></a
+          >.
+        </p>
+
+        <h2 id="glyph-dots">glyph-dots</h2>
+        <figure class="shot">
+          <img
+            src="../img/desktop-glyph-dots.jpg"
+            width="960"
+            height="540"
+            alt="Glyph Dots desktop showing the monochrome top bar and sliding dot-matrix left control menu."
+          />
+        </figure>
+        <p>
+          A monochrome dot-matrix shell inspired by Nothing OS. Features a slim
+          top bar, a sliding left dashboard with a rippling dot-matrix clock,
+          weather/date/GPU gauges, audio spectrum and system graphs, a right
+          quick-settings panel, and an A-Z dotted app and clipboard launcher.
+          Draws entirely on the CPU renderer with bundled fonts.
+          <a
+            href="https://github.com/w0x7y/crabshell/tree/main/desktops/glyph-dots"
+            >Browse <code>desktops/glyph-dots</code></a
+          >.
+        </p>
+
+        <h2 id="notch-island">notch-island</h2>
+        <figure class="shot">
+          <img
+            src="../img/desktop-notch-island.jpg"
+            width="960"
+            height="540"
+            alt="Notch Island desktop showing rounded screen corners and the top-center black island expanded to the calendar view."
+          />
+        </figure>
+        <p>
+          Rounded screen corners and a single black Dynamic Island notch at the
+          top center of the primary monitor. Every menu opens out of the same
+          spring-driven shape: launcher with calculator and clipboard history,
+          media player, quick controls with lazy Wi-Fi/Bluetooth/sound panes,
+          notifications, calendar and weather, a Status/Tray tab, wallpaper
+          switcher, live Alt+Tab switcher, and power menu. CPU renderer with
+          bundled fonts and wallpapers.
+          <a
+            href="https://github.com/w0x7y/crabshell/tree/main/desktops/notch-island"
+            >Browse <code>desktops/notch-island</code></a
+          >.
+        </p>
+
+        <h2 id="retroism-95">retroism-95</h2>
+        <figure class="shot">
+          <img
+            src="../img/desktop-retroism-95.jpg"
+            width="960"
+            height="540"
+            alt="Retroism 95 desktop showing the silver beveled taskbar, desktop icons, pixel lake wallpaper, and open Start menu."
+          />
+        </figure>
+        <p>
+          A late-1990s beveled desktop with a top taskbar, cascading Start menu,
+          desktop icons, tray dashboard, separate instant Run and Clipboard
+          dialogs, and draggable floating windows for Your Computer, Settings
+          (Silver, Platinum, Cherry and Sand color schemes), and Control Panel.
+          CPU renderer with bundled pixel font and wallpaper; see its README for
+          optional Hyprland <code>no_anim</code> rules so every popup and dialog
+          opens instantly.
+          <a
+            href="https://github.com/w0x7y/crabshell/tree/main/desktops/retroism-95"
+            >Browse <code>desktops/retroism-95</code></a
+          >.
+        </p>
+
+        <h2 id="zenities-pixel">zenities-pixel</h2>
+        <figure class="shot">
+          <img
+            src="../img/desktop-zenities-pixel.jpg"
+            width="960"
+            height="540"
+            alt="Zenities Pixel desktop showing the compact pixel-art top bar and stepped-motion control center panel."
+          />
+        </figure>
+        <p>
+          A compact pixel-art desktop using bundled <code>Departure Mono</code>,
+          7x7 hand-drawn pixel icons, a block audio equalizer, and four-step
+          sprite-style panel drops. Includes launcher with calculator,
+          clipboard, control center, system monitor, music player, calendar with
+          weather, notifications, live Alt+Tab switcher, pixelated wallpaper
+          picker, and PAM lock screen, all on the CPU renderer.
+          <a
+            href="https://github.com/w0x7y/crabshell/tree/main/desktops/zenities-pixel"
+            >Browse <code>desktops/zenities-pixel</code></a
+          >.
+        </p>
+
+        <h2 id="keybinds">Shared Hyprland keybinds</h2>
+        <p>
+          Every base desktop answers the same <code>shell</code> IPC commands,
+          so one set of binds in <code>~/.config/hypr/hyprland.lua</code>
+          (Hyprland 0.57+) works across all six:
+        </p>
+        <pre><code class="lua">local crab = "crabshell ipc "
+
+hl.bind("SUPER + Space",     hl.dsp.exec_cmd(crab .. "shell launcher apps"))
+hl.bind("SUPER + V",         hl.dsp.exec_cmd(crab .. "shell launcher clip"))
+hl.bind("SUPER + A",         hl.dsp.exec_cmd(crab .. "shell toggle dash"))
+hl.bind("SUPER + Z",         hl.dsp.exec_cmd(crab .. "shell toggle cc"))
+hl.bind("SUPER + N",         hl.dsp.exec_cmd(crab .. "shell toggle notifs"))
+hl.bind("SUPER + SHIFT + W", hl.dsp.exec_cmd(crab .. "shell toggle picker"))
+hl.bind("SUPER + Escape",    hl.dsp.exec_cmd(crab .. "lock lock"))
+hl.bind("ALT + Tab",         hl.dsp.exec_cmd(crab .. "shell switcher next"))
+hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd(crab .. "shell switcher prev"))</code></pre>
+        <p>
+          On Hyprland 0.56 and older, bind the same commands in
+          <code>~/.config/hypr/hyprland.conf</code> with
+          <code
+            >bind = SUPER, Space, exec, crabshell ipc shell launcher apps</code
+          >.
+        </p>
+      </article>
+    </main>
+  </body>
+</html>

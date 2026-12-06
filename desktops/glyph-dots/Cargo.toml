@@ -1,0 +1,8 @@
+[package]
+name = "glyph-dots"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+crabshell = "0.16.2"

@@ -280,12 +280,17 @@
           <code>crabshell run</code> rebuilds and swaps the shell as it does on
           a save, and <code>use</code> waits for it and says how it went.
         </p>
-        <pre><code class="sh">$ crabshell use ~/src/aether
-crabshell: switched to /home/me/src/aether; the config you had is in /home/me/.local/state/crabshell/backups/20261204-153012; waiting for `crabshell run` (process 4242) to build it and reload
-crabshell: switched to /home/me/src/aether; the shell runs it now
+        <pre><code class="sh">$ crabshell use crabshell/desktops/rime
+crabshell: switched to /home/me/crabshell/desktops/rime; the config you had is in /home/me/.local/state/crabshell/backups/20261204-153012; waiting for `crabshell run` (process 4242) to build it and reload
+crabshell: switched to /home/me/crabshell/desktops/rime; the shell runs it now
 $ crabshell use --list
 /home/me/.local/state/crabshell/backups/20261204-153012
 $ crabshell use --restore</code></pre>
+        <p>
+          This is also the fastest way to install or try any of the six
+          <a href="desktops.html">base desktops</a> under
+          <code>desktops/</code>.
+        </p>
         <p>
           <code>target/</code> and <code>.git/</code> stay where they are.
           <code>use</code> copies only what the config builds from:

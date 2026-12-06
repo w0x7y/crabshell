@@ -139,6 +139,7 @@
       [
         ["docs/index.html", "Overview"],
         ["docs/install.html", "Install and run"],
+        ["docs/desktops.html", "Base desktops"],
         ["docs/first-bar.html", "Your first bar"],
         ["docs/examples.html", "Examples"],
       ],

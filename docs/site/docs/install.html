@@ -133,6 +133,24 @@ $ crabshell run</code></pre>
           <code>XDG_CONFIG_HOME</code> and <code>XDG_CACHE_HOME</code> move both
           directories.
         </p>
+        <h2 id="base-desktops">Or start from a base desktop</h2>
+        <p>
+          If you want a full Hyprland desktop shell instead of a minimal bar,
+          the repository includes six complete base desktops under
+          <code>desktops/</code>: <code>rime</code>, <code>caelestia-ink</code>,
+          <code>glyph-dots</code>, <code>notch-island</code>,
+          <code>retroism-95</code> and <code>zenities-pixel</code>.
+        </p>
+        <pre><code class="sh">$ git clone --depth 1 https://github.com/w0x7y/crabshell
+$ crabshell use crabshell/desktops/rime
+$ crabshell run</code></pre>
+        <p>
+          Swap <code>rime</code> for any of the six names, or copy
+          <code>desktops/&lt;name&gt;</code> directly into
+          <code>~/.config/crabshell</code>. See
+          <a href="desktops.html">Base desktops</a> for screenshots, shared
+          keybinds and optional Hyprland rules.
+        </p>
         <h2 id="edit">Edit it while it runs</h2>
         <p>
           Leave <code>crabshell run</code> running and change

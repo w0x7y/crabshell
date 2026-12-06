@@ -10,6 +10,14 @@ members = [
     "crates/crabshell",
     "crates/crabshell-cli",
 ]
+exclude = [
+    "desktops/caelestia-ink",
+    "desktops/glyph-dots",
+    "desktops/notch-island",
+    "desktops/retroism-95",
+    "desktops/rime",
+    "desktops/zenities-pixel",
+]
 
 [workspace.package]
 version = "0.16.2"

@@ -28,6 +28,27 @@ crabshell run
 
 to start it with sway, add `exec ~/.cargo/bin/crabshell run` to your sway config; hyprland takes `exec-once` (from 0.57, `hl.exec_cmd` inside `hl.on("hyprland.start", ...)`), and niri takes `spawn-sh-at-startup "~/.cargo/bin/crabshell run"` (from niri 25.08; `spawn-at-startup` passes its arguments without a shell, so it doesn't expand `~`). `cargo` has to be on the `PATH` your session starts with
 
+### base desktops
+
+six complete, ready-to-run hyprland desktop shells live in [desktops/](desktops/) so you don't have to start from an empty bar:
+
+~ [rime](desktops/rime/), frosted-glass floating top islands with dark and light variants, slanted wallpaper picker, launcher, control center, notifications and lock screen (gpu)\
+~ [caelestia-ink](desktops/caelestia-ink/), warm ink-on-paper frame with a left vertical bar, stacked clock, concave drawer fillets and hot screen edges (gpu)\
+~ [glyph-dots](desktops/glyph-dots/), monochrome dot-matrix bar, sliding left control dashboard and a-z dotted app launcher (cpu)\
+~ [notch-island](desktops/notch-island/), top-center dynamic island notch that morphs into every view with lazy panes and live alt+tab previews (cpu)\
+~ [retroism-95](desktops/retroism-95/), late-1990s beveled silver taskbar, cascading start menu, instant popups, draggable floating dialogs and four color schemes (cpu)\
+~ [zenities-pixel](desktops/zenities-pixel/), compact pixel-art bar and stepped-motion panels with departure mono and hand-drawn 7x7 icons (cpu)
+
+to install and run one (or swap between them while `crabshell run` is running):
+
+```sh
+git clone --depth 1 https://github.com/w0x7y/crabshell
+crabshell use crabshell/desktops/rime
+crabshell run
+```
+
+replace `rime` with any desktop name above, or copy `desktops/<name>` straight to `~/.config/crabshell`. `crabshell use --restore` puts your previous config back, and all six answer the same `shell` ipc keybinds; see [desktops/README.md](desktops/README.md) and [the base desktops page](docs/site/docs/desktops.html) for screenshots, binds and optional hyprland rules
+
 ### edit it
 
 change `~/.config/crabshell/src/main.rs` while `crabshell run` runs. each save rebuilds it and swaps the bar in about a second (or waits until unlock if the session is locked). if the edit doesn't build, the old bar stays and the error shows in the terminal and a notification. a crashing bar restarts, and after three quick crashes `crabshell run` goes back to the last build that worked. `crabshell check` checks a config without running it. for colors, fonts and spacing that update live with no rebuild at all, load a json theme through `cx.json_file` (see the `theme` example)
@@ -119,6 +140,7 @@ on headless sway with one 1920×1080 output, the counter example uses 20.6 MiB a
 ~ [crabshell-wayland](crates/crabshell-wayland/), the event loop, windows, input and monitors\
 ~ [crabshell-services](crates/crabshell-services/), workspaces, audio, the tray, d-bus services, programs, files and logins\
 ~ [crabshell-cli](crates/crabshell-cli/), the `crabshell` command: `init`, `check`, `ipc`, `use`, `preview`, `measure`, `setup` and `run`\
+~ [desktops](desktops/), six complete hyprland base desktops (`rime`, `caelestia-ink`, `glyph-dots`, `notch-island`, `retroism-95`, `zenities-pixel`) ready to copy or install with `crabshell use`\
 ~ [spike](spike/) and [baseline](baseline/), the phase 0 prototype and the quickshell bar it was measured against
 
 ### development
