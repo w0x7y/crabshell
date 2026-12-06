@@ -26,7 +26,7 @@ crabshell run
 
 `init` writes a cargo project to `~/.config/crabshell` and never overwrites one. pass `--template hyprland`, `--template niri` or `--template minimal` if you aren't on sway (the default is `sway`), and `--path <clone>` to build against a clone of this repository instead. prebuilt linux binaries for `crabshell` are attached to each github release, and a nix flake (`flake.nix`) and aur `PKGBUILD` live in the repo; see [packaging/README.md](packaging/README.md). the first run compiles the toolkit, which takes a few minutes, then a bar shows up at the top of every monitor with your workspaces, the tray, the volume and the clock. stop any other bar first
 
-to start it with sway, add `exec ~/.cargo/bin/crabshell run` to your sway config; hyprland takes `exec-once` (from 0.57, `hl.exec_cmd` inside `hl.on("hyprland.start", ...)`), and niri takes `spawn-at-startup`. `cargo` has to be on the `PATH` your session starts with
+to start it with sway, add `exec ~/.cargo/bin/crabshell run` to your sway config; hyprland takes `exec-once` (from 0.57, `hl.exec_cmd` inside `hl.on("hyprland.start", ...)`), and niri takes `spawn-sh-at-startup "~/.cargo/bin/crabshell run"` (from niri 25.08; `spawn-at-startup` passes its arguments without a shell, so it doesn't expand `~`). `cargo` has to be on the `PATH` your session starts with
 
 ### edit it
 
@@ -82,12 +82,12 @@ every widget property takes a value or a closure. a closure runs again when a si
 
 a still bar uses about 23 MiB and wakes once a minute for its clock. these cost far more, and [what costs memory and cpu](docs/site/docs/performance.html) has the rest
 
-~ the gpu renderer holds about 53 MiB on an amd integrated gpu and, with nvidia's driver, about 180 MiB drawing a 1080p wallpaper in a test (a whole shell held 350–490 MiB before 0.16), even idle, against about 20 MiB on the cpu, and nvidia's driver wakes the shell about 4 times a second. give it only the window that needs it, like `.renderer(RenderBackend::Gpu)` on a wallpaper picker: the device opens on a thread of its own with that window, which draws on the cpu until it is ready, and closes with it, leaving about 80 MiB behind\
+~ the gpu renderer holds about 53 MiB on an amd integrated gpu and, with nvidia's driver, about 180 MiB at its peak drawing a 1080p wallpaper in a test (350–490 MiB before 0.16), against about 20 MiB on the cpu, and nvidia's driver wakes the shell about 4 times a second. give it only the window that needs it, like `.renderer(RenderBackend::Gpu)` on a wallpaper picker: the device opens on a thread of its own with that window, which draws on the cpu until it is ready, and closes with it, leaving 84 to 95 MiB behind\
 ~ a full-screen animated shader at 20–30 fps took 7–18% of a core, on top of the gpu renderer's memory\
 ~ a 1080p video wallpaper at 24 fps took about 90% of a core, and its ffmpeg held 540 MiB. use still images for wallpapers\
 ~ a screen-sized canvas whose whole drawing changes every frame repaints the whole screen: nine wide strokes around a 1080p screen take 11 ms a frame at scale 1 and 33 ms at scale 2 on the cpu. one that changes in one place, like a drawer opening, repaints only there\
 ~ while anything animates, the shell draws once per frame of the fastest monitor, 144 times a second at 144 hz\
-~ an 8K wallpaper (7680×4320) shows, halved as it decodes, but a png, jpeg or webp over 16384 pixels a side or a file over 32 MiB is refused, and a jpeg past about 33.5 million pixels too: it is decoded whole first. gifs keep 8192 pixels a side and 24 million pixels
+~ an 8K wallpaper (7680×4320) shows, halved as it decodes, but a png, jpeg or webp over 16384 pixels a side or a file over 32 MiB is refused. a jpeg or webp decodes whole before it shrinks, so one whose decoded picture passes 96 MiB (about 33.5 million pixels at 3 bytes a pixel) is refused too. gifs keep 8192 pixels a side and 24 million pixels
 
 some things it can't do, from [known limits](docs/site/docs/limits.html)
 
@@ -96,7 +96,7 @@ some things it can't do, from [known limits](docs/site/docs/limits.html)
 ~ key releases reach only a window holding the keyboard, and a compositor bind on alt+tab takes the tab before the shell sees it\
 ~ on hyprland, a hot edge that appears under a still pointer waits for the pointer to move\
 ~ `cx.hyprland().focus_window`, global shortcuts and closing a panel by clicking outside it work on hyprland only\
-~ a shell can't move other programs' windows, so workspace animations are the compositor's, and hyprland and sway don't minimize\
+~ a shell can't move other programs' windows, so the compositor animates workspace switches (crabshell draws none), and hyprland and sway don't minimize\
 ~ `crabshell preview` and `crabshell measure` need sway, or labwc and wlr-randr, plus dbus-daemon, and preview grim, even on hyprland\
 ~ the test suites run on sway and labwc; hyprland (0.42 and later) and niri are checked by hand
 
@@ -108,7 +108,7 @@ some things it can't do, from [known limits](docs/site/docs/limits.html)
 
 ### numbers
 
-on headless sway with one 1920×1080 output, the counter example uses 20.0 MiB and draws its first frame in 12.6 ms, and the v0.1 bar uses 22.8 MiB. neither wakes while idle, except the bar's clock once a minute. on a 1280×720 output, a reload rebuilds a one-line edit in 1.0 s and never leaves the screen without a bar. quickshell drawing the [phase 0 test bar](spike/RESULTS.md) used 125 MiB and took 219 ms to its first frame. the [design doc](docs/design.md#performance-targets) has the latest numbers
+on headless sway with one 1920×1080 output, the counter example uses 20.6 MiB and draws its first frame in 12.9 ms, and the v0.1 bar uses 23.4 MiB, 19% of quickshell's 125.2 MiB. neither wakes while idle, except the bar's clock once a minute. a reload rebuilds a one-line edit in 1.0 s and never leaves the screen without a bar (112 screenshots through reloads). quickshell drawing the [phase 0 test bar](spike/RESULTS.md) used 125 MiB and took 219 ms to its first frame. the [design doc](docs/design.md#performance-targets) has the latest numbers
 
 ### crates
 

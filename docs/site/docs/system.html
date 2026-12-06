@@ -363,7 +363,7 @@ Text::new(move || clipboard.text().get().unwrap_or_default())</code></pre>
           keyboard, and <code>set_text(text)</code> copies.
           <code>history()</code> keeps copies from its first call, newest first:
           text, or an image as a file an <code>Image</code> can show, at most
-          100 entries. <code>copy(id)</code> puts one back,
+          100 entries and 32 MiB. <code>copy(id)</code> puts one back,
           <code>remove(id)</code> and <code>clear_history()</code> forget. A
           password manager's copy is never shown or kept.
         </p>
@@ -426,10 +426,10 @@ let open = cx.session_state(&amp;format!("drawer open on {}", output.name()), fa
           <code>cx.saved_state(key, default)</code> works the same way, but
           keeps its values on disk, in
           <code>$XDG_STATE_HOME/&lt;name&gt;/state.json</code>
-          (<code>~/.local/state</code> without it), where
-          <code>&lt;name&gt;</code> is your config crate's name, the shell
-          program's file name. Use it for settings a user picks, such as a theme
-          or a wallpaper.
+          (<code>~/.local/state</code> when it is unset or not an absolute
+          path), where <code>&lt;name&gt;</code> is your config crate's name,
+          the shell program's file name. Use it for settings a user picks, such
+          as a theme or a wallpaper.
         </p>
         <pre><code class="rs">let dark = cx.saved_state("dark", true);
 Button::new(Text::new(move || if dark.get() { "dark" } else { "light" }.to_string()))
@@ -577,8 +577,9 @@ Row::new().style(move || Style::new().background(accent.get()))</code></pre>
         <p>
           <code>cx.exit(code)</code> stops the programs the config started,
           removes the IPC socket and exits with that status. Under
-          <code>crabshell run</code>, 0 ends the supervisor too, and any status
-          except 0 and 2 starts the shell again.
+          <code>crabshell run</code>, 0 and 2
+          (<code>crabshell::EXIT_NO_COMPOSITOR</code>) end the supervisor too,
+          and any other status or a signal starts the shell again.
         </p>
         <h2 id="icon-theme">The icon theme</h2>
         <p>

@@ -318,13 +318,13 @@ $ crabshell use --restore</code></pre>
         <p>
           <code>crabshell preview</code> shows you a config without touching
           your session. It builds the config, starts it in a headless Sway of
-          its own with a private session bus, and saves a PNG of the screen once
-          the shell says it is ready. Each <code>--ipc</code> calls one of the
-          shell's <code>cx.ipc</code> functions and saves another screenshot, so
-          panels that open on a call can be seen too. It takes a target, a
-          function and any arguments after them, as
-          <code>crabshell ipc</code> does, up to the next option that starts
-          with <code>--</code>.
+          its own (labwc when Sway isn't installed) with a private session bus,
+          and saves a PNG of the screen once the shell says it is ready. Each
+          <code>--ipc</code> calls one of the shell's
+          <code>cx.ipc</code> functions and saves another screenshot, so panels
+          that open on a call can be seen too. It takes a target, a function and
+          any arguments after them, as <code>crabshell ipc</code> does, up to
+          the next option that starts with <code>--</code>.
         </p>
         <pre><code class="sh">$ crabshell preview ~/src/aether --size 2560x1440 --scale 1.5 \
     --output aether.png --ipc panel open music --ipc launcher toggle
@@ -363,7 +363,10 @@ idle: 1 wakeup (2 context switches) in 60 s; counted from 61.0 s after the start
 memory: 7572 KiB (7.4 MiB) resident 121 s after the start
 Crabshell's own bar draws its first frame within 100 ms, stays under 30 MiB and wakes only for a clock's once-a-minute tick.</code></pre>
         <p>
-          It counts nothing in the shell's first minute, since in the private
+          The sample is from one run. Its memory is VmRSS, which drops when the
+          kernel drops file pages, so it can read well under the steady size in
+          <a href="performance.html#baseline">the performance page</a>. It
+          counts nothing in the shell's first minute, since in the private
           session a service that finds no server, such as audio, tries again for
           that long, and then waits for the shell to rest for a second. A wakeup
           is any tenth of a second in which one of the shell's threads ran. A

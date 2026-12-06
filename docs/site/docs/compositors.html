@@ -391,8 +391,9 @@ let toplevels = hyprland.toplevels();</code></pre>
           empty, which is logged once.
         </p>
         <p>
-          The compositor animates a workspace switch, not Crabshell. On Hyprland
-          that is
+          Crabshell draws no workspace switch animation; the compositor animates
+          a switch, and Sway doesn't animate one. On Hyprland the animation is
+          set in its config, as
           <code>animation = workspaces, 1, 6, default, slide</code>, or under a
           Lua config
           <code
@@ -535,8 +536,8 @@ Row::new().children_keyed(
           <code>close</code>, <code>set_maximized(id, bool)</code>,
           <code>set_minimized(id, bool)</code> and
           <code>set_fullscreen(id, bool)</code>. Hyprland and Sway ignore
-          <code>set_minimized</code>, and no compositor lets the shell move
-          another program's window: workspace animations are the compositor's.
+          <code>set_minimized</code>. No compositor lets the shell move another
+          program's window, so only the compositor animates a workspace switch.
           <a href="limits.html#compositors">Known limits</a> says what to do
           instead.
         </p>

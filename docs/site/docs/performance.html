@@ -51,11 +51,11 @@
           <tbody>
             <tr>
               <td>The counter example</td>
-              <td>20.0 MiB</td>
+              <td>20.6 MiB</td>
             </tr>
             <tr>
               <td>The v0.1 bar: workspaces, tray, volume and clock</td>
-              <td>22.8 MiB</td>
+              <td>23.4 MiB</td>
             </tr>
             <tr>
               <td>The dashboard example over a 1080p wallpaper</td>
@@ -78,16 +78,18 @@
           times a minute, from the driver's <code>[vkps] Update</code>
           thread; the same config with only its
           <a href="windows.html#wall-picker"><code>WallPicker</code></a> on the
-          GPU held 17 MiB and woke once a minute while the picker was closed.
-          The picker open held about 260 MiB, and the shell kept about 80 MiB
-          more after it closed. The device opens on a thread of its own each
-          time the picker opens, in 0.15 to 1.3 s, seconds more on a busy
-          machine. The picker's first frame came 7 to 64 ms after it was asked
-          for, 0.3 to 0.4 s the first time, drawn on the CPU until the device
-          was ready, and the shell kept answering within 0.35 s. It pays off
-          only for full-screen effects: a 1080p <code>WallPicker</code> slide
-          repaints the whole window in about 28 ms on the CPU and 4.9 ms on the
-          AMD GPU. Give the GPU only to the window that drops frames, with
+          GPU held 17 MiB and woke once a minute with the picker closed (a
+          2026-12-05 run). The picker open held 255 to 260 MiB; after it closed,
+          the shell held 84 to 95 MiB, against 13.4 MiB before the picker first
+          opened. The device opens on a thread of its own each time the picker
+          opens, and the picker draws on the CPU until it is ready. Its first
+          frame came 7 to 64 ms after it was asked for, 0.3 to 0.4 s the first
+          time, and <code>crabshell ipc</code> calls sent back to back took at
+          most 0.34 s in 15 of 16 opens on a busy machine, with one at 4.4 s
+          under a load average of 67. It pays off only for full-screen effects:
+          a 1080p <code>WallPicker</code> slide repaints the whole window in
+          about 28 ms on the CPU and 4.9 ms on the AMD GPU. Give the GPU only to
+          the window that drops frames, with
           <code>.renderer(RenderBackend::Gpu)</code>.
         </p>
         <h2 id="shaders">Shaders</h2>
@@ -237,9 +239,7 @@
           name and
           <a href="services.html#notification-window"
             ><code>cx.notification_toplevel</code></a
-          >, which use them. With 48 entries the read took 3 to 4 ms and about 1
-          MiB, measured the way the table above was. A config that never calls
-          any of them pays nothing.
+          >, which use them. A config that never calls any of them pays nothing.
         </p>
         <h2 id="motion">Animation</h2>
         <p>
@@ -257,9 +257,8 @@
             Move with <code>translate</code>, <code>scale</code> and
             <code>rotate</code>. Animating a <code>width</code> lays the window
             out every frame, which costs more the more widgets show: a drawer
-            resizing beside a bar and a dashboard took about 0.1 ms of layout a
-            frame, against 0.06 ms sliding. Hidden widgets cost a layout
-            nothing.
+            resizing beside a bar and a dashboard lays them out on every frame.
+            Hidden widgets cost a layout nothing.
           </li>
           <li>
             Cap a slow animation with

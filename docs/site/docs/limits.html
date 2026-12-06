@@ -75,11 +75,12 @@
             <code>wlr-foreign-toplevel-management</code> nor
             <code>ext-foreign-toplevel-list</code> can move, resize or transform
             another program's window, so a workspace slide or an overview that
-            moves real windows belongs to the compositor: Hyprland's
-            <code>workspaces</code> animation, or niri's own switch. Sway
-            animates nothing. Over IPC, Sway's <code>move position</code> and
-            Hyprland's dispatchers place a floating window in one jump. A slide
-            faked with
+            moves real windows belongs to the compositor. Crabshell draws no
+            workspace switch animation: Hyprland's
+            <code>workspaces</code> animation and niri's own switch are the
+            compositor's, and Sway animates nothing. Over IPC, Sway's
+            <code>move position</code> and Hyprland's dispatchers place a
+            floating window in one jump. A slide faked with
             <a href="compositors.html#screencopy">live pictures</a> of the
             windows moves pictures over windows that stay where they were.
           </li>
@@ -233,12 +234,13 @@
           </li>
           <li>
             The GPU device opens on a thread of its own when the first window
-            drawn on the GPU is drawn, in 0.15 to 1.3 s on an RTX 3080 Ti,
-            longer on a busy machine. That window draws on the CPU until then,
-            and repaints whole when it moves to the GPU. It closes with the last
-            such window, so a picker that opens and closes pays this each time,
-            and the shell keeps about 80 MiB more after the first close than
-            before the first open.
+            drawn on the GPU is drawn, and opening takes as long as the driver
+            does, longer on a busy machine. That window draws on the CPU until
+            then, and repaints whole when it moves to the GPU. It closes with
+            the last such window, so a picker that opens and closes pays this
+            each time. On an RTX 3080 Ti with NVIDIA's driver, the shell held 84
+            to 95 MiB after the first close, against 13.4 MiB before the first
+            open.
           </li>
           <li>
             <a href="drawing.html#video"><code>Video</code></a> needs
