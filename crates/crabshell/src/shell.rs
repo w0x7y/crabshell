@@ -236,7 +236,7 @@ pub struct Shell {
   cx: Cx,
 }
 
-/// The startup judgement: whether every `per_output` closure panicked for
+/// The startup judgment: whether every `per_output` closure panicked for
 /// the outputs there at startup, and nothing else was made to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Startup {
@@ -433,7 +433,7 @@ impl Shell {
     Ok(())
   }
 
-  /// Moves the startup judgement on: when the first output is listed, asks
+  /// Moves the startup judgment on: when the first output is listed, asks
   /// for a sync, and when it is answered, judges. Popups don't count as
   /// something to show; they open from a window.
   fn judge_startup(&mut self) {
@@ -582,7 +582,7 @@ impl Shell {
   }
 
   /// Says `ready` to the supervisor once every panel shown has drawn a
-  /// frame, or, with none shown, once the startup judgement passed.
+  /// frame, or, with none shown, once the startup judgment passed.
   fn tell_ready(&mut self) {
     if self.said_ready {
       return;

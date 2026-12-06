@@ -46,7 +46,7 @@ pub(crate) enum Command {
 
 /// Whether the shell is ready: every panel it shows has drawn a frame,
 /// and it shows at least one, or it shows none and `started` says the
-/// startup judgement passed, so there is nothing to wait for. `panels`
+/// startup judgment passed, so there is nothing to wait for. `panels`
 /// gives each panel's `(shown, commits)`. One waiting for its output, or
 /// whose settings layer-shell would refuse, isn't shown and doesn't count.
 /// Nor is it ready while `taking_over` the notifications from the shell

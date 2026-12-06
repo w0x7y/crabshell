@@ -1,4 +1,4 @@
-//! The startup judgement against a fake compositor that describes its
+//! The startup judgment against a fake compositor that describes its
 //! second output, `FAKE-2`, a read after the first: the shell judges once
 //! the compositor answers a sync sent when it heard of `FAKE-1`, so a bar
 //! that works only on `FAKE-2` still counts.
@@ -28,7 +28,7 @@ fn start(root: impl FnOnce(&Cx)) -> (Fake, Shell) {
   (fake, shell)
 }
 
-/// Dispatches until the judgement is in, for at most 5 s.
+/// Dispatches until the judgment is in, for at most 5 s.
 fn judge(shell: &mut Shell) -> Startup {
   let deadline = Instant::now() + Duration::from_secs(5);
   loop {
@@ -36,7 +36,7 @@ fn judge(shell: &mut Shell) -> Startup {
       Startup::Waiting | Startup::Syncing(_) => {}
       verdict => return verdict,
     }
-    assert!(Instant::now() < deadline, "no judgement");
+    assert!(Instant::now() < deadline, "no judgment");
     shell
       .dispatch(Some(Duration::from_millis(5)))
       .expect("the connection works");
