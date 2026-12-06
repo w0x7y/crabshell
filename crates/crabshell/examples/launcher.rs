@@ -1,7 +1,8 @@
 //! A launcher: a box in the middle of every monitor that takes the
 //! keyboard, with a search field over the installed apps, best match
-//! first with the letters it matched in bold, and an about window. Type
-//! to search, Up and Down to pick, Enter to launch.
+//! first with the letters it matched in bold, a calculator row for a
+//! query such as `2*(3+4)`, and an about window. Type to search, Up and
+//! Down to pick, Enter to launch, or to copy the calculator's result.
 //!
 //! ```sh
 //! cargo run --release -p crabshell --example launcher
@@ -56,8 +57,12 @@ pub fn launcher(cx: &Cx, output: &Output, about: Signal<bool>) -> PanelWindow {
     shown.get();
     picked.set(0);
   });
-  let launch = move || {
-    if let Some(id) = shown.with(|apps| Some(apps.get(picked.get_untracked())?.id.clone())) {
+  let calculation = cx.memo(move || Calculation::parse(&query.get()));
+  let calculating = move || calculation.with(Option::is_some);
+  let accept = move |cx: &Cx| {
+    if let Some(result) = calculation.get_untracked() {
+      cx.clipboard().set_text(result.text);
+    } else if let Some(id) = shown.with(|apps| Some(apps.get(picked.get_untracked())?.id.clone())) {
       entries.launch(&id);
     }
   };
@@ -88,7 +93,7 @@ pub fn launcher(cx: &Cx, output: &Output, about: Signal<bool>) -> PanelWindow {
               TextInput::new(query)
                 .placeholder("search")
                 .focus(true)
-                .on_accept(move |_, _| launch())
+                .on_accept(move |cx, _| accept(cx))
                 .style(FIELD.width(330.0)),
             )
             .child(
@@ -97,6 +102,15 @@ pub fn launcher(cx: &Cx, output: &Output, about: Signal<bool>) -> PanelWindow {
                 .on_click(move |_| about.set(true)),
             ),
         )
+        .child_when(calculating, move |_| {
+          Text::new(move || {
+            calculation.with(|result| {
+              let result = result.as_ref().map(|result| result.text.as_str());
+              format!("= {}", result.unwrap_or_default())
+            })
+          })
+          .style(PICKED)
+        })
         .child(
           ListView::new(
             move || shown.get(),
@@ -127,7 +141,7 @@ pub fn launcher(cx: &Cx, output: &Output, about: Signal<bool>) -> PanelWindow {
             },
           )
           .row_height(28)
-          .height(280)
+          .height(move || if calculating() { 244 } else { 280 })
           .current(move || Some(picked.get())),
         ),
     )

@@ -264,6 +264,40 @@ let program = entry.command.first().and_then(|path| std::path::Path::new(path).f
 // A terminal app in ghostty.
 let mut run = vec![String::from("ghostty"), String::from("-e")];
 run.extend(entry.command.iter().cloned());</code></pre>
+        <h2 id="calculator">A calculator row</h2>
+        <p>
+          <code>Calculation::parse(query)</code> evaluates what was typed in a
+          launcher's search field, such as <code>2*(3+4)</code> or
+          <code>=0xff+1</code>, and gives <code>None</code> when it isn't math.
+          A leading <code>=</code> forces it; without one, the query needs an
+          operator or a parenthesis, or must be a lone <code>0x</code> or
+          <code>0b</code> number, so typing <code>firefox</code> or
+          <code>2048</code> shows no result. It knows <code>+ - * / % ^</code>,
+          <code>×</code> and <code>÷</code>, <code>15%</code> as a percent,
+          <code>2(3+4)</code> as a product, <code>pi</code>, <code>e</code> and
+          <code>tau</code>, and <code>sqrt</code>, <code>abs</code>,
+          <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>ln</code>,
+          <code>log</code>, <code>log2</code>, <code>floor</code>,
+          <code>ceil</code>, <code>round</code>, <code>min</code>,
+          <code>max</code> and <code>pow</code>. Only a finite result counts.
+        </p>
+        <p>
+          A <code>Calculation</code> has <code>value</code>, the
+          <code>f64</code>; <code>text</code>, the result to show and copy, such
+          as <code>1440</code>, <code>0.3333333333</code> or
+          <code>2.000000e200</code>; <code>expression</code>, the query without
+          its <code>=</code>; and <code>hex</code>, such as
+          <code>Some("0xFF")</code>, for a whole result of hex input or of a
+          query forced with <code>=</code>. The launcher draws the row its own
+          way.
+        </p>
+        <pre><code class="rs">let calculation = cx.memo(move || Calculation::parse(&amp;query.get()));
+// Enter copies the result when there is one.
+TextInput::new(query).on_accept(move |cx, _| {
+  if let Some(result) = calculation.get_untracked() {
+    cx.clipboard().set_text(result.text);
+  }
+})</code></pre>
         <h2 id="files">Files</h2>
         <p><code>cx.file_view(path)</code> follows a text file.</p>
         <pre><code class="rs">let note = cx.file_view("/home/me/notes/today.txt");

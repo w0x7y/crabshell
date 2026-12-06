@@ -6,6 +6,7 @@
 mod fake;
 
 mod apps;
+mod calc;
 mod clipboard;
 mod colors;
 mod control;

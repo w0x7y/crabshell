@@ -53,6 +53,7 @@
 #![warn(missing_docs)]
 
 mod apps;
+mod calc;
 mod clipboard;
 mod colors;
 mod control;
@@ -75,6 +76,7 @@ mod wallpaper;
 #[cfg(test)]
 mod tests;
 
+pub use calc::Calculation;
 pub use clipboard::{Clipboard, ClipboardContent, ClipboardEntry};
 /// The type of an output's `transform`, from
 /// [`cx.outputs()`](ShellExt::outputs). Out of the prelude, beside `Mode`.
@@ -105,8 +107,8 @@ pub use wallpaper::Wallpaper;
 pub mod prelude {
   pub use crate::Wallpaper;
   pub use crate::{
-    Clipboard, ClipboardContent, ClipboardEntry, IntoPanels, IntoWindows, Popover, ShellExt,
-    Toplevels, WindowManager, WindowSwitcher,
+    Calculation, Clipboard, ClipboardContent, ClipboardEntry, IntoPanels, IntoWindows, Popover,
+    ShellExt, Toplevels, WindowManager, WindowSwitcher,
   };
   pub use crabshell_reactive::{Effect, Memo, ReadSignal, Signal, untrack};
   pub use crabshell_services::Locale;
