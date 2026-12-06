@@ -2045,16 +2045,11 @@ impl ShellExt for Cx {
   #[track_caller]
   fn share_wallpaper(&self, path: impl IntoProp<PathBuf>) {
     let at = Location::caller();
-    crate::greeter::share(
-      self,
-      PathBuf::from(crate::greeter::FOLDER),
-      path.into_prop(),
-      at,
-    );
+    crate::greeter::share(self, crate::greeter::folder(), path.into_prop(), at);
   }
 
   fn shared_wallpaper(&self) -> Option<PathBuf> {
-    crate::greeter::shared(std::path::Path::new(crate::greeter::FOLDER))
+    crate::greeter::shared(&crate::greeter::folder())
   }
 
   fn notification_toplevel(&self, notification: &Notification) -> Option<u64> {

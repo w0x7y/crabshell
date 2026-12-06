@@ -389,6 +389,10 @@ fn without_sway_preview_runs_labwc_and_wlr_randr_apart_from_the_desktop() {
   );
   let randr = lines(&home.0.join("randr.env"));
   let shell = lines(&config.join("env"));
+  assert!(
+    shell.contains(&format!("CRABSHELL_GREETER_FOLDER={dir}/greeter")),
+    "{shell:?}"
+  );
   for env in [&randr, &shell] {
     assert!(env.contains(&format!("XDG_RUNTIME_DIR={dir}")), "{env:?}");
     assert!(

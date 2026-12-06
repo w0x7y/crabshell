@@ -16,6 +16,12 @@ use crabshell_ui::{Cx, Prop};
 
 /// The folder `sudo crabshell setup greeter` makes.
 pub(crate) const FOLDER: &str = "/var/cache/crabshell-greeter";
+/// The folder shared through: [`FOLDER`], or `CRABSHELL_GREETER_FOLDER`,
+/// which `crabshell preview` and `measure` point at a folder never made.
+pub(crate) fn folder() -> PathBuf {
+  std::env::var_os("CRABSHELL_GREETER_FOLDER").map_or_else(|| PathBuf::from(FOLDER), PathBuf::from)
+}
+
 /// The link in it naming the picture, `wallpaper.<extension>`.
 const LINK: &str = "wallpaper";
 /// The largest picture copied, the decoders' own cap.

@@ -391,6 +391,8 @@ impl Session {
         "PULSE_SERVER",
         format!("unix:{}", dir.join("no-pulse-server").display()),
       )
+      // A folder never made, so `cx.share_wallpaper` leaves the real greeter's alone.
+      .env("CRABSHELL_GREETER_FOLDER", dir.join("greeter"))
       .env("CRABSHELL_CONTROL", &control)
       .env("GLIBC_TUNABLES", supervise::tunables(None))
       .stdin(Stdio::null())
