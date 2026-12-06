@@ -2,37 +2,46 @@
    orange) for what matters, verdigris for marks and for the crab, and the
    rime theme for code. Square corners. */
 
-/* Departure Mono, on a pixel grid like the crab, for headlines and buttons;
-   Atkinson Hyperlegible Next for reading and its Mono for code. */
+/* Maple Mono NF across the whole site, using the local install when present
+   and falling back to the bundled subsets. */
 @font-face {
-  font-family: "Departure Mono";
-  src: url(fonts/departure-mono.woff2) format("woff2");
+  font-family: "Maple Mono NF";
+  src:
+    local("Maple Mono NF Regular"),
+    local("MapleMono-NF-Regular"),
+    url(fonts/maple-mono-nf-regular.woff2) format("woff2");
+  font-weight: 400;
+  font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url(fonts/atkinson-next.woff2) format("woff2");
-  font-weight: 200 800;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url(fonts/atkinson-next-italic.woff2) format("woff2");
-  font-weight: 200 800;
+  font-family: "Maple Mono NF";
+  src:
+    local("Maple Mono NF Italic"),
+    local("MapleMono-NF-Italic"),
+    url(fonts/maple-mono-nf-italic.woff2) format("woff2");
+  font-weight: 400;
   font-style: italic;
   font-display: swap;
 }
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url(fonts/atkinson-mono.woff2) format("woff2");
-  font-weight: 200 800;
+  font-family: "Maple Mono NF";
+  src:
+    local("Maple Mono NF SemiBold"),
+    local("MapleMono-NF-SemiBold"),
+    url(fonts/maple-mono-nf-semibold.woff2) format("woff2");
+  font-weight: 600;
+  font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url(fonts/atkinson-mono-italic.woff2) format("woff2");
-  font-weight: 200 800;
-  font-style: italic;
+  font-family: "Maple Mono NF";
+  src:
+    local("Maple Mono NF Bold"),
+    local("MapleMono-NF-Bold"),
+    url(fonts/maple-mono-nf-bold.woff2) format("woff2");
+  font-weight: 700;
+  font-style: normal;
   font-display: swap;
 }
 
@@ -72,11 +81,11 @@
   --glass: light-dark(rgb(247 249 251 / 0.88), rgb(26 39 50 / 0.88));
   --glass-edge: light-dark(rgb(19 33 44 / 0.16), rgb(219 229 236 / 0.14));
   --bar-fg: light-dark(#13212c, #dbe5ec);
-  --bar-h: 34px;
-  --sans: "Atkinson Hyperlegible Next", system-ui, sans-serif;
-  --mono:
-    "Atkinson Hyperlegible Mono", ui-monospace, "DejaVu Sans Mono", monospace;
-  --display: "Departure Mono", var(--mono);
+  --bar-h: 50px;
+  --page-w: 1280px;
+  --sans: "Maple Mono NF", ui-monospace, "DejaVu Sans Mono", monospace;
+  --mono: "Maple Mono NF", ui-monospace, "DejaVu Sans Mono", monospace;
+  --display: "Maple Mono NF", ui-monospace, "DejaVu Sans Mono", monospace;
   --gutter: clamp(16px, 4vw, 40px);
 }
 /* The switch's choice. Every color above follows the scheme set here. */
@@ -129,6 +138,7 @@ html {
 }
 html {
   scroll-padding-top: calc(var(--bar-h) + 20px);
+  scrollbar-gutter: stable;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
@@ -138,7 +148,7 @@ body {
   padding-top: var(--bar-h);
   background: var(--steel);
   color: var(--ink);
-  font: 400 16px/1.6 var(--sans);
+  font: 400 15px/1.65 var(--sans);
   overflow-wrap: break-word;
 }
 img {
@@ -187,7 +197,7 @@ pre,
   font-family: var(--mono);
 }
 code {
-  font-size: 0.875em;
+  font-size: 0.92em;
 }
 :not(pre) > code {
   padding: 0.08em 0.3em;
@@ -212,7 +222,7 @@ kbd {
   background: var(--paper);
 }
 .wrap {
-  max-width: 1240px;
+  max-width: var(--page-w);
   margin: 0 auto;
   padding: 0 var(--gutter);
 }
@@ -236,17 +246,24 @@ kbd {
   z-index: 30;
   height: var(--bar-h);
   display: flex;
-  align-items: stretch;
-  gap: 8px;
-  padding: 4px 8px;
+  justify-content: center;
   background: var(--glass);
   -webkit-backdrop-filter: blur(14px) saturate(1.3);
   backdrop-filter: blur(14px) saturate(1.3);
   color: var(--bar-fg);
   border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1;
   white-space: nowrap;
+}
+.bar-inner {
+  width: 100%;
+  max-width: var(--page-w);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 var(--gutter);
 }
 .bar.gone {
   visibility: hidden;
@@ -255,10 +272,11 @@ kbd {
 .bar button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 5px;
   background: none;
   color: inherit;
   font: inherit;
@@ -271,22 +289,23 @@ kbd {
 }
 .bar .ws[aria-current="page"],
 .bar button[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--bar-fg) 16%, transparent);
+  background: color-mix(in srgb, var(--bar-fg) 15%, transparent);
 }
 .bar .brand {
-  padding-left: 2px;
+  margin-left: -10px;
   font-weight: 700;
-  font-size: 15px;
-  letter-spacing: 0.01em;
+  font-size: 16px;
+  letter-spacing: -0.01em;
 }
 /* The logo is the crab's own drawing, too small here for hard pixel edges. */
 .bar .brand :is(img, svg) {
-  width: 33px;
-  height: 22px;
+  width: 37px;
+  height: 24px;
   shape-rendering: auto;
 }
 .bar .workspaces {
   display: flex;
+  align-items: center;
   gap: 4px;
 }
 .bar .spacer {
@@ -297,6 +316,24 @@ kbd {
 }
 .bar .menu-button {
   display: none;
+}
+/* The theme toggle: a single borderless icon button at the right end of the
+   bar, showing a sun in dark mode and a moon in light mode. */
+.bar .theme-toggle {
+  justify-content: center;
+  width: 34px;
+  padding: 0;
+  margin-right: -7px;
+  color: var(--bar-fg);
+}
+.bar .theme-toggle svg {
+  display: none;
+  width: 19px;
+  height: 19px;
+}
+.bar .theme-toggle[data-mode="dark"] .sun,
+.bar .theme-toggle[data-mode="light"] .moon {
+  display: block;
 }
 :where(.bar) :focus-visible {
   outline-color: var(--bar-fg);
@@ -318,7 +355,7 @@ kbd {
   margin: 0 0 6px;
   padding: 0 10px;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ink-2);
 }
 .menu a {
@@ -344,7 +381,7 @@ body.docs main {
   display: grid;
   grid-template-columns: 216px minmax(0, 1fr) 184px;
   column-gap: clamp(24px, 4vw, 56px);
-  max-width: 1280px;
+  max-width: var(--page-w);
   margin: 0 auto;
   padding: 0 var(--gutter);
 }
@@ -377,7 +414,7 @@ body.docs .toc {
 .toc h2 {
   margin-bottom: 8px;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ink-2);
 }
 .toc ul {
@@ -403,14 +440,14 @@ body.docs .toc {
 /* Article text. */
 article h1 {
   font-family: var(--display);
-  font-size: clamp(30px, 4.4vw, 42px);
-  font-weight: 400;
+  font-size: clamp(28px, 4vw, 40px);
+  font-weight: 700;
   letter-spacing: -0.02em;
   margin-bottom: 14px;
 }
 article .lede {
-  font-size: 19px;
-  line-height: 1.5;
+  font-size: 17px;
+  line-height: 1.55;
   color: var(--ink-2);
   max-width: 56ch;
   margin-bottom: 1.6em;
@@ -420,17 +457,17 @@ article .lede + h2 {
 }
 article h2 {
   font-family: var(--display);
-  font-size: 26px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   margin: 2.2em 0 0.6em;
   padding-top: 0.9em;
   border-top: 1px solid var(--line);
 }
 article h3 {
   font-family: var(--display);
-  font-size: 18.5px;
-  font-weight: 400;
+  font-size: 18px;
+  font-weight: 600;
   margin: 1.9em 0 0.5em;
 }
 article h4 {
@@ -574,7 +611,7 @@ td {
   vertical-align: top;
 }
 th {
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ink-2);
   white-space: nowrap;
 }
@@ -609,7 +646,7 @@ td:first-child code {
 }
 .pager a {
   text-decoration: none;
-  font-weight: 650;
+  font-weight: 600;
 }
 .pager span {
   display: block;
@@ -714,7 +751,7 @@ td:first-child code {
   border: 1px solid var(--rust);
   background: var(--rust);
   color: var(--steel);
-  font: 400 15.5px/1.2 var(--display);
+  font: 600 14.5px/1.2 var(--display);
   text-decoration: none;
   cursor: pointer;
 }
@@ -770,18 +807,18 @@ td:first-child code {
 }
 .hero h1 {
   font-family: var(--display);
-  font-size: clamp(32px, 4.4vw, 56px);
-  font-weight: 400;
-  line-height: 1.02;
-  letter-spacing: -0.02em;
+  font-size: clamp(30px, 4vw, 50px);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
   margin-bottom: 24px;
 }
 .hero h1 span {
   display: block;
 }
 .hero .lede {
-  font-size: 19px;
-  line-height: 1.5;
+  font-size: 17px;
+  line-height: 1.55;
   margin-bottom: 24px;
 }
 .hero .install {
@@ -987,66 +1024,20 @@ td:first-child code {
   padding: 14px 10px 0;
 }
 
-/* The theme switch: a small panel of its own on the right edge of the
-   screen, sun above moon, with a block that slides to the one in use. */
-.theme-switch {
-  position: fixed;
-  top: calc(50% - 39px);
-  right: 0;
-  z-index: 28;
-  display: grid;
-  gap: 4px;
-  padding: 5px;
-  border: 1px solid var(--glass-edge);
-  border-right: 0;
-  border-radius: 10px 0 0 10px;
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(14px) saturate(1.3);
-  backdrop-filter: blur(14px) saturate(1.3);
-  color: var(--ink-2);
-  cursor: pointer;
-}
-.theme-switch::before {
-  content: "";
-  position: absolute;
-  top: 5px;
-  left: 5px;
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  background: var(--rust);
-  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.theme-switch svg {
-  position: relative;
-  display: block;
-  width: 18px;
-  height: 18px;
-  margin: 6px;
-  fill: currentColor;
-}
-.theme-switch[aria-checked="false"] .sun,
-.theme-switch[aria-checked="true"] .moon {
-  color: var(--steel);
-}
-.theme-switch[aria-checked="true"]::before {
-  transform: translateY(34px);
-}
-
 .band {
   padding: 72px 0;
   border-top: 1px solid var(--line);
 }
 .band h2 {
   font-family: var(--display);
-  font-size: clamp(26px, 3.4vw, 38px);
-  font-weight: 400;
+  font-size: clamp(24px, 3.2vw, 34px);
+  font-weight: 700;
   letter-spacing: -0.02em;
   margin-bottom: 14px;
 }
 .band .intro {
   max-width: 56ch;
-  font-size: 17.5px;
+  font-size: 16px;
   margin-bottom: 30px;
 }
 /* Memory as two bars on one scale, each with its number at its tip. */
@@ -1078,8 +1069,8 @@ td:first-child code {
 }
 .mem b {
   font-family: var(--display);
-  font-size: 48px;
-  font-weight: 400;
+  font-size: 44px;
+  font-weight: 700;
   letter-spacing: -0.04em;
   line-height: 52px;
   white-space: nowrap;
@@ -1101,8 +1092,8 @@ figure.shot figcaption {
 .band h3 {
   margin-bottom: 20px;
   font-family: var(--display);
-  font-size: 18.5px;
-  font-weight: 400;
+  font-size: 17.5px;
+  font-weight: 600;
 }
 /* What you get beside what it asks: nine pictures against two. */
 .trade {
@@ -1178,8 +1169,8 @@ figure.shot img {
   content: counter(step);
   display: block;
   font-family: var(--display);
-  font-size: 40px;
-  font-weight: 400;
+  font-size: 38px;
+  font-weight: 700;
   line-height: 1;
   color: var(--rust);
   margin-bottom: 8px;
@@ -1191,6 +1182,10 @@ figure.shot img {
   margin: 0;
   color: var(--ink-2);
   font-size: 15.5px;
+}
+.steps + .intro {
+  margin-top: 28px;
+  margin-bottom: 0;
 }
 
 @media (max-width: 1080px) {
@@ -1211,21 +1206,6 @@ figure.shot img {
   }
 }
 @media (max-width: 860px) {
-  /* On a narrow screen the switch lies down in the bottom corner. */
-  .theme-switch {
-    top: auto;
-    right: 10px;
-    bottom: 10px;
-    grid-auto-flow: column;
-    border-right: 1px solid var(--glass-edge);
-    border-radius: 10px;
-  }
-  .theme-switch[aria-checked="true"]::before {
-    transform: translateX(34px);
-  }
-  .foot .wrap {
-    padding-bottom: 64px;
-  }
   .band {
     padding: 44px 0;
   }
@@ -1330,7 +1310,6 @@ figure.shot img {
   }
 }
 @media print {
-  .theme-switch,
   .bar,
   .menu,
   .crab-notes,

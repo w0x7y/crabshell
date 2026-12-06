@@ -200,13 +200,15 @@
     return `<a class="ws" href="${url(path)}"${current ? ' aria-current="page"' : ""}>${title}</a>`;
   }).join("");
   bar.innerHTML = `
-    <a class="brand" href="${url("index.html")}">${crabArt("out")}crabshell</a>
-    <nav class="workspaces" aria-label="Site">${workspaces}</nav>
-    <button class="menu-button" type="button" aria-expanded="false" aria-controls="menu">Menu</button>
-    <span class="spacer"></span>
-    <button class="search-button" type="button">Search <kbd class="hint">/</kbd></button>
-    <a class="extra" href="${REPO}">GitHub</a>
-    <a class="extra" href="${CRATE}">crates.io</a>`;
+    <div class="bar-inner">
+      <a class="brand" href="${url("index.html")}">${crabArt("out")}crabshell</a>
+      <nav class="workspaces" aria-label="Site">${workspaces}</nav>
+      <button class="menu-button" type="button" aria-expanded="false" aria-controls="menu">Menu</button>
+      <span class="spacer"></span>
+      <button class="search-button" type="button">Search <kbd class="hint">/</kbd></button>
+      <a class="extra" href="${REPO}">GitHub</a>
+      <a class="extra" href="${CRATE}">crates.io</a>
+    </div>`;
   document.body.prepend(
     el('<a class="skip" href="#content">Skip to the content</a>'),
   );
@@ -215,21 +217,23 @@
 
   // The theme. A choice is kept in localStorage. Until there is one, the
   // page follows the system, which the stylesheet does without this script.
-  // The switch is a small panel on the screen's right edge.
+  // The toggle lives at the right end of the bar.
   const system = matchMedia("(prefers-color-scheme: dark)");
   const themeNow = () =>
     document.documentElement.dataset.theme ||
     (system.matches ? "dark" : "light");
   const themeSwitch = el(
-    `<button class="theme-switch" type="button" role="switch" aria-label="Dark theme">
-      <svg class="sun" viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"><path d="M4 0h1v1h-1zM1 1h1v1h-1zM7 1h1v1h-1zM3 3h3v3h-3zM0 4h1v1h-1zM8 4h1v1h-1zM1 7h1v1h-1zM7 7h1v1h-1zM4 8h1v1h-1z"/></svg>
-      <svg class="moon" viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"><path d="M3 0h2v1h-2zM2 1h2v1h-2zM1 2h2v1h-2zM0 3h3v1h-3zM0 4h3v1h-3zM0 5h4v1h-4zM1 6h4v1h-4zM2 7h5v1h-5zM3 8h3v1h-3z"/></svg>
+    `<button class="theme-toggle" type="button" aria-label="Switch theme">
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
     </button>`,
   );
   const nameTheme = () => {
     const dark = themeNow() === "dark";
-    themeSwitch.setAttribute("aria-checked", String(dark));
-    themeSwitch.title = `Switch to the ${dark ? "light" : "dark"} theme`;
+    themeSwitch.dataset.mode = dark ? "dark" : "light";
+    const label = `Switch to the ${dark ? "light" : "dark"} theme`;
+    themeSwitch.setAttribute("aria-label", label);
+    themeSwitch.title = label;
   };
   themeSwitch.addEventListener("click", () => {
     const next = themeNow() === "dark" ? "light" : "dark";
@@ -244,7 +248,7 @@
   // With no choice made, the switch follows the system as the page does.
   system.addEventListener("change", nameTheme);
   nameTheme();
-  bar.after(themeSwitch);
+  bar.querySelector(".bar-inner").append(themeSwitch);
 
   // The menu: the site's pages, and the docs tree inside the docs.
   const groups = inDocs

@@ -36,9 +36,8 @@
               <span style="--i: 2">Rust crate.</span>
             </h1>
             <p class="lede" style="--i: 3">
-              A toolkit for the bars, launchers, lock screens and notifications
-              of a Wayland desktop. <code>crabshell run</code> rebuilds your
-              shell and swaps it in on each save.
+              Build bars, launchers, notifications and lock screens for Wayland
+              in Rust. Save a file and your shell reloads live.
             </p>
             <pre
               class="install"
@@ -81,10 +80,8 @@
         <div class="wrap">
           <h2>Light, and asleep when idle</h2>
           <p class="intro">
-            Stop for three seconds and the crab goes in, and this page stops
-            with it: it asks for no frame, runs no animation and holds no timer.
-            A shell built with Crabshell idles the same way. Here it is beside
-            Quickshell, each drawing the same bar.
+            When nothing changes, Crabshell sleeps. No background loops, no
+            wasted CPU, and a fraction of the RAM.
           </p>
           <figure class="mem">
             <dl>
@@ -104,11 +101,8 @@
               </div>
             </dl>
             <figcaption>
-              Crabshell's counter bar on one 1920×1080 screen (12.9 ms to its
-              first frame), beside Quickshell 0.3.2 drawing a 30-pixel
-              single-label bar through OpenGL, its default (219 ms to its first
-              frame). The full v0.1 bar with workspaces, tray, volume and clock
-              uses 23.4 MiB.
+              Same bar on one 1080p monitor. Crabshell starts in 13 ms vs 219
+              ms.
             </figcaption>
           </figure>
         </div>
@@ -118,8 +112,7 @@
         <div class="wrap">
           <h2>What you get, and what it asks</h2>
           <p class="intro">
-            One crate and one <code>use crabshell::prelude::*</code>. A part you
-            never call never starts.
+            Everything you need for a desktop shell. Unused features stay off.
           </p>
           <div class="trade">
             <div>
@@ -138,10 +131,7 @@
                       /></svg
                     ><strong>Windows</strong></a
                   >
-                  <span
-                    >Panels, popovers, floating windows, popups and lock
-                    surfaces</span
-                  >
+                  <span>Bars, popovers, popups and lock screens</span>
                 </li>
                 <li>
                   <a href="docs/widgets.html"
@@ -156,7 +146,7 @@
                       /></svg
                     ><strong>Widgets</strong></a
                   >
-                  <span>Buttons, text, sliders, lists and a canvas</span>
+                  <span>Buttons, text, sliders, lists and canvas</span>
                 </li>
                 <li>
                   <a href="docs/reactivity.html"
@@ -171,7 +161,7 @@
                       /></svg
                     ><strong>Signals</strong></a
                   >
-                  <span>Closures that run again when state changes</span>
+                  <span>UI updates only when state changes</span>
                 </li>
                 <li>
                   <a href="docs/styles.html"
@@ -216,7 +206,7 @@
                       /></svg
                     ><strong>Drawing</strong></a
                   >
-                  <span>Paths, icons, image filters, video and shaders</span>
+                  <span>Icons, paths, video and shaders</span>
                 </li>
                 <li>
                   <a href="docs/services.html"
@@ -231,10 +221,7 @@
                       /></svg
                     ><strong>Services</strong></a
                   >
-                  <span
-                    >The tray, audio, weather, networks, batteries and
-                    notifications</span
-                  >
+                  <span>Tray, audio, network, battery and alerts</span>
                 </li>
                 <li>
                   <a href="docs/compositors.html"
@@ -249,9 +236,7 @@
                       /></svg
                     ><strong>Compositors</strong></a
                   >
-                  <span
-                    >Sway, Hyprland and niri workspaces, and other windows</span
-                  >
+                  <span>Sway, Hyprland and niri</span>
                 </li>
                 <li>
                   <a href="docs/lock.html"
@@ -266,7 +251,7 @@
                       /></svg
                     ><strong>Logins</strong></a
                   >
-                  <span>A session lock, a greeter and a polkit agent</span>
+                  <span>Lock screen, greeter and polkit</span>
                 </li>
               </ul>
             </div>
@@ -283,11 +268,10 @@
                     <path
                       d="M4 0h4v1h-4zM5 1h2v1h-2zM3 2h6v1h-6zM2 3h8v1h-8zM1 4h4v1h-4zM6 4h5v1h-5zM1 5h4v1h-4zM6 5h5v1h-5zM1 6h4v1h-4zM8 6h3v1h-3zM1 7h10v1h-10zM1 8h10v1h-10zM2 9h8v1h-8zM3 10h6v1h-6z"
                     /></svg
-                  ><strong>1.0 s to see a code edit</strong>
+                  ><strong>1 s live reloads</strong>
                   <span
-                    >Each Rust save is a <code>cargo build</code> and a swap (a
-                    first build takes a few minutes). Colors, fonts and spacing
-                    can also reload live from JSON with no rebuild.</span
+                    >Code edits rebuild in about a second. Theme JSON reloads
+                    instantly.</span
                   >
                 </li>
                 <li>
@@ -300,10 +284,10 @@
                     <path
                       d="M3 0h2v1h-2zM7 0h2v1h-2zM2 1h2v1h-2zM8 1h2v1h-2zM2 2h2v1h-2zM8 2h2v1h-2zM2 3h2v1h-2zM8 3h2v1h-2zM1 4h2v1h-2zM9 4h2v1h-2zM0 5h2v1h-2zM10 5h2v1h-2zM1 6h2v1h-2zM9 6h2v1h-2zM2 7h2v1h-2zM8 7h2v1h-2zM2 8h2v1h-2zM8 8h2v1h-2zM2 9h2v1h-2zM8 9h2v1h-2zM3 10h2v1h-2zM7 10h2v1h-2z"
                     /></svg
-                  ><strong>Rust as the config language</strong>
+                  ><strong>Configured in Rust</strong>
                   <span
-                    >You need a toolchain and you write closures. The compiler
-                    catches a mistake before the shell runs.</span
+                    >Write plain Rust instead of a custom config language, and
+                    let the compiler catch mistakes early.</span
                   >
                 </li>
               </ul>
@@ -316,38 +300,26 @@
         <div class="wrap">
           <h2>Run your first bar</h2>
           <p class="intro">
-            You need Rust 1.99 or newer, a compositor with layer-shell and four
-            system libraries.
-            <a href="docs/install.html">The install guide</a> lists them.
+            Three commands to put a bar on screen. See the
+            <a href="docs/install.html">install guide</a> for prerequisites.
           </p>
           <ol class="steps">
             <li>
               <pre><code class="sh">$ cargo install --locked crabshell-cli</code></pre>
-              <p>Installs the <code>crabshell</code> command.</p>
+              <p>Install the CLI.</p>
             </li>
             <li>
               <pre><code class="sh">$ crabshell init</code></pre>
-              <p>
-                Writes a Cargo project to <code>~/.config/crabshell</code> (pass
-                <code>--template hyprland</code>, <code>niri</code> or
-                <code>minimal</code> if you aren't on Sway).
-              </p>
+              <p>Create a starter config.</p>
             </li>
             <li>
               <pre><code class="sh">$ crabshell run</code></pre>
-              <p>
-                Builds it and puts a bar on every monitor. Each save of
-                <code>src/main.rs</code> swaps it.
-              </p>
+              <p>Start the bar with live reload.</p>
             </li>
           </ol>
           <p class="intro">
-            Want a full desktop right away? Six complete Hyprland shells
-            (<code>rime</code>, <code>caelestia-ink</code>,
-            <code>glyph-dots</code>, <code>notch-island</code>,
-            <code>retroism-95</code> and <code>zenities-pixel</code>) live under
-            <code>desktops/</code> and install with <code>crabshell use</code>.
-            <a href="docs/desktops.html">Browse the six base desktops</a>.
+            Want a ready-made setup?
+            <a href="docs/desktops.html">Browse six complete base desktops</a>.
           </p>
         </div>
       </section>
