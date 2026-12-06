@@ -45,10 +45,11 @@ commands:
   preview [DIR] [--output PATH] [--size WxH] [--scale S]
           [--ipc TARGET FN [ARGS...]]...
                      build the config (or the one at DIR), run it in a
-                     private headless Sway and save a screenshot to PATH
-                     (default crabshell-preview.png), and one more after each
-                     IPC call, whose arguments run up to the next -- option.
-                     Needs sway and grim; Hyprland can't preview
+                     private headless compositor and save a screenshot to
+                     PATH (default crabshell-preview.png), and one more after
+                     each IPC call, whose arguments run up to the next --
+                     option. Needs grim, and sway or labwc with wlr-randr;
+                     Hyprland can't run headless
   measure [DIR] [--seconds N]
                      build the config (or the one at DIR), run it in a
                      private headless compositor as preview does, and report
