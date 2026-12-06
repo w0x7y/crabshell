@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use crabshell_reactive::Signal;
 use crabshell_ui::{
-  Align, Fit, IconPixels, IconSource, Image, ImageStatus, IntoProp, Row, Style, Window,
+  Align, Color, Dither, Fit, IconPixels, IconSource, Image, ImageFilters, ImageStatus, IntoProp,
+  Row, Style, Window,
 };
 
 use super::{Removed, Scene, capture_logs};
@@ -322,4 +323,139 @@ fn pixel_art_draws_hard_edged_whole_cells() {
       "uneven icon cells at {scale}: {red_runs:?}"
     );
   }
+}
+
+/// Raw tray pixmaps drawn through `Image::filters` at every scale: tinted,
+/// grayscale, pixelated, halftoned, dithered, and refused past the 512 px cap.
+#[test]
+fn filtered_tray_pixmaps_draw_at_every_scale_and_keep_size_caps() {
+  // 16x16 colorful gradient ARGB pixmap, like an app's StatusNotifierItem icon.
+  let data: Vec<u8> = (0..16_u32 * 16)
+    .flat_map(|index| {
+      let (x, y) = (index % 16, index / 16);
+      [255, (x * 16) as u8, (240 - y * 15) as u8, 80]
+    })
+    .collect();
+  let source = IconSource::Pixels(IconPixels {
+    width: 16,
+    height: 16,
+    data: Rc::from(data),
+    pixel_art: false,
+  });
+
+  for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+    let side = (16.0 * scale).round() as u32;
+    let draw = |filters: ImageFilters| {
+      let mut scene = Scene::new();
+      let image = Image::from_source(Some(source.clone()))
+        .width(16)
+        .height(16)
+        .fit(Fit::Contain)
+        .playing(false)
+        .filters(filters);
+      let window = scene.window(scene.panel().child(image), 16.0, 16.0);
+      scene.full(&window, scale)
+    };
+
+    // Tint paints every opaque pixel white.
+    let tinted = draw(ImageFilters::new().tint(Color::rgb(255, 255, 255)));
+    assert_eq!((tinted.width, tinted.height), (side, side));
+    for y in 0..side {
+      for x in 0..side {
+        assert_eq!(
+          tinted.pixel(x, y),
+          [255, 255, 255, 255],
+          "tinted at ({x}, {y}) scale {scale}"
+        );
+      }
+    }
+
+    // Saturation 0 turns every pixel gray (r == g == b).
+    let gray = draw(ImageFilters::new().saturation(0.0));
+    let plain = draw(ImageFilters::new());
+    assert_ne!(gray.pixels, plain.pixels, "grayscale changes colors");
+    for y in 0..side {
+      for x in 0..side {
+        let p = gray.pixel(x, y);
+        assert!(
+          p[0] == p[1] && p[1] == p[2],
+          "not gray {p:?} at ({x}, {y}) scale {scale}"
+        );
+      }
+    }
+
+    // Pixelate groups every scaled 4 px block to one color.
+    let block = (4.0 * scale).round() as u32;
+    let pixelated = draw(ImageFilters::new().pixelate(4.0));
+    let first = pixelated.pixel(0, 0);
+    for y in 0..block {
+      for x in 0..block {
+        assert_eq!(
+          pixelated.pixel(x, y),
+          first,
+          "block mismatch at ({x}, {y}) scale {scale}"
+        );
+      }
+    }
+
+    // Halftone leaves transparent space between dots and draws dots inside cells.
+    let dotted = draw(
+      ImageFilters::new()
+        .saturation(0.0)
+        .contrast(1.5)
+        .halftone(4.0),
+    );
+    let mut clear = 0;
+    let mut drawn = 0;
+    for y in 0..side {
+      for x in 0..side {
+        let a = dotted.pixel(x, y)[3];
+        if a == 0 {
+          clear += 1;
+        } else if a > 128 {
+          drawn += 1;
+        }
+      }
+    }
+    assert!(
+      clear > 0 && drawn > 0,
+      "expected halftone dots and gaps at scale {scale}: clear={clear}, drawn={drawn}"
+    );
+
+    // Dither to 2 levels leaves every channel at 0 or 255.
+    let dithered = draw(ImageFilters::new().dither(2).dither_mode(Dither::Diffuse));
+    for y in 0..side {
+      for x in 0..side {
+        let p = dithered.pixel(x, y);
+        assert!(
+          p[..3].iter().all(|&c| c == 0 || c == 255),
+          "dithered channel not 0 or 255: {p:?} at scale {scale}"
+        );
+      }
+    }
+  }
+
+  // Oversized tray pixmaps are still refused through `Image::filters`.
+  let mut scene = Scene::new();
+  let huge = IconSource::Pixels(IconPixels {
+    width: 513,
+    height: 1,
+    data: Rc::from(vec![255; 513 * 4]),
+    pixel_art: false,
+  });
+  let image = Image::from_source(Some(huge))
+    .width(16)
+    .height(16)
+    .fit(Fit::Contain)
+    .playing(false)
+    .filters(ImageFilters::new().pixelate(2.0));
+  let window = scene.window(scene.panel().child(image), 16.0, 16.0);
+  let logs = capture_logs(|| {
+    let buffer = scene.full(&window, 1.0);
+    assert!(buffer.pixels.iter().all(|&b| b == 0), "nothing drawn");
+  });
+  assert!(
+    logs.contains("513x1 pixels are larger than 512 a side"),
+    "{logs}"
+  );
 }
