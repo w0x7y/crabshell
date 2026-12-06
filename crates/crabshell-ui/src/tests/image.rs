@@ -649,3 +649,176 @@ fn a_least_halftone_dot_reaches_the_view_and_silly_values_count_as_none() {
   );
   assert_eq!(least_at(3), 3.0, "the last value stays");
 }
+
+#[test]
+fn image_filters_builds_in_const_and_sanitizes_values() {
+  const BUILT: ImageFilters = ImageFilters::new()
+    .tint(Color::rgb(255, 0, 0))
+    .brightness(1.2)
+    .contrast(1.5)
+    .saturation(0.0)
+    .wash(Color::rgba(0, 0, 255, 64))
+    .blur(2.0)
+    .pixelate(3.0)
+    .halftone(2.0)
+    .min_dot(0.8)
+    .dither(4)
+    .dither_mode(Dither::Diffuse)
+    .decode_size((64, 64))
+    .thumbnail((128, 128));
+  assert_eq!(ImageFilters::new(), ImageFilters::default());
+  assert_eq!(
+    BUILT,
+    ImageFilters {
+      tint: Some(Color::rgb(255, 0, 0)),
+      brightness: 1.2,
+      contrast: 1.5,
+      saturation: 0.0,
+      wash: Some(Color::rgba(0, 0, 255, 64)),
+      blur: 2.0,
+      pixelate: 3.0,
+      halftone: 2.0,
+      min_dot: 0.8,
+      dither: 4,
+      dither_mode: Dither::Diffuse,
+      decode_size: Some((64, 64)),
+      thumbnail: Some((128, 128)),
+    }
+  );
+  const SILLY: ImageFilters = ImageFilters::new()
+    .brightness(f32::NAN)
+    .contrast(f32::INFINITY)
+    .saturation(-1.0)
+    .blur(f32::NEG_INFINITY)
+    .pixelate(-0.0)
+    .halftone(-2.0)
+    .min_dot(f32::NAN)
+    .dither(1);
+  assert_eq!(
+    SILLY,
+    ImageFilters {
+      saturation: 0.0,
+      ..ImageFilters::new()
+    }
+  );
+  assert!(SILLY.pixelate.is_sign_positive());
+  assert_eq!(ImageFilters::new().dither(256).dither, 0);
+  assert_eq!(ImageFilters::new().dither(255).dither, 255);
+}
+
+#[test]
+fn image_filters_prop_reaches_view_sanitizes_literals_and_composes_with_overrides() {
+  let mut h = Harness::new();
+  let preset = h.cx.signal(ImageFilters::new().pixelate(2.0));
+  let accent = h.cx.signal(Some(Color::rgb(10, 20, 30)));
+  let raw_literal = ImageFilters {
+    brightness: f32::NAN,
+    contrast: -2.0,
+    pixelate: -0.0,
+    dither: 300,
+    halftone: 2.0,
+    ..ImageFilters::default()
+  };
+  let row = Row::new()
+    .child(
+      Image::new("a.png")
+        .width(20)
+        .height(20)
+        .filters(raw_literal),
+    )
+    .child(
+      Image::new("a.png")
+        .width(20)
+        .height(20)
+        .filters(move || preset.get())
+        .tint(move || accent.get()),
+    )
+    .child(
+      Image::new("a.png")
+        .width(20)
+        .height(20)
+        .tint(Color::rgb(255, 0, 0))
+        .filters(ImageFilters::new().saturation(0.0)),
+    );
+  let window = h.window(h.panel().child(row), 300.0, 40.0);
+
+  let sanitized = image_at(&window, &[0, 0]).0;
+  assert_eq!(
+    sanitized,
+    ImageFilters {
+      contrast: 0.0,
+      halftone: 2.0,
+      ..ImageFilters::default()
+    }
+  );
+  assert!(sanitized.pixelate.is_sign_positive());
+
+  // `.filters(...)` followed by `.tint(...)` keeps the tint override across reactive updates.
+  assert_eq!(
+    image_at(&window, &[0, 1]).0,
+    ImageFilters::new()
+      .pixelate(2.0)
+      .tint(Color::rgb(10, 20, 30))
+  );
+  // `.tint(...)` followed by `.filters(...)` lets the later `.filters(...)` replace it.
+  assert_eq!(
+    image_at(&window, &[0, 2]).0,
+    ImageFilters::new().saturation(0.0)
+  );
+
+  // Updating `preset` repaints only that image without layout and preserves `.tint(...)`.
+  let rect = super::rect_at(&window, &[0, 1]);
+  window.take_damage();
+  preset.set(ImageFilters::new().saturation(0.0).halftone(3.0));
+  h.runtime.flush();
+  assert!(!window.needs_layout());
+  assert_eq!(window.take_damage(), vec![rect]);
+  assert_eq!(
+    image_at(&window, &[0, 1]).0,
+    ImageFilters::new()
+      .saturation(0.0)
+      .halftone(3.0)
+      .tint(Color::rgb(10, 20, 30))
+  );
+
+  // Updating the override repaints only that image and keeps the rest of `preset`.
+  accent.set(None);
+  h.runtime.flush();
+  assert!(!window.needs_layout());
+  assert_eq!(window.take_damage(), vec![rect]);
+  assert_eq!(
+    image_at(&window, &[0, 1]).0,
+    ImageFilters::new().saturation(0.0).halftone(3.0)
+  );
+
+  // Returning the same filters records no damage.
+  preset.set(ImageFilters::new().saturation(0.0).halftone(3.0));
+  h.frame(&window);
+  assert!(!window.has_damage());
+}
+
+#[test]
+fn a_panicking_image_filters_closure_is_logged_with_its_path_and_keeps_running() {
+  let mut h = Harness::new();
+  let fail = h.cx.signal(false);
+  let other = h.cx.signal(ImageFilters::new().pixelate(2.0));
+  let row = Row::new()
+    .child(Image::new("a.png").filters(move || {
+      assert!(!fail.get(), "filters failure");
+      ImageFilters::new().halftone(2.0)
+    }))
+    .child(Image::new("b.png").filters(move || other.get()));
+  let window = h.window(h.panel().child(row), 200.0, 64.0);
+  let logs = capture_logs(|| {
+    fail.set(true);
+    h.frame(&window);
+  });
+  assert!(
+    logs.contains("effect PanelWindow[DP-1]/Row/Image[0].filters panicked and is disabled"),
+    "{logs}"
+  );
+  assert_eq!(image_at(&window, &[0, 0]).0.halftone, 2.0);
+  other.set(ImageFilters::new().dither(4));
+  h.frame(&window);
+  assert_eq!(image_at(&window, &[0, 1]).0.dither, 4);
+}

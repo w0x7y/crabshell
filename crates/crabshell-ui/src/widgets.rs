@@ -186,6 +186,7 @@ pub(crate) struct ImageProps {
   pub(crate) width: Option<Prop<u32>>,
   pub(crate) height: Option<Prop<u32>>,
   pub(crate) fit: Option<Prop<Fit>>,
+  pub(crate) filters: Option<Prop<ImageFilters>>,
   pub(crate) tint: Option<Prop<Option<Color>>>,
   pub(crate) brightness: Option<Prop<f32>>,
   pub(crate) contrast: Option<Prop<f32>>,
@@ -247,8 +248,26 @@ pub struct ImageFilters {
   pub thumbnail: Option<(u32, u32)>,
 }
 
-impl Default for ImageFilters {
-  fn default() -> ImageFilters {
+/// `value` if it is finite and above 0, 0 if it is finite and not, and
+/// `unset` otherwise. Never -0, so equal filters hash alike.
+pub(crate) const fn filter_value(value: f32, unset: f32) -> f32 {
+  if !value.is_finite() {
+    unset
+  } else if value > 0.0 {
+    value
+  } else {
+    0.0
+  }
+}
+
+/// One level, or 256 and up, leaves nothing to dither.
+pub(crate) const fn dither_levels(value: u32) -> u32 {
+  if value >= 2 && value <= 255 { value } else { 0 }
+}
+
+impl ImageFilters {
+  /// No filters: draws the picture as it is.
+  pub const fn new() -> ImageFilters {
     ImageFilters {
       tint: None,
       brightness: 1.0,
@@ -264,6 +283,217 @@ impl Default for ImageFilters {
       wash: None,
       thumbnail: None,
     }
+  }
+
+  /// Paints every pixel in `tint`, keeping its alpha, as [`Image::tint`] does.
+  pub const fn tint(self, tint: Color) -> ImageFilters {
+    ImageFilters {
+      tint: Some(tint),
+      ..self
+    }
+  }
+
+  /// Scales the colors, as [`Image::brightness`] does: 1 leaves them, 0 is
+  /// black and 2 twice as bright.
+  pub const fn brightness(self, brightness: f32) -> ImageFilters {
+    ImageFilters {
+      brightness: filter_value(brightness, 1.0),
+      ..self
+    }
+  }
+
+  /// Sets the contrast, as [`Image::contrast`] does: 1 leaves the colors, 0
+  /// is middle gray and more than 1 is stronger.
+  pub const fn contrast(self, contrast: f32) -> ImageFilters {
+    ImageFilters {
+      contrast: filter_value(contrast, 1.0),
+      ..self
+    }
+  }
+
+  /// Sets the saturation, as [`Image::saturation`] does: 1 leaves the
+  /// colors, 0 is gray and more than 1 is more vivid.
+  pub const fn saturation(self, saturation: f32) -> ImageFilters {
+    ImageFilters {
+      saturation: filter_value(saturation, 1.0),
+      ..self
+    }
+  }
+
+  /// Lays `color` over the picture at its alpha, as [`Image::wash`] does.
+  pub const fn wash(self, color: Color) -> ImageFilters {
+    ImageFilters {
+      wash: Some(color),
+      ..self
+    }
+  }
+
+  /// Blurs the picture by a Gaussian of standard deviation `blur` logical
+  /// pixels, as [`Image::blur`] does.
+  pub const fn blur(self, blur: f32) -> ImageFilters {
+    ImageFilters {
+      blur: filter_value(blur, 0.0),
+      ..self
+    }
+  }
+
+  /// Fills square blocks `size` logical pixels a side with each block's
+  /// middle pixel, as [`Image::pixelate`] does.
+  pub const fn pixelate(self, size: f32) -> ImageFilters {
+    ImageFilters {
+      pixelate: filter_value(size, 0.0),
+      ..self
+    }
+  }
+
+  /// Redraws the picture as round dots `cell` logical pixels apart, as
+  /// [`Image::halftone`] does.
+  pub const fn halftone(self, cell: f32) -> ImageFilters {
+    ImageFilters {
+      halftone: filter_value(cell, 0.0),
+      ..self
+    }
+  }
+
+  /// Gives every halftone dot where the picture shows at least `diameter`
+  /// logical pixels across, as [`Image::min_dot`] does.
+  pub const fn min_dot(self, diameter: f32) -> ImageFilters {
+    ImageFilters {
+      min_dot: filter_value(diameter, 0.0),
+      ..self
+    }
+  }
+
+  /// Reduces each channel to `levels` evenly spaced values with dithering,
+  /// 2 to 255, as [`Image::dither`] does.
+  pub const fn dither(self, levels: u32) -> ImageFilters {
+    ImageFilters {
+      dither: dither_levels(levels),
+      ..self
+    }
+  }
+
+  /// Picks how [`dither`](ImageFilters::dither) spreads rounding, as
+  /// [`Image::dither_mode`] does.
+  pub const fn dither_mode(self, mode: Dither) -> ImageFilters {
+    ImageFilters {
+      dither_mode: mode,
+      ..self
+    }
+  }
+
+  /// Makes the picture at most `size` logical pixels before filters run, as
+  /// [`Image::decode_size`] does.
+  pub const fn decode_size(self, size: (u32, u32)) -> ImageFilters {
+    ImageFilters {
+      decode_size: Some(size),
+      ..self
+    }
+  }
+
+  /// Reads the picture from its freedesktop thumbnail for a box of `size`
+  /// logical pixels, as [`Image::thumbnail`] does.
+  pub const fn thumbnail(self, size: (u32, u32)) -> ImageFilters {
+    ImageFilters {
+      thumbnail: Some(size),
+      ..self
+    }
+  }
+
+  /// Keeps every number finite and at least 0 (never -0) and `dither` in
+  /// 2..=255 or 0, so a struct literal obeys the same bounds as the builders.
+  pub(crate) const fn sanitized(self) -> ImageFilters {
+    ImageFilters {
+      brightness: filter_value(self.brightness, 1.0),
+      contrast: filter_value(self.contrast, 1.0),
+      saturation: filter_value(self.saturation, 1.0),
+      blur: filter_value(self.blur, 0.0),
+      pixelate: filter_value(self.pixelate, 0.0),
+      halftone: filter_value(self.halftone, 0.0),
+      min_dot: filter_value(self.min_dot, 0.0),
+      dither: dither_levels(self.dither),
+      ..self
+    }
+  }
+
+  /// This value with every field named in `mask` kept from `current`.
+  pub(crate) const fn keeping(self, current: ImageFilters, mask: u16) -> ImageFilters {
+    if mask == 0 {
+      return self;
+    }
+    ImageFilters {
+      tint: if mask & (1 << 0) != 0 {
+        current.tint
+      } else {
+        self.tint
+      },
+      brightness: if mask & (1 << 1) != 0 {
+        current.brightness
+      } else {
+        self.brightness
+      },
+      contrast: if mask & (1 << 2) != 0 {
+        current.contrast
+      } else {
+        self.contrast
+      },
+      saturation: if mask & (1 << 3) != 0 {
+        current.saturation
+      } else {
+        self.saturation
+      },
+      blur: if mask & (1 << 4) != 0 {
+        current.blur
+      } else {
+        self.blur
+      },
+      pixelate: if mask & (1 << 5) != 0 {
+        current.pixelate
+      } else {
+        self.pixelate
+      },
+      halftone: if mask & (1 << 6) != 0 {
+        current.halftone
+      } else {
+        self.halftone
+      },
+      min_dot: if mask & (1 << 7) != 0 {
+        current.min_dot
+      } else {
+        self.min_dot
+      },
+      dither: if mask & (1 << 8) != 0 {
+        current.dither
+      } else {
+        self.dither
+      },
+      dither_mode: if mask & (1 << 9) != 0 {
+        current.dither_mode
+      } else {
+        self.dither_mode
+      },
+      decode_size: if mask & (1 << 10) != 0 {
+        current.decode_size
+      } else {
+        self.decode_size
+      },
+      wash: if mask & (1 << 11) != 0 {
+        current.wash
+      } else {
+        self.wash
+      },
+      thumbnail: if mask & (1 << 12) != 0 {
+        current.thumbnail
+      } else {
+        self.thumbnail
+      },
+    }
+  }
+}
+
+impl Default for ImageFilters {
+  fn default() -> ImageFilters {
+    ImageFilters::new()
   }
 }
 
@@ -1321,6 +1551,7 @@ impl Image {
         width: None,
         height: None,
         fit: None,
+        filters: None,
         tint: None,
         brightness: None,
         contrast: None,
@@ -1385,6 +1616,27 @@ impl Image {
   /// Sets how the picture fills the image's box when their shapes differ.
   pub fn fit(mut self, fit: impl IntoProp<Fit>) -> Image {
     self.image.fit = Some(fit.into_prop());
+    self
+  }
+
+  /// Sets every filter at once from an [`ImageFilters`] value or closure.
+  /// Replaces any individual filter calls made before it; calls made after
+  /// it override their own field.
+  pub fn filters(mut self, filters: impl IntoProp<ImageFilters>) -> Image {
+    self.image.filters = Some(filters.into_prop());
+    self.image.tint = None;
+    self.image.brightness = None;
+    self.image.contrast = None;
+    self.image.saturation = None;
+    self.image.blur = None;
+    self.image.pixelate = None;
+    self.image.halftone = None;
+    self.image.min_dot = None;
+    self.image.dither = None;
+    self.image.dither_mode = None;
+    self.image.decode_size = None;
+    self.image.wash = None;
+    self.image.thumbnail = None;
     self
   }
 

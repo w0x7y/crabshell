@@ -373,6 +373,9 @@ pub(crate) struct ImageNode {
   pub(crate) height: u32,
   pub(crate) fit: Fit,
   pub(crate) filters: ImageFilters,
+  /// Bitmask of `ImageFilters` fields set by individual filter props after
+  /// `Image::filters`, so reactive updates to `filters` preserve them.
+  pub(crate) filter_overrides: u16,
   pub(crate) playing: bool,
   pub(crate) transition: ImageTransition,
   /// The picture a running transition leaves.

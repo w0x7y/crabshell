@@ -12,7 +12,9 @@ use crabshell_reactive::{Signal, untrack};
 
 use crate::animation::{self, Transition};
 use crate::tree::{Change, ImageNode, NodeId, NodeKind, Tree, borrow, replace};
-use crate::widgets::{Fit, IconProps, IconSource, ImageFilters, ImageProps};
+use crate::widgets::{
+  Fit, IconProps, IconSource, ImageFilters, ImageProps, dither_levels, filter_value,
+};
 use crate::window::Window;
 
 /// Numbers every image mounted, in every window, so the renderer's
@@ -288,6 +290,7 @@ impl ImageNode {
       height: crate::Image::DEFAULT_SIZE,
       fit: Fit::default(),
       filters: ImageFilters::default(),
+      filter_overrides: 0,
       playing: true,
       transition: ImageTransition::None,
       leaving: None,
@@ -375,16 +378,31 @@ pub(crate) struct Leaving {
   generation: u64,
 }
 
-/// `value` if it is finite and above 0, 0 if it is finite and not, and
-/// `unset` otherwise. Never -0, so equal filters hash alike.
-fn filter_value(value: f32, unset: f32) -> f32 {
-  if !value.is_finite() {
-    unset
-  } else if value > 0.0 {
-    value
-  } else {
-    0.0
+/// Bitmask of individual filter props set on `props`, matching
+/// [`ImageFilters::keeping`].
+fn filter_overrides(props: &ImageProps) -> u16 {
+  let set = [
+    props.tint.is_some(),
+    props.brightness.is_some(),
+    props.contrast.is_some(),
+    props.saturation.is_some(),
+    props.blur.is_some(),
+    props.pixelate.is_some(),
+    props.halftone.is_some(),
+    props.min_dot.is_some(),
+    props.dither.is_some(),
+    props.dither_mode.is_some(),
+    props.decode_size.is_some(),
+    props.wash.is_some(),
+    props.thumbnail.is_some(),
+  ];
+  let mut mask = 0_u16;
+  for (bit, present) in set.into_iter().enumerate() {
+    if present {
+      mask |= 1 << bit;
+    }
   }
+  mask
 }
 
 /// Sets `slot` to `value`: a change repaints, never lays out.
@@ -397,6 +415,11 @@ fn repaint<T: PartialEq>(slot: &mut T, value: T) -> Change {
 
 impl Tree {
   pub(crate) fn bind_image(&mut self, id: NodeId, props: ImageProps) {
+    let overrides = if props.filters.is_some() {
+      filter_overrides(&props)
+    } else {
+      0
+    };
     self.images.push(id);
     if let (Some(signal), Some(NodeKind::Image(image))) =
       (props.status, self.node(id).map(|node| &node.kind))
@@ -473,6 +496,19 @@ impl Tree {
     self.bind_opt(id, props.fit, "fit", |tree, id, value| {
       tree.update_image(id, |image| repaint(&mut image.fit, value));
     });
+    if overrides != 0 {
+      self.update_image(id, |image| {
+        image.filter_overrides = overrides;
+        Change::None
+      });
+    }
+    self.bind_opt(id, props.filters, "filters", |tree, id, value| {
+      let value = value.sanitized();
+      tree.update_image(id, |image| {
+        let next = value.keeping(image.filters, image.filter_overrides);
+        repaint(&mut image.filters, next)
+      });
+    });
     self.bind_opt(id, props.tint, "tint", |tree, id, value| {
       tree.update_image(id, |image| repaint(&mut image.filters.tint, value));
     });
@@ -505,8 +541,7 @@ impl Tree {
       tree.update_image(id, |image| repaint(&mut image.filters.min_dot, value));
     });
     self.bind_opt(id, props.dither, "dither", |tree, id, value| {
-      // One level, or 256 and up, leaves nothing to dither.
-      let value = if (2..=255).contains(&value) { value } else { 0 };
+      let value = dither_levels(value);
       tree.update_image(id, |image| repaint(&mut image.filters.dither, value));
     });
     self.bind_opt(id, props.dither_mode, "dither_mode", |tree, id, value| {
