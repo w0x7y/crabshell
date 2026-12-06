@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crabshell_reactive::Runtime;
-use crabshell_ui::Color;
 use crabshell_ui::{
-  Content, Cx, IconPixels, IconSource, NodeView, Output, PanelWindow, Point, PointerButton, Rect,
-  ScrollSource, Size, Style, TextSystem, Wheel, WheelAxis, Window,
+  Color, Content, Cx, Dither, Fit, IconPixels, IconSource, ImageFilters, NodeView, Output,
+  PanelWindow, Point, PointerButton, Rect, ScrollSource, Size, Style, TextSystem, Wheel, WheelAxis,
+  Window,
 };
 use zbus::export::futures_core::Stream;
 use zbus::message::Type as Kind;
@@ -1937,4 +1937,162 @@ fn a_panicking_tray_mask_region_is_logged_and_keeps_the_shell_running() {
     Some(&crabshell_ui::Region::rect(0, 0, 12, 12))
   );
   cx.owner().dispose();
+}
+
+/// Every icon image inside `tray`, paired with its button rect and image rect.
+fn tray_images(window: &Window) -> Vec<(Rect, Rect, IconSource, Fit, ImageFilters, bool)> {
+  let view = window.view();
+  let tray = view.root().children().next().expect("the tray");
+  let items = tray.children().next().expect("the tray's row of items");
+  items
+    .children()
+    .map(|button| {
+      let child = button.children().next().expect("the button's icon");
+      match child.content() {
+        Content::Image(image) => (
+          button.rect(),
+          image.rect,
+          image.source.clone(),
+          image.fit,
+          image.filters,
+          image.playing,
+        ),
+        _ => panic!("expected Content::Image for filtered tray item"),
+      }
+    })
+    .collect()
+}
+
+#[test]
+fn a_tray_with_icon_filters_draws_every_icon_through_image_filters() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let mut text = TextSystem::new();
+  let items = shell.cx.tray().items();
+
+  // One item with raw pixmaps (sample) and one with a theme icon name.
+  let (_pixmap_app, _) = one_item(&mut shell, &bus);
+  let named = item_name();
+  let named_props = Properties {
+    id: Some("named-app".into()),
+    title: Some("Named".into()),
+    status: Some("Active".into()),
+    icon_name: Some("audio-volume-high".into()),
+    icon_pixmap: None,
+    attention_icon_name: None,
+    icon_theme_path: None,
+    ..sample()
+  };
+  let _named_app = FakeItem::start(&mut shell, &bus, &[named], ITEM_PATH, Some(named_props));
+  _named_app.register(&mut shell, named);
+  wait_for(&mut shell, "both items", || {
+    items.get_untracked().len() == 2
+  });
+
+  // Plain value and reactive closure both work; a tray without `icon_filters`
+  // keeps using `Icon`.
+  let plain_window = tray_bar(&mut shell, &mut text);
+  assert_eq!(tray_buttons(&plain_window).len(), 2);
+
+  let baseline = Runtime::current().node_count();
+  let initial = ImageFilters::new()
+    .saturation(0.0)
+    .contrast(1.5)
+    .halftone(2.0);
+  let active_filters = shell.cx.signal(initial);
+  let panel = PanelWindow::new(&Output::new("DP-1")).child(
+    Tray::new()
+      .icon_size(18)
+      .icon_filters(move || active_filters.get()),
+  );
+  let window = Window::new(&shell.cx, panel);
+  window.set_size(Size::new(400.0, 30.0));
+  frame(&window, &mut text);
+
+  let list = items.get_untracked();
+  let drawn = tray_images(&window);
+  assert_eq!(drawn.len(), 2);
+  assert_eq!(drawn[0].1.width, 18.0);
+  assert_eq!(drawn[0].1.height, 18.0);
+  assert_eq!(Some(drawn[0].2.clone()), list[0].icon(36));
+  assert!(matches!(drawn[0].2, IconSource::Pixels(_)));
+  assert_eq!(drawn[0].3, Fit::Contain);
+  assert_eq!(drawn[0].4, initial);
+  assert!(!drawn[0].5, "tray images never animate");
+
+  assert_eq!(drawn[1].2, IconSource::Name("audio-volume-high".into()));
+  assert_eq!(drawn[1].3, Fit::Contain);
+  assert_eq!(drawn[1].4, initial);
+  assert!(!drawn[1].5);
+
+  // Changing filters repaints only the icons without laying out again.
+  window.take_damage();
+  let updated = ImageFilters::new()
+    .pixelate(2.0)
+    .dither(4)
+    .dither_mode(Dither::Diffuse);
+  active_filters.set(updated);
+  Runtime::current().flush();
+  assert!(!window.needs_layout());
+  assert_eq!(window.take_damage(), vec![drawn[0].1, drawn[1].1]);
+  let drawn = tray_images(&window);
+  assert_eq!(drawn[0].4, updated);
+  assert_eq!(drawn[1].4, updated);
+
+  // Plain value also compiles and applies.
+  let static_panel = PanelWindow::new(&Output::new("DP-1"))
+    .child(Tray::new().icon_filters(ImageFilters::new().tint(Color::rgb(255, 255, 255))));
+  let static_window = Window::new(&shell.cx, static_panel);
+  static_window.set_size(Size::new(400.0, 30.0));
+  frame(&static_window, &mut text);
+  let static_drawn = tray_images(&static_window);
+  assert_eq!(
+    static_drawn[0].4,
+    ImageFilters::new().tint(Color::rgb(255, 255, 255))
+  );
+
+  // Clicking a filtered item still opens its menu.
+  press(&window, drawn[0].0, PointerButton::Right);
+  assert_eq!(window.take_popups().len(), 1);
+
+  drop(static_window);
+  drop(window);
+  // Drop the extra signal too so node count returns to baseline + 1.
+  Runtime::current().flush();
+  assert_eq!(Runtime::current().node_count(), baseline + 1);
+}
+
+#[test]
+fn a_panicking_tray_icon_filters_is_logged_and_keeps_the_tray_running() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let mut text = TextSystem::new();
+  let (_app, _) = one_item(&mut shell, &bus);
+  let fail = shell.cx.signal(false);
+  let tray = Tray::new().icon_filters(move || {
+    assert!(!fail.get(), "bad tray filters");
+    ImageFilters::new().halftone(2.0)
+  });
+  let window = Window::new(
+    &shell.cx,
+    PanelWindow::new(&Output::new("DP-1")).child(tray),
+  );
+  window.set_size(Size::new(400.0, 30.0));
+  frame(&window, &mut text);
+  assert_eq!(tray_images(&window)[0].4.halftone, 2.0);
+
+  let logs = capture_logs(|| {
+    fail.set(true);
+    frame(&window, &mut text);
+  });
+  assert!(
+    logs.contains("PanelWindow[DP-1]/Row/Row[0]/Button[0]/Image.filters panicked and is disabled")
+      && logs.contains("bad tray filters"),
+    "{logs}"
+  );
+  // Keeps its last filters and still responds to clicks.
+  let drawn = tray_images(&window);
+  assert_eq!(drawn[0].4.halftone, 2.0);
+  press(&window, drawn[0].0, PointerButton::Right);
+  assert_eq!(window.take_popups().len(), 1);
 }

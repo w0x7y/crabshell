@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use crabshell_reactive::{Memo, Signal};
 use crabshell_ui::{
-  Align, Button, Color, Cx, Element, Icon, IconSource, IntoProp, Menu, PopupWindow, Prop, Rect,
-  Region, Row, Style, Widget,
+  Align, Button, Color, Cx, Element, Fit, Icon, IconSource, Image, ImageFilters, IntoProp, Menu,
+  PopupWindow, Prop, Rect, Region, Row, Style, Widget,
 };
 
 use super::{TrayHost, TrayItem};
@@ -48,6 +48,7 @@ type Shared<T> = Rc<dyn Fn() -> T>;
 #[derive(Default)]
 pub struct Tray {
   icon_size: Option<Prop<u32>>,
+  icon_filters: Option<Prop<ImageFilters>>,
   menu_style: Option<Prop<Style>>,
   visible: Option<Prop<bool>>,
   geometry: Option<Signal<Rect>>,
@@ -64,6 +65,15 @@ impl Tray {
   /// Sets the icons' size in logical pixels.
   pub fn icon_size(mut self, size: impl IntoProp<u32>) -> Tray {
     self.icon_size = Some(size.into_prop());
+    self
+  }
+
+  /// Draws every tray icon, pixmaps included, through `filters` (tint,
+  /// saturation, contrast, pixelate, halftone, dither and the rest of
+  /// [`ImageFilters`]). Takes a value or a closure. Without it, icons draw
+  /// plain as [`Icon`]s.
+  pub fn icon_filters(mut self, filters: impl IntoProp<ImageFilters>) -> Tray {
+    self.icon_filters = Some(filters.into_prop());
     self
   }
 
@@ -108,6 +118,7 @@ impl Widget for Tray {
     let size: Shared<u32> = self
       .icon_size
       .map_or_else(|| Rc::new(|| ICON_SIZE), Prop::shared);
+    let filters: Option<Shared<ImageFilters>> = self.icon_filters.map(Prop::shared);
     let style: Shared<Style> = self
       .menu_style
       .map_or_else(|| Rc::new(|| MENU), Prop::shared);
@@ -119,11 +130,15 @@ impl Widget for Tray {
       move |cx, _| {
         let host = cx.tray();
         let items = host.items();
-        let (size, style) = (Rc::clone(&size), Rc::clone(&style));
+        let (size, filters, style) = (
+          Rc::clone(&size),
+          filters.as_ref().map(Rc::clone),
+          Rc::clone(&style),
+        );
         Row::new().align(Align::Center).children_keyed(
           move || items.get(),
           |item| item.id.clone(),
-          move |_, item| item_button(&host, item, &size, &style),
+          move |_, item| item_button(&host, item, &size, filters.as_ref(), &style),
         )
       },
     );
@@ -148,20 +163,38 @@ fn item_button(
   host: &TrayHost,
   item: Memo<TrayItem>,
   size: &Shared<u32>,
+  filters: Option<&Shared<ImageFilters>>,
   style: &Shared<Style>,
 ) -> Button {
   // The id is the key, so it stays for the button's life.
   let id: Rc<str> = item.with_untracked(|item| item.id.as_str().into());
-  let (icon_size, pick) = (Rc::clone(size), Rc::clone(size));
-  let icon = Icon::new(move || {
+  let pick = Rc::clone(size);
+  let source = move || {
     // shortcut: a widget doesn't know its output's scale, so pixmaps are
     // picked for twice the size, which a 1x output scales down well; pick
     // for the real scale once a context knows it.
     let pixels = pick().saturating_mul(2);
     let source = item.with(|item| item.icon(pixels));
     source.unwrap_or_else(|| IconSource::Name(NO_ICON.into()))
-  })
-  .size(move || icon_size());
+  };
+  let button = match filters {
+    Some(filters) => {
+      let (width, height, filters) = (Rc::clone(size), Rc::clone(size), Rc::clone(filters));
+      Button::new(
+        Image::from_source(move || Some(source()))
+          .width(move || width())
+          .height(move || height())
+          .fit(Fit::Contain)
+          // Never animate a disguised GIF and wake the loop.
+          .playing(false)
+          .filters(move || filters()),
+      )
+    }
+    None => {
+      let icon_size = Rc::clone(size);
+      Button::new(Icon::new(source).size(move || icon_size()))
+    }
+  };
   let click = {
     let (host, id, style) = (host.clone(), Rc::clone(&id), Rc::clone(style));
     move |cx: &Cx| {
@@ -178,7 +211,7 @@ fn item_button(
   };
   let (middle, scroll) = (host.clone(), host.clone());
   let middle_id = Rc::clone(&id);
-  Button::new(icon)
+  button
     .style(BUTTON)
     .accessible_name(move || {
       item.with(|item| {
