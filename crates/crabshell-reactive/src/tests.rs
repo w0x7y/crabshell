@@ -1738,3 +1738,38 @@ fn untrack_keeps_a_childs_reads_out_of_its_parents_dependencies() {
   rt.flush();
   assert_eq!((rebuilds.get(), labels.borrow().len()), (2, 3));
 }
+
+#[test]
+fn is_under_follows_owner_ancestry_and_disposal() {
+  let rt = Runtime::current();
+  let root = rt.new_owner();
+  let child = root.child();
+  let grand = child.child();
+  let sibling = root.child();
+
+  assert!(root.is_under(root));
+  assert!(child.is_under(root));
+  assert!(grand.is_under(root));
+  assert!(grand.is_under(child));
+  assert!(!root.is_under(child));
+  assert!(!sibling.is_under(child));
+
+  // Works through an effect scope too.
+  let scoped = Rc::new(RefCell::new(None::<Owner>));
+  let saved = Rc::clone(&scoped);
+  child.effect_scoped(move |scope| {
+    *saved.borrow_mut() = Some(scope.child());
+  });
+  rt.flush();
+  let inside = scoped.borrow().expect("effect ran");
+  assert!(inside.is_under(child));
+  assert!(inside.is_under(root));
+  assert!(!inside.is_under(sibling));
+
+  child.dispose();
+  assert!(!child.is_under(root));
+  assert!(!grand.is_under(child));
+  assert!(!grand.is_under(root));
+  assert!(!inside.is_under(child));
+  root.dispose();
+}

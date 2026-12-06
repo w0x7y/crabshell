@@ -496,6 +496,30 @@ pub(crate) fn is_disposed(id: NodeId) -> bool {
   try_graph(|g| g.nodes.get(id).is_none_or(|node| node.disposing)).unwrap_or(true)
 }
 
+/// Whether `id` is `ancestor` or lives inside it, and neither is gone.
+pub(crate) fn is_under(id: NodeId, ancestor: NodeId) -> bool {
+  try_graph(|g| {
+    if g.nodes.get(ancestor).is_none_or(|node| node.disposing) {
+      return false;
+    }
+    let mut at = Some(id);
+    while let Some(current) = at {
+      let Some(node) = g.nodes.get(current) else {
+        return false;
+      };
+      if node.disposing {
+        return false;
+      }
+      if current == ancestor {
+        return true;
+      }
+      at = node.owner;
+    }
+    false
+  })
+  .unwrap_or(false)
+}
+
 /// Reads a signal's or memo's value. A stale memo is recomputed first. If
 /// `track` is true and a memo or effect is running, it starts depending on
 /// this node.

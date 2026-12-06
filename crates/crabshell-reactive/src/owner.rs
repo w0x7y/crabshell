@@ -85,6 +85,13 @@ impl Owner {
     runtime::is_disposed(self.id)
   }
 
+  /// Whether this owner is `ancestor` or a descendant of it, and neither
+  /// is disposed.
+  #[doc(hidden)]
+  pub fn is_under(self, ancestor: Owner) -> bool {
+    runtime::is_under(self.id, ancestor.id)
+  }
+
   /// Frees this owner and everything created under it, child owners
   /// included. Their values and closures are dropped and their effects
   /// stop. Afterwards their handles' `get()` panics and `try_get()` returns
