@@ -102,7 +102,7 @@
           bus, or a timer you started.
         </p>
         <p>
-          One thread also means no locks and no <code>Arc</code>. A few jobs run
+          One thread also means the shell's state needs no locks. A few jobs run
           on helper threads, such as the audio library, the D-Bus library's
           socket, each PAM attempt, decoding large pictures, color quantizing
           and writing <code>cx.saved_state</code>. Each hands its results back
@@ -229,11 +229,11 @@
           offscreen through <a href="https://docs.rs/vello">vello</a> on
           <a href="https://docs.rs/wgpu">wgpu</a>, crops to the dirty region's
           bounds and packs the pixels back into the same shared-memory buffer.
-          That keeps Wayland in pure Rust and every crate free of
-          <code>unsafe</code>, while cutting a 1080p 15-card slanted wallpaper
-          picker from 28 ms on the CPU to about 5 ms on an integrated Radeon GPU
-          (about 53 MiB RSS once Vulkan initializes; 0 bytes added to default
-          CPU builds).
+          That keeps Wayland in pure Rust, and every crate forbids
+          <code>unsafe</code>. On an integrated Radeon GPU, a 1080p 15-card
+          slanted wallpaper picker takes about 5 ms to draw, against 28 ms on
+          the CPU (about 53 MiB RSS once Vulkan initializes; 0 bytes added to
+          default CPU builds).
         </p>
         <h2 id="outside-data">Outside data is not trusted</h2>
         <p>

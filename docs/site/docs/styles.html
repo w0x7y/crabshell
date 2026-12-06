@@ -570,7 +570,9 @@ pub const CHIP_ON: Style = CHIP.background(ACCENT).color(BASE);</code></pre>
           Keep a theme struct in a JSON file with
           <a href="system.html#json-file"><code>cx.json_file</code></a> when you
           want colors, fonts or sizes to update as soon as the file changes,
-          without a rebuild.
+          without a rebuild. The struct derives serde's traits, so your
+          <code>Cargo.toml</code> needs <code>serde</code> with its
+          <code>derive</code> feature.
         </p>
         <pre><code class="rs">#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]

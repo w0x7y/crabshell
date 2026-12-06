@@ -325,7 +325,7 @@ Button::new(Text::new("Drop here"))
                 <code>Function(n)</code>, <code>Shift</code>, <code>Ctrl</code>,
                 <code>Alt</code>, <code>Logo</code> (Super),
                 <code>Character(c)</code> or <code>Other(keysym)</code>, which
-                AltGr still is.
+                takes any other key, AltGr included.
               </td>
             </tr>
             <tr>
@@ -373,7 +373,8 @@ Button::new(Text::new("Drop here"))
           The activation waits until the switcher lets go of the keyboard, since
           Hyprland refuses the focus while it holds it, so it needs no timer.
           Hyprland's <code>focus_window</code> goes over another socket and can
-          arrive first, when Hyprland refuses it.
+          arrive before the switcher lets go of the keyboard, and Hyprland
+          refuses it then.
         </p>
         <p>
           A release types no text and is never a repeat. Its

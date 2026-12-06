@@ -211,7 +211,7 @@ slide.running();   // a ReadSignal&lt;bool&gt;, true from a new target until it 
 // A click glides to the tab.
 Button::new(tab).on_click(move |_| index.set(i));
 // The End key snaps to the last one.
-PanelWindow::new().on_key(move |_cx, event| {
+PanelWindow::new(output).on_key(move |_cx, event| {
   if event.key != Key::End { return false; }
   index.set(LAST);
   x.jump();

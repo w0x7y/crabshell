@@ -57,7 +57,8 @@
         </ul>
         <pre><code class="sh">$ sudo apt install pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev</code></pre>
         <p>
-          Four more are optional. Without one, its part of the bar stays empty.
+          Four more are optional. Without one, what needs it goes quiet or
+          empty.
         </p>
         <table>
           <thead>
@@ -147,9 +148,9 @@ $ crabshell run</code></pre>
             notification.
           </li>
           <li>
-            <strong>The new shell crashes.</strong> It is started again. After
-            three crashes within a minute, <code>crabshell run</code> goes back
-            to the last build that worked.
+            <strong>The new shell crashes.</strong> It is started again. If a
+            new build crashes three times within a minute of its first start,
+            <code>crabshell run</code> goes back to the last build that worked.
           </li>
           <li>
             <strong>You only want to check.</strong>

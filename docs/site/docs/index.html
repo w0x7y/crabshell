@@ -71,7 +71,8 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
           </li>
           <li>
             <strong>Widgets are builder calls.</strong> There is no markup
-            language and no macro. See <a href="widgets.html">Widgets</a>.
+            language for the tree and no macro. See
+            <a href="widgets.html">Widgets</a>.
           </li>
           <li>
             <strong>A property takes a value or a closure.</strong>
@@ -81,9 +82,9 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
           </li>
           <li>
             <strong>The desktop arrives as signals.</strong>
-            <code>cx.clock(...)</code>, <code>cx.sway()</code>,
-            <code>cx.audio()</code> and the other
-            <a href="services.html">services</a> hand out signals to read.
+            <code>cx.clock(...)</code>, <code>cx.sway().workspaces()</code> and
+            <code>cx.audio().default_sink()</code> are signals to read. The
+            other <a href="services.html">services</a> work the same way.
           </li>
         </ul>
         <h2 id="how-it-runs">How it runs</h2>
