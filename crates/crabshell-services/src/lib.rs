@@ -76,7 +76,7 @@ pub use a11y::follow_accessibility;
 pub use audio::{Audio, AudioChannel, AudioNode, AudioStream, PeakTarget, Sink};
 pub use bluetooth::{
   Bluetooth, BluetoothAdapter, BluetoothAdapterState, BluetoothAgent, BluetoothDevice,
-  BluetoothDeviceState, PairingKind, PairingRequest,
+  BluetoothDeviceState, BluetoothDiscovery, PairingKind, PairingRequest,
 };
 pub use brightness::{Backlight, Brightness};
 pub use clock::Precision;

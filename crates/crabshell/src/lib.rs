@@ -117,9 +117,9 @@ pub mod prelude {
   pub use crabshell_services::{
     ActiveConnection, AudioChannel, AudioNode, AudioStream, AuthRequest, AuthState, BatteryState,
     Bluetooth, BluetoothAdapter, BluetoothAdapterState, BluetoothAgent, BluetoothDevice,
-    BluetoothDeviceState, CloseReason, ConnectionFailReason, Connectivity, DesktopAction,
-    DesktopEntries, DesktopEntry, DeviceKind, DiskUsage, FileError, FileErrorKind, FileView,
-    FolderEntry, FolderView, GpuStats, GreetMessage, GreetState, Greetd, Http, HttpError,
+    BluetoothDeviceState, BluetoothDiscovery, CloseReason, ConnectionFailReason, Connectivity,
+    DesktopAction, DesktopEntries, DesktopEntry, DeviceKind, DiskUsage, FileError, FileErrorKind,
+    FileView, FolderEntry, FolderView, GpuStats, GreetMessage, GreetState, Greetd, Http, HttpError,
     HttpErrorKind, Hyprland, HyprlandEvent, HyprlandKeyboardLayouts, HyprlandMonitor,
     HyprlandToplevel, HyprlandWorkspace, IntoCommand, LoopStatus, Mpris, Network, NetworkDevice,
     NetworkKind, NetworkState, NetworkThroughput, Niri, NiriKeyboardLayouts, NiriWindow,

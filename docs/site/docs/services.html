@@ -798,6 +798,14 @@ Text::new(move || {
           <code>forget(device)</code>.
         </p>
         <p>
+          <code>discovery()</code> keeps the first powered adapter looking for
+          devices while the context that called <code>cx.bluetooth()</code>
+          lives, so call it inside the drawer or popup that lists devices.
+          Callers share one discovery session, discovery starts again if an
+          adapter appears or powers on while a drawer is open, and only a
+          discovery the shell started is stopped when the last context goes.
+        </p>
+        <p>
           <code>cx.bluetooth_agent()</code> makes the shell BlueZ's pairing
           agent. Its <code>request()</code> is a
           <code>ReadSignal&lt;Option&lt;PairingRequest&gt;&gt;</code> with the

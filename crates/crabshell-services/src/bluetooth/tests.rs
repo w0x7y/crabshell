@@ -11,11 +11,12 @@ use super::{
 };
 use crate::dbus::OBJECT_MANAGER;
 use crate::testing::{
-  FakeService, Harness, PrivateBus, capture_logs, capture_logs_from, offline, reply,
+  FakeService, Harness, PrivateBus, capture_logs, capture_logs_from, offline, reply, watch_logs,
 };
 use crate::{Config, ServicesExt};
 
 const HCI0: &str = "/org/bluez/hci0";
+const HCI1: &str = "/org/bluez/hci1";
 const HEADSET: &str = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01";
 const MOUSE: &str = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_02";
 /// A device whose path sorts before the others.
@@ -745,4 +746,433 @@ fn an_idle_bluez_wakes_nothing_and_none_at_all_is_quiet() {
     assert_eq!(bluetooth.adapters().get_untracked(), []);
   });
   assert!(logs.contains("no system bus"), "{logs}");
+}
+
+fn adapter_props(powered: bool, discovering: bool) -> Props {
+  vec![
+    ("Address", Variant::from("00:1A:7D:DA:71:14")),
+    ("Alias", Variant::from("dongle")),
+    ("Powered", Variant::from(powered)),
+    ("Discovering", Variant::from(discovering)),
+  ]
+}
+
+fn calls_to(bluez: &FakeService, method: &str, path: &str) -> usize {
+  let target = format!("{method} {path}");
+  bluez
+    .calls
+    .borrow()
+    .iter()
+    .filter(|entry| *entry == &target)
+    .count()
+}
+
+fn wait_for_calls(
+  shell: &mut Harness,
+  bluez: &FakeService,
+  method: &str,
+  path: &str,
+  count: usize,
+) {
+  let target = format!("{method} {path}");
+  let calls = Rc::clone(&bluez.calls);
+  wait_for(shell, &format!("{count}x {target}"), || {
+    calls
+      .borrow()
+      .iter()
+      .filter(|entry| *entry == &target)
+      .count()
+      == count
+  });
+}
+
+fn allow_discovery(bluez: &FakeService) {
+  for member in ["StartDiscovery", "StopDiscovery"] {
+    bluez.on(member, |call| reply(call, &()));
+  }
+}
+
+#[test]
+fn discoveries_share_one_session_that_stops_with_the_last_context() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let bluez = FakeService::start(&mut shell, &bus, BLUEZ);
+  bluez.add(HCI0, ADAPTER, &adapter_props(true, false));
+  bluez.add(HCI1, ADAPTER, &adapter_props(true, false));
+  allow_discovery(&bluez);
+  bluez.own(&mut shell);
+
+  let adapters = shell.cx.bluetooth().adapters();
+  wait_for(&mut shell, "both adapters", || {
+    adapters.get_untracked().len() == 2
+  });
+  shell.settle();
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI0), 0);
+
+  let before_nodes = crabshell_reactive::Runtime::current().node_count();
+  let (menu, panel) = (shell.cx.child(), shell.cx.child());
+  let _first: super::BluetoothDiscovery = menu.bluetooth().discovery();
+  let _second = panel.bluetooth().discovery();
+
+  wait_for_calls(&mut shell, &bluez, "StartDiscovery", HCI0, 1);
+  shell.settle();
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI0), 1);
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI1), 0);
+  assert_eq!(calls_to(&bluez, "StopDiscovery", HCI0), 0);
+
+  menu.owner().dispose();
+  shell.settle();
+  assert_eq!(
+    calls_to(&bluez, "StopDiscovery", HCI0),
+    0,
+    "panel's discovery still lives"
+  );
+
+  panel.owner().dispose();
+  wait_for_calls(&mut shell, &bluez, "StopDiscovery", HCI0, 1);
+  shell.settle();
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI0), 1);
+  assert_eq!(calls_to(&bluez, "StopDiscovery", HCI0), 1);
+  assert_eq!(
+    crabshell_reactive::Runtime::current().node_count(),
+    before_nodes,
+    "disposing both contexts frees their discovery guards"
+  );
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(300)),
+    1,
+    "nothing wakes once the last discovery goes"
+  );
+}
+
+#[test]
+fn discovery_leaves_external_discovery_alone_and_takes_over_when_it_ends() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let bluez = FakeService::start(&mut shell, &bus, BLUEZ);
+  // Another program, such as bluetoothctl, already started discovery.
+  bluez.add(HCI0, ADAPTER, &adapter_props(true, true));
+  allow_discovery(&bluez);
+  bluez.own(&mut shell);
+
+  let adapters = shell.cx.bluetooth().adapters();
+  wait_for(&mut shell, "the discovering adapter", || {
+    adapters
+      .get_untracked()
+      .first()
+      .is_some_and(|a| a.discovering)
+  });
+
+  let drawer = shell.cx.child();
+  drawer.bluetooth().discovery();
+  shell.settle();
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI0), 0);
+  assert_eq!(calls_to(&bluez, "StopDiscovery", HCI0), 0);
+
+  drawer.owner().dispose();
+  shell.settle();
+  assert_eq!(
+    calls_to(&bluez, "StopDiscovery", HCI0),
+    0,
+    "never stops a discovery another program started"
+  );
+
+  // If the other program stops while a guard still lives, this shell takes over.
+  let second = shell.cx.child();
+  second.bluetooth().discovery();
+  shell.settle();
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI0), 0);
+
+  bluez.set(
+    &mut shell,
+    HCI0,
+    ADAPTER,
+    &[("Discovering", Variant::from(false))],
+  );
+  wait_for_calls(&mut shell, &bluez, "StartDiscovery", HCI0, 1);
+
+  second.owner().dispose();
+  wait_for_calls(&mut shell, &bluez, "StopDiscovery", HCI0, 1);
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI0), 1);
+  assert_eq!(calls_to(&bluez, "StopDiscovery", HCI0), 1);
+}
+
+#[test]
+fn discovery_starts_when_bluez_an_adapter_or_power_arrives() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let drawer = shell.cx.child();
+  let bluetooth = drawer.bluetooth();
+  let adapters = bluetooth.adapters();
+  // Asked before BlueZ runs at all.
+  bluetooth.discovery();
+  shell.settle();
+
+  let bluez = FakeService::start(&mut shell, &bus, BLUEZ);
+  allow_discovery(&bluez);
+  bluez.own(&mut shell);
+  shell.settle();
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI0), 0);
+
+  // An adapter appears powered off: still nothing sent.
+  added(
+    &bluez,
+    &mut shell,
+    HCI0,
+    vec![(ADAPTER, adapter_props(false, false))],
+  );
+  wait_for(&mut shell, "unpowered hci0", || {
+    adapters.get_untracked().len() == 1
+  });
+  shell.settle();
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI0), 0);
+
+  // Powering it on starts discovery.
+  bluez.set(
+    &mut shell,
+    HCI0,
+    ADAPTER,
+    &[("Powered", Variant::from(true))],
+  );
+  wait_for_calls(&mut shell, &bluez, "StartDiscovery", HCI0, 1);
+
+  // Powering off clears our discovery without sending StopDiscovery;
+  // powering back on starts it again.
+  bluez.set(
+    &mut shell,
+    HCI0,
+    ADAPTER,
+    &[("Powered", Variant::from(false))],
+  );
+  wait_for(&mut shell, "hci0 off", || {
+    !adapters.get_untracked()[0].powered
+  });
+  shell.settle();
+  assert_eq!(calls_to(&bluez, "StopDiscovery", HCI0), 0);
+
+  bluez.set(
+    &mut shell,
+    HCI0,
+    ADAPTER,
+    &[("Powered", Variant::from(true))],
+  );
+  wait_for_calls(&mut shell, &bluez, "StartDiscovery", HCI0, 2);
+
+  // Removing hci0 and adding a powered hci1 moves discovery to hci1.
+  removed(&bluez, &mut shell, HCI0, vec![ADAPTER]);
+  wait_for(&mut shell, "hci0 removed", || {
+    adapters.get_untracked().is_empty()
+  });
+  shell.settle();
+  assert_eq!(calls_to(&bluez, "StopDiscovery", HCI0), 0);
+
+  added(
+    &bluez,
+    &mut shell,
+    HCI1,
+    vec![(ADAPTER, adapter_props(true, false))],
+  );
+  wait_for_calls(&mut shell, &bluez, "StartDiscovery", HCI1, 1);
+
+  drawer.owner().dispose();
+  wait_for_calls(&mut shell, &bluez, "StopDiscovery", HCI1, 1);
+  assert_eq!(calls_to(&bluez, "StopDiscovery", HCI0), 0);
+  assert_eq!(calls_to(&bluez, "StopDiscovery", HCI1), 1);
+}
+
+#[test]
+fn discovery_logs_bluez_errors_once_without_retrying_in_a_loop() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let bluez = fake_bluez(&mut shell, &bus);
+  let fail = Rc::new(Cell::new(true));
+  let should_fail = Rc::clone(&fail);
+  bluez.on("StartDiscovery", move |call| {
+    if should_fail.get() {
+      let error = zbus::Message::error(&call.header(), "org.bluez.Error.NotReady");
+      Some(error.build(&("Resource Not Ready",)))
+    } else {
+      reply(call, &())
+    }
+  });
+  bluez.on("StopDiscovery", |call| reply(call, &()));
+
+  let adapters = shell.cx.bluetooth().adapters();
+  wait_for(&mut shell, "the adapter", || {
+    adapters.get_untracked().len() == 1
+  });
+
+  let drawer = shell.cx.child();
+  let second = shell.cx.child();
+  let logs = watch_logs(|logs| {
+    drawer.bluetooth().discovery();
+    wait_for(&mut shell, "the refusal logged", || {
+      logs().contains("NotReady")
+    });
+    // Unrelated updates and a second guard must not retry in a loop.
+    second.bluetooth().discovery();
+    bluez.set(&mut shell, HCI0, ADAPTER, &[("Alias", Variant::from("bt"))]);
+    bluez.set(
+      &mut shell,
+      HCI0,
+      ADAPTER,
+      &[("Discovering", Variant::from(false))],
+    );
+    bluez.set(
+      &mut shell,
+      HEADSET,
+      DEVICE,
+      &[("Connected", Variant::from(true))],
+    );
+    shell.settle();
+  });
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI0), 1);
+  assert_eq!(logs.matches("NotReady").count(), 1, "{logs}");
+
+  // Dropping both guards sends no StopDiscovery because StartDiscovery failed.
+  drawer.owner().dispose();
+  second.owner().dispose();
+  shell.settle();
+  assert_eq!(calls_to(&bluez, "StopDiscovery", HCI0), 0);
+
+  // A fresh guard after all previous guards went tries again and succeeds.
+  fail.set(false);
+  let fresh = shell.cx.child();
+  fresh.bluetooth().discovery();
+  wait_for_calls(&mut shell, &bluez, "StartDiscovery", HCI0, 2);
+  fresh.owner().dispose();
+  wait_for_calls(&mut shell, &bluez, "StopDiscovery", HCI0, 1);
+}
+
+#[test]
+fn discovery_in_flight_start_and_stop_settle_in_order() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let bluez = fake_bluez(&mut shell, &bus);
+  allow_discovery(&bluez);
+
+  let adapters = shell.cx.bluetooth().adapters();
+  wait_for(&mut shell, "the adapter", || {
+    adapters.get_untracked().len() == 1
+  });
+
+  // Guard goes before StartDiscovery replies: StopDiscovery waits for it.
+  bluez.hold();
+  let first = shell.cx.child();
+  first.bluetooth().discovery();
+  wait_for(&mut shell, "StartDiscovery held", || bluez.held() == 1);
+  first.owner().dispose();
+  shell.settle();
+  assert_eq!(
+    calls_to(&bluez, "StopDiscovery", HCI0),
+    0,
+    "waits for StartDiscovery to finish before stopping"
+  );
+  bluez.release(&mut shell);
+  wait_for_calls(&mut shell, &bluez, "StopDiscovery", HCI0, 1);
+
+  // A new guard opens while StopDiscovery is in flight: StartDiscovery
+  // runs once StopDiscovery replies.
+  let second = shell.cx.child();
+  second.bluetooth().discovery();
+  wait_for_calls(&mut shell, &bluez, "StartDiscovery", HCI0, 2);
+  shell.settle();
+
+  bluez.hold();
+  second.owner().dispose();
+  wait_for(&mut shell, "StopDiscovery held", || bluez.held() == 1);
+  let third = shell.cx.child();
+  third.bluetooth().discovery();
+  shell.settle();
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI0), 2);
+  bluez.release(&mut shell);
+  wait_for_calls(&mut shell, &bluez, "StartDiscovery", HCI0, 3);
+
+  third.owner().dispose();
+  wait_for_calls(&mut shell, &bluez, "StopDiscovery", HCI0, 3);
+}
+
+#[test]
+fn discovery_on_a_disposed_context_does_nothing_and_says_so() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let bluez = fake_bluez(&mut shell, &bus);
+  allow_discovery(&bluez);
+  let menu = shell.cx.child();
+  let bluetooth = menu.bluetooth();
+  let adapters = bluetooth.adapters();
+  wait_for(&mut shell, "the adapter", || {
+    !adapters.get_untracked().is_empty()
+  });
+  menu.owner().dispose();
+  let logs = capture_logs(|| {
+    bluetooth.discovery();
+  });
+  assert!(
+    logs.contains(
+      "Bluetooth::discovery (called at crates/crabshell-services/src/bluetooth/tests.rs:"
+    ),
+    "{logs}"
+  );
+  assert!(
+    logs.contains("on a context that is gone does nothing"),
+    "{logs}"
+  );
+  assert_eq!(
+    shell.run_until(Instant::now() + Duration::from_millis(300)),
+    1
+  );
+  assert_eq!(calls_to(&bluez, "StartDiscovery", HCI0), 0);
+}
+
+#[test]
+fn discovery_restarts_when_bluez_comes_back_and_skips_stop_if_ended_externally() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let bluez = fake_bluez(&mut shell, &bus);
+  allow_discovery(&bluez);
+  let adapters = shell.cx.bluetooth().adapters();
+  wait_for(&mut shell, "the adapter", || {
+    !adapters.get_untracked().is_empty()
+  });
+
+  let drawer = shell.cx.child();
+  drawer.bluetooth().discovery();
+  wait_for_calls(&mut shell, &bluez, "StartDiscovery", HCI0, 1);
+
+  // BlueZ leaves and returns while the guard still lives.
+  bluez.leave(&mut shell);
+  wait_for(&mut shell, "empty adapters", || {
+    adapters.get_untracked().is_empty()
+  });
+  let again = fake_bluez(&mut shell, &bus);
+  allow_discovery(&again);
+  wait_for_calls(&mut shell, &again, "StartDiscovery", HCI0, 1);
+
+  // If discovery turns true and then false externally while our guard lives,
+  // we neither retry in a loop nor send a failing StopDiscovery on drop.
+  again.set(
+    &mut shell,
+    HCI0,
+    ADAPTER,
+    &[("Discovering", Variant::from(true))],
+  );
+  wait_for(&mut shell, "discovering true", || {
+    adapters.get_untracked()[0].discovering
+  });
+  again.set(
+    &mut shell,
+    HCI0,
+    ADAPTER,
+    &[("Discovering", Variant::from(false))],
+  );
+  wait_for(&mut shell, "discovering false", || {
+    !adapters.get_untracked()[0].discovering
+  });
+  shell.settle();
+  assert_eq!(calls_to(&again, "StartDiscovery", HCI0), 1);
+
+  drawer.owner().dispose();
+  shell.settle();
+  assert_eq!(calls_to(&again, "StopDiscovery", HCI0), 0);
 }
