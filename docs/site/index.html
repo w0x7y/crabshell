@@ -6,7 +6,7 @@
     <title>Crabshell, a Rust toolkit for desktop shells</title>
     <meta
       name="description"
-      content="Write your Wayland desktop shell as a Rust crate: bars, launchers, lock screens and notifications that use about 20 MiB and sleep while nothing changes."
+      content="Write your Wayland desktop shell as a Rust crate: bars, launchers, lock screens and notifications that stay under 30 MiB and sleep while nothing changes."
     />
     <script>
       try {
@@ -97,17 +97,17 @@
               <div>
                 <dt>Crabshell</dt>
                 <dd>
-                  <span class="mem-bar" style="--n: 20"></span>
-                  <b>20.0 <small>MiB</small></b>
+                  <span class="mem-bar" style="--n: 20.6"></span>
+                  <b>20.6 <small>MiB</small></b>
                 </dd>
               </div>
             </dl>
             <figcaption>
-              Crabshell's counter bar on one 1920×1080 screen (12.6 ms to its
+              Crabshell's counter bar on one 1920×1080 screen (12.9 ms to its
               first frame), beside Quickshell 0.3.2 drawing a 30-pixel
               single-label bar through OpenGL, its default (219 ms to its first
               frame). The full v0.1 bar with workspaces, tray, volume and clock
-              uses 22.8 MiB.
+              uses 23.4 MiB.
             </figcaption>
           </figure>
         </div>

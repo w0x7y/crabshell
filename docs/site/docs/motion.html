@@ -194,8 +194,9 @@ let height = cx.animate_from(0.0, move || if open.get() { 240.0 } else { 0.0 }, 
 slide.value();     // the ReadSignal&lt;f32&gt;, as cx.animate returns
 slide.running();   // a ReadSignal&lt;bool&gt;, true from a new target until it settles</code></pre>
         <p>
-          An effect on <code>running()</code> is where to put whatever follows
-          an animation. Here a window takes no clicks once it has slid out.
+          A binding that reads <code>running()</code> is where to put whatever
+          follows an animation. Here a window takes no clicks once it has slid
+          out.
         </p>
         <pre><code class="rs">.mask(move || (!shown.get() &amp;&amp; !slide.running().get()).then(Region::empty))</code></pre>
         <p>
@@ -226,11 +227,20 @@ PanelWindow::new(output).on_key(move |_cx, event| {
   move || if shown.get() { 0.0 } else { 60.0 },
   move || if shown.get() { POP } else { SLIDE },
 );</code></pre>
+        <p>
+          <code>Slider::transition(transition)</code> gives a slider's handle
+          and fill the same glide for a value set from outside, such as a volume
+          changed by a key or the wheel. A drag follows the pointer at once, and
+          without a transition they jump.
+          <a href="widgets.html#slider">Slider</a>
+          has the rest.
+        </p>
         <h2 id="springs">Springs</h2>
         <p>
           <code>Transition::spring(spring)</code> moves on a spring, as Qt's
-          <code>SpringAnimation</code>, instead of over a set time. The value
-          runs real physics, so a new target while it moves keeps its speed.
+          <code>SpringAnimation</code>, instead of over a set time. The motion
+          is solved exactly for the time elapsed, so the frame rate doesn't
+          change it, and a new target while it moves keeps its speed.
           <code>Spring::new(stiffness, damping)</code> takes how hard it pulls
           and its damping ratio: 1 never passes the target, less bounces.
           <code>.mass(m)</code> makes it slower and bouncier, and

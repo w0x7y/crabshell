@@ -191,8 +191,8 @@
             window is dirty, the whole window repaints.
           </li>
           <li>
-            A window cycles through two or three buffers. Each remembers which
-            frames it missed and repaints those areas before it is used again.
+            A window has up to three buffers. Each remembers which frames it
+            missed and repaints those areas before it is used again.
           </li>
           <li>
             After a commit the shell asks for a frame callback, and draws again
@@ -231,8 +231,8 @@
           bounds and packs the pixels back into the same shared-memory buffer.
           That keeps Wayland in pure Rust, and every crate forbids
           <code>unsafe</code>. On an integrated Radeon GPU, a 1080p 15-card
-          slanted wallpaper picker takes about 5 ms to draw, against 28 ms on
-          the CPU (about 53 MiB RSS once Vulkan initializes; 0 bytes added to
+          slanted wallpaper picker takes 4.9 ms to draw, against 28 ms on the
+          CPU (about 53 MiB RSS once Vulkan initializes; 0 bytes added to
           default CPU builds).
         </p>
         <h2 id="outside-data">Outside data is not trusted</h2>
@@ -320,9 +320,7 @@
         <h2 id="numbers">Measured</h2>
         <p>
           From the test suite's measured runs on headless Sway, release builds,
-          one 1920×1080 monitor at scale 1, on 2026-12-05 (0.15, CPU default).
-          The desktop, control center, lock screen and system rows are from
-          2026-12-05, before 0.15.
+          one 1920×1080 monitor at scale 1, on 2026-12-06 (0.16, CPU default).
         </p>
         <table>
           <thead>
@@ -334,46 +332,27 @@
           <tbody>
             <tr>
               <td>Counter bar, memory</td>
-              <td>20.0 MiB</td>
+              <td>20.6 MiB</td>
             </tr>
             <tr>
               <td>Counter bar, launch to first frame</td>
-              <td>12.6 ms</td>
+              <td>12.9 ms</td>
             </tr>
             <tr>
               <td>Bar with workspaces, tray, volume and clock, memory</td>
-              <td>22.8 MiB</td>
-            </tr>
-            <tr>
-              <td>Desktop example, memory</td>
-              <td>22.8 MiB</td>
-            </tr>
-            <tr>
-              <td>Control center example, memory</td>
-              <td>24.7 MiB</td>
-            </tr>
-            <tr>
-              <td>Lock screen example, locked, memory</td>
-              <td>27.9 MiB</td>
+              <td>23.4 MiB</td>
             </tr>
             <tr>
               <td>Dashboard example over a 1080p wallpaper, memory</td>
               <td>38.6 MiB</td>
             </tr>
             <tr>
-              <td>System example, sampling its stats every 2 s, memory</td>
-              <td>22.4 MiB</td>
+              <td>Idle wakeups, counter bar</td>
+              <td>0, and the bar wakes once a minute for its clock</td>
             </tr>
             <tr>
-              <td>
-                Idle wakeups, in the counter, desktop, overview, lock and
-                control examples
-              </td>
-              <td>0</td>
-            </tr>
-            <tr>
-              <td>Sway workspace event to the frame that shows it</td>
-              <td>0.5 ms median, 0.8 ms slowest</td>
+              <td>Workspace switch to the frame that shows it</td>
+              <td>0.7 ms median</td>
             </tr>
             <tr>
               <td>Rebuild after a one-line edit</td>
@@ -386,8 +365,8 @@
           </tbody>
         </table>
         <p>
-          The dashboard is the one example over the 30 MB target, and nearly all
-          of that is the decoded wallpaper.
+          The dashboard is over the 30 MB target. A 1080p wallpaper takes about
+          16 MiB of its 38.6 MiB, with its window buffer.
         </p>
         <h2 id="crates">The crates</h2>
         <table>

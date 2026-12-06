@@ -186,7 +186,9 @@ Button::new(Row::new().style(LINE).child(icon).child(label)).style(ITEM)</code><
           to top.
         </p>
         <pre><code class="rs">// Chips that flow onto as many lines as they need.
-names.iter().fold(Row::new().wrap(true).gap(8), |row, name| row.child(chip(name)))</code></pre>
+names.iter().fold(Row::new().wrap(true).gap(8), |row, name| {
+  row.child(Text::new(*name).style(CHIP))
+})</code></pre>
         <h2 id="grids">Grids</h2>
         <p>
           <code>Grid</code> places children row by row into equal columns. A
@@ -282,7 +284,6 @@ Stack::new().child(Icon::new("mail-unread")).child(Row::new().style(BADGE))</cod
           changes.
         </p>
         <pre><code class="rs">let page = cx.signal(Size::default());
-let island = cx.memo(move || page.get().height + 44.0);
 Column::new()
   .style(Style::new().width(480.0))
   .visible(move || open.get())

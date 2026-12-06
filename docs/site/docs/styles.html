@@ -500,10 +500,10 @@ const DOWN: Style = Style::new().width(90.0).height(20.0).rotate_layout(Quarter:
 let m = Matrix4::rotate_x(12.0).then(Matrix4::rotate_y(-20.0));
 CARD.perspective(800.0).transform_3d(m)</code></pre>
         <p>
-          Put <code>depth_sort(true)</code> on a stack to draw nearer cards on
-          top within each <code>z</code> layer. Clicks follow the same order.
-          The sort uses each child's transformed center, so use it for separate
-          planes that don't intersect.
+          Set <code>depth_sort(true)</code> in a stack's style to draw nearer
+          cards on top within each <code>z</code> layer. Clicks follow the same
+          order. The sort uses each child's transformed center, so use it for
+          separate planes that don't intersect.
         </p>
         <h2 id="transitions">Fades between styles</h2>
         <p>

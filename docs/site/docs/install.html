@@ -116,8 +116,8 @@ $ crabshell run</code></pre>
           </li>
           <li>
             <code>crabshell run</code> builds the config and starts it. The
-            first build compiles the toolkit, which took just under three
-            minutes on 12 cores.
+            first build compiles the toolkit and its dependencies, which takes a
+            few minutes.
           </li>
         </ol>
         <p>
@@ -179,8 +179,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.cargo/bin/crabshell run")
 end)
 
-# niri: ~/.config/niri/config.kdl
-spawn-at-startup "~/.cargo/bin/crabshell" "run"</code></pre>
+# niri 25.08 or later: ~/.config/niri/config.kdl
+spawn-sh-at-startup "~/.cargo/bin/crabshell run"</code></pre>
         <p>
           <code>crabshell run</code> calls cargo, so cargo must be on the
           <code>PATH</code> your session starts with. A <code>PATH</code> set
