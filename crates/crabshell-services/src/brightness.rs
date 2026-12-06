@@ -26,6 +26,23 @@ const MAX_DEVICES: usize = 32;
 
 /// How long a value set stands in for the kernel's reads that disagree.
 const SETTLE: Duration = Duration::from_millis(250);
+
+#[cfg(test)]
+thread_local! {
+  /// A test's own stand-in time, so a loaded machine's late reads stay
+  /// inside it.
+  static TEST_SETTLE: Cell<Duration> = const { Cell::new(SETTLE) };
+}
+
+#[cfg(not(test))]
+fn settle() -> Duration {
+  SETTLE
+}
+
+#[cfg(test)]
+fn settle() -> Duration {
+  TEST_SETTLE.with(Cell::get)
+}
 /// The most bytes read from one sysfs file: a number and a newline.
 const MAX_READ: u64 = 64;
 
@@ -279,7 +296,7 @@ impl Service {
   fn stand_in(&self, name: &str, read: u32) -> u32 {
     let mut asked = self.asked.borrow_mut();
     match asked.get(name) {
-      Some(&(value, at)) if value != read && at.elapsed() < SETTLE => value,
+      Some(&(value, at)) if value != read && at.elapsed() < settle() => value,
       Some(_) => {
         asked.remove(name);
         read

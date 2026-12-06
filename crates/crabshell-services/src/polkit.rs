@@ -321,7 +321,10 @@ impl Service {
     });
     self.shared.root.signal(StopOnDrop(Rc::clone(self)));
     match self.shared.config.system_bus.clone() {
-      Some(address) => self.shared.spawn(run(Rc::clone(self), address)),
+      Some(address) => {
+        let alone = self.shared.alone.get();
+        self.shared.spawn(run(Rc::clone(self), address, alone));
+      }
       None => tracing::info!("no system bus, so no polkit requests arrive"),
     }
     request.read_only()
@@ -960,8 +963,9 @@ fn start_time() -> Option<u64> {
 
 /// Joins the system bus at `address`, registers the agent with polkit,
 /// again whenever polkit starts again, and answers polkit's calls, until
-/// the bus closes or the request is disposed.
-async fn run(service: Rc<Service>, address: zbus::Address) {
+/// the bus closes or the request is disposed. `alone` is whether the
+/// shell ran alone when it asked, as it may go alone while connecting.
+async fn run(service: Rc<Service>, address: zbus::Address, alone: bool) {
   let connection = match zbus::connection::Builder::address(address).build().await {
     Ok(connection) => connection,
     Err(error) => {
@@ -976,7 +980,7 @@ async fn run(service: Rc<Service>, address: zbus::Address) {
   if let Some(state) = service.state.borrow_mut().as_mut() {
     state.connection = Some(connection.clone());
   }
-  if service.shared.alone.get() {
+  if alone {
     register(&service, &connection).await;
   } else {
     // polkit takes one agent per session, which the old shell of a

@@ -780,22 +780,6 @@ fn without_nvidias_driver_no_nvidia_smi_runs() {
 }
 
 #[test]
-fn nvidia_smi_lines_wake_nothing_between_samples() {
-  let dir = TempDir::new();
-  nvidia_card(&dir);
-  let line = "00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, 7, 1234, 12288, 45";
-  let config = Config {
-    nvidia_smi: fake_nvidia_smi(&dir, line),
-    ..fake(&dir)
-  };
-  let mut shell = Harness::new(config);
-  let _gpus = shell.cx.gpu_stats(Duration::from_secs(1));
-  run(&mut shell, 150);
-  // It prints every 50 ms, yet only the run's deadline wakes the loop.
-  assert_eq!(run(&mut shell, 700), 1);
-}
-
-#[test]
 fn the_first_nvidia_reading_shows_once_nvidia_smi_prints_it() {
   let dir = TempDir::new();
   nvidia_card(&dir);
@@ -816,6 +800,7 @@ fn the_first_nvidia_reading_shows_once_nvidia_smi_prints_it() {
   };
   shell.retry_until("the first reading", read, |_| {});
   let asked = requests(&shell);
+  // It prints every 50 ms, yet only the run's deadline wakes the loop.
   assert_eq!(run(&mut shell, 500), 1, "later lines wait for the period");
   assert_eq!(requests(&shell), asked);
 }

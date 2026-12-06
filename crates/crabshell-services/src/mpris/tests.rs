@@ -12,7 +12,7 @@ use super::{
   LoopStatus, PATH, PLAYER, PLAYERCTLD, PlaybackStatus, Player, ROOT, next_tick, title_from_url,
 };
 use crate::dbus::{BUS, BUS_PATH, PROPERTIES};
-use crate::testing::{FakeService, Harness, PrivateBus, capture_logs, offline, reply};
+use crate::testing::{FakeService, Harness, PrivateBus, capture_logs, offline, reply, watch_logs};
 use crate::{Config, ServicesExt};
 
 const VLC: &str = "org.mpris.MediaPlayer2.vlc";
@@ -704,18 +704,14 @@ fn methods_reach_the_player_and_a_refusal_is_logged() {
     ]
   );
 
-  let logs = capture_logs(|| {
+  watch_logs(|logs| {
     // Next has no handler, so the fake says there's no such method.
     mpris.next(VLC);
     mpris.play("org.mpris.MediaPlayer2.nobody");
-    let calls = Rc::clone(&vlc.calls);
-    wait_for(&mut shell, "the call to Next", || {
-      calls.borrow().iter().any(|call| call.starts_with("Next "))
+    wait_for(&mut shell, "both logged", || {
+      logs().contains("the media player refused") && logs().contains("no such media player")
     });
-    shell.run_until(Instant::now() + Duration::from_millis(100));
   });
-  assert!(logs.contains("the media player refused"), "{logs}");
-  assert!(logs.contains("no such media player"), "{logs}");
 }
 
 #[test]

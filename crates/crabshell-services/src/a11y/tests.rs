@@ -559,14 +559,11 @@ fn a_refused_embed_is_tried_again_at_the_next_word_from_the_status() {
   follow_accessibility(&shell.cx);
   shell.settle();
   let on = [("IsEnabled", Variant::from(true))];
-  let logs = capture_logs(|| {
+  watch_logs(|logs| {
     launcher.set(&mut shell, A11Y_PATH, STATUS, &on);
-    shell.settle();
+    let refused = "the accessibility registry refused the shell";
+    shell.wait_until("the refusal", || logs().contains(refused));
   });
-  assert!(
-    logs.contains("the accessibility registry refused the shell"),
-    "{logs}"
-  );
   assert!(plugs.borrow().is_empty());
   let registry = FakeService::start(&mut shell, &bus, REGISTRY);
   let kept = Rc::clone(&plugs);

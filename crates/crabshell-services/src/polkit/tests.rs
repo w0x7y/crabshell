@@ -1041,9 +1041,16 @@ fn beside_the_old_shell_of_a_reload_the_agent_registers_once_alone() {
 }
 
 /// polkit may not have seen the old shell's agent go when the new shell
-/// goes alone: a refusal then is tried once more, 500 ms later.
+/// goes alone: a refusal then is tried once more, 500 ms later, whether
+/// the shell went alone before or after it reached the bus.
 #[test]
 fn a_refusal_just_after_going_alone_is_tried_once_more() {
+  for connected_first in [true, false] {
+    refused_once_after_going_alone(connected_first);
+  }
+}
+
+fn refused_once_after_going_alone(connected_first: bool) {
   let mut polkit = Polkit::start(PASSWORD);
   let asked = Rc::new(std::cell::Cell::new(0));
   let (counted, registrations) = (Rc::clone(&asked), Rc::clone(&polkit.registrations));
@@ -1066,9 +1073,16 @@ fn a_refusal_just_after_going_alone_is_tried_once_more() {
     });
   crate::set_alone(&polkit.shell.cx, false);
   let _agent = polkit.shell.cx.polkit_agent();
-  polkit
-    .shell
-    .run_until(Instant::now() + Duration::from_millis(100));
+  if connected_first {
+    let service = polkit.shell.cx.service::<super::Service>();
+    let service = service.expect("the service");
+    polkit.wait("the connection", move || {
+      let state = service.state.borrow();
+      state
+        .as_ref()
+        .is_some_and(|state| state.connection.is_some())
+    });
+  }
   crate::set_alone(&polkit.shell.cx, true);
   let refused = Rc::clone(&asked);
   polkit.wait("the refusal", move || refused.get() == 1);

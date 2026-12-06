@@ -2159,6 +2159,7 @@ Rules settled while building `crabshell-render` (0.16, goldens):
 - An image file without an extension, such as the AccountsService picture `SystemInfo::face` gives, or with the wrong one was refused or failed to decode. A file's format now comes from its first 512 bytes, read from a regular file only, as compiled-in bytes' did, and its extension decides only when they don't tell. The caps are unchanged.
 - `cx.share_wallpaper` refused a picture without an extension, such as one another program writes, and named a mislabeled one by its extension, so the greeter couldn't draw it. It now tells the format as `Image` does, from the first bytes, and names the copy by it; a `.jpeg` is shared as `wallpaper.jpg`.
 - `crabshell use` read the supervisor's children in `/proc` every 50 ms, so on a busy machine it could miss a short cargo run, call a broken config one that `didn't rebuild`, or give up 7 s after the last sign of work while a reload went on. The supervisor now tells it the outcome, with cargo's error when the build failed, and `use` waits for a build already running instead of refusing.
+- A reloaded shell whose old one exited before it reached the system bus registered its polkit agent without the retry, so a refusal from a polkit that hadn't yet seen the old agent go left the session with none. A shell started beside an old one now always tries once more after such a refusal.
 
 ## Rules for AI agents
 

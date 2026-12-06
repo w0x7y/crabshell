@@ -14,7 +14,7 @@ use super::{
 };
 use crate::dbus::OBJECT_MANAGER;
 use crate::testing::{
-  FakeService, Harness, PrivateBus, capture_logs, capture_logs_from, offline, reply,
+  FakeService, Harness, PrivateBus, capture_logs, capture_logs_from, offline, reply, watch_logs,
 };
 use crate::{Config, ServicesExt};
 
@@ -835,11 +835,14 @@ fn scanners_share_one_timer_that_goes_with_the_last_context() {
   });
   assert_eq!(calls_to(&nm, "RequestScan"), 0, "nothing asked yet");
 
-  let logs = capture_logs(|| {
+  let logs = watch_logs(|logs| {
     menu.network().scanner();
     panel.network().scanner();
     let answered = Rc::clone(&answered);
-    wait_for(&mut shell, "three scans", || answered.get() >= 3);
+    // The refusal is logged once its reply lands, maybe after the third scan.
+    wait_for(&mut shell, "three scans and the refusal", || {
+      answered.get() >= 3 && logs().contains("refused a scan")
+    });
   });
   assert!(!logs.contains("NotAllowed"), "{logs}");
   assert!(logs.contains("PermissionDenied"), "{logs}");
@@ -868,7 +871,8 @@ fn scanners_share_one_timer_that_goes_with_the_last_context() {
   );
 
   panel.owner().dispose();
-  shell.run_until(Instant::now() + Duration::from_millis(100));
+  // A scan asked just before may still be answered.
+  shell.settle();
   let before = calls_to(&nm, "RequestScan");
   assert_eq!(
     shell.run_until(Instant::now() + Duration::from_millis(600)),

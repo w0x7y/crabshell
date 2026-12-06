@@ -100,6 +100,23 @@ impl FakeHyprland {
     requests
   }
 
+  /// The commands of the requests the shell sent, each answered as it
+  /// comes as [`answer`](Self::answer) does, once there are at least
+  /// `count`. Gives up after [`GIVE_UP`].
+  fn answer_as_they_come(
+    &self,
+    shell: &mut Harness,
+    count: usize,
+    replies: &[(&str, &str)],
+  ) -> Vec<String> {
+    let mut asked = Vec::new();
+    shell.wait_until(&format!("{count} requests"), || {
+      asked.extend(self.answer(replies));
+      asked.len() >= count
+    });
+    asked
+  }
+
   /// The commands of every waiting request, each answered from
   /// `replies`, or with `[]` when it isn't there.
   fn answer(&self, replies: &[(&str, &str)]) -> Vec<String> {
@@ -138,6 +155,11 @@ impl Request {
 
 fn run(shell: &mut Harness) -> usize {
   shell.run_until(Instant::now() + Duration::from_millis(30))
+}
+
+/// Runs `shell` until it logs `line`. Gives up after [`GIVE_UP`].
+fn wait_for_log(shell: &mut Harness, line: &str) {
+  watch_logs(|logs| shell.wait_until(line, || logs().contains(line)));
 }
 
 /// The lists as Hyprland before 0.57 writes them, with fields the service
@@ -585,34 +607,29 @@ fn a_closed_event_socket_is_connected_again_once() {
   let fake = FakeHyprland::new();
   let (mut shell, hyprland, events) = connect(&fake);
   drop(events);
-  let logs = capture_logs(|| {
-    run(&mut shell);
-  });
-  assert!(logs.contains("connecting again"), "{logs}");
+  wait_for_log(&mut shell, "connecting again");
+  // Connected again in the same turn that logged it.
   let mut events = fake.events();
   assert_eq!(
-    fake.answer(&replies()),
+    fake.answer_as_they_come(&mut shell, 4, &replies()),
     ["j/workspaces", "j/monitors", "j/clients", "j/activewindow"],
     "what was missed is read again"
   );
   run(&mut shell);
   assert_eq!(hyprland.workspaces().get_untracked(), expected_workspaces());
 
-  // After an event, a close is followed again.
+  // After an event, a close is followed again: the socket hands the
+  // shell the event before the close.
   events.write_all(b"submap>>resize\n").expect("events");
-  run(&mut shell);
   drop(events);
-  run(&mut shell);
+  wait_for_log(&mut shell, "connecting again");
   let events = fake.events();
   fake.answer(&replies());
   run(&mut shell);
 
   // A connection that closes with no event in between isn't.
   drop(events);
-  let logs = capture_logs(|| {
-    run(&mut shell);
-  });
-  assert!(logs.contains("lost Hyprland"), "{logs}");
+  wait_for_log(&mut shell, "lost Hyprland");
   assert!(hyprland.workspaces().get_untracked().is_empty());
   assert!(fake.events.accept().is_err(), "no third connection");
   assert_eq!(run(&mut shell), 1, "nothing retries");
@@ -681,11 +698,9 @@ fn a_reply_over_the_cap_is_dropped() {
     let mut stream = clients.stream;
     let _ = stream.write_all(&vec![b' '; MAX_REPLY + 1]);
   });
-  let logs = capture_logs(|| {
-    shell.retry_until("the writer done", || writer.is_finished(), |_| {});
-  });
+  // The writer can finish before the shell reads its last chunk.
+  wait_for_log(&mut shell, "over 8 MiB");
   writer.join().expect("the writer");
-  assert!(logs.contains("over 8 MiB"), "{logs}");
   assert_eq!(hyprland.toplevels().get_untracked(), expected_toplevels());
 }
 
@@ -1634,16 +1649,13 @@ fn a_full_backlog_queues_a_request_until_one_ends_or_another_is_made() {
   let hyprland = without_waiting(|| shell.cx.hyprland());
   let _events = fake.events();
   // One read fits the backlog; each of the others goes once one ends.
-  let mut asked = Vec::new();
-  for _ in 0..4 {
-    asked.extend(fake.answer(&replies()));
-    run(&mut shell);
-  }
   assert_eq!(
-    asked,
+    fake.answer_as_they_come(&mut shell, 4, &replies()),
     ["j/workspaces", "j/monitors", "j/clients", "j/activewindow"]
   );
-  assert_eq!(hyprland.workspaces().get_untracked(), expected_workspaces());
+  shell.wait_until("the lists", || {
+    hyprland.workspaces().get_untracked() == expected_workspaces()
+  });
 
   // Another program fills the backlog while none of the shell's is out.
   let other = UnixStream::connect(&socket).expect("another program");
@@ -1654,8 +1666,10 @@ fn a_full_backlog_queues_a_request_until_one_ends_or_another_is_made() {
   // The next request tries the waiting one first.
   without_waiting(|| hyprland.dispatch("workspace 2"));
   assert_eq!(fake.answer(&[]), ["dispatch workspace 1"]);
-  run(&mut shell);
-  assert_eq!(fake.answer(&[]), ["dispatch workspace 2"]);
+  assert_eq!(
+    fake.answer_as_they_come(&mut shell, 1, &[]),
+    ["dispatch workspace 2"]
+  );
 }
 
 #[test]
@@ -1826,18 +1840,17 @@ fn refresh_toplevels_reads_the_windows_again_and_their_new_rects_show() {
   assert!(fake.requests().is_empty());
   // A resize sends no event, so only a refresh sees the new size.
   hyprland.refresh_toplevels();
-  run(&mut shell);
   let resized = CLIENTS.replacen(r#""size":[2560,1410]"#, r#""size":[1280,1410]"#, 1);
-  assert_eq!(fake.answer(&[("j/clients", &resized)]), ["j/clients"]);
-  run(&mut shell);
   assert_eq!(
-    hyprland.toplevels().get_untracked()[0].size,
-    Some([1280, 1410])
+    fake.answer_as_they_come(&mut shell, 1, &[("j/clients", &resized)]),
+    ["j/clients"]
   );
+  shell.wait_until("the new size", || {
+    hyprland.toplevels().get_untracked()[0].size == Some([1280, 1410])
+  });
   // Refreshes while one is out read once more after it, not once each.
   hyprland.refresh_toplevels();
-  run(&mut shell);
-  let held = fake.requests();
+  let held = fake.take(&mut shell, 1);
   hyprland.refresh_toplevels();
   hyprland.refresh_toplevels();
   run(&mut shell);
@@ -1845,10 +1858,13 @@ fn refresh_toplevels_reads_the_windows_again_and_their_new_rects_show() {
   for request in held {
     request.answer(CLIENTS);
   }
-  run(&mut shell);
-  assert_eq!(fake.answer(&[("j/clients", CLIENTS)]), ["j/clients"]);
-  run(&mut shell);
-  assert_eq!(hyprland.toplevels().get_untracked(), expected_toplevels());
+  assert_eq!(
+    fake.answer_as_they_come(&mut shell, 1, &[("j/clients", CLIENTS)]),
+    ["j/clients"]
+  );
+  shell.wait_until("the windows", || {
+    hyprland.toplevels().get_untracked() == expected_toplevels()
+  });
   assert!(fake.requests().is_empty());
 }
 

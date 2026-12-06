@@ -15,6 +15,7 @@ use libpulse_binding::volume::{ChannelVolumes, Volume};
 use super::{
   AudioChannel, AudioService, Event, Info, NodeInfo, SETTLE, Server, StreamInfo, changed, percent,
 };
+use crate::testing::GIVE_UP;
 use crate::{Config, ServicesExt};
 use fake::{
   Client, FakePulse, GET_SERVER_INFO, GET_SINK_INFO, GET_SINK_INFO_LIST, GET_SINK_INPUT_INFO_LIST,
@@ -276,9 +277,9 @@ impl Harness {
     Runtime::current().flush();
   }
 
-  /// Runs the loop until `done`, for up to 5 s.
+  /// Runs the loop until `done`, for up to [`GIVE_UP`].
   fn run_until(&mut self, done: impl Fn(&Harness) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + GIVE_UP;
     while !done(self) {
       assert!(Instant::now() < deadline, "timed out");
       self.run_for(Duration::from_millis(10));
@@ -431,8 +432,8 @@ fn a_server_that_hangs_up_gives_none_and_a_retry() {
     shell.run_for(Duration::from_millis(100));
     assert_eq!(shell.lost(), 0);
     drop(listener);
-    shell.run_for(Duration::from_millis(200));
-    assert!(shell.lost() >= 2, "{} tries", shell.lost());
+    // The hang-up, then a refused try 50 ms on.
+    shell.run_until(|shell| shell.lost() >= 2);
     assert_eq!(sink.get_untracked(), None);
   });
   assert_eq!(logs.matches("no audio server").count(), 1, "{logs}");

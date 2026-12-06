@@ -7,7 +7,7 @@ use super::{
   UPOWER, UPOWER_PATH,
 };
 use crate::testing::{
-  FakeService, Harness, PrivateBus, capture_logs, capture_logs_from, offline, reply,
+  FakeService, Harness, PrivateBus, capture_logs, capture_logs_from, offline, reply, watch_logs,
 };
 use crate::{Config, ServicesExt};
 
@@ -262,7 +262,12 @@ fn an_idle_upower_wakes_nothing_and_none_at_all_is_quiet() {
   let quiet = PrivateBus::start();
   let mut shell = Harness::new(online(&quiet));
   let devices = shell.cx.upower().devices();
-  shell.run_until(Instant::now() + Duration::from_millis(200));
+  // Its last step is asking the bus who owns the name.
+  watch_logs(|logs| {
+    shell.wait_until("the owner check", || {
+      logs().contains("not running; waiting for it")
+    });
+  });
   assert_eq!(devices.get_untracked(), []);
   assert_eq!(
     shell.run_until(Instant::now() + Duration::from_millis(500)),

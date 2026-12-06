@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use super::Backlight;
 use crate::testing::{
-  FakeService, Harness, PrivateBus, TempDir, capture_logs, capture_logs_from, offline, reply,
+  FakeService, GIVE_UP, Harness, PrivateBus, TempDir, capture_logs, capture_logs_from, offline,
+  reply,
 };
 use crate::{Config, ServicesExt};
 
@@ -233,6 +234,8 @@ fn a_set_waits_for_a_logind_that_starts_late_and_without_a_bus_logs_once() {
 
 #[test]
 fn a_set_shows_at_once_passes_its_late_echoes_over_and_sends_one_at_a_time() {
+  // Only the echo ends the stand-in, however late the reads come.
+  super::TEST_SETTLE.with(|settle| settle.set(GIVE_UP));
   let sysfs = TempDir::new();
   backlight(sysfs.path(), "intel_backlight", "400\n", "1000\n");
   let bus = PrivateBus::start();
@@ -269,7 +272,9 @@ fn a_set_shows_at_once_passes_its_late_echoes_over_and_sends_one_at_a_time() {
   run(&mut shell, 100);
   assert_eq!(shown(), 700, "an old echo");
   change(sysfs.path(), "intel_backlight", "700\n");
-  run(&mut shell, 100);
+  // Read before the next change, which the stand-in would hide.
+  let service = shell.cx.service::<super::Service>().expect("the service");
+  shell.wait_until("the echo", || service.asked.borrow().is_empty());
   change(sysfs.path(), "intel_backlight", "250\n");
   shell.retry_until("the key's change", || shown() == 250, |_| {});
   // Nothing waits or ticks once the calls are answered: the one wakeup

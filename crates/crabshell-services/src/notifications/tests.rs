@@ -16,7 +16,7 @@ use super::{
   CloseReason, MAX_KEPT, NOTIFICATIONS, NOTIFICATIONS_PATH, Notification, Notifications, Service,
   Timeout, Urgency, keep_pixels_within,
 };
-use crate::testing::{Harness, PrivateBus, capture_logs, offline};
+use crate::testing::{GIVE_UP, Harness, PrivateBus, capture_logs, offline};
 use crate::{Config, ServicesExt};
 
 fn online(bus: &PrivateBus) -> Config {
@@ -1186,13 +1186,15 @@ fn notifications_sent_through_a_reload_all_reach_the_new_shell() {
   let saved: serde_json::Value = serde_json::from_str(&saved.to_string()).expect("JSON");
   let at_save = list_ids(&old_notes).len();
   // The app goes on calling the old shell while the new one starts.
-  old.run_until(Instant::now() + Duration::from_millis(50));
+  wait_for(&mut old, "a notification after the save", || {
+    list_ids(&old_notes).len() > at_save
+  });
 
   let mut new = Harness::new(online(&bus));
   crate::restore_state(&new.cx, saved);
   let mut logs = String::new();
   let new_notes = new.cx.notifications();
-  let give_up = Instant::now() + Duration::from_secs(5);
+  let give_up = Instant::now() + GIVE_UP;
   // Both loops run, as two shells' do.
   let both = |old: &mut Harness, new: &mut Harness| {
     old.run_until(Instant::now() + Duration::from_millis(3));
@@ -1200,17 +1202,13 @@ fn notifications_sent_through_a_reload_all_reach_the_new_shell() {
   };
   logs += &capture_logs(|| {
     while crate::taking_over(&new.cx) {
-      assert!(Instant::now() < give_up, "no takeover after 5 s");
+      assert!(Instant::now() < give_up, "no takeover after {GIVE_UP:?}");
       both(&mut old, &mut new);
     }
     for _ in 0..10 {
       both(&mut old, &mut new);
     }
   });
-  assert!(
-    list_ids(&old_notes).len() > at_save,
-    "the old shell got some after its save"
-  );
   assert!(
     logs.contains("handing the notifications over to the new shell")
       && logs.contains("took the notifications over from the old shell"),
