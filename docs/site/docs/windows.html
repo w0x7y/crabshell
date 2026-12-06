@@ -1137,6 +1137,43 @@ cx.popover(session, Reveal::pop(), session_panel);
           slides out and the next slides in, both are on screen, and only the
           new one takes the keyboard and clicks.
         </p>
+        <h3 id="after-hidden">Running after a panel leaves the screen</h3>
+        <p>
+          <code>cx.after_hidden(shown, f)</code> runs <code>f</code> once
+          <code>shown</code> turns false and the compositor has presented a
+          frame without the panel, so a screenshot button inside a drawer can
+          start <code>grim</code> without guessing a sleep delay.
+        </p>
+        <pre><code class="rs">Button::new(Text::new("Screenshot")).on_click(move |cx| {
+  open.set(false);
+  cx.after_hidden(open, |cx| {
+    cx.exec_detached(["grim", "/tmp/shot.png"]);
+  });
+})</code></pre>
+        <p>
+          <code>shown</code> is true while the panel is still on screen and
+          false once it is gone: a <code>Signal&lt;bool&gt;</code>,
+          <code>ReadSignal&lt;bool&gt;</code>, <code>Memo&lt;bool&gt;</code>,
+          <code>Popover</code>, <code>bool</code>, or closure returning
+          <code>bool</code>. Passing the <code>Signal&lt;bool&gt;</code> that
+          drives a <code>cx.popover</code> waits out its exit transition too.
+          Called from inside a <code>cx.popover</code> or
+          <code>cx.lazy_window</code>, the wait attaches to its enclosing parent
+          context so it survives the panel closing and passes that live context
+          to <code>f</code>.
+        </p>
+        <p>
+          Once the panel's surfaces are unmapped or destroyed and any pending
+          redraws have committed, the shell waits for a
+          <code>wl_surface.frame</code> callback on one staying mapped surface
+          per output (highest layer first), proving the compositor has presented
+          a frame without the panel. If the shell has no staying mapped surface
+          on screen, it falls back to <code>wl_display.sync</code> after the
+          destroying commit, which proves the compositor processed the hide but
+          can't prove scanout. Reopening before that frame cancels the wait
+          until the next hide; exiting or disposing the enclosing context drops
+          it cleanly without running <code>f</code>.
+        </p>
         <h2 id="wall-picker">Wallpaper picker</h2>
         <p>
           <code>WallPicker</code> is a ready-made overlay for choosing a

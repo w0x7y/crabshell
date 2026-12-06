@@ -12,6 +12,7 @@ mod colors;
 mod control;
 mod desktop;
 mod greeter;
+mod hidden;
 mod icon_theme;
 mod ipc;
 mod lazy;

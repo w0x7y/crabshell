@@ -8871,3 +8871,102 @@ fn a_desktop_visible_signal_wakes_nothing_while_nothing_changes() {
   );
   assert_eq!(after.commits, before.commits, "frames");
 }
+
+#[test]
+#[ignore = "needs headless Sway"]
+fn after_hidden_runs_grim_without_a_closing_popover_and_stays_idle() {
+  let sway = Sway::start();
+  let open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
+  let hold = Rc::clone(&open_slot);
+  let mut shell = Shell::new(sway.connect(), move |cx| {
+    cx.per_output(|_cx, output| {
+      PanelWindow::new(output)
+        .anchors(Edge::Top | Edge::Left | Edge::Right)
+        .height(30)
+        .style(Style::new().background(Color::rgb(0x1e, 0x1e, 0x2e)))
+    });
+    let open = cx.signal(false);
+    hold.set(Some(open));
+    cx.popover(
+      open,
+      Reveal::pop().exit(Transition::new(80)),
+      |_cx, output| {
+        PanelWindow::new(output)
+          .anchors(Edge::Top)
+          .margins(Margins {
+            top: 60,
+            ..Margins::default()
+          })
+          .width(300)
+          .height(200)
+          .style(Style::new().background(Color::rgb(0xe0, 0x20, 0x20)))
+      },
+    );
+  })
+  .expect("the root closure runs");
+
+  run_until(&mut shell, "the bar's first frame", |platform| {
+    shown_on(platform, "HEADLESS-1").is_some()
+  });
+  let open = open_slot.get().expect("root ran");
+  open.set(true);
+  run_until(&mut shell, "the popover to appear", |platform| {
+    platform
+      .windows()
+      .filter(|(id, _)| platform.window_info(*id).is_some_and(|i| i.commits > 0))
+      .count()
+      == 2
+  });
+  settle(&mut shell);
+
+  let sample = |img: &sway::Image| -> [u8; 4] {
+    let x = img.width / 2;
+    let y = 160;
+    let i = ((y * img.width + x) * 4) as usize;
+    [
+      img.rgba[i],
+      img.rgba[i + 1],
+      img.rgba[i + 2],
+      img.rgba[i + 3],
+    ]
+  };
+  let shown_px = sample(&sway.screenshot("HEADLESS-1"));
+  assert!(
+    shown_px[0] > 200 && shown_px[1] < 60 && shown_px[2] < 60,
+    "the red popover was drawn before closing: {shown_px:?}"
+  );
+
+  let fired = Rc::new(Cell::new(false));
+  let flag = Rc::clone(&fired);
+  let started = Instant::now();
+  open.set(false);
+  shell.cx().after_hidden(open, move |_| flag.set(true));
+
+  run_until(&mut shell, "after_hidden to fire", |_| fired.get());
+  assert!(
+    started.elapsed() >= Duration::from_millis(75),
+    "waited out the 80 ms exit transition"
+  );
+  // Take the screenshot immediately when after_hidden fires, with no extra settle.
+  let hidden_px = sample(&sway.screenshot("HEADLESS-1"));
+  assert!(
+    hidden_px[0] < 100,
+    "grim saw the closing popover after after_hidden fired: {hidden_px:?}"
+  );
+  assert_eq!(shell.platform().after_frame_waits(), 0);
+
+  settle(&mut shell);
+  let before = shell.platform().stats();
+  let waited = Instant::now();
+  shell
+    .dispatch(Some(Duration::from_secs(5)))
+    .expect("the connection works");
+  assert!(
+    waited.elapsed() >= Duration::from_millis(4950),
+    "something woke the loop after {:?}",
+    waited.elapsed()
+  );
+  let after = shell.platform().stats();
+  assert_eq!(after.wayland_wakeups, before.wayland_wakeups);
+  assert_eq!(after.commits, before.commits);
+}

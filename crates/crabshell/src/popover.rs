@@ -2,15 +2,17 @@
 //! `cx.popover_group`, which keeps at most one of several open, and
 //! `cx.ipc_toggle`, the command line's way to open and close one.
 
+use std::cell::Cell;
 use std::panic::{self, AssertUnwindSafe, Location};
 use std::rc::Rc;
 use std::time::Duration;
 
-use crabshell_reactive::{Memo, Signal, untrack};
+use crabshell_reactive::{Memo, Owner, Signal, untrack};
 use crabshell_ui::{Cx, Output, Prop, Reveal, linger};
 
+use crate::hidden::Scopes;
 use crate::per_output::IntoPanels;
-use crate::shell::{ipc_at, panic_message, per_output_at};
+use crate::shell::{Service, ipc_at, panic_message, per_output_at};
 
 /// A popover's `on_close`, shared so it can be read without being taken.
 type CloseHandler = Rc<dyn Fn(&Cx)>;
@@ -66,10 +68,20 @@ pub(crate) fn show<W: IntoPanels>(
   );
   let on_close = cx.signal(None::<CloseHandler>);
   let (parent, build) = (cx.clone(), Rc::new(build));
+  let built_owner: Rc<Cell<Option<Owner>>> = Rc::default();
+  if let Some(service) = cx.service::<Service>() {
+    Scopes::register(
+      &service.scopes,
+      cx,
+      Rc::clone(&built_owner),
+      Some((open, shown)),
+    );
+  }
   let mut built: Option<Cx> = None;
   cx.effect(move || {
     let now = shown.get();
     if let Some(old) = built.take() {
+      built_owner.set(None);
       old.owner().dispose();
       closed(&parent, on_close, at);
     }
@@ -77,6 +89,7 @@ pub(crate) fn show<W: IntoPanels>(
       return;
     }
     let child = parent.child();
+    built_owner.set(Some(child.owner()));
     let build = Rc::clone(&build);
     untrack(|| {
       per_output_at(

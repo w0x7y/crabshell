@@ -59,6 +59,7 @@ mod colors;
 mod control;
 mod desktop;
 mod greeter;
+mod hidden;
 mod icon_theme;
 mod ipc;
 mod lazy;
@@ -87,6 +88,7 @@ pub use crabshell_wayland::Mode;
 /// What a window draws with, passed to [`ShellExt::set_renderer`] and to
 /// each window builder's `renderer`.
 pub use crabshell_wayland::RenderBackend;
+pub use hidden::{Hidden, IntoHidden};
 /// The time library behind [`cx.clock()`](crabshell_services::ServicesExt::clock),
 /// so a config can name `jiff::Zoned` without its own copy.
 pub use jiff;
@@ -107,8 +109,8 @@ pub use wallpaper::Wallpaper;
 pub mod prelude {
   pub use crate::Wallpaper;
   pub use crate::{
-    Calculation, Clipboard, ClipboardContent, ClipboardEntry, IntoPanels, IntoWindows, Popover,
-    ShellExt, Toplevels, WindowManager, WindowSwitcher,
+    Calculation, Clipboard, ClipboardContent, ClipboardEntry, IntoHidden, IntoPanels, IntoWindows,
+    Popover, ShellExt, Toplevels, WindowManager, WindowSwitcher,
   };
   pub use crabshell_reactive::{Effect, Memo, ReadSignal, Signal, untrack};
   pub use crabshell_services::Locale;

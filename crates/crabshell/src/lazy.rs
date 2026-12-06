@@ -1,13 +1,16 @@
 //! `cx.lazy_window`: windows that exist only while a condition holds, as
 //! Quickshell's `LazyLoader`.
 
+use std::cell::Cell;
 use std::panic::{self, AssertUnwindSafe, Location};
+use std::rc::Rc;
 
-use crabshell_reactive::untrack;
+use crabshell_reactive::{Owner, untrack};
 use crabshell_ui::{Cx, FloatingWindow, PanelWindow, Prop, SessionLock, Window};
 
 use crate::ShellExt;
-use crate::shell::{panic_message, show_window};
+use crate::hidden::Scopes;
+use crate::shell::{Service, panic_message, show_window};
 
 /// What a [`cx.lazy_window`](crate::ShellExt::lazy_window) builder gives:
 /// the windows to show while it is active. `()` shows nothing itself, for
@@ -61,6 +64,10 @@ pub(crate) fn lazy_window<W: IntoWindows>(
     .memo(move || active())
     .named(format!("cx.lazy_window at {at}: active"));
   let parent = cx.clone();
+  let built_owner: Rc<Cell<Option<Owner>>> = Rc::default();
+  if let Some(service) = cx.service::<Service>() {
+    Scopes::register(&service.scopes, cx, Rc::clone(&built_owner), None);
+  }
   let mut built: Option<Cx> = None;
   cx.effect(move || {
     // A panicking `active` is logged by its memo and counts as false.
@@ -69,10 +76,12 @@ pub(crate) fn lazy_window<W: IntoWindows>(
       return;
     }
     if let Some(old) = built.take() {
+      built_owner.set(None);
       old.owner().dispose();
       return;
     }
     let child = parent.child();
+    built_owner.set(Some(child.owner()));
     let made = panic::catch_unwind(AssertUnwindSafe(|| {
       untrack(|| build(&child).show(&child));
     }));
@@ -83,6 +92,7 @@ pub(crate) fn lazy_window<W: IntoWindows>(
         tracing::error!(
           "cx.lazy_window at {at} panicked and shows nothing until it is active again: {message}"
         );
+        built_owner.set(None);
         child.owner().dispose();
       }
     }

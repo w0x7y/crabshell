@@ -327,6 +327,7 @@ impl Shell {
         })
       },
       per_output: Rc::clone(&state),
+      scopes: Rc::default(),
       idle: idle_inserter(&event_loop),
       handle: {
         let weak = event_loop.handle().downgrade();
@@ -706,7 +707,7 @@ type PlatformCall = Box<dyn FnOnce(&mut Platform)>;
 
 /// What the shell keeps in the root context's services, so `cx` can reach
 /// the platform from anywhere.
-struct Service {
+pub(crate) struct Service {
   /// What `cx.outputs` hands out, kept as the platform's list.
   outputs: ReadSignal<Vec<OutputInfo>>,
   /// What `cx.session_state` hands out, and saves on reload.
@@ -714,13 +715,15 @@ struct Service {
   /// What `cx.saved_state` hands out, and keeps in the config's state file.
   stored: Rc<Stored>,
   per_output: Rc<RefCell<PerOutput<WindowId>>>,
+  /// Active `cx.popover` and `cx.lazy_window` scopes, for `cx.after_hidden`.
+  pub(crate) scopes: Rc<RefCell<crate::hidden::Scopes>>,
   /// Puts a request in an idle callback, which gets the platform, while
   /// the loop is there. It holds the loop weakly, so a context kept
   /// somewhere doesn't keep the loop and its connection.
-  idle: Idle,
+  pub(crate) idle: Idle,
   /// Wakes the loop so an idle callback runs soon, even if the request
   /// came from an effect, after this iteration's sources.
-  signal: LoopSignal,
+  pub(crate) signal: LoopSignal,
   /// The loop's handle, for sources added from a context, held weakly as
   /// `idle` holds it.
   handle: Handle<Platform>,
@@ -1052,7 +1055,7 @@ fn idle_inserter(event_loop: &EventLoop) -> Idle {
 
 /// Runs `f` with the platform in an idle callback, if the loop is still
 /// there, catching a panic in it.
-fn schedule(
+pub(crate) fn schedule(
   idle: &Idle,
   signal: &LoopSignal,
   what: &'static str,
@@ -1306,6 +1309,47 @@ pub trait ShellExt {
   /// ```
   #[track_caller]
   fn popover_group<const N: usize>(&self, names: [&str; N]) -> [Signal<bool>; N];
+
+  /// Runs `f` once after `shown` turns false and the compositor has since
+  /// presented a frame without the hidden panel, so a screen capture such
+  /// as `grim` started from a button inside the panel doesn't catch it.
+  ///
+  /// `shown` is `true` while the panel is still showing and `false` once
+  /// it is gone: a `Signal<bool>`, `ReadSignal<bool>`, `Memo<bool>`,
+  /// [`Popover`], `bool`, or closure returning `bool`. Passing the
+  /// `Signal<bool>` that drives a [`popover`](Self::popover) waits out
+  /// that popover's exit transition too, not just for the signal to turn
+  /// `false`. Called from inside a `popover` or `lazy_window` (such as a
+  /// button's `on_click`), the wait attaches to its enclosing parent
+  /// context so it survives the panel closing and passes that live context
+  /// to `f`.
+  ///
+  /// Once `shown` is false and every destroy and pending draw in that turn
+  /// has committed, the shell requests `wl_surface.frame` on one staying
+  /// mapped surface per output (highest layer first) and runs `f` when all
+  /// answer; if no staying mapped surface exists, it falls back to
+  /// `wl_display.sync` after the destroying commit, which proves the
+  /// compositor processed the unmap or destroy but can't prove a later
+  /// scanout. If `shown` turns true again before that frame arrives, the
+  /// wait cancels and arms again on the next hide. If the shell exits or
+  /// the attaching context's owner is disposed first, `f` never runs and
+  /// leaks nothing. A panic in `shown` or `f` is logged with the call site
+  /// and widget path and the shell keeps running.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// fn screenshot_button(open: Signal<bool>) -> Button {
+  ///     Button::new(Text::new("Screenshot")).on_click(move |cx| {
+  ///         open.set(false);
+  ///         cx.after_hidden(open, |cx| {
+  ///             cx.exec_detached(["grim", "/tmp/shot.png"]);
+  ///         });
+  ///     })
+  /// }
+  /// ```
+  #[track_caller]
+  fn after_hidden(&self, shown: impl crate::IntoHidden, f: impl FnOnce(&Cx) + 'static);
 
   /// Lets `crabshell ipc <target> toggle`, `open` and `close` set `open`,
   /// as a popover's. Each sets it only when that changes it.
@@ -1914,6 +1958,11 @@ impl ShellExt for Cx {
   #[track_caller]
   fn popover_group<const N: usize>(&self, names: [&str; N]) -> [Signal<bool>; N] {
     crate::popover::group(self, names, Location::caller())
+  }
+
+  #[track_caller]
+  fn after_hidden(&self, shown: impl crate::IntoHidden, f: impl FnOnce(&Cx) + 'static) {
+    crate::hidden::after_hidden(self, shown.into_hidden(), f, Location::caller());
   }
 
   #[track_caller]
