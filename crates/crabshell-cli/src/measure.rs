@@ -32,6 +32,19 @@ const SAMPLE: Duration = Duration::from_millis(100);
 /// no server retries for at most its first minute.
 const STARTUP: Duration = Duration::from_secs(60);
 
+/// [`STARTUP`], or in a debug build the seconds the tests set in
+/// `CRABSHELL_TEST_STARTUP_SECS`, so they needn't wait out a minute.
+fn startup() -> Duration {
+  #[cfg(debug_assertions)]
+  if let Some(seconds) = std::env::var("CRABSHELL_TEST_STARTUP_SECS")
+    .ok()
+    .and_then(|seconds| seconds.parse().ok())
+  {
+    return Duration::from_secs(seconds);
+  }
+  STARTUP
+}
+
 /// How long the shell must stay asleep to count as quiet, and how long
 /// it gets to get there after [`STARTUP`].
 const QUIET: Duration = Duration::from_secs(1);
@@ -86,7 +99,7 @@ pub(crate) fn run(
     "the shell is ready; counting its wakeups from a minute after its start, once it is quiet"
   );
   session
-    .pause(STARTUP.saturating_sub(started.elapsed()))
+    .pause(startup().saturating_sub(started.elapsed()))
     .and_then(|()| session.shell_runs())
     .map_err(failed)?;
   let quiet = wait_until_quiet(&mut session, pid)

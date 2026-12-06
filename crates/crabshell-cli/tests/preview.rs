@@ -411,9 +411,9 @@ fn without_sway_preview_runs_labwc_and_wlr_randr_apart_from_the_desktop() {
 }
 
 /// A shell that says it drew its first frame in 12.5 ms and is ready,
-/// wakes every 100 ms for 61.5 s, past the minute `measure` lets it
-/// settle, then sleeps; with a file `tick` beside the config, it sleeps
-/// through that minute instead and wakes every 200 ms from 63 s on. It
+/// wakes every 100 ms for 4.5 s, past the [`STARTUP`] seconds `measure`
+/// lets it settle, then sleeps; with a file `tick` beside the config, it
+/// sleeps through those instead and wakes every 200 ms from 8 s on. It
 /// notes its cache and that cache's mode in `cache` beside the config.
 const QUIET_SHELL: &str = r#"
 use std::io::Write;
@@ -431,27 +431,29 @@ fn main() {
   eprintln!("INFO crabshell::shell: first frame committed 12.5 ms after the shell started");
   control.write_all(b"ready\n").expect("said");
   if dir.join("tick").exists() {
-    std::thread::sleep(Duration::from_secs(63));
+    std::thread::sleep(Duration::from_secs(8));
     loop {
       std::thread::sleep(Duration::from_millis(200));
     }
   }
   let busy = Instant::now();
-  while busy.elapsed() < Duration::from_millis(61_500) {
+  while busy.elapsed() < Duration::from_millis(4_500) {
     std::thread::sleep(Duration::from_millis(100));
   }
   std::thread::sleep(Duration::from_secs(3600));
 }
 "#;
 
+/// The seconds `measure` lets the shell settle here, for a minute.
+const STARTUP: &str = "3";
+
 /// Runs `crabshell measure --seconds <seconds>` on the quiet shell, and
 /// returns its stdout once it has cleaned up.
 fn measure(home: &Home, seconds: &str) -> String {
   let bin = fake_labwc(home);
-  let child = start(
-    home,
-    on_fakes(home, &bin, &["measure", "--seconds", seconds]),
-  );
+  let mut command = on_fakes(home, &bin, &["measure", "--seconds", seconds]);
+  command.env("CRABSHELL_TEST_STARTUP_SECS", STARTUP);
+  let child = start(home, command);
   let pid = child.id();
   let (code, stdout, stderr) = wait(home, child, Duration::from_secs(300));
   assert_eq!(code, Some(0), "{stderr}");
@@ -488,13 +490,13 @@ fn measure_reports_the_first_frame_wakeups_and_memory_of_a_quiet_shell() {
     said.contains("idle: 0 wakeups (0 context switches) in 2 s; counted from"),
     "{said}"
   );
-  // Busy for its first 61.5 s, so quiet only a second after.
+  // Busy for its first 4.5 s, so quiet only a second after.
   let counted: f64 = said
     .split("counted from ")
     .nth(1)
     .and_then(|rest| rest.split(' ').next()?.parse().ok())
     .unwrap_or_else(|| panic!("no start of the count in {said}"));
-  assert!(counted >= 62.4, "{said}");
+  assert!(counted >= 5.4, "{said}");
   let rss: u64 = said
     .split("memory: ")
     .nth(1)
@@ -508,7 +510,9 @@ fn an_interrupted_measure_takes_its_cache_with_it() {
   let home = Home::new("measure-interrupted");
   small_config(&home, QUIET_SHELL);
   let bin = fake_labwc(&home);
-  let child = start(&home, on_fakes(&home, &bin, &["measure"]));
+  let mut command = on_fakes(&home, &bin, &["measure"]);
+  command.env("CRABSHELL_TEST_STARTUP_SECS", STARTUP);
+  let child = start(&home, command);
   let pid = child.id();
   let noted = home.config().join("cache");
   let deadline = Instant::now() + Duration::from_secs(120);
