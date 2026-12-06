@@ -1701,6 +1701,16 @@ impl Tree {
     }
     self.captures.retain(|node| !removed.contains(node));
     self.images.retain(|node| !removed.contains(node));
+    self
+      .naturals
+      .retain(|natural| !removed.contains(&natural.node()));
+    self
+      .shown_since_layout
+      .retain(|node| !removed.contains(node));
+    self.revealing.retain(|(node, _)| !removed.contains(node));
+    if self.reveal.is_some_and(|node| removed.contains(&node)) {
+      self.reveal = None;
+    }
     self.keyboard.forget(&removed);
     for node in removed.into_iter().rev() {
       // `remove` only fails for a node that isn't in the tree.

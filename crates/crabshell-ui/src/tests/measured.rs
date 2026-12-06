@@ -136,3 +136,20 @@ fn a_removed_widget_writes_no_more() {
   h.frame(&window);
   assert_eq!(measured.get_untracked(), Size::new(10.0, 10.0));
 }
+
+#[test]
+fn a_removed_measured_widget_with_a_hidden_sibling_does_not_panic() {
+  let mut h = Harness::new();
+  let measured = size_signal(&h);
+  let on = h.cx.signal(true);
+  let row = Row::new()
+    .child(Row::new().visible(false).child(Text::new("hidden")))
+    .child_when(
+      move || on.get(),
+      move |_cx| Icon::new("a").size(16).measured(measured),
+    );
+  let window = h.window(h.panel().child(row), 200.0, 30.0);
+  assert_eq!(measured.get_untracked(), Size::new(16.0, 16.0));
+  on.set(false);
+  h.frame(&window);
+}
