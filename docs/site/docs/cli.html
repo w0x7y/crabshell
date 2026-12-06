@@ -203,7 +203,7 @@
             has started.
           </li>
           <li>
-            It sleeps, using about 5 MiB. It wakes once, a minute after
+            It sleeps, using about 4 MiB. It wakes once, a minute after
             <code>ready</code>, to keep that build as the last one that worked.
             A shell that never says <code>ready</code> is never kept.
           </li>
@@ -583,8 +583,8 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
           <code>crabshell::run</code> exits with status 1 if the root closure
           panics, or if every <code>per_output</code> closure panics for the
           outputs there at startup and no other window was made, and with 2 if
-          there is no compositor, it lacks layer-shell, or the connection is
-          lost.
+          there is no compositor, it lacks a protocol the shell needs, or the
+          connection is lost.
         </p>
         <h2 id="cargo-toml">The template's Cargo.toml</h2>
         <pre data-file="Cargo.toml"><code class="toml">[package]

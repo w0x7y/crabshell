@@ -71,7 +71,7 @@ every widget property takes a value or a closure. a closure runs again when a si
 ~ window helpers: hot screen edges that open a panel when the pointer touches them, panels you drag by a handle, popovers that slide or pop open and close on escape, and rounded screen corners, which sway and hyprland don't draw\
 ~ compositors: sway, hyprland, niri and ext-workspace-v1 workspaces, toplevels and live captures, with exact window capture ids on hyprland 0.57, typed hyprland commands that speak lua or hyprlang, and the workspaces that hold windows on sway\
 ~ services: tray, audio and pipewire's link graph, notifications, network, bluetooth, battery, media players, clipboard, system stats, system info, weather, http and screen reader support\
-~ audio visualizer: a cava-style spectrum of any sink, source or app, asleep while nothing plays\
+~ audio visualizer: a cava-style spectrum of any sink or app, asleep while nothing plays (a source is read all the time)\
 ~ drawing and motion: variable font axes, gradients, shadows, masks, canvas with blurred shadows, image filters with a color wash, halftone, dither and pixel art kept on disk once made, freedesktop thumbnails, video (via external `ffmpeg`), custom wgsl shaders with capture input, 3d card stacks, keyframe, spring and path animations, a full-screen wallpaper with crossfades, and a slanted wallpaper picker\
 ~ settings: `cx.saved_state` keeps values across restarts in `$XDG_STATE_HOME/<config>/state.json`\
 ~ desktop widgets: `cx.desktop_visible` says when nothing covers the desktop, so meters and animations can pause\
@@ -87,7 +87,7 @@ a still bar uses about 23 MiB and wakes once a minute for its clock. these cost 
 ~ a 1080p video wallpaper at 24 fps took about 90% of a core, and its ffmpeg held 540 MiB. use still images for wallpapers\
 ~ a screen-sized canvas whose whole drawing changes every frame repaints the whole screen: nine wide strokes around a 1080p screen take 11 ms a frame at scale 1 and 33 ms at scale 2 on the cpu. one that changes in one place, like a drawer opening, repaints only there\
 ~ while anything animates, the shell draws once per frame of the fastest monitor, 144 times a second at 144 hz\
-~ an 8K wallpaper (7680×4320) shows, halved as it decodes, but a png, jpeg or webp over 16384 pixels a side or a file over 32 MiB is refused, and a jpeg past about 33 million pixels too: it is decoded whole first. gifs keep 8192 pixels a side and 24 million pixels
+~ an 8K wallpaper (7680×4320) shows, halved as it decodes, but a png, jpeg or webp over 16384 pixels a side or a file over 32 MiB is refused, and a jpeg past about 33.5 million pixels too: it is decoded whole first. gifs keep 8192 pixels a side and 24 million pixels
 
 some things it can't do, from [known limits](docs/site/docs/limits.html)
 
@@ -123,6 +123,6 @@ on headless sway with one 1920×1080 output, the counter example uses 20.0 MiB a
 
 ### development
 
-[AGENTS.md](AGENTS.md) has the test and formatting commands. `cargo test --workspace` needs `dbus-daemon` and `dbus-monitor`, and its golden images expect noto sans as your `sans-serif`, plus dejavu sans. ci runs it with fmt and clippy on every push. the headless suites run only on your machine, each against a private sway started from a copy of `sway`, so nothing reaches your session. they need `sway`, `swaymsg`, `grim`, `labwc`, `wl-copy`, `wl-paste`, `pipewire` and `pactl`. everything is indented with 2 spaces
+[AGENTS.md](AGENTS.md) has the test and formatting commands. `cargo test --workspace` needs `dbus-daemon` and `dbus-monitor`, and its golden images expect noto sans as your `sans-serif`, plus dejavu sans. ci runs it, with fmt and clippy, on pushes to main and on pull requests. the headless suites run only on your machine, each against a private sway started from a copy of `sway`, so nothing reaches your session. they need `sway`, `swaymsg`, `grim`, `labwc`, `wl-copy`, `wl-paste`, `pipewire` and `pactl`. everything is indented with 2 spaces
 
 _license: [mit](./LICENSE-MIT) or [apache-2.0](./LICENSE-APACHE), your choice_

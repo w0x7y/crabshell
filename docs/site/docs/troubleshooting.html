@@ -55,10 +55,10 @@
         <p>
           <strong>A method doesn't exist, or takes other arguments.</strong>
           Check the <code>crabshell = "0.15"</code> line of your
-          <code>Cargo.toml</code>. These pages describe 0.15, and a new minor
+          <code>Cargo.toml</code>. These pages describe 0.16, and a new minor
           version can change the API: each release lists its
           <a
-            href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-015"
+            href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-016"
             >breaking changes</a
           >
           at the end of the design doc.
@@ -105,8 +105,9 @@ Row::new()
         </p>
         <p>
           <strong>Windows sit under the bar.</strong> Set
-          <code>exclusive_zone</code> to the bar's height. It is the default for
-          a bar anchored across the top or bottom, so check the anchors.
+          <code>exclusive_zone</code> to the bar's height. The default reserves
+          that height only when the bar is anchored to a single edge, so a bar
+          in a corner or across two opposite edges reserves nothing.
         </p>
         <p>
           <strong>The text is there but can't be seen.</strong> Text is black
@@ -252,9 +253,11 @@ cx.effect(move || if is_open.get() { build() });</code></pre>
         </p>
         <p>
           <strong>State resets on every save.</strong> Only
-          <a href="system.html#session-state"><code>cx.session_state</code></a>
-          and <a href="system.html#saved-state"><code>cx.saved_state</code></a>
-          values survive a reload.
+          <a href="system.html#session-state"><code>cx.session_state</code></a
+          >,
+          <a href="system.html#saved-state"><code>cx.saved_state</code></a> and
+          <a href="system.html#json-file"><code>cx.json_file</code></a> values
+          survive a reload.
         </p>
         <p>
           <strong>The screen is locked and the shell is gone.</strong> Start the

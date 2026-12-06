@@ -200,8 +200,9 @@
             <a href="drawing.html#images">Images</a> over 32 MiB or 16384 pixels
             a side are refused. A JPEG or WebP is decoded whole before it
             shrinks, so one past 96 MiB decoded is refused too: a JPEG past
-            about 33 million pixels, which an 8K one (7680×4320) is just under.
-            A GIF keeps 8192 pixels a side and 24 million pixels.
+            about 33.5 million pixels (96 MiB at 3 bytes a pixel). An 8K one
+            (7680×4320, 33.2 million pixels) is just under. A GIF keeps 8192
+            pixels a side and 24 million pixels.
           </li>
           <li>
             <a href="drawing.html#icons">Icons</a> refuse SVGs with filters or
@@ -261,7 +262,7 @@
           <li>
             A new minor version can break your config. Read its
             <a
-              href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-015"
+              href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-016"
               >breaking changes</a
             >
             before updating.
