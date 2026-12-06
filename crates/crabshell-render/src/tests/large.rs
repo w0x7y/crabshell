@@ -90,28 +90,53 @@ fn halvings_stop_where_scaling_would() {
   assert_eq!(halvings((4000, 4000), (100, 100), Fit::Contain), 5);
 }
 
+/// A 9000 by 1 or 5000 by 5000 picture, once refused, now shrunk as it
+/// loads: contained, both sides shrink, so both halve.
+fn decodes_at_the_size_drawn(name: &str) {
+  let picture = filtered(
+    &Encoded::File(fixture(name)),
+    (20, 20),
+    Fit::Contain,
+    &ImageFilters::default(),
+    1.0,
+  )
+  .unwrap_or_else(|error| panic!("{name}: {error}"));
+  assert_eq!((picture.width(), picture.height()), (20, 20), "{name}");
+}
+
+// One test a picture, so they decode in parallel.
 #[test]
-fn pictures_past_the_old_caps_decode_at_the_size_drawn() {
-  // 9000 by 1, and 5000 by 5000: once refused, now shrunk as they load.
-  for name in [
-    "too-wide.png",
-    "too-wide.jpg",
-    "too-wide.webp",
-    "too-many.png",
-    "too-many.jpg",
-    "too-many.webp",
-  ] {
-    // Contained, both sides shrink, so both halve.
-    let picture = filtered(
-      &Encoded::File(fixture(name)),
-      (20, 20),
-      Fit::Contain,
-      &ImageFilters::default(),
-      1.0,
-    )
-    .unwrap_or_else(|error| panic!("{name}: {error}"));
-    assert_eq!((picture.width(), picture.height()), (20, 20), "{name}");
-  }
+fn a_too_wide_png_decodes_at_the_size_drawn() {
+  decodes_at_the_size_drawn("too-wide.png");
+}
+
+#[test]
+fn a_too_wide_jpeg_decodes_at_the_size_drawn() {
+  decodes_at_the_size_drawn("too-wide.jpg");
+}
+
+#[test]
+fn a_too_wide_webp_decodes_at_the_size_drawn() {
+  decodes_at_the_size_drawn("too-wide.webp");
+}
+
+#[test]
+fn a_png_of_too_many_pixels_decodes_at_the_size_drawn() {
+  decodes_at_the_size_drawn("too-many.png");
+}
+
+#[test]
+fn a_jpeg_of_too_many_pixels_decodes_at_the_size_drawn() {
+  decodes_at_the_size_drawn("too-many.jpg");
+}
+
+#[test]
+fn a_webp_of_too_many_pixels_decodes_at_the_size_drawn() {
+  decodes_at_the_size_drawn("too-many.webp");
+}
+
+#[test]
+fn a_gif_past_the_caps_is_still_refused() {
   // A GIF's frames are kept whole, so it keeps the caps.
   for name in ["too-wide.gif", "too-many.gif"] {
     let source = Encoded::File(fixture(name));
