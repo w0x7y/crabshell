@@ -880,6 +880,7 @@ fn a_hidden_panel_with_a_seconds_clock_wakes_nothing() {
       let seconds = move || format!("{}", clock.get().second());
       vec![
         PanelWindow::new(output)
+          .anchors(Edge::Top | Edge::Left | Edge::Right)
           .height(30)
           .visible(move || visible.get())
           .child(Text::new(seconds)),
@@ -888,12 +889,21 @@ fn a_hidden_panel_with_a_seconds_clock_wakes_nothing() {
   })
   .expect("the root closure runs");
   let visible = wanted.take().expect("the root closure ran");
+  // Whether the panel has a surface that drew; hidden, it has none.
   let surface = |platform: &Platform| {
-    let id = shown_on(platform, "HEADLESS-1")?;
-    platform.window_info(id).map(|info| info.shown)
+    let (id, _) = platform.windows().next()?;
+    platform
+      .window_info(id)
+      .map(|info| info.shown && info.commits > 0)
   };
   run_until(&mut shell, "the panel's first frame", |platform| {
     surface(platform) == Some(true)
+  });
+  // Two ticks: past the clock's one reach for the system bus, a second
+  // after it started.
+  let commits = shell.platform().stats().commits;
+  run_until(&mut shell, "two ticks", |platform| {
+    platform.stats().commits >= commits + 2
   });
   visible.set(false);
   run_until(&mut shell, "the panel to hide", |platform| {
@@ -993,8 +1003,17 @@ fn a_hot_edge_with_a_close_delay_wakes_nothing_once_on_leave_ran() {
     });
   })
   .expect("the root closure runs");
+  // Both on screen, or the pointer enters the bar under the strip to come.
   run_until(&mut shell, "the bar and the strip", |platform| {
-    platform.windows().count() == 2
+    platform
+      .windows()
+      .filter(|(id, _)| {
+        platform
+          .window_info(*id)
+          .is_some_and(|info| info.commits > 0)
+      })
+      .count()
+      == 2
   });
   let mut pointer = VirtualPointer::new(&sway);
   pointer.move_to(900, 0, (1920, 1080));
@@ -3008,10 +3027,17 @@ fn run_as_child() {
       let switcher = cx.window_switcher();
       cx.effect(move || eprintln!("switcher open is {}", switcher.open().get()));
       let instant = Reveal::pop().transition(Transition::new(0));
-      cx.popover(switcher.open(), instant, |_cx, output| {
+      cx.popover(switcher.open(), instant, |cx, output| {
+        let focused = cx.signal(false);
+        cx.effect(move || {
+          if focused.get() {
+            eprintln!("the switcher has the keyboard");
+          }
+        });
         PanelWindow::new(output)
           .width(200)
           .height(100)
+          .focused(focused)
           .on_key(|_, event| {
             eprintln!("the switcher got {:?}", event.key);
             false
@@ -4981,6 +5007,8 @@ fn the_window_switcher_opens_over_ipc_and_alts_release_focuses_its_pick() {
   keyboard.alt(true);
   assert_eq!(ipc_call(&sway, "switcher", "next"), "{\"ok\":\"\"}\n");
   shell.wait_for("switcher open is true");
+  // Keys sent before the popover maps go to the window that had focus.
+  shell.wait_for("the switcher has the keyboard");
   // A key the popover gets says it holds the keyboard.
   keyboard.shift(true);
   keyboard.shift(false);
@@ -7007,6 +7035,8 @@ fn the_dashboard_samples_the_cpu_only_while_it_shows() {
   run_until(&mut shell, "the dashboard to go", |platform| {
     !dashboard_shown(platform)
   });
+  // The sync that turns its `shown` false answers after the surface goes.
+  settle(&mut shell);
   runtime.flush();
   assert!(crabshell_ui::next_timer().is_none(), "the sampling stopped");
   assert_eq!(runtime.node_count(), nodes, "everything it made was freed");
