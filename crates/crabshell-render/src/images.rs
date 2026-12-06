@@ -258,6 +258,13 @@ pub fn image_extension(path: &Path) -> Option<&'static str> {
     .map(Format::extension)
 }
 
+/// The usual extension for encoded image `bytes`, such as `png`, its
+/// format told by its first bytes as an `Image`'s is, or `None` if no
+/// decoder reads it.
+pub fn image_bytes_extension(bytes: &[u8]) -> Option<&'static str> {
+  sniff(bytes).map(Format::extension)
+}
+
 impl Encoded {
   /// The format, from the first bytes, or for a file whose first bytes
   /// don't tell, from its extension. A file's bytes beat its name: an

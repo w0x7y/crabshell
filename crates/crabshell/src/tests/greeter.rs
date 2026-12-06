@@ -8,10 +8,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crabshell_reactive::Runtime;
-use crabshell_ui::{Cx, IntoProp};
+use crabshell_ui::{Cx, IconPixels, IconSource, IntoProp};
 
 use super::capture_logs;
-use crate::greeter::{share, shared};
+use crate::ShellExt;
+use crate::greeter::{share, share_source, shared};
 
 /// A directory of the test's own, removed when dropped, with a `home`
 /// for pictures and a `cache` for the greeter's folder.
@@ -50,6 +51,18 @@ impl Drop for Dirs {
 fn sharing(runtime: &Runtime, folder: PathBuf, path: impl IntoProp<PathBuf>) -> Cx {
   let cx = Cx::new(runtime.new_owner());
   share(&cx, folder, path.into_prop(), Location::caller());
+  runtime.flush();
+  cx
+}
+
+/// Shares `source` into `folder` from a fresh context and flushes.
+fn sharing_source(
+  runtime: &Runtime,
+  folder: PathBuf,
+  source: impl IntoProp<Option<IconSource>>,
+) -> Cx {
+  let cx = Cx::new(runtime.new_owner());
+  share_source(&cx, folder, source.into_prop(), Location::caller());
   runtime.flush();
   cx
 }
@@ -205,4 +218,267 @@ fn a_panicking_path_is_logged_with_its_call_site_and_the_shell_runs_on() {
   other.set(2);
   runtime.flush();
   assert_eq!(other.get_untracked(), 2);
+}
+
+#[test]
+fn a_bytes_wallpaper_is_written_once_readable_by_the_group_and_replaced_on_change() {
+  const FIRST: &[u8] = b"\x89PNG\r\n\x1a\n first picture";
+  // Same length and format as FIRST, one byte different.
+  const SAME_LEN: &[u8] = b"\x89PNG\r\n\x1a\n First picture";
+  const SECOND: &[u8] = b"\xff\xd8\xff\xe0 second jpeg";
+  const THIRD: &[u8] = b"RIFF\x0c\x00\x00\x00WEBPVP8 third";
+
+  let dirs = Dirs::new();
+  let runtime = Runtime::current();
+  let wall = runtime.new_owner().signal(Some(IconSource::Bytes(FIRST)));
+  let _cx = sharing_source(&runtime, dirs.cache(), move || wall.get());
+  until("the bytes copy", || dirs.cache().join("wallpaper").exists());
+
+  let first_path = shared(&dirs.cache()).expect("shared");
+  let first_name = first_path
+    .file_name()
+    .and_then(|name| name.to_str())
+    .expect("UTF-8")
+    .to_owned();
+  let stem = first_name
+    .strip_prefix("wallpaper.")
+    .and_then(|name| name.strip_suffix(".png"))
+    .unwrap_or_else(|| panic!("expected wallpaper.<16-hex>.png, got {first_name}"));
+  assert_eq!(stem.len(), 16, "{first_name}");
+  assert!(
+    stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+    "{first_name}"
+  );
+  assert_eq!(std::fs::read(&first_path).expect("written"), FIRST);
+  let meta = std::fs::metadata(&first_path).expect("metadata");
+  assert_eq!(meta.permissions().mode() & 0o777, 0o640);
+  assert_eq!(names(&dirs.cache()), ["wallpaper", first_name.as_str()]);
+
+  // Same bytes at a different address (as after a rebuild) copy nothing.
+  let inode = meta.ino();
+  let copy: &'static [u8] = Box::leak(FIRST.to_vec().into_boxed_slice());
+  let _again = sharing_source(&runtime, dirs.cache(), IconSource::Bytes(copy));
+  std::thread::sleep(Duration::from_millis(50));
+  assert_eq!(std::fs::metadata(&first_path).expect("kept").ino(), inode);
+
+  // A truncated file with the same name is rewritten at start.
+  std::fs::write(&first_path, b"short").expect("truncated");
+  let _repair = sharing_source(&runtime, dirs.cache(), IconSource::Bytes(FIRST));
+  until("repaired", || {
+    std::fs::read(&first_path).is_ok_and(|bytes| bytes == FIRST)
+  });
+
+  // Same length and format, different content: new hashed name, old removed.
+  wall.set(Some(IconSource::Bytes(SAME_LEN)));
+  runtime.flush();
+  until("the edited copy", || {
+    shared(&dirs.cache()).is_some_and(|path| path != first_path)
+  });
+  let edited_path = shared(&dirs.cache()).expect("shared");
+  let edited_name = edited_path
+    .file_name()
+    .and_then(|name| name.to_str())
+    .expect("UTF-8")
+    .to_owned();
+  assert_eq!(std::fs::read(&edited_path).expect("written"), SAME_LEN);
+  assert_eq!(names(&dirs.cache()), ["wallpaper", edited_name.as_str()]);
+
+  // None and empty file path leave the shared picture alone and log nothing.
+  let logs = capture_logs(|| {
+    wall.set(None);
+    runtime.flush();
+    wall.set(Some(IconSource::File(PathBuf::new())));
+    runtime.flush();
+  });
+  assert!(logs.is_empty(), "{logs}");
+  std::thread::sleep(Duration::from_millis(50));
+  assert_eq!(shared(&dirs.cache()), Some(edited_path.clone()));
+
+  // Rapid burst across formats settles on the newest and drops older files.
+  wall.set(Some(IconSource::Bytes(SECOND)));
+  runtime.flush();
+  wall.set(Some(IconSource::Bytes(THIRD)));
+  runtime.flush();
+  until("the newest copy", || {
+    shared(&dirs.cache())
+      .and_then(|path| std::fs::read(path).ok())
+      .is_some_and(|bytes| bytes == THIRD)
+  });
+  let third_name = shared(&dirs.cache())
+    .expect("shared")
+    .file_name()
+    .and_then(|name| name.to_str())
+    .expect("UTF-8")
+    .to_owned();
+  assert!(third_name.ends_with(".webp"), "{third_name}");
+  assert_eq!(names(&dirs.cache()), ["wallpaper", third_name.as_str()]);
+
+  // Switching from Bytes to File replaces the hashed file with wallpaper.<ext>.
+  let disk = dirs.picture("from-disk.png", b"\x89PNG\r\n\x1a\n from disk");
+  wall.set(Some(IconSource::File(disk)));
+  runtime.flush();
+  until("the file copy", || {
+    names(&dirs.cache()) == ["wallpaper", "wallpaper.png"]
+  });
+  assert_eq!(
+    std::fs::read(shared(&dirs.cache()).expect("shared")).expect("written"),
+    b"\x89PNG\r\n\x1a\n from disk"
+  );
+
+  // Switching back from File to Bytes removes wallpaper.png.
+  wall.set(Some(IconSource::Bytes(SECOND)));
+  runtime.flush();
+  until("the jpeg copy", || {
+    shared(&dirs.cache())
+      .and_then(|path| std::fs::read(path).ok())
+      .is_some_and(|bytes| bytes == SECOND)
+  });
+  let second_name = shared(&dirs.cache())
+    .expect("shared")
+    .file_name()
+    .and_then(|name| name.to_str())
+    .expect("UTF-8")
+    .to_owned();
+  assert!(second_name.ends_with(".jpg"), "{second_name}");
+  assert_eq!(names(&dirs.cache()), ["wallpaper", second_name.as_str()]);
+}
+
+#[test]
+fn bytes_formats_caps_missing_folder_and_non_file_sources() {
+  const CASES: [(&[u8], &str); 5] = [
+    (b"\x89PNG\r\n\x1a\n png", ".png"),
+    (b"\xff\xd8\xff\xe0 jpg", ".jpg"),
+    (b"RIFF\x0c\x00\x00\x00WEBPVP8 webp", ".webp"),
+    (b"GIF89a gif", ".gif"),
+    (b"\xEF\xBB\xBF <svg/>", ".svg"),
+  ];
+  for (bytes, ext) in CASES {
+    let dirs = Dirs::new();
+    let runtime = Runtime::current();
+    let _cx = sharing_source(&runtime, dirs.cache(), IconSource::Bytes(bytes));
+    until(ext, || dirs.cache().join("wallpaper").exists());
+    let path = shared(&dirs.cache()).expect("shared");
+    let name = path.file_name().and_then(|n| n.to_str()).expect("UTF-8");
+    assert!(name.ends_with(ext), "expected {ext}, got {name}");
+    assert_eq!(std::fs::read(&path).expect("written"), bytes);
+  }
+
+  let dirs = Dirs::new();
+  let runtime = Runtime::current();
+  let mut big = b"\x89PNG\r\n\x1a\n".to_vec();
+  big.resize((32 << 20) + 1, 0);
+  let big: &'static [u8] = Box::leak(big.into_boxed_slice());
+  let pixels = IconSource::Pixels(IconPixels {
+    width: 1,
+    height: 1,
+    data: std::rc::Rc::from([255, 255, 0, 0]),
+    pixel_art: false,
+  });
+  let logs = capture_logs(|| {
+    let _bad = sharing_source(&runtime, dirs.cache(), IconSource::Bytes(b"not a picture"));
+    let _empty = sharing_source(&runtime, dirs.cache(), IconSource::Bytes(b""));
+    let _big = sharing_source(&runtime, dirs.cache(), IconSource::Bytes(big));
+    let _name = sharing_source(
+      &runtime,
+      dirs.cache(),
+      IconSource::Name(String::from("audio-volume-high")),
+    );
+    let _pixels = sharing_source(&runtime, dirs.cache(), pixels);
+  });
+  assert_eq!(logs.matches("not a PNG, JPEG").count(), 2, "{logs}");
+  assert!(logs.contains("over 32 MiB"), "{logs}");
+  assert!(logs.contains("audio-volume-high"), "{logs}");
+  assert!(logs.contains("raw pixels"), "{logs}");
+  std::thread::sleep(Duration::from_millis(50));
+  assert_eq!(names(&dirs.cache()), Vec::<String>::new());
+
+  // Missing folder logs once and is used once created on the next change.
+  let gone = dirs.0.join("missing");
+  let wall = runtime
+    .new_owner()
+    .signal(Some(IconSource::Bytes(CASES[0].0)));
+  let logs = capture_logs(|| {
+    let _cx = sharing_source(&runtime, gone.clone(), move || wall.get());
+    wall.set(Some(IconSource::Bytes(CASES[1].0)));
+    runtime.flush();
+    std::fs::create_dir_all(&gone).expect("created later");
+    wall.set(Some(IconSource::Bytes(CASES[2].0)));
+    runtime.flush();
+    until("shared after folder created", || {
+      gone.join("wallpaper").exists()
+    });
+  });
+  assert_eq!(
+    logs.matches("sudo crabshell setup greeter").count(),
+    1,
+    "{logs}"
+  );
+  assert_eq!(
+    std::fs::read(shared(&gone).expect("shared")).expect("written"),
+    CASES[2].0
+  );
+}
+
+#[test]
+fn a_panicking_source_is_logged_with_its_call_site_and_the_shell_runs_on() {
+  let dirs = Dirs::new();
+  let runtime = Runtime::current();
+  let logs = capture_logs(|| {
+    let _cx = sharing_source(&runtime, dirs.cache(), || -> Option<IconSource> {
+      panic!("no wallpaper source")
+    });
+  });
+  assert!(
+    logs.contains("cx.share_wallpaper_source (called at") && logs.contains("no wallpaper source"),
+    "{logs}"
+  );
+  let other = runtime.new_owner().signal(1);
+  other.set(2);
+  runtime.flush();
+  assert_eq!(other.get_untracked(), 2);
+}
+
+#[test]
+fn share_wallpaper_callers_compile_and_dispose_cleanly() {
+  // Type-checked without running so no test writes to /var/cache/crabshell-greeter.
+  fn _existing_and_new_callers(cx: &Cx) {
+    let path = PathBuf::from("/tmp/wall.png");
+    cx.share_wallpaper(path.clone());
+    cx.share_wallpaper(&path);
+    cx.share_wallpaper(path.as_path());
+    cx.share_wallpaper("/tmp/wall.png");
+    cx.share_wallpaper(String::from("/tmp/wall.png"));
+    cx.share_wallpaper(move || path.clone());
+    cx.share_wallpaper(|| "/tmp/wall.png".into());
+    cx.share_wallpaper(PathBuf::new);
+    cx.share_wallpaper(Default::default);
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    cx.share_wallpaper_source(IconSource::Bytes(PNG));
+    cx.share_wallpaper_source(Some(IconSource::Bytes(PNG)));
+    cx.share_wallpaper_source(None);
+    cx.share_wallpaper_source(|| Some(IconSource::Bytes(PNG)));
+    cx.share_wallpaper_source(|| Some(IconSource::File(PathBuf::from("/tmp/wall.png"))));
+  }
+
+  let runtime = Runtime::current();
+  let before = runtime.node_count();
+  let dirs = Dirs::new();
+  {
+    let cx = Cx::new(runtime.new_owner());
+    cx.share_wallpaper(PathBuf::new());
+    cx.share_wallpaper_source(None);
+    share_source(
+      &cx,
+      dirs.cache(),
+      IconSource::Bytes(b"\x89PNG\r\n\x1a\n dispose").into_prop(),
+      Location::caller(),
+    );
+    runtime.flush();
+    until("written before dispose", || {
+      dirs.cache().join("wallpaper").exists()
+    });
+    cx.owner().dispose();
+  }
+  assert_eq!(runtime.node_count(), before);
 }

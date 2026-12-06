@@ -161,3 +161,18 @@ fn bytes_are_cached_by_their_address() {
   // The same bytes share a picture; a copy elsewhere is another source.
   assert_eq!(icons.cached(), 2);
 }
+
+#[test]
+fn bytes_extension_sniffs_every_format_and_refuses_others() {
+  assert_eq!(crate::image_bytes_extension(STRIPES_PNG), Some("png"));
+  assert_eq!(crate::image_bytes_extension(STRIPES_JPG), Some("jpg"));
+  assert_eq!(crate::image_bytes_extension(STRIPES_GIF), Some("gif"));
+  assert_eq!(crate::image_bytes_extension(STRIPES_WEBP), Some("webp"));
+  assert_eq!(crate::image_bytes_extension(SHAPES_SVG), Some("svg"));
+  assert_eq!(
+    crate::image_bytes_extension(b"\xEF\xBB\xBF  <svg/>"),
+    Some("svg")
+  );
+  assert_eq!(crate::image_bytes_extension(b"not a picture"), None);
+  assert_eq!(crate::image_bytes_extension(b""), None);
+}

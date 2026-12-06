@@ -8,11 +8,12 @@ use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::panic::Location;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use crabshell_ui::{Cx, Prop};
+use crabshell_ui::{Cx, IconSource, Prop};
 
 /// The folder `sudo crabshell setup greeter` makes.
 pub(crate) const FOLDER: &str = "/var/cache/crabshell-greeter";
@@ -22,7 +23,8 @@ pub(crate) fn folder() -> PathBuf {
   std::env::var_os("CRABSHELL_GREETER_FOLDER").map_or_else(|| PathBuf::from(FOLDER), PathBuf::from)
 }
 
-/// The link in it naming the picture, `wallpaper.<extension>`.
+/// The link in it naming the picture, `wallpaper.<extension>` or
+/// `wallpaper.<hash>.<extension>`.
 const LINK: &str = "wallpaper";
 /// The largest picture copied, the decoders' own cap.
 const MAX_BYTES: u64 = 32 << 20;
@@ -30,12 +32,41 @@ const MAX_BYTES: u64 = 32 << 20;
 /// `cx.share_wallpaper`, copying into `folder`.
 pub(crate) fn share(cx: &Cx, folder: PathBuf, path: Prop<PathBuf>, at: &'static Location) {
   let path = path.shared();
+  share_with(
+    cx,
+    folder,
+    Rc::new(move || Some(IconSource::File(path()))),
+    format!("cx.share_wallpaper (called at {at})"),
+  );
+}
+
+/// `cx.share_wallpaper_source`, copying into `folder`.
+pub(crate) fn share_source(
+  cx: &Cx,
+  folder: PathBuf,
+  source: Prop<Option<IconSource>>,
+  at: &'static Location,
+) {
+  share_with(
+    cx,
+    folder,
+    source.shared(),
+    format!("cx.share_wallpaper_source (called at {at})"),
+  );
+}
+
+/// Shares whatever `source` produces into `folder`, one write at a time
+/// and only the newest.
+fn share_with(cx: &Cx, folder: PathBuf, source: Rc<dyn Fn() -> Option<IconSource>>, name: String) {
   let missing_logged = Cell::new(false);
   let newest = Arc::new(AtomicU64::new(0));
+  let in_flight = Arc::new(AtomicUsize::new(0));
   cx.effect(move || {
-    // The config's closure, if the path is one.
-    let path = path();
-    if path.as_os_str().is_empty() {
+    // The config's closure, if the source is one.
+    let Some(source) = source() else {
+      return;
+    };
+    if matches!(&source, IconSource::File(path) if path.as_os_str().is_empty()) {
       return;
     }
     if !folder.is_dir() {
@@ -48,47 +79,130 @@ pub(crate) fn share(cx: &Cx, folder: PathBuf, path: Prop<PathBuf>, at: &'static 
       }
       return;
     }
-    let copy = match plan(&folder, &path) {
+    // Skip checking disk for "already there" while another write is in
+    // flight, so switching back to the prior wallpaper still wins over it.
+    let check_held = in_flight.load(Ordering::Acquire) == 0;
+    let copy = match plan_source(&folder, &source, check_held) {
       Ok(Some(copy)) => copy,
       // Already there, as at each start.
       Ok(None) => return,
       Err(why) => {
-        return tracing::warn!(path = %path.display(), why, "the wallpaper isn't shared with the greeter");
+        warn_skipped(&source, &why);
+        return;
       }
     };
     let this = newest.fetch_add(1, Ordering::Relaxed) + 1;
-    let (folder, newest) = (folder.clone(), Arc::clone(&newest));
+    in_flight.fetch_add(1, Ordering::Release);
+    let (folder, newest, active) = (
+      folder.clone(),
+      Arc::clone(&newest),
+      InFlight(Arc::clone(&in_flight)),
+    );
     let spawned = std::thread::Builder::new()
       .name(String::from("greeter-wallpaper"))
       .spawn(move || {
+        let _active = active;
         // One copy at a time, and only the newest wallpaper's.
         static ONE: Mutex<()> = Mutex::new(());
-        let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE
+          .lock()
+          .unwrap_or_else(std::sync::PoisonError::into_inner);
         if newest.load(Ordering::Relaxed) != this {
           return;
         }
         if let Err(error) = write(&folder, &copy) {
-          tracing::warn!(path = %copy.from.display(), %error, "couldn't share the wallpaper with the greeter");
+          match &copy.source {
+            Source::File { from, .. } => tracing::warn!(
+              path = %from.display(),
+              %error,
+              "couldn't share the wallpaper with the greeter"
+            ),
+            Source::Bytes(bytes) => tracing::warn!(
+              bytes = bytes.len(),
+              %error,
+              "couldn't share the wallpaper with the greeter"
+            ),
+          }
         }
       });
     if let Err(error) = spawned {
       tracing::warn!(%error, "couldn't start sharing the wallpaper with the greeter");
     }
   })
-  .named(format!("cx.share_wallpaper (called at {at})"));
+  .named(name);
 }
 
-/// A copy to make: the picture, its name in the folder and what it was.
+/// Decrements the in-flight worker count when the worker exits or fails
+/// to spawn.
+struct InFlight(Arc<AtomicUsize>);
+
+impl Drop for InFlight {
+  fn drop(&mut self) {
+    self.0.fetch_sub(1, Ordering::Release);
+  }
+}
+
+/// Logs why `source` wasn't shared without printing raw bytes or pixels.
+fn warn_skipped(source: &IconSource, why: &str) {
+  match source {
+    IconSource::File(path) => {
+      tracing::warn!(path = %path.display(), why, "the wallpaper isn't shared with the greeter");
+    }
+    IconSource::Bytes(bytes) => {
+      tracing::warn!(
+        bytes = bytes.len(),
+        why,
+        "the wallpaper isn't shared with the greeter"
+      );
+    }
+    IconSource::Name(name) => {
+      tracing::warn!(name, why, "the wallpaper isn't shared with the greeter");
+    }
+    IconSource::Pixels(pixels) => {
+      tracing::warn!(
+        width = pixels.width,
+        height = pixels.height,
+        why,
+        "the wallpaper isn't shared with the greeter"
+      );
+    }
+  }
+}
+
+/// A copy to make: the picture and its name in the folder.
 struct Planned {
-  from: PathBuf,
   name: String,
-  len: u64,
-  modified: SystemTime,
+  source: Source,
+}
+
+/// Where the picture's bytes come from.
+enum Source {
+  File {
+    from: PathBuf,
+    len: u64,
+    modified: SystemTime,
+  },
+  Bytes(&'static [u8]),
+}
+
+/// The copy `source` needs, `None` when the folder holds it already, or
+/// why it can't be shared.
+fn plan_source(
+  folder: &Path,
+  source: &IconSource,
+  check_held: bool,
+) -> Result<Option<Planned>, String> {
+  match source {
+    IconSource::File(path) => plan_file(folder, path, check_held),
+    IconSource::Bytes(bytes) => plan_bytes(folder, bytes, check_held),
+    IconSource::Name(_) => Err(String::from("an icon name isn't a file or image bytes")),
+    IconSource::Pixels(_) => Err(String::from("raw pixels aren't a file or image bytes")),
+  }
 }
 
 /// The copy `path` needs, `None` when the folder holds it already, or why
 /// it can't be shared.
-fn plan(folder: &Path, path: &Path) -> Result<Option<Planned>, String> {
+fn plan_file(folder: &Path, path: &Path, check_held: bool) -> Result<Option<Planned>, String> {
   // A link without an extension, such as `~/.config/hypr/wallpaper`,
   // names its picture's.
   let from = fs::canonicalize(path).map_err(|error| error.to_string())?;
@@ -105,16 +219,55 @@ fn plan(folder: &Path, path: &Path) -> Result<Option<Planned>, String> {
     .ok_or("not a PNG, JPEG, WebP, GIF or SVG file by its first bytes or extension")?;
   let modified = meta.modified().map_err(|error| error.to_string())?;
   let name = format!("wallpaper.{extension}");
-  let linked = fs::read_link(folder.join(LINK)).is_ok_and(|to| to == Path::new(&name));
-  let held = fs::metadata(folder.join(&name))
-    .is_ok_and(|held| held.len() == meta.len() && held.modified().ok() == Some(modified));
+  let already = check_held
+    && fs::read_link(folder.join(LINK)).is_ok_and(|to| to == Path::new(&name))
+    && fs::symlink_metadata(folder.join(&name)).is_ok_and(|held| {
+      held.is_file() && held.len() == meta.len() && held.modified().ok() == Some(modified)
+    });
   let copy = Planned {
-    from,
     name,
-    len: meta.len(),
-    modified,
+    source: Source::File {
+      from,
+      len: meta.len(),
+      modified,
+    },
   };
-  Ok((!(linked && held)).then_some(copy))
+  Ok((!already).then_some(copy))
+}
+
+/// The copy `bytes` needs, `None` when the folder holds it already, or
+/// why it can't be shared.
+fn plan_bytes(
+  folder: &Path,
+  bytes: &'static [u8],
+  check_held: bool,
+) -> Result<Option<Planned>, String> {
+  if bytes.len() as u64 > MAX_BYTES {
+    return Err(String::from("over 32 MiB"));
+  }
+  let extension = crabshell_render::image_bytes_extension(bytes)
+    .ok_or("not a PNG, JPEG, WebP, GIF or SVG by its first bytes")?;
+  let name = format!("wallpaper.{:016x}.{extension}", hash(bytes));
+  let already = check_held
+    && fs::read_link(folder.join(LINK)).is_ok_and(|to| to == Path::new(&name))
+    && fs::symlink_metadata(folder.join(&name))
+      .is_ok_and(|held| held.is_file() && held.len() == bytes.len() as u64);
+  let copy = Planned {
+    name,
+    source: Source::Bytes(bytes),
+  };
+  Ok((!already).then_some(copy))
+}
+
+/// 64-bit FNV-1a over `bytes`: stays the same across Rust releases and
+/// rebuilds, so the next start sees the picture is already in the folder.
+fn hash(bytes: &[u8]) -> u64 {
+  let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+  for &byte in bytes {
+    hash ^= u64::from(byte);
+    hash = hash.wrapping_mul(0x0100_0000_01b3);
+  }
+  hash
 }
 
 /// Copies the picture into `folder`, readable by its group, through a
@@ -124,16 +277,32 @@ fn write(folder: &Path, copy: &Planned) -> io::Result<()> {
   let pid = std::process::id();
   let partial = folder.join(format!(".{}.{pid}", copy.name));
   let written = (|| {
-    let from = File::open(&copy.from)?;
-    let mut to = File::create(&partial)?;
-    let copied = io::copy(&mut io::Read::take(from, MAX_BYTES + 1), &mut to)?;
-    if copied != copy.len {
-      return Err(io::Error::other("the picture changed while it was copied"));
-    }
-    // The folder is set-group-ID, so the file is the greeter group's.
-    to.set_permissions(Permissions::from_mode(0o640))?;
-    // So the next start sees it is there already.
-    to.set_modified(copy.modified)?;
+    let to = match &copy.source {
+      Source::File {
+        from,
+        len,
+        modified,
+      } => {
+        let from = File::open(from)?;
+        let mut to = File::create(&partial)?;
+        let copied = io::copy(&mut io::Read::take(from, MAX_BYTES + 1), &mut to)?;
+        if copied != *len {
+          return Err(io::Error::other("the picture changed while it was copied"));
+        }
+        // The folder is set-group-ID, so the file is the greeter group's.
+        to.set_permissions(Permissions::from_mode(0o640))?;
+        // So the next start sees it is there already.
+        to.set_modified(*modified)?;
+        to
+      }
+      Source::Bytes(bytes) => {
+        let mut to = File::create(&partial)?;
+        io::Write::write_all(&mut to, bytes)?;
+        // The folder is set-group-ID, so the file is the greeter group's.
+        to.set_permissions(Permissions::from_mode(0o640))?;
+        to
+      }
+    };
     to.sync_all()?;
     fs::rename(&partial, folder.join(&copy.name))
   })();

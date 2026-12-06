@@ -1456,6 +1456,40 @@ pub trait ShellExt {
   #[track_caller]
   fn share_wallpaper(&self, path: impl IntoProp<PathBuf>);
 
+  /// Shares the wallpaper in `source` with the greeter, as
+  /// [`share_wallpaper`](Self::share_wallpaper) does for a path, so a
+  /// wallpaper compiled in with `include_bytes!` and shown with
+  /// [`Wallpaper::from_source`](crate::Wallpaper::from_source) needs no
+  /// temporary file. Takes an [`IconSource`], an `Option` of one, or a
+  /// closure returning `Option<IconSource>`, matching
+  /// `Wallpaper::from_source`.
+  ///
+  /// `IconSource::File` follows the same rules as `share_wallpaper`.
+  /// `IconSource::Bytes` checks the format by its first bytes (PNG, JPEG,
+  /// WebP, GIF or SVG) and the 32 MiB cap, and writes it as
+  /// `wallpaper.<hash>.<extension>` (the 16-digit FNV-1a hash of the
+  /// bytes), mode 640, through a partial file renamed into place, then
+  /// points `wallpaper` at it and removes older pictures. At the next
+  /// start, a matching link and file size skip the write without
+  /// rereading the folder. `None` and an empty file path do nothing;
+  /// `IconSource::Name`, `IconSource::Pixels`, unrecognized bytes, files
+  /// past 32 MiB and a missing folder are logged and skipped. A panic in
+  /// the closure is logged as
+  /// `cx.share_wallpaper_source (called at <file:line>)` and stops the
+  /// sharing.
+  ///
+  /// ```no_run
+  /// use crabshell::prelude::*;
+  ///
+  /// const WALL: &[u8] = b"\x89PNG\r\n\x1a\n";
+  ///
+  /// fn wallpaper(cx: &Cx) {
+  ///     cx.share_wallpaper_source(IconSource::Bytes(WALL));
+  /// }
+  /// ```
+  #[track_caller]
+  fn share_wallpaper_source(&self, source: impl IntoProp<Option<IconSource>>);
+
   /// The wallpaper a user's shell shared with
   /// [`share_wallpaper`](Self::share_wallpaper), for a greeter to show, or
   /// `None` when there is none: the folder is missing, which is logged
@@ -2046,6 +2080,12 @@ impl ShellExt for Cx {
   fn share_wallpaper(&self, path: impl IntoProp<PathBuf>) {
     let at = Location::caller();
     crate::greeter::share(self, crate::greeter::folder(), path.into_prop(), at);
+  }
+
+  #[track_caller]
+  fn share_wallpaper_source(&self, source: impl IntoProp<Option<IconSource>>) {
+    let at = Location::caller();
+    crate::greeter::share_source(self, crate::greeter::folder(), source.into_prop(), at);
   }
 
   fn shared_wallpaper(&self) -> Option<PathBuf> {
