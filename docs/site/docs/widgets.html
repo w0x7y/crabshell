@@ -516,6 +516,13 @@ Icon::new(move || IconSource::Name(if muted.get() { "audio-volume-muted" } else 
               </td>
             </tr>
             <tr>
+              <td><code>filters(filters)</code></td>
+              <td>
+                Sets every filter at once from an <code>ImageFilters</code>
+                value or closure.
+              </td>
+            </tr>
+            <tr>
               <td><code>tint(color)</code></td>
               <td>As on an icon.</td>
             </tr>

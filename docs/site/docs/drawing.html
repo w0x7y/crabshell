@@ -585,7 +585,12 @@ Image::new(move || art_path.get())
           With a small <code>decode_size</code>, these three run after the
           stretch, at the box's size. They work on an <code>Image</code>; an
           <code>Icon</code> takes only a tint, so show an icon name through
-          <code>Image::from_source</code> to stylize it.
+          <code>Image::from_source</code> to stylize it. You can build a filter
+          preset as a <code>const</code> with
+          <code>ImageFilters::new()</code> and pass it to
+          <code>Image::filters</code> or
+          <a href="services.html#tray"><code>Tray::icon_filters</code></a> as a
+          value or a closure.
         </p>
         <h3 id="gifs">Animated GIFs</h3>
         <p>

@@ -252,15 +252,20 @@ for band in 0..24 {
           The <code>Tray</code> widget shows one icon per tray item, in the
           order they registered.
         </p>
-        <pre><code class="rs">Tray::new().icon_size(18).menu_style(MENU)</code></pre>
+        <pre><code class="rs">Tray::new()
+  .icon_size(18)
+  .icon_filters(ImageFilters::new().saturation(0.0).contrast(1.5).halftone(2.0))
+  .menu_style(MENU)</code></pre>
         <p>
           A left click activates an item, or opens its menu when the item is
           only a menu. A right click opens the menu, a middle click is the
           secondary action, and scrolling scrolls the item.
-          <code>icon_size</code> defaults to 16, <code>menu_style</code> styles
-          the menu's popup, and <code>mask_region</code> clips the tray like any
-          other widget. Crabshell runs the tray's watcher itself when nothing
-          else does.
+          <code>icon_size</code> defaults to 16, <code>icon_filters</code> runs
+          every icon (raw pixmaps included) through an
+          <a href="drawing.html#filters"><code>ImageFilters</code></a> value or
+          closure, <code>menu_style</code> styles the menu's popup, and
+          <code>mask_region</code> clips the tray like any other widget.
+          Crabshell runs the tray's watcher itself when nothing else does.
         </p>
         <p>
           For a tray of your own design, <code>cx.tray()</code> gives the data.
