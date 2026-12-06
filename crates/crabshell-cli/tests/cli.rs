@@ -325,7 +325,7 @@ fn a_new_config_checks_clean_and_a_mistake_fails_the_check() {
 /// and the time to `alones`. `stray` starts a copy of itself that
 /// connects and says `ready` in its place, and stays quiet itself. Beside
 /// an old shell, it waits 300 ms before `ready` when a file `slow` is
-/// there.
+/// there. With `FAKE_RECORDS` set, the records go in that directory.
 const FAKE_SHELL: &str = r#"
 use std::io::Write;
 
@@ -357,10 +357,12 @@ fn append(path: std::path::PathBuf, line: String) {
 
 fn main() {
   let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+  // Where it writes what it did: FAKE_RECORDS, or beside its inputs.
+  let records = std::env::var_os("FAKE_RECORDS").map_or(dir.to_path_buf(), Into::into);
   let exe = std::env::current_exe().expect("a path");
   let name = if exe.ends_with("last-good") { "last-good" } else { "build" };
   let mode = std::fs::read_to_string(dir.join("mode")).unwrap_or_default();
-  let first = !dir.join("starts").exists();
+  let first = !records.join("starts").exists();
   if mode.trim() == "stray" && std::env::var_os("STRAY").is_none() {
     // Not the shell: a program it started, which outlives a few seconds.
     std::process::Command::new(&exe).env("STRAY", "1").spawn().expect("the copy");
@@ -390,18 +392,18 @@ fn main() {
     std::process::exit(0);
   }
   // Before its start, so the start's fork is there when the start is.
-  append(dir.join("forks"), format!("{}\n", forked()));
+  append(records.join("forks"), format!("{}\n", forked()));
   // After connecting, so a test that sees the start can reload it.
-  append(dir.join("starts"), format!("{name} {} {started}\n", std::process::id()));
+  append(records.join("starts"), format!("{name} {} {started}\n", std::process::id()));
   if beside {
-    append(dir.join("besides"), format!("{}\n", std::process::id()));
+    append(records.join("besides"), format!("{}\n", std::process::id()));
   }
   match mode.trim() {
     "crash" => {
       // In ms since boot, the clock a process's start in /proc counts.
       let uptime = std::fs::read_to_string("/proc/uptime").expect("the uptime");
       let seconds: f64 = uptime.split(' ').next().and_then(|s| s.parse().ok()).expect("seconds");
-      append(dir.join("crashes"), format!("{}\n", (seconds * 1000.0) as u128));
+      append(records.join("crashes"), format!("{}\n", (seconds * 1000.0) as u128));
       std::process::exit(1)
     }
     "logout" => std::process::exit(2),
@@ -448,17 +450,17 @@ fn main() {
             say(&mut control, b"locked\n");
           }
           "handoff" if mode.trim() != "mute" => {
-            append(dir.join("saves"), format!("{pid}\n"));
+            append(records.join("saves"), format!("{pid}\n"));
             say(&mut control, b"saved\n");
           }
           "exit" if locked => {
             say(&mut control, b"locked\n");
           }
           "exit" => {
-            append(dir.join("exits"), format!("{pid} {}\n", now()));
+            append(records.join("exits"), format!("{pid} {}\n", now()));
             std::process::exit(0);
           }
-          "alone" => append(dir.join("alones"), format!("{pid} {}\n", now())),
+          "alone" => append(records.join("alones"), format!("{pid} {}\n", now())),
           _ => {}
         }
       }
@@ -2060,7 +2062,12 @@ fn use_waits_for_a_build_underway_then_switches() {
     "fn main() {\n  std::thread::sleep(std::time::Duration::from_secs(5));\n}\n",
   )
   .expect("a slow build");
-  let supervised = home.supervise();
+  // Out of the config, as the shell starts while `use` backs that up.
+  let records = home.0.join("records");
+  std::fs::create_dir(&records).expect("a records directory");
+  let mut run = home.command(&["run"], home.0.join("config").to_str().expect("UTF-8"));
+  run.env("FAKE_RECORDS", &records);
+  let supervised = home.spawn_supervisor(run);
   wait_in_log(&supervised, "Compiling fake-shell", Duration::from_secs(60));
   let showcase = home.0.join("showcase");
   fake_source(&showcase, FAKE_SHELL);
