@@ -300,10 +300,10 @@ let size = move || info.with(|info| info.as_ref().map(|info| (info.width, info.h
           <code>Option&lt;(u32, u32)&gt;</code>. No Wayland protocol says where
           that area starts, but the compositor places a window anchored to all
           four edges inside it, so size the content with
-          <code>work_area</code> and let the anchors place it. While one is
-          used, <code>OutputInfo::work_area</code> holds the same size, and it
-          is <code>None</code> otherwise. It wakes nothing while the bars stay
-          put.
+          <code>work_area</code> and let the anchors place it. While a
+          <code>work_area</code> memo is alive,
+          <code>OutputInfo::work_area</code> holds the same size; otherwise it
+          is <code>None</code>. It wakes nothing while the bars stay put.
         </p>
         <pre><code class="rs">// A launcher half the free height, centered in the free space.
 let area = cx.work_area(output.name());
@@ -490,11 +490,11 @@ cx.floating(
         <p>
           A press that a button in the bar takes, like the close button's,
           doesn't drag. The window then asks the compositor for no title bar or
-          border of its own, so there are never two; Sway agrees only for a
-          window it floats. The compositor moves the window, so a drag costs the
-          shell no redraws. Without <code>on_close</code>, closing hides the
-          window until <code>visible</code> turns false and true again, so a
-          toggled window sets its signal back there.
+          border of its own, so there are never two; Sway honors that request
+          only for a floating window. The compositor moves the window, so a drag
+          costs the shell no redraws. Without <code>on_close</code>, closing
+          hides the window, and it shows again only after
+          <code>visible</code> turns false and then true.
         </p>
         <p>
           Hyprland tiles a new window unless it has a fixed size: a minimum set
@@ -822,11 +822,11 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
         <p>
           When a screen reader such as Orca is on, the shell tells it about
           every window and widget: buttons by their text, fields by their
-          placeholder, and Enter-like clicks through it. It reads a field's
-          text, caret, selection and character bounds, edits writable fields
-          through <code>EditableText</code> (a password field exposes only
-          dots), and reads or sets a slider's value. Give a button that shows
-          only an icon a name:
+          placeholder, and lets it activate them the way a click does. It reads
+          a field's text, caret, selection and character bounds, edits writable
+          fields through <code>EditableText</code> (a password field exposes
+          only dots), and reads or sets a slider's value. Give a button that
+          shows only an icon a name:
         </p>
         <pre><code class="rs">Button::new(Icon::new("audio-volume-high-symbolic"))
   .accessible_name("Volume")</code></pre>

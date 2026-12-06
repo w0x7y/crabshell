@@ -130,6 +130,15 @@ let x = cx.animate(move || tab_rect.get().x, Transition::new(200));
               </td>
             </tr>
             <tr>
+              <td><code>child_when(active, view)</code></td>
+              <td>
+                Adds the child <code>view</code> builds while
+                <code>active</code> is true. When it turns false, the child and
+                everything it made are freed, so a closed panel's content stops
+                its timers and services.
+              </td>
+            </tr>
+            <tr>
               <td>
                 <code>exit(duration)</code>, <code>displaced(transition)</code>
               </td>
@@ -237,7 +246,7 @@ let x = cx.animate(move || tab_rect.get().x, Transition::new(200));
         <pre><code class="rs">Text::new("volume")
 Text::new(move || format!("{}%", volume.get()))
 Text::new(move || title.get()).elide(Elide::End)
-Text::rich(move || parse_markup(&amp;body.get())).on_link(open)</code></pre>
+Text::rich(move || parse_markup(&amp;body.get())).on_link(|cx, url| cx.exec_detached(["xdg-open", url]))</code></pre>
         <table>
           <thead>
             <tr>

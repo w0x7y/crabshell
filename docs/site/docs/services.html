@@ -50,8 +50,10 @@
             when the daemon starts.
           </li>
           <li>
-            It wakes the shell only when something changed. The two exceptions
-            are a seconds clock and an audio level meter or visualizer.
+            It wakes the shell only when something it shows changes, except
+            while it runs its own timer: a seconds clock ticks, an audio meter
+            or visualizer samples while shown, and stats, the network scanner
+            and the weather poll on their own periods.
           </li>
         </ul>
         <p>
@@ -799,9 +801,9 @@ Text::new(move || {
           <code>cx.bluetooth_agent()</code> makes the shell BlueZ's pairing
           agent. Its <code>request()</code> is a
           <code>ReadSignal&lt;Option&lt;PairingRequest&gt;&gt;</code> with the
-          device's <code>path</code> and a <code>kind</code> saying what BlueZ
-          wants: a PIN code or passkey to type, one to show, a passkey to
-          confirm, or an authorization. Answer with
+          device's path in <code>device</code> and a <code>kind</code> saying
+          what BlueZ wants: a PIN code or passkey to type, one to show, a
+          passkey to confirm, or an authorization. Answer with
           <code>answer_pin_code(code)</code>, <code>answer_passkey(n)</code>,
           <code>accept()</code> or <code>reject()</code>. A pairing the shell
           starts with <code>pair</code> reaches it at once;
@@ -1099,20 +1101,22 @@ Row::new()
         <p>
           The forecast comes from
           <a href="https://open-meteo.com">Open-Meteo</a>, which needs no key.
-          <code>Weather</code> has <code>current</code>, <code>hourly</code> for
-          the next 24 hours and <code>daily</code> for the next 7 days, each
-          with a <code>Condition</code>, the temperature in °C and wind in km/h.
-          <code>Units::Imperial</code> gives °F and mph, and
+          <code>Weather</code> has <code>current</code>, with a
+          <code>Condition</code>, the temperature and the wind in km/h,
+          <code>hourly</code> for the next 24 hours and <code>daily</code> for
+          the next 7 days, each with a <code>Condition</code> and temperatures
+          in °C. <code>Units::Imperial</code> gives °F and mph, and
           <code>Units::MetricMs</code> °C and m/s.
           <code>Location::Coordinates</code> takes a latitude and longitude, and
           <code>Location::Place</code> a name it looks up once.
         </p>
         <p>
           It fetches through the system's <code>curl</code> while a context that
-          asked lives, at once and then every 30 minutes, and never once none
-          does. The last reply is cached in <code>~/.cache/crabshell</code>, so
-          a restart shows it at once. A failed fetch keeps the forecast and sets
-          <code>error</code>; <code>fetched</code> says how old it is.
+          asked lives, at once and then every 30 minutes, and stops once no
+          context that asked is left. The last reply is cached in
+          <code>~/.cache/crabshell</code>, so a restart shows it at once. A
+          failed fetch keeps the forecast and sets <code>error</code>;
+          <code>fetched</code> says how old it is.
         </p>
         <div class="warn">
           <p>
