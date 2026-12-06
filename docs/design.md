@@ -115,7 +115,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "0.15"
+crabshell = "0.16"
 ```
 
 The whole v0.1 bar as a user writes it, with an Alt+Tab window switcher:
