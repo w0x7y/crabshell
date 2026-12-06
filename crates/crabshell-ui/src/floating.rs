@@ -29,9 +29,9 @@ pub(crate) type CloseHandler = Rc<Handler<dyn Fn(&Cx)>>;
 /// compositor puts it and can't reopen where it was. Hyprland tiles it
 /// unless its size is fixed, by [`fit_content`](Self::fit_content) or a
 /// [`min_size`](Self::min_size) equal to its
-/// [`max_size`](Self::max_size), or a window rule floats it; Hyprland
-/// also animates it and draws its border, corners and shadow unless a
-/// rule matching its [`app_id`](Self::app_id) turns them off.
+/// [`max_size`](Self::max_size) on a side, or a window rule floats it.
+/// Hyprland also animates it and draws its border, corners and shadow
+/// unless a rule matching its [`app_id`](Self::app_id) turns them off.
 ///
 /// ```
 /// use crabshell_ui::{FloatingWindow, Text};
