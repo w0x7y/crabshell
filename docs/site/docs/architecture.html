@@ -35,31 +35,89 @@
           itself would go.
         </p>
         <h2 id="processes">Two processes</h2>
-        <pre><code>+---------------------------------+               +---------------------------------+
-| Config crate                    |    on save    | crabshell run, the supervisor   |
-| ~/.config/crabshell/src/main.rs | ------------&gt; | watches src/, runs cargo build  |
-| plain Rust and typed styles     |               | restarts on crash, keeps        |
-+---------------------------------+               | last-good                       |
-                |                                 +---------------------------------+
-                | compiled into the binary                        |
-                v                                                 | starts it
-+---------------------------------------------------------------------------------+
-| The shell, your own program                                     v               |
-|                                                                                 |
-|   config code ----&gt; signals &lt;---- services                                      |
-|                        |          Sway, tray, audio, clock, ...                 |
-|                        v                                                        |
-|                     widgets and layout                                          |
-|                        |                                                        |
-|                        v                                                        |
-|                     drawing, on the CPU or GPU, of what changed                 |
-|                        |                                                        |
-|                        v                                                        |
-|                     Wayland: windows, buffers, input                            |
-+---------------------------------------------------------------------------------+
-                         |  buffers out, input events in
-                         v
-                    the compositor</code></pre>
+        <figure class="process-diagram">
+          <svg
+            viewBox="0 0 416 644"
+            role="img"
+            aria-labelledby="process-title process-desc"
+          >
+            <title id="process-title">
+              How a config becomes a running shell
+            </title>
+            <desc id="process-desc">
+              Saving the config triggers crabshell run to build it and start the
+              shell. Config code and services update signals inside the shell.
+              Signals drive layout and drawing, and Wayland carries buffers and
+              input between the shell and compositor.
+            </desc>
+            <defs>
+              <marker
+                id="process-arrow"
+                viewBox="0 0 8 8"
+                refX="7"
+                refY="4"
+                markerWidth="7"
+                markerHeight="7"
+                orient="auto-start-reverse"
+              >
+                <path d="M0 0 8 4 0 8Z" fill="var(--rust)" />
+              </marker>
+            </defs>
+            <g class="process-boxes">
+              <rect x="12" y="12" width="392" height="70" rx="6" />
+              <rect x="12" y="120" width="235" height="80" rx="6" />
+              <rect x="12" y="238" width="392" height="294" rx="6" />
+              <rect x="12" y="586" width="392" height="44" rx="6" />
+            </g>
+            <g class="process-arrows" marker-end="url(#process-arrow)">
+              <path d="M130 82v36" />
+              <path d="M328 82v154" />
+              <path d="M130 200v36" />
+              <path d="M105 323v12h206v-12" marker-end="none" />
+              <path d="M208 335v13" />
+              <path d="M208 379v14" />
+              <path d="M208 424v14" />
+              <path d="M208 469v14" />
+              <path d="M208 532v52" marker-start="url(#process-arrow)" />
+            </g>
+            <g class="process-headings" text-anchor="middle">
+              <text x="208" y="39">Config crate</text>
+              <text x="130" y="148">crabshell run</text>
+              <text x="208" y="267">The shell, your own program</text>
+              <text x="208" y="614">The compositor</text>
+            </g>
+            <g class="process-details" text-anchor="middle">
+              <text x="208" y="62">~/.config/crabshell/src/main.rs</text>
+              <text x="130" y="169">Builds and restarts the shell</text>
+              <text x="130" y="189">Keeps the last good build</text>
+              <text x="105" y="299">Config code</text>
+              <text x="105" y="316">Plain Rust, typed styles</text>
+              <text x="311" y="299">Services</text>
+              <text x="311" y="316">Tray, audio, clock…</text>
+            </g>
+            <g class="process-labels">
+              <text x="142" y="105">On save</text>
+              <text x="340" y="147">Compiled</text>
+              <text x="340" y="164">into the</text>
+              <text x="340" y="181">binary</text>
+              <text x="142" y="220">Starts it</text>
+              <text x="220" y="553">Buffers out</text>
+              <text x="220" y="570">Input events in</text>
+            </g>
+            <g class="process-steps">
+              <rect x="45" y="351" width="326" height="28" rx="4" />
+              <rect x="45" y="396" width="326" height="28" rx="4" />
+              <rect x="45" y="441" width="326" height="28" rx="4" />
+              <rect x="45" y="486" width="326" height="28" rx="4" />
+            </g>
+            <g text-anchor="middle">
+              <text x="208" y="369">Signals</text>
+              <text x="208" y="414">Widgets and layout</text>
+              <text x="208" y="459">CPU or GPU draws what changed</text>
+              <text x="208" y="504">Wayland windows, buffers and input</text>
+            </g>
+          </svg>
+        </figure>
         <p>
           The supervisor only builds the config and swaps the running shell. The
           shell is a normal program that links the

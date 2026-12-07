@@ -20,7 +20,7 @@ Or copy `desktops/rime` directly to `~/.config/crabshell` and run `crabshell run
 
 - **Renderer:** `crabshell` with `features = ["gpu"]` (used selectively for blur/glass panels and the slanted wallpaper picker).
 - **Font:** `Maple Mono NF` (Nerd Font with Material Design glyphs); install a Nerd Font or change `FONT` in `src/theme.rs`.
-- **Wallpapers:** Reads images from `~/Pictures/Wallpapers` (optional `-frost` twins switch automatically between dark and light themes). Without any images, it falls back to the solid palette base color.
+- **Wallpapers:** The picker shows the preset's `assets/wallpapers/` collection and any images in `~/Pictures/Wallpapers`. Files ending in `-frost` appear in the light palette and switch automatically with their dark counterparts. Without a saved selection or a personal wallpaper for the active palette, Rime picks a bundled image.
 - **Weather:** Starts as `UNSET` (zero network calls until configured). Set a city from the dashboard or via `crabshell ipc weather set <city>`.
 - **Theme switch:** Toggling the theme in the control center switches `~/.local/state/rime/variant` between `rime` (dark) and `rime-frost` (light) live, or runs `~/.config/hypr/scripts/theme.sh toggle` if present.
 - **Screenshots:** Runs `~/.config/hypr/scripts/screenshot.sh` if present, otherwise falls back to `grim` (and `slurp` for regions) saved to `~/Pictures/Screenshots` and copied with `wl-copy`.

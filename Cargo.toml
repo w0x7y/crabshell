@@ -58,7 +58,7 @@ inotify = { version = "=0.11.5", default-features = false }
 # The version calloop uses. "process" has pidfd_open, for the supervisor.
 rustix = { version = "=1.1.6", default-features = false, features = ["event", "fs", "net", "process", "std", "system"] }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 # Signal handlers that only write to a pipe, so a shell can stop its
 # programs on SIGTERM without blocking it for the programs it starts.
 signal-hook = { version = "=0.4.6", default-features = false }

@@ -619,6 +619,46 @@ td:first-child code {
   overflow-wrap: normal;
   white-space: nowrap;
 }
+.commands td:first-child {
+  width: 42%;
+}
+.commands td:first-child code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.process-diagram {
+  margin: 0 0 1.4em;
+}
+.process-diagram svg {
+  display: block;
+  width: 100%;
+  max-width: 32rem;
+  height: auto;
+  fill: var(--ink);
+  font: 14px var(--display);
+}
+.process-boxes {
+  fill: var(--paper);
+  stroke: var(--line);
+}
+.process-steps {
+  fill: var(--rust-wash);
+}
+.process-arrows {
+  fill: none;
+  stroke: var(--rust);
+  stroke-width: 1.5;
+}
+.process-headings {
+  font-size: 17px;
+  font-weight: 700;
+}
+.process-details,
+.process-labels {
+  fill: var(--ink-2);
+  font-size: 13px;
+}
 
 /* Notes and warnings. */
 .note,

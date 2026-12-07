@@ -51,8 +51,11 @@ pub struct Walls {
 const PREVIEW_W: u32 = 1920;
 const PREVIEW_H: u32 = 1080;
 
-fn wall_dir() -> PathBuf {
-  home().join("Pictures/Wallpapers")
+fn wall_dirs() -> [PathBuf; 2] {
+  [
+    home().join("Pictures/Wallpapers"),
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/wallpapers"),
+  ]
 }
 
 fn wall_link() -> PathBuf {
@@ -103,14 +106,20 @@ fn saved_for(dark: bool) -> Option<PathBuf> {
   fs::canonicalize(&p).ok().or(Some(p)).filter(|p| p.is_file())
 }
 
-fn first_matching(dark: bool) -> Option<PathBuf> {
-  let mut images: Vec<PathBuf> = fs::read_dir(wall_dir())
-    .ok()?
-    .filter_map(Result::ok)
-    .map(|e| e.path())
-    .filter(|p| p.is_file() && is_image(p))
+fn first_matching(dirs: [PathBuf; 2], dark: bool) -> Option<PathBuf> {
+  let images: Vec<PathBuf> = dirs
+    .iter()
+    .filter_map(|dir| fs::read_dir(dir).ok())
+    .flat_map(|entries| {
+      let mut paths: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && is_image(path))
+        .collect();
+      paths.sort();
+      paths
+    })
     .collect();
-  images.sort();
   images
     .iter()
     .find(|p| fits(p, dark))
@@ -123,7 +132,7 @@ fn resolve_initial(dark: bool) -> Option<PathBuf> {
     .ok()
     .filter(|p| p.is_file())
     .or_else(|| saved_for(dark))
-    .or_else(|| first_matching(dark))
+    .or_else(|| first_matching(wall_dirs(), dark))
 }
 
 fn twin_for(path: &Path, dark: bool) -> Option<PathBuf> {
@@ -161,7 +170,8 @@ fn atomic_symlink(target: &Path, link: &Path) {
 }
 
 fn ensure_world_readable(path: &Path) {
-  let dir = fs::canonicalize(wall_dir()).unwrap_or_else(|_| wall_dir());
+  let [personal, _] = wall_dirs();
+  let dir = fs::canonicalize(&personal).unwrap_or(personal);
   if !path.starts_with(&dir) {
     return;
   }
@@ -216,19 +226,24 @@ impl Walls {
   pub fn new(cx: &Cx) -> Walls {
     let t = Theme::get(cx);
     let dark = cx.memo(move || t.pal.get().dark);
-    let folder = cx.folder_view(wall_dir());
-    let entries = folder.entries();
+    let [personal, bundled] = wall_dirs().map(|dir| cx.folder_view(dir).entries());
+    let paths = cx.memo(move || {
+      personal.with(|personal| {
+        bundled.with(|bundled| {
+          let mut paths: Vec<_> = personal
+            .iter()
+            .chain(bundled)
+            .filter(|e| !e.is_dir && is_image(&e.path))
+            .map(|e| e.path.clone())
+            .collect();
+          paths.sort();
+          paths
+        })
+      })
+    });
     let list = cx.memo(move || {
       let dark = dark.get();
-      entries.with(|all| {
-        let mut items: Vec<PathBuf> = all
-          .iter()
-          .filter(|e| !e.is_dir && is_image(&e.path) && fits(&e.path, dark))
-          .map(|e| e.path.clone())
-          .collect();
-        items.sort();
-        items
-      })
+      paths.with(|paths| paths.iter().filter(|path| fits(path, dark)).cloned().collect())
     });
     let current = cx.signal(resolve_initial(dark.get_untracked()));
     let previews_rev = cx.signal(0_u32);
@@ -259,11 +274,11 @@ impl Walls {
       let p_dir = previews_dir();
       let mut keep = HashSet::new();
       let mut missing = String::new();
-      entries.with(|all| {
-        for e in all.iter().filter(|e| !e.is_dir && is_image(&e.path)) {
-          let Some(key) = cache_key(&e.path) else { continue };
+      paths.with(|paths| {
+        for path in paths {
+          let Some(key) = cache_key(path) else { continue };
           if !p_dir.join(&key).is_file() {
-            missing.push_str(&e.path.to_string_lossy());
+            missing.push_str(&path.to_string_lossy());
             missing.push('\t');
             missing.push_str(&key);
             missing.push('\n');
@@ -367,8 +382,10 @@ impl Walls {
       self.apply(twin, dark, false);
       return;
     }
-    // 4. Last saved for this variant, else first matching wallpaper in ~/Pictures/Wallpapers.
-    let pick = last.filter(|p| fits(p, dark)).or_else(|| first_matching(dark));
+    // 4. Last saved for this variant, else the first matching personal or bundled wallpaper.
+    let pick = last
+      .filter(|p| fits(p, dark))
+      .or_else(|| first_matching(wall_dirs(), dark));
     if let Some(pick) = pick {
       self.apply(pick.clone(), dark, false);
       let _ = fs::write(state.join("standin"), format!("{}\n", pick.display()));
@@ -430,6 +447,22 @@ pub fn background(cx: &Cx, output: &Output) -> PanelWindow {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn bundled_wallpapers_cover_both_themes() {
+    let [_, bundled] = wall_dirs();
+    let absent_personal_folder = bundled.join("missing-personal-wallpapers");
+    for dark in [true, false] {
+      let selected = first_matching([absent_personal_folder.clone(), bundled.clone()], dark)
+        .expect("the preset has a wallpaper for each theme");
+      assert!(selected.starts_with(&bundled));
+      assert!(fits(&selected, dark));
+    }
+    let city = bundled.join("city-rime.png");
+    let frost = bundled.join("city-rime-frost.png");
+    assert_eq!(twin_for(&city, false), Some(frost.clone()));
+    assert_eq!(twin_for(&frost, true), Some(city));
+  }
 
   #[test]
   fn fnv1a_key_is_deterministic_and_sensitive() {
