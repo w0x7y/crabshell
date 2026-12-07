@@ -373,11 +373,11 @@ let toplevels = hyprland.toplevels();</code></pre>
   hyprland.focus_workspace(&amp;target);
 })</code></pre>
         <pre><code class="rs">Button::new(Text::new("term")).on_click(|cx| cx.hyprland().exec("kitty"))</code></pre>
-        <div class="warn">
+        <div class="danger">
+          <p class="callout-title">Never build dispatch from untrusted text</p>
           <p>
-            <strong>Be careful with <code>dispatch</code>.</strong> When
-            Hyprland's config is Lua, which it can be from 0.55 and always is
-            from 0.57, the command is a Lua expression that runs inside the
+            When Hyprland's config is Lua, which it can be from 0.55 and always
+            is from 0.57, the command is a Lua expression that runs inside the
             compositor. Never build one from a window title, a class or a
             workspace name, since those come from other programs.
             <code>dispatch</code> passes its text unchanged, so a hyprlang

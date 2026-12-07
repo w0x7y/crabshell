@@ -152,11 +152,12 @@ cx.ipc("lock", "on", move |_| {
           <a href="services.html#idle"><code>cx.idle_monitor</code></a
           >.
         </p>
-        <div class="warn">
+        <div class="danger">
+          <p class="callout-title">Test lock screens before trusting them</p>
           <p>
             Try a lock screen in a nested compositor before you trust it with
-            your session. If it can't unlock, you need another virtual terminal
-            to recover.
+            your session. If it crashes or can't unlock, the compositor stays
+            locked until you switch to another virtual terminal to recover.
           </p>
         </div>
         <h3 id="pam">PAM</h3>
@@ -438,6 +439,22 @@ let notice = cx.signal(String::new());
           config points. The
           <a href="examples.html#greeter">greeter example</a> is complete.
         </p>
+        <div class="danger">
+          <p class="callout-title">
+            Test a greetd greeter before enabling it at boot
+          </p>
+          <ul>
+            <li>
+              A greeter that crashes or fails to start a session leaves you
+              unable to log in graphically until you switch to another virtual
+              terminal and edit <code>/etc/greetd/config.toml</code>.
+            </li>
+            <li>
+              Run the binary in a nested compositor first and confirm you have a
+              working TTY login before pointing greetd at it.
+            </li>
+          </ul>
+        </div>
         <h3 id="greeter-wallpaper">Your wallpaper on the greeter</h3>
         <p>
           The greeter runs as greetd's own user, which can't read your home

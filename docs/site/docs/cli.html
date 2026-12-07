@@ -247,6 +247,23 @@
           screen. A config can ask for a reload itself with
           <code>cx.reload()</code>.
         </p>
+        <div class="note">
+          <p class="callout-title">Updates wait for you to edit Cargo.toml</p>
+          <ul>
+            <li>
+              <code>crabshell run</code> watches <code>Cargo.toml</code> and
+              <code>src/</code>, not <code>Cargo.lock</code>, so running
+              <code>cargo update</code> alone won't trigger a rebuild until you
+              edit <code>Cargo.toml</code> or reload.
+            </li>
+            <li>
+              Before 1.0, Cargo treats every <code>0.x</code> release as
+              breaking and won't cross minor versions automatically, so a new
+              release never silently breaks your running shell. See
+              <a href="install.html#update">Update or remove it</a>.
+            </li>
+          </ul>
+        </div>
         <h3 id="crash">On a crash</h3>
         <p>
           If the shell exits with any status but 0 or 2, or dies from a signal,

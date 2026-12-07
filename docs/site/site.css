@@ -660,18 +660,65 @@ td:first-child code {
   font-size: 13px;
 }
 
-/* Notes and warnings. */
-.note,
-.warn {
-  padding: 12px 16px;
-  margin: 0 0 1.3em;
-  background: var(--verdigris-wash);
+/* Notes, warnings and dangers: square tinted block, thick left bar, icon + title.
+   Uses Rime (dark) and Rime Frost (light) blue, yellow and red. */
+article .note,
+article .warn,
+article .danger {
+  --callout-accent: var(--rime-blue);
+  padding: 16px 20px;
+  margin: 0 0 1.4em;
+  background: color-mix(in srgb, var(--callout-accent) 13%, var(--rime-bg));
+  border-left: 3px solid var(--callout-accent);
 }
-.warn {
-  background: var(--rust-wash);
+article .warn {
+  --callout-accent: var(--rime-yellow);
 }
-.note > :last-child,
-.warn > :last-child {
+article .danger {
+  --callout-accent: var(--rime-red);
+}
+.callout-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  color: var(--callout-accent);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.callout-title::before {
+  content: "";
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  background-color: currentColor;
+  -webkit-mask: var(--callout-icon) center / contain no-repeat;
+  mask: var(--callout-icon) center / contain no-repeat;
+}
+article .warn .callout-title {
+  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z'/%3E%3Cline x1='12' y1='9' x2='12' y2='13'/%3E%3Cline x1='12' y1='17' x2='12.01' y2='17'/%3E%3C/svg%3E");
+}
+article .note .callout-title {
+  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cline x1='12' y1='16' x2='12' y2='12'/%3E%3Cline x1='12' y1='8' x2='12.01' y2='8'/%3E%3C/svg%3E");
+}
+article .danger .callout-title {
+  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2'/%3E%3Cline x1='12' y1='8' x2='12' y2='12'/%3E%3Cline x1='12' y1='16' x2='12.01' y2='16'/%3E%3C/svg%3E");
+}
+article :is(.note, .warn, .danger) ul {
+  margin: 0 0 0.7em;
+  padding-left: 1.35em;
+}
+article :is(.note, .warn, .danger) li {
+  margin-bottom: 0.45em;
+}
+article :is(.note, .warn, .danger) li:last-child {
+  margin-bottom: 0;
+}
+article :is(.note, .warn, .danger) code {
+  background: color-mix(in srgb, var(--callout-accent) 9%, var(--rime-bg-alt));
+}
+article :is(.note, .warn, .danger) > :last-child {
   margin-bottom: 0;
 }
 
@@ -1007,7 +1054,7 @@ td:first-child code {
   z-index: 29;
   width: min(390px, calc(100vw - 24px));
 }
-.note {
+.crab-notes .note {
   display: grid;
   gap: 5px;
   width: 100%;
@@ -1023,7 +1070,7 @@ td:first-child code {
   cursor: pointer;
   animation: note-in 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.note:hover {
+.crab-notes .note:hover {
   border-color: var(--ink-2);
 }
 .note-head {

@@ -31,10 +31,13 @@ Replace `rime` with `caelestia-ink`, `glyph-dots`, `notch-island`, `retroism-95`
 
 ## Optional setup
 
-- **Lock screen:** `sudo crabshell setup lock` writes `/etc/pam.d/crabshell` for PAM password checks.
-- **Greeter wallpaper sharing:** `sudo crabshell setup greeter` creates `/var/cache/crabshell-greeter`.
-- **Weather:** Every desktop ships with weather set to `UNSET` (no network requests on startup). Set your city in the UI or via `crabshell ipc weather set "London"`.
-- **Screenshots:** Install `grim`, `slurp`, and `wl-copy`.
+> [!NOTE]
+>
+> - **Lock screen:** `sudo crabshell setup lock` writes `/etc/pam.d/crabshell` for PAM password checks.
+> - **Greeter wallpaper sharing:** `sudo crabshell setup greeter` creates `/var/cache/crabshell-greeter`.
+> - **Weather:** Every desktop ships with weather set to `UNSET` (no network requests on startup). Set your city in the UI or via `crabshell ipc weather set "London"`.
+> - **Screenshots:** Install `grim`, `slurp`, and `wl-copy`.
+> - **Updating Crabshell:** Each desktop pins its own `crabshell` version in `Cargo.toml` / `Cargo.lock` and won't auto-upgrade when you update `crabshell-cli`; edit `Cargo.toml` (or run `cargo update` and reload for patches) when you want to upgrade.
 
 ## Shared keybinds
 

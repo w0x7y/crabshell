@@ -56,6 +56,26 @@
           <code>Environment=CARGO=%h/.cargo/bin/cargo</code> in
           <code>crabshell.service</code>).
         </p>
+        <div class="note">
+          <p class="callout-title">
+            Updated crabshell-cli, still on the old version?
+          </p>
+          <ul>
+            <li>
+              Your config is its own Rust crate, so updating
+              <code>crabshell-cli</code> does not automatically upgrade the
+              <code>crabshell</code> library your shell builds against.
+            </li>
+            <li>
+              Edit the version in
+              <code>~/.config/crabshell/Cargo.toml</code> (or run
+              <code>cargo update</code> and reload, since
+              <code>Cargo.lock</code> isn't watched), then restart
+              <code>crabshell run</code> so the supervisor binary updates too.
+              See <a href="install.html#update">Update or remove it</a>.
+            </li>
+          </ul>
+        </div>
         <p>
           <strong>A method doesn't exist, or takes other arguments.</strong>
           Check the <code>crabshell = "0.16"</code> line of your

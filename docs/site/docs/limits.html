@@ -261,15 +261,29 @@
             on Hyprland or niri, since Hyprland can't run headless. Their shell
             has no audio or system bus.
           </li>
-          <li>
-            A new minor version can break your config. Read its
-            <a
-              href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-016"
-              >breaking changes</a
-            >
-            before updating.
-          </li>
         </ul>
+        <div class="warn">
+          <p class="callout-title">Config upgrades are manual</p>
+          <ul>
+            <li>
+              Updating <code>crabshell-cli</code> never auto-upgrades your
+              shell's <code>crabshell</code> library; your config crate waits
+              until you edit <code>~/.config/crabshell/Cargo.toml</code> (or run
+              <code>cargo update</code> and reload for patches).
+            </li>
+            <li>
+              Before 1.0, Cargo treats every <code>0.x</code> minor release as
+              breaking so an update can't silently break your shell. Read the
+              release's
+              <a
+                href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-016"
+                >breaking changes</a
+              >
+              before bumping <code>Cargo.toml</code>, and see
+              <a href="install.html#update">Update or remove it</a>.
+            </li>
+          </ul>
+        </div>
         <h2 id="logins">Lock screens and logins</h2>
         <ul>
           <li>

@@ -70,16 +70,28 @@ $ crabshell run</code></pre>
             renders a screenshot in a private headless compositor without
             touching your live session.
           </li>
-          <li>
-            <strong>Optional setup:</strong> run
-            <code>sudo crabshell setup lock</code> for the PAM lock screen,
-            <code>sudo crabshell setup greeter</code> for greeter wallpaper
-            sharing, and install <code>grim</code>, <code>slurp</code> and
-            <code>wl-copy</code> for screenshots. Weather starts as
-            <code>UNSET</code> in every desktop until you set a city in the UI
-            or with <code>crabshell ipc weather set &lt;city&gt;</code>.
-          </li>
         </ul>
+        <div class="note">
+          <p class="callout-title">
+            Optional setup for lock, greeter and weather
+          </p>
+          <ul>
+            <li>
+              Run <code>sudo crabshell setup lock</code> for the PAM lock screen
+              and <code>sudo crabshell setup greeter</code> for greeter
+              wallpaper sharing.
+            </li>
+            <li>
+              Install <code>grim</code>, <code>slurp</code> and
+              <code>wl-copy</code> for screenshot actions.
+            </li>
+            <li>
+              Weather starts as <code>UNSET</code> in every desktop so nothing
+              hits the network on startup; set a city in the UI or with
+              <code>crabshell ipc weather set &lt;city&gt;</code>.
+            </li>
+          </ul>
+        </div>
 
         <h2 id="overview">The six desktops</h2>
         <table>

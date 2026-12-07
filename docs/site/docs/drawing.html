@@ -716,6 +716,7 @@ cx.per_output(move |cx, output| Wallpaper::new(move || wall.get()).window(cx, ou
           that never mounts a <code>Video</code> starts nothing.
         </p>
         <div class="warn">
+          <p class="callout-title">Video wallpapers are expensive</p>
           <p>
             Every frame is decoded by ffmpeg. A 1080p wallpaper loop at 24 fps
             took about 90% of a CPU core across the shell and ffmpeg, and ffmpeg
@@ -867,6 +868,7 @@ Image::new(move || picture.get())
           for every window.
         </p>
         <div class="warn">
+          <p class="callout-title">GPU renderer memory and wakeups</p>
           <p>
             The GPU device costs memory and wakeups while it is open, even when
             nothing moves. A shell used about 53 MiB on an AMD integrated GPU,
@@ -892,6 +894,7 @@ Image::new(move || picture.get())
           closure of <code>Option&lt;IconSource&gt;</code>.
         </p>
         <div class="warn">
+          <p class="callout-title">Animated shaders redraw every frame</p>
           <p>
             An animated shader redraws its widget every frame. A full-screen
             1080p wallpaper shader at 20 to 30 fps took 7 to 18% of a CPU core

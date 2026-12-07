@@ -6,7 +6,8 @@ This directory holds downstream package definitions for `crabshell-cli`.
 
 `.github/workflows/release.yml` builds `crabshell` for `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, writes `SHA256SUMS`, and attaches the tarballs to the GitHub Release whenever a `v*` tag is pushed (or when triggered manually via **Actions -> release -> Run workflow** with an existing tag such as `v0.10.1`).
 
-Note: `crabshell-cli` itself has no native C dependencies, so the prebuilt binary runs on any modern glibc Linux. Users still need `cargo`, `pkg-config`, `fontconfig`, `libpulse`, `libxkbcommon`, and `libpam` development files to compile their shell config on first `crabshell run`.
+> [!NOTE]
+> `crabshell-cli` itself has no native C dependencies, so the prebuilt binary runs on any modern glibc Linux. Users still need `cargo`, `pkg-config`, `fontconfig`, `libpulse`, `libxkbcommon`, and `libpam` development files to compile their shell config on first `crabshell run`.
 
 ## Arch Linux (AUR)
 
@@ -39,4 +40,5 @@ nix flake check
 nix build
 ```
 
-Note: Crabshell's workspace pins `rust-version = "1.99"`. If `nixpkgs-unstable`'s `rustc` is older than that on a given machine, override `rustPlatform` with `rust-overlay` or use a newer `nixpkgs` revision.
+> [!NOTE]
+> Crabshell's workspace pins `rust-version = "1.99"`. If `nixpkgs-unstable`'s `rustc` is older than that on a given machine, override `rustPlatform` with `rust-overlay` or use a newer `nixpkgs` revision.

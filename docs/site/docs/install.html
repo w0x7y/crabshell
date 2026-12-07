@@ -199,12 +199,15 @@ end)
 
 # niri 25.08 or later: ~/.config/niri/config.kdl
 spawn-sh-at-startup "~/.cargo/bin/crabshell run"</code></pre>
-        <p>
-          <code>crabshell run</code> calls cargo, so cargo must be on the
-          <code>PATH</code> your session starts with. A <code>PATH</code> set
-          only in your shell's startup file isn't enough under a display
-          manager.
-        </p>
+        <div class="note">
+          <p class="callout-title">Session PATH and cargo</p>
+          <p>
+            <code>crabshell run</code> invokes <code>cargo</code>, so cargo must
+            be on the <code>PATH</code> your session starts with. A
+            <code>PATH</code> set only in your shell's startup file isn't enough
+            under a display manager.
+          </p>
+        </div>
         <h3 id="systemd">Systemd user service (optional)</h3>
         <p>
           If your compositor runs inside a systemd user session that activates
@@ -234,12 +237,16 @@ WantedBy=graphical-session.target</code></pre>
         <pre><code class="sh">$ systemctl --user daemon-reload
 $ systemctl --user enable --now crabshell.service
 $ journalctl --user -u crabshell -f</code></pre>
-        <p>
-          Remove any <code>crabshell run</code> line from your compositor config
-          so two supervisors don't run at once. If you installed
-          <code>crabshell</code> from a distro package instead of cargo, change
-          <code>ExecStart</code> to <code>/usr/bin/crabshell run</code>.
-        </p>
+        <div class="note">
+          <p class="callout-title">Avoid starting two supervisors</p>
+          <p>
+            Remove any <code>crabshell run</code> line from your compositor
+            config once the service is enabled. If you installed
+            <code>crabshell</code> from a distro package instead of cargo,
+            change <code>ExecStart</code> to
+            <code>/usr/bin/crabshell run</code>.
+          </p>
+        </div>
         <h2 id="from-a-clone">Build against a clone</h2>
         <pre><code class="sh">$ git clone https://github.com/w0x7y/crabshell
 $ cd crabshell
@@ -250,32 +257,48 @@ $ cargo run --release -p crabshell --example launcher</code></pre>
           depends on the clone instead of crates.io.
         </p>
         <h2 id="update">Update or remove it</h2>
+        <pre><code class="sh">$ cargo install --locked crabshell-cli
+$ cargo update --manifest-path ~/.config/crabshell/Cargo.toml</code></pre>
+        <div class="warn">
+          <p class="callout-title">Updating Crabshell?</p>
+          <ul>
+            <li>
+              Updating <code>crabshell-cli</code> only replaces the supervisor;
+              your shell config is a separate Rust crate pinned by its own
+              <code>Cargo.lock</code>, so it does not upgrade automatically.
+            </li>
+            <li>
+              For patches (<code>0.16.2</code> to <code>0.16.3</code>), run
+              <code>cargo update</code> and edit <code>Cargo.toml</code> or
+              restart <code>crabshell run</code> (the watcher tracks
+              <code>Cargo.toml</code> and <code>src/</code>, not
+              <code>Cargo.lock</code>).
+            </li>
+            <li>
+              For minor releases (<code>0.16</code> to <code>0.17</code>), edit
+              <code>~/.config/crabshell/Cargo.toml</code> yourself. Before 1.0,
+              Cargo treats every <code>0.x</code> bump as breaking so an update
+              never silently breaks your shell. Check the
+              <a
+                href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-016"
+                >breaking changes</a
+              >
+              first.
+            </li>
+            <li>
+              Restart the running supervisor (<code
+                >systemctl --user restart crabshell</code
+              >
+              or at next login) so it runs the new
+              <code>crabshell-cli</code> binary.
+            </li>
+          </ul>
+        </div>
         <p>
-          Run <code>cargo install --locked crabshell-cli</code> again to update
-          the command, then restart the running
-          <code>crabshell run</code> supervisor (<code
-            >systemctl --user restart crabshell</code
-          >
-          if you use the user service, or at your next login) so the supervisor
-          itself uses the new binary. Run <code>cargo update</code> in
-          <code>~/.config/crabshell</code> for the newest patch of the library.
-          A new minor version needs the <code>crabshell = "0.16"</code> line in
-          its <code>Cargo.toml</code> changed. To remove everything, run
+          To remove everything, run
           <code>cargo uninstall crabshell-cli</code> and delete
           <code>~/.config/crabshell</code> and <code>~/.cache/crabshell</code>.
         </p>
-        <div class="warn">
-          <p>
-            Crabshell is young and changes its API whenever that makes it
-            better, so a new release can break your config. Before you update,
-            read that release's
-            <a
-              href="https://github.com/w0x7y/crabshell/blob/main/docs/design.md#breaking-changes-in-016"
-              >breaking changes</a
-            >
-            at the end of the design doc and change your config to match.
-          </p>
-        </div>
       </article>
     </main>
   </body>
