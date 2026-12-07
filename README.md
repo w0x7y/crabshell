@@ -12,7 +12,7 @@ ai agents write the code, tests and most of the docs, and other agents review ea
 
 ### get started
 
-needs rust 1.99+, linux 5.3+, a layer-shell compositor, `pkg-config`, and dev libraries for fontconfig, libpulse, libxkbcommon and libpam. see [the install guide](https://w0x7y.dev/crabshell/docs/install.html) for distro packages and compositor startup, or [packaging/README.md](packaging/README.md) for prebuilt binaries, nix and the aur.
+needs rust 1.99+, linux 5.3+, a layer-shell compositor, `pkg-config`, and dev libraries for fontconfig, libpulse, libxkbcommon and libpam. see [the install guide](https://w0x7y.dev/crabshell/docs/install.html) for distro packages, compositor startup or an optional systemd user service, and [packaging/README.md](packaging/README.md) for prebuilt binaries, nix and the aur.
 
 ```sh
 cargo install --locked crabshell-cli

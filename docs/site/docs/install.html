@@ -205,6 +205,41 @@ spawn-sh-at-startup "~/.cargo/bin/crabshell run"</code></pre>
           only in your shell's startup file isn't enough under a display
           manager.
         </p>
+        <h3 id="systemd">Systemd user service (optional)</h3>
+        <p>
+          If your compositor runs inside a systemd user session that activates
+          <code>graphical-session.target</code> and exports
+          <code>WAYLAND_DISPLAY</code> (such as
+          <a href="https://github.com/Vladimir-csp/uwsm">UWSM</a>), you can run
+          the supervisor as a user service instead of a compositor autostart
+          line. That gives you <code>systemctl --user restart crabshell</code>,
+          rotated logs in <code>journalctl</code> and an isolated cgroup. Save
+          this to <code>~/.config/systemd/user/crabshell.service</code>:
+        </p>
+        <pre><code>[Unit]
+Description=Crabshell desktop shell supervisor
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+Type=simple
+Environment=CARGO=%h/.cargo/bin/cargo
+ExecStart=%h/.cargo/bin/crabshell run
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target</code></pre>
+        <pre><code class="sh">$ systemctl --user daemon-reload
+$ systemctl --user enable --now crabshell.service
+$ journalctl --user -u crabshell -f</code></pre>
+        <p>
+          Remove any <code>crabshell run</code> line from your compositor config
+          so two supervisors don't run at once. If you installed
+          <code>crabshell</code> from a distro package instead of cargo, change
+          <code>ExecStart</code> to <code>/usr/bin/crabshell run</code>.
+        </p>
         <h2 id="from-a-clone">Build against a clone</h2>
         <pre><code class="sh">$ git clone https://github.com/w0x7y/crabshell
 $ cd crabshell
@@ -217,7 +252,12 @@ $ cargo run --release -p crabshell --example launcher</code></pre>
         <h2 id="update">Update or remove it</h2>
         <p>
           Run <code>cargo install --locked crabshell-cli</code> again to update
-          the command, and <code>cargo update</code> in
+          the command, then restart the running
+          <code>crabshell run</code> supervisor (<code
+            >systemctl --user restart crabshell</code
+          >
+          if you use the user service, or at your next login) so the supervisor
+          itself uses the new binary. Run <code>cargo update</code> in
           <code>~/.config/crabshell</code> for the newest patch of the library.
           A new minor version needs the <code>crabshell = "0.16"</code> line in
           its <code>Cargo.toml</code> changed. To remove everything, run

@@ -193,7 +193,11 @@
             <code>src/</code>.
           </li>
           <li>
-            It runs <code>cargo build</code> in the config directory, with the
+            If <code>last-good</code> already exists, it starts it right away
+            and runs <code>cargo build</code> in the background, keeping the
+            running shell when the build matches <code>last-good</code> or
+            swapping cleanly when it differs. Otherwise it runs
+            <code>cargo build</code> first in the config directory, with the
             output in <code>~/.cache/crabshell/target</code> and the
             dependencies optimized (see <a href="#cargo-toml">below</a>), then
             removes from there what no current build uses.
@@ -405,10 +409,16 @@ Crabshell's own bar draws its first frame within 100 ms, stays under 30 MiB and 
         </p>
         <p>
           Started from your compositor's config, the output goes wherever the
-          compositor's does. To keep it, send it to a file.
+          compositor's does. To keep it, send it to a file. If you run it
+          through the optional
+          <a href="install.html#systemd">systemd user service</a>, both the
+          supervisor and the shell log straight to the journal.
         </p>
         <pre><code># Sway
-exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
+exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log
+
+# Systemd user service
+journalctl --user -u crabshell -f</code></pre>
         <h2 id="files">Files and directories</h2>
         <table>
           <thead>
@@ -460,7 +470,9 @@ exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
               <td><code>~/.cache/crabshell/last-good</code></td>
               <td>
                 A copy of the newest build that ran for a minute after saying
-                <code>ready</code>.
+                <code>ready</code>, started immediately on login while the first
+                build runs. Beside it, <code>last-good.stamp</code> lets a
+                matching build skip reloading.
               </td>
             </tr>
             <tr>

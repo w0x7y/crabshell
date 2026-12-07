@@ -32,7 +32,9 @@
         <p class="lede">
           Start with the log. <code>crabshell run</code> prints the compiler's
           errors, every panic with its place in the widget tree, and each thing
-          the shell looked for and didn't find.
+          the shell looked for and didn't find. If you run the optional
+          <a href="install.html#systemd">systemd user service</a>, read it with
+          <code>journalctl --user -u crabshell -b</code>.
         </p>
         <pre><code class="sh">$ CRABSHELL_LOG=debug crabshell run</code></pre>
         <h2 id="build">It doesn't build</h2>
@@ -48,9 +50,11 @@
         <p>
           <strong><code>crabshell run</code> says it can't find cargo.</strong>
           Cargo isn't on the <code>PATH</code> of the session that started it,
-          which is common when a display manager starts the compositor. Set
+          which is common under a display manager or systemd user service. Set
           <code>PATH</code> where the session reads it, or set
-          <code>CARGO</code> to cargo's full path.
+          <code>CARGO</code> to cargo's full path (for example
+          <code>Environment=CARGO=%h/.cargo/bin/cargo</code> in
+          <code>crabshell.service</code>).
         </p>
         <p>
           <strong>A method doesn't exist, or takes other arguments.</strong>
