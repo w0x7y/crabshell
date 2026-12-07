@@ -457,3 +457,78 @@ fn a_pairing_the_shell_starts_reaches_its_agent() {
   agent.accept();
   assert!(bluez.answered(&answer).is_ok());
 }
+
+/// If `RegisterAgent` bus-activates BlueZ, the bus sends `NameOwnerChanged`
+/// for the same unique name that just accepted the registration. Re-registering
+/// would fail with `AlreadyExists` and leave BlueZ refused.
+#[test]
+fn a_bus_activated_bluez_keeps_its_registration() {
+  let dir = crate::testing::TempDir::new();
+  let services = dir.path().join("services");
+  std::fs::create_dir_all(&services).expect("the services dir");
+  let ready = dir.path().join("activated");
+  std::fs::write(
+    services.join(format!("{BLUEZ}.service")),
+    format!(
+      "[D-BUS Service]\nName={BLUEZ}\n\
+       Exec=/bin/sh -c ': > \"{0}\"; while [ -e \"{0}\" ]; do sleep 0.02; done'\n",
+      ready.display()
+    ),
+  )
+  .expect("the service file");
+  let bus = PrivateBus::start_with_services(&services);
+  let mut shell = Harness::new(Config {
+    system_bus: Some(bus.address.parse().expect("dbus-daemon's address")),
+    ..offline()
+  });
+
+  let agent = shell.cx.bluetooth_agent();
+  shell.wait_until("BlueZ bus activation", || ready.exists());
+
+  let fake = FakeService::start(&mut shell, &bus, BLUEZ);
+  let calls = Rc::new(std::cell::Cell::new(0_usize));
+  let agent_name = Rc::new(RefCell::new(None::<String>));
+  let (counted, recorded) = (Rc::clone(&calls), Rc::clone(&agent_name));
+  fake.on("RegisterAgent", move |call| {
+    let seen = counted.get() + 1;
+    counted.set(seen);
+    if seen > 1 {
+      let refusal = zbus::Message::error(&call.header(), "org.bluez.Error.AlreadyExists");
+      return Some(refusal.build(&"Already Exists"));
+    }
+    *recorded.borrow_mut() = call.header().sender().map(|sender| sender.to_string());
+    reply(call, &())
+  });
+  fake.own(&mut shell);
+  let _ = std::fs::remove_file(&ready);
+
+  shell.wait_until("the registration", || agent_name.borrow().is_some());
+  shell.settle();
+  assert_eq!(calls.get(), 1, "must not re-register with the same BlueZ");
+
+  let name = agent_name.borrow().clone().expect("the agent's name");
+  let from = fake.connection.clone();
+  let answer: Answer = Answer::default();
+  let sink = Rc::clone(&answer);
+  shell.spawn(async move {
+    let path = device();
+    let call = from.call_method(
+      Some(name.as_str()),
+      AGENT_PATH,
+      Some(AGENT),
+      "RequestAuthorization",
+      &path,
+    );
+    *sink.borrow_mut() = Some(call.await.map_err(error_name));
+  });
+  let request = agent.request();
+  shell.wait_until("the pairing question", || {
+    request
+      .get_untracked()
+      .is_some_and(|shown| shown.kind == PairingKind::Authorization)
+  });
+  agent.accept();
+  let done = Rc::clone(&answer);
+  shell.wait_until("the agent's answer", || done.borrow().is_some());
+  assert!(answer.borrow_mut().take().expect("answered").is_ok());
+}

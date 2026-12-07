@@ -557,6 +557,18 @@ async fn run(service: Rc<Service>, address: zbus::Address) {
         if let Some((name, owner)) = owner_changed(&message)
           && name == BLUEZ
         {
+          // Ignore the activation signal for the daemon that already took
+          // our registration.
+          let same = !owner.is_empty()
+            && service
+              .state
+              .borrow()
+              .as_ref()
+              .and_then(|state| state.bluez.as_deref())
+              == Some(owner.as_str());
+          if same {
+            continue;
+          }
           // Its calls went with it, so nothing is answered.
           if let Some(state) = service.state.borrow_mut().as_mut() {
             state.bluez = None;

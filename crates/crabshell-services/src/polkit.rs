@@ -390,15 +390,20 @@ impl Service {
     }
   }
 
+  /// polkit's unique name, if registered.
+  fn authority(&self) -> Option<String> {
+    self
+      .state
+      .borrow()
+      .as_ref()
+      .and_then(|state| state.authority.clone())
+  }
+
   /// One method call from the bus.
   fn on_call(self: &Rc<Self>, call: Message) {
     let header = call.header();
     let sender = header.sender().map(|sender| sender.as_str());
-    let authority = self
-      .state
-      .borrow()
-      .as_ref()
-      .and_then(|state| state.authority.clone());
+    let authority = self.authority();
     if sender.is_none() || sender != authority.as_deref() {
       tracing::warn!(
         ?sender,
@@ -1011,10 +1016,16 @@ async fn run(service: Rc<Service>, address: zbus::Address, alone: bool) {
         if let Some((name, owner)) = owner_changed(&message)
           && name == AUTHORITY
         {
+          // Ignore the activation signal for the daemon that already took
+          // our registration; a second call would be refused and leave
+          // `authority` empty.
+          if !owner.is_empty() && service.authority().as_deref() == Some(owner.as_str()) {
+            continue;
+          }
           // Its requests went with it.
           service.drop_requests();
           service.publish();
-          if !owner.is_empty() {
+          if !owner.is_empty() && service.shared.alone.get() {
             tracing::info!("polkit started again; registering the agent with it");
             register(&service, &connection).await;
           }
@@ -1042,7 +1053,9 @@ fn register_again(service: &Rc<Service>, connection: Connection) {
   tracing::info!("trying the polkit agent once more, as the old shell may just have gone");
   let (weak, mut connection) = (Rc::downgrade(service), Some(connection));
   let tick = Box::new(move || {
-    if let (Some(service), Some(connection)) = (weak.upgrade(), connection.take()) {
+    if let (Some(service), Some(connection)) = (weak.upgrade(), connection.take())
+      && service.authority().is_none()
+    {
       let shared = Rc::clone(&service.shared);
       shared.spawn(async move {
         register(&service, &connection).await;

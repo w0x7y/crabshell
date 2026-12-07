@@ -1096,3 +1096,123 @@ fn refused_once_after_going_alone(connected_first: bool) {
   );
   assert_eq!(asked.get(), 2);
 }
+
+/// If `RegisterAuthenticationAgent` bus-activates polkit, the bus sends
+/// `NameOwnerChanged` for the same unique name that just accepted the
+/// registration. Re-registering would be refused as a duplicate and leave
+/// the agent refusing the real daemon's requests.
+#[test]
+fn a_bus_activated_polkit_keeps_its_registration() {
+  let dir = TempDir::new();
+  let services = dir.path().join("services");
+  std::fs::create_dir_all(&services).expect("the services dir");
+  let ready = dir.path().join("activated");
+  std::fs::write(
+    services.join(format!("{AUTHORITY}.service")),
+    format!(
+      "[D-BUS Service]\nName={AUTHORITY}\n\
+       Exec=/bin/sh -c ': > \"{0}\"; while [ -e \"{0}\" ]; do sleep 0.02; done'\n",
+      ready.display()
+    ),
+  )
+  .expect("the service file");
+  let bus = PrivateBus::start_with_services(&services);
+  let helper = dir.path().join("helper");
+  write_program(&helper, &format!("#!/bin/sh\nread -r cookie\n{PASSWORD}"));
+  let mut shell = Harness::new(Config {
+    system_bus: Some(bus.address.parse().expect("dbus-daemon's address")),
+    polkit_helpers: vec![helper],
+    ..offline()
+  });
+
+  let agent = shell.cx.polkit_agent();
+  shell.wait_until("polkit bus activation", || ready.exists());
+
+  let fake = FakeService::start(&mut shell, &bus, AUTHORITY);
+  let calls = Rc::new(std::cell::Cell::new(0_usize));
+  let agent_name = Rc::new(RefCell::new(None::<String>));
+  let (counted, recorded) = (Rc::clone(&calls), Rc::clone(&agent_name));
+  fake.on("RegisterAuthenticationAgent", move |call| {
+    let seen = counted.get() + 1;
+    counted.set(seen);
+    if seen > 1 {
+      let refusal = Message::error(&call.header(), FAILED);
+      return Some(refusal.build(&"An authentication agent already exists for the given subject"));
+    }
+    *recorded.borrow_mut() = call.header().sender().map(|sender| sender.to_string());
+    reply(call, &())
+  });
+  fake.own(&mut shell);
+  let _ = std::fs::remove_file(&ready);
+
+  shell.wait_until("the registration", || agent_name.borrow().is_some());
+  shell.settle();
+  assert_eq!(calls.get(), 1, "must not re-register with the same polkit");
+
+  let name = agent_name.borrow().clone().expect("the agent's name");
+  let from = fake.connection.clone();
+  let answer = Answer::default();
+  let sink = Rc::clone(&answer);
+  let target = name.clone();
+  shell.spawn(async move {
+    let details = HashMap::from([("polkit.subject-pid", "1")]);
+    let identities = vec![("unix-user", HashMap::from([("uid", Variant::from(0_u32))]))];
+    let body = (
+      "org.example.activated",
+      "Authentication is needed",
+      "system-reboot",
+      details,
+      "cookie-activated",
+      identities,
+    );
+    let call = from.call_method(
+      Some(target.as_str()),
+      AGENT_PATH,
+      Some(AGENT_INTERFACE),
+      "BeginAuthentication",
+      &body,
+    );
+    *sink.borrow_mut() = Some(call.await.map(drop).map_err(error_name));
+  });
+  let request = agent.request();
+  shell.wait_until("the password question", || {
+    request
+      .get_untracked()
+      .is_some_and(|shown| asking(&shown.state))
+  });
+  agent.respond("hunter2");
+  let done = Rc::clone(&answer);
+  shell.wait_until("the agent's answer", || done.borrow().is_some());
+  assert_eq!(answer.borrow_mut().take(), Some(Ok(())));
+}
+
+/// While still beside the old shell of a reload, polkit appearing on the
+/// bus must not trigger registration before `alone`.
+#[test]
+fn polkit_appearing_while_beside_waits_for_alone() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(Config {
+    system_bus: Some(bus.address.parse().expect("dbus-daemon's address")),
+    ..offline()
+  });
+  crate::set_alone(&shell.cx, false);
+  let _agent = shell.cx.polkit_agent();
+  let service = shell.cx.service::<super::Service>().expect("the service");
+  shell.wait_until("the connection", || {
+    service
+      .state
+      .borrow()
+      .as_ref()
+      .is_some_and(|state| state.connection.is_some())
+  });
+  let (_authority, registrations) = authority(&mut shell, &bus, true);
+  shell.settle();
+  assert!(
+    registrations.borrow().is_empty(),
+    "must not register while beside the old shell"
+  );
+  crate::set_alone(&shell.cx, true);
+  shell.wait_until("the registration once alone", || {
+    registrations.borrow().len() == 1
+  });
+}

@@ -263,7 +263,16 @@ pub(crate) struct PrivateBus {
 
 impl PrivateBus {
   pub(crate) fn start() -> PrivateBus {
-    let config = private_bus_config();
+    PrivateBus::start_with(None)
+  }
+
+  /// A private bus that activates `.service` files in `servicedir`.
+  pub(crate) fn start_with_services(servicedir: &Path) -> PrivateBus {
+    PrivateBus::start_with(Some(servicedir))
+  }
+
+  fn start_with(servicedir: Option<&Path>) -> PrivateBus {
+    let config = private_bus_config(servicedir);
     let mut daemon = Command::new("dbus-daemon")
       .arg(format!("--config-file={}", config.display()))
       .args(["--nofork", "--print-address"])
@@ -320,7 +329,7 @@ impl Drop for PrivateBus {
 /// A session bus's config with no service directories, written to a file
 /// of its own. `dbus-daemon --session` would read the system's, and start
 /// real services, such as the desktop's notification daemon, on demand.
-fn private_bus_config() -> std::path::PathBuf {
+fn private_bus_config(servicedir: Option<&Path>) -> std::path::PathBuf {
   use std::sync::atomic::{AtomicU32, Ordering};
   static BUSES: AtomicU32 = AtomicU32::new(0);
   let path = std::env::temp_dir().join(format!(
@@ -328,11 +337,16 @@ fn private_bus_config() -> std::path::PathBuf {
     std::process::id(),
     BUSES.fetch_add(1, Ordering::Relaxed)
   ));
+  let services = servicedir
+    .map(|dir| format!("<servicedir>{}</servicedir>", dir.display()))
+    .unwrap_or_default();
   std::fs::write(
     &path,
-    "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>\
-     <policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
-     <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>",
+    format!(
+      "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>{services}\
+       <policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
+       <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>"
+    ),
   )
   .expect("the bus's config");
   path
