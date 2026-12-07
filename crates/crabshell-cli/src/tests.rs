@@ -467,7 +467,7 @@ fn the_shell_gets_a_fixed_mmap_threshold_added_to_the_users_tunables() {
 
 #[test]
 fn a_kept_build_keeps_its_name_for_the_state_directory() {
-  use crate::supervise::{keep, name_file};
+  use crate::supervise::{keep, matches_last_good, name_file, stamp_file};
 
   let dir = std::env::temp_dir().join(format!("crabshell-cli-keep-{}", std::process::id()));
   std::fs::create_dir_all(&dir).expect("made");
@@ -480,6 +480,16 @@ fn a_kept_build_keeps_its_name_for_the_state_directory() {
     std::fs::read(name_file(&last_good)).expect("named"),
     b"my-shell"
   );
+  assert!(matches_last_good(&program, &last_good));
+  // Replacing the program with a new file invalidates the match.
+  let replacement = dir.join("my-shell.new");
+  std::fs::write(&replacement, "binary").expect("written");
+  std::fs::rename(&replacement, &program).expect("replaced");
+  assert!(!matches_last_good(&program, &last_good));
+  // Missing stamp never matches.
+  keep(&program, &last_good, Some("my-shell".into())).expect("kept");
+  std::fs::remove_file(stamp_file(&last_good)).expect("removed");
+  assert!(!matches_last_good(&program, &last_good));
   let _ = std::fs::remove_dir_all(&dir);
 }
 

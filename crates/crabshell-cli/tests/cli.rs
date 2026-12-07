@@ -600,10 +600,10 @@ fn three_quick_crashes_fall_back_to_last_good() {
   home.fake_last_good();
   let bus = PrivateBus::start(&home);
   let supervised = home.supervise_on(Some(&bus));
-  let starts = home.wait_for_starts(4, Duration::from_secs(60));
+  let starts = home.wait_for_starts(5, Duration::from_secs(60));
   let names: Vec<&str> = starts.iter().map(|(name, ..)| name.as_str()).collect();
-  assert_eq!(names, ["build", "build", "build", "last-good"]);
-  let last_good = starts[3].1;
+  assert_eq!(names, ["last-good", "build", "build", "build", "last-good"]);
+  let last_good = starts[4].1;
   // From the third crash to last-good's fork, not to its first line,
   // which a busy machine runs late. Both clocks tick every 10 ms.
   let fallback = forked_at(last_good) - home.crashes()[2];
@@ -640,7 +640,7 @@ fn a_config_that_doesnt_build_runs_last_good_or_fails() {
   supervised.signal("-INT");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
-  assert!(log.contains("; starting last-good"), "{log}");
+  assert!(log.contains("; last-good stays"), "{log}");
   assert_eq!(notes.len(), 1, "{notes:?}");
   assert_eq!(notes[0].0, "Your Crabshell config didn't build");
   let problem = notes[0]
@@ -1750,14 +1750,14 @@ fn a_build_report_says_when_last_good_takes_over() {
   home.fake_config("mute");
   home.fake_last_good();
   let supervised = home.supervise();
-  home.wait_for_starts(1, Duration::from_secs(60));
+  home.wait_for_starts(2, Duration::from_secs(60));
   let waiting = ask_for_the_build(&home, &supervised);
   home.edit(|code| code.replacen("fn main() {", "fn main() {\n  std::process::exit(1);", 1));
   let said = outcome(waiting);
   let how = said.strip_prefix("fell-back\n").expect("it fell back");
   assert!(how.contains("exit status: 1"), "{how}");
   // Told as it is due, a second before it starts.
-  let starts = home.wait_for_starts(2, Duration::from_secs(60));
+  let starts = home.wait_for_starts(3, Duration::from_secs(60));
   let names: Vec<String> = starts.into_iter().map(|(name, ..)| name).collect();
   assert_eq!(
     names.last().map(String::as_str),
@@ -2063,6 +2063,148 @@ fn use_waits_for_a_build_underway_then_switches() {
   )
   .expect("a slow build");
   // Out of the config, as the shell starts while `use` backs that up.
+  let records = home.0.join("records");
+  std::fs::create_dir(&records).expect("a records directory");
+  let mut run = home.command(&["run"], home.0.join("config").to_str().expect("UTF-8"));
+  run.env("FAKE_RECORDS", &records);
+  let supervised = home.spawn_supervisor(run);
+  wait_in_log(&supervised, "Compiling fake-shell", Duration::from_secs(60));
+  let showcase = home.0.join("showcase");
+  fake_source(&showcase, FAKE_SHELL);
+  let done = home.run(&["use", showcase.to_str().expect("UTF-8")]);
+  assert!(
+    done.status.success(),
+    "{}\n{}",
+    text(&done.stderr),
+    supervised.log()
+  );
+  assert!(!home.config().join("build.rs").exists(), "switched");
+  let log = supervised.log();
+  let built = log.find("the build took").expect("the first build");
+  let changed = log.find("the config changed").expect("the switch's build");
+  assert!(built < changed, "{log}");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
+/// With a saved `last-good`, `crabshell run` starts it immediately instead
+/// of waiting for Cargo, then reloads into the new build once Cargo ends.
+#[test]
+fn last_good_starts_while_the_first_build_runs_and_reloads_when_it_differs() {
+  let home = Home::new("run-fast-last-good");
+  home.fake_config("stay");
+  std::fs::write(
+    home.config().join("build.rs"),
+    "fn main() {\n  println!(\"cargo::rerun-if-changed=build.rs\");\n  \
+     std::thread::sleep(std::time::Duration::from_secs(3));\n}\n",
+  )
+  .expect("a slow build");
+  home.fake_last_good();
+  let started = Instant::now();
+  let supervised = home.supervise();
+  let first = home.wait_for_starts(1, Duration::from_secs(2));
+  assert_eq!(first[0].0, "last-good");
+  assert!(
+    started.elapsed() < Duration::from_secs(2),
+    "last-good waited for the 3 s build: {:?}",
+    started.elapsed()
+  );
+  let both = home.wait_for_starts(2, Duration::from_secs(60));
+  assert_eq!(both[1].0, "build");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+  assert!(log.contains("the build took"), "{log}");
+}
+
+/// When `last-good` already matches the binary Cargo produces, the running
+/// shell stays up without a redundant reload.
+#[test]
+fn last_good_stays_running_when_the_first_build_matches_it() {
+  use std::os::unix::fs::MetadataExt;
+
+  let home = Home::new("run-matching-last-good");
+  home.fake_config("stay");
+  let first_run = home.supervise();
+  home.wait_for_starts(1, Duration::from_secs(60));
+  first_run.signal("-TERM");
+  let (code, log) = first_run.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+
+  let program = home.0.join("cache/crabshell/target/debug/fake-shell");
+  let last_good = home.0.join("cache/crabshell/last-good");
+  let meta = std::fs::metadata(&program).expect("the built program");
+  std::fs::copy(&program, &last_good).expect("copied to last-good");
+  std::fs::write(
+    home.0.join("cache/crabshell/last-good.stamp"),
+    format!(
+      "{} {} {} {} {}\n",
+      meta.dev(),
+      meta.ino(),
+      meta.len(),
+      meta.mtime(),
+      meta.mtime_nsec()
+    ),
+  )
+  .expect("stamped");
+  let _ = std::fs::remove_file(home.config().join("starts"));
+
+  let supervised = home.supervise();
+  let starts = home.wait_for_starts(1, Duration::from_secs(10));
+  assert_eq!(starts[0].0, "last-good");
+  wait_in_log(
+    &supervised,
+    "the build matches last-good; the running shell stays",
+    Duration::from_secs(60),
+  );
+  std::thread::sleep(Duration::from_millis(500));
+  assert_eq!(home.starts().len(), 1, "must not reload an identical build");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
+/// An edit saved while the background first build runs is not lost.
+#[test]
+fn an_edit_during_the_background_first_build_rebuilds() {
+  let home = Home::new("run-edit-bg-build");
+  home.fake_config("stay");
+  std::fs::write(
+    home.config().join("build.rs"),
+    "fn main() {\n  println!(\"cargo::rerun-if-changed=build.rs\");\n  \
+     std::thread::sleep(std::time::Duration::from_secs(3));\n}\n",
+  )
+  .expect("a slow build");
+  home.fake_last_good();
+  let supervised = home.supervise();
+  let first = home.wait_for_starts(1, Duration::from_secs(2));
+  assert_eq!(first[0].0, "last-good");
+  std::thread::sleep(Duration::from_millis(800));
+  home.edit(|code| code + "// edited during first build\n");
+  let both = home.wait_for_starts(2, Duration::from_secs(60));
+  assert_eq!(both[1].0, "build");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+  assert!(
+    log.contains("the config changed; building it"),
+    "the edit during the background first build was missed: {log}"
+  );
+}
+
+/// `crabshell use` connecting while the background first build runs waits
+/// for it before switching files.
+#[test]
+fn use_waits_for_a_background_first_build_then_switches() {
+  let home = Home::new("use-bg-building");
+  home.fake_config("stay");
+  std::fs::write(
+    home.config().join("build.rs"),
+    "fn main() {\n  std::thread::sleep(std::time::Duration::from_secs(3));\n}\n",
+  )
+  .expect("a slow build");
+  home.fake_last_good();
   let records = home.0.join("records");
   std::fs::create_dir(&records).expect("a records directory");
   let mut run = home.command(&["run"], home.0.join("config").to_str().expect("UTF-8"));

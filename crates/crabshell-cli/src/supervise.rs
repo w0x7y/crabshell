@@ -10,12 +10,13 @@
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
 use std::net::Shutdown;
+use std::os::fd::AsFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use calloop::futures::Scheduler;
@@ -75,6 +76,7 @@ enum Ending {
 struct Old {
   child: Child,
   started: Instant,
+  binary: Binary,
   control: Option<UnixStream>,
   /// When it said `saved`.
   saved: Instant,
@@ -92,6 +94,16 @@ struct Old {
   /// The new shell is already ready and waits for this one to unlock
   /// before telling it to exit.
   exit_when_unlocked: bool,
+}
+
+/// The first `cargo build`, running on the loop while `last-good` is
+/// already up so login doesn't wait for Cargo.
+struct InitialBuild {
+  child: Child,
+  started: Instant,
+  stdout: Vec<u8>,
+  pipe: Option<ChildStdout>,
+  stdout_token: Option<RegistrationToken>,
 }
 
 /// The longest line read from the shell; a longer one is cut.
@@ -116,6 +128,16 @@ struct Supervisor {
   watcher: Option<Watcher>,
   /// The running shell and when it started.
   shell: Option<(Child, Instant)>,
+  /// Which binary `shell` is running.
+  shell_binary: Binary,
+  /// The first build running while `last-good` is already up.
+  initial_build: Option<InitialBuild>,
+  /// An edit or `cx.reload()` arrived while `initial_build` was running;
+  /// `true` if the shell asked for a reload.
+  pending_rebuild: Option<bool>,
+  /// `crabshell use` clients that asked `report-build` while
+  /// `initial_build` was running, held until it ends.
+  waiting_to_report: Vec<UnixStream>,
   /// The running shell's end of the control socket, once it connects.
   control: Option<UnixStream>,
   /// The running shell said `can-hand-off`, so a reload asks it to save
@@ -163,6 +185,10 @@ impl Drop for Supervisor {
   /// `run` is ending with the shell still up, as after a loop error: the
   /// shell goes too, rather than run on unsupervised.
   fn drop(&mut self) {
+    if let Some(mut build) = self.initial_build.take() {
+      let _ = build.child.kill();
+      let _ = build.child.wait();
+    }
     let old = self.old.take().map(|old| old.child);
     for mut child in self
       .shell
@@ -210,15 +236,15 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
 
   // After the socket, so a session problem shows before a long build.
   let last_good = target.with_file_name("last-good");
-  let (build, binary, problem) = match timed_build(config, target) {
-    Ok(built) => (Some(built.program), Binary::Build, None),
-    Err(problem) if last_good.is_file() => {
-      log(&format!(
-        "the config didn't build: {problem}; starting last-good"
-      ));
-      (None, Binary::LastGood, Some(problem))
+  let has_last_good = last_good.is_file();
+  let (build, binary) = if has_last_good {
+    log("last-good exists; starting it while the config builds");
+    (None, Binary::LastGood)
+  } else {
+    match timed_build(config, target) {
+      Ok(built) => (Some(built.program), Binary::Build),
+      Err(problem) => return Err(format!("the config didn't build: {problem}")),
     }
-    Err(problem) => return Err(format!("the config didn't build: {problem}")),
   };
 
   let mut event_loop: EventLoop<'static, Supervisor> =
@@ -297,6 +323,10 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     policy: Policy::new(binary),
     watcher,
     shell: None,
+    shell_binary: binary,
+    initial_build: None,
+    pending_rebuild: None,
+    waiting_to_report: Vec::new(),
     control: None,
     can_hand_off: false,
     told_alone: false,
@@ -316,15 +346,10 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     stopping: false,
     result: None,
   };
-  if let Some(problem) = problem {
-    notify::send(
-      &supervisor.handle,
-      &supervisor.scheduler,
-      DIDNT_BUILD,
-      &format!("{problem}; the last config that worked runs instead"),
-    );
-  }
   supervisor.start();
+  if has_last_good {
+    supervisor.start_initial_build();
+  }
   loop {
     if let Some(result) = supervisor.result.take() {
       return result;
@@ -415,6 +440,174 @@ impl Supervisor {
       return;
     }
     self.shell = Some((child, now));
+    self.shell_binary = self.policy.binary;
+  }
+
+  /// Starts the first `cargo build` on the loop while `last-good` is
+  /// already running.
+  fn start_initial_build(&mut self) {
+    let started = Instant::now();
+    if let Err(error) = self.signals.as_source_mut().remove_signals(&STOP_SIGNALS) {
+      log(&format!("can't unblock signals for cargo: {error}"));
+    }
+    let spawned = build::spawn(&self.config, &self.target);
+    if let Err(error) = self.signals.as_source_mut().add_signals(&STOP_SIGNALS) {
+      log(&format!("can't watch for signals again: {error}"));
+    }
+    let mut child = match spawned {
+      Ok(child) => child,
+      Err(problem) => {
+        log(&format!(
+          "the config didn't build: {problem}; last-good stays"
+        ));
+        notify::send(
+          &self.handle,
+          &self.scheduler,
+          DIDNT_BUILD,
+          &format!("{problem}; the last config that worked runs instead"),
+        );
+        return;
+      }
+    };
+    let pipe = child.stdout.take().expect("spawn piped cargo stdout");
+    let watched = rustix::io::ioctl_fionbio(&pipe, true)
+      .map_err(|error| error.to_string())
+      .and_then(|()| {
+        pipe
+          .as_fd()
+          .try_clone_to_owned()
+          .map_err(|error| error.to_string())
+      })
+      .and_then(|stdout_fd| {
+        let stdout_token = self
+          .handle
+          .insert_source(
+            Generic::new(stdout_fd, Interest::READ, Mode::Level),
+            |_, _, supervisor| Ok(supervisor.read_initial_build_stdout()),
+          )
+          .map_err(|error| error.error.to_string())?;
+        let pidfd = rustix::process::pidfd_open(Pid::from_child(&child), PidfdFlags::empty())
+          .map_err(|error| error.to_string())
+          .and_then(|pidfd| {
+            self
+              .handle
+              .insert_source(
+                Generic::new(pidfd, Interest::READ, Mode::Level),
+                |_, _, supervisor| {
+                  supervisor.initial_build_exited();
+                  Ok(PostAction::Remove)
+                },
+              )
+              .map_err(|error| error.error.to_string())
+          });
+        match pidfd {
+          Ok(_) => Ok(stdout_token),
+          Err(error) => {
+            self.handle.remove(stdout_token);
+            Err(error)
+          }
+        }
+      });
+    match watched {
+      Ok(stdout_token) => {
+        self.initial_build = Some(InitialBuild {
+          child,
+          started,
+          stdout: Vec::new(),
+          pipe: Some(pipe),
+          stdout_token: Some(stdout_token),
+        });
+      }
+      Err(error) => {
+        let _ = child.kill();
+        let _ = child.wait();
+        log(&format!(
+          "can't watch the first build ({error}); last-good stays"
+        ));
+      }
+    }
+  }
+
+  /// Drains cargo's JSON messages as they arrive from the background
+  /// first build.
+  fn read_initial_build_stdout(&mut self) -> PostAction {
+    let Some(running) = self.initial_build.as_mut() else {
+      return PostAction::Remove;
+    };
+    let Some(pipe) = running.pipe.as_mut() else {
+      running.stdout_token = None;
+      return PostAction::Remove;
+    };
+    if drain_pipe(pipe, &mut running.stdout) {
+      running.pipe = None;
+      running.stdout_token = None;
+      return PostAction::Remove;
+    }
+    PostAction::Continue
+  }
+
+  /// The background first build ended: stays on `last-good` if it already
+  /// matches or if the build failed, otherwise swaps to the new build.
+  fn initial_build_exited(&mut self) {
+    let Some(mut running) = self.initial_build.take() else {
+      return;
+    };
+    if let Some(token) = running.stdout_token.take() {
+      self.handle.remove(token);
+    }
+    if let Some(mut pipe) = running.pipe.take() {
+      drain_pipe(&mut pipe, &mut running.stdout);
+    }
+    let status = running.child.wait();
+    log(&format!(
+      "the build took {:.1} s",
+      running.started.elapsed().as_secs_f64()
+    ));
+    if self.stopping {
+      return;
+    }
+    let result = match status {
+      Ok(status) => build::finish(&self.target, status, &running.stdout),
+      Err(error) => Err(format!("can't read how cargo ended: {error}")),
+    };
+    if let Some(asked) = self.pending_rebuild.take() {
+      self.rebuild(asked);
+      self.flush_waiting_reports();
+      return;
+    }
+    match result {
+      Err(problem) => {
+        log(&format!(
+          "the config didn't build: {problem}; last-good stays"
+        ));
+        notify::send(
+          &self.handle,
+          &self.scheduler,
+          DIDNT_BUILD,
+          &format!("{problem}; the last config that worked runs instead"),
+        );
+      }
+      Ok(built) if matches_last_good(&built.program, &self.last_good) => {
+        self.build = Some(built.program);
+        log("the build matches last-good; the running shell stays");
+      }
+      Ok(built) => {
+        self.build = Some(built.program);
+        self.policy.new_build();
+        self.reload();
+      }
+    }
+    self.flush_waiting_reports();
+  }
+
+  /// Answers `crabshell use` clients that connected while the first build
+  /// was running, so they can switch files and hear the next build.
+  fn flush_waiting_reports(&mut self) {
+    for mut stream in self.waiting_to_report.drain(..) {
+      if stream.write_all(b"waiting\n").is_ok() {
+        self.asking.push(stream);
+      }
+    }
   }
 
   /// The shell has run for [`HEALTHY_AFTER`] since it said `ready`: a
@@ -426,7 +619,7 @@ impl Supervisor {
     let Some((child, _)) = &self.shell else {
       return;
     };
-    if self.policy.binary != Binary::Build {
+    if self.shell_binary != Binary::Build {
       return;
     }
     // The program that ran, which a newer build at the same path may
@@ -620,6 +813,7 @@ impl Supervisor {
       self.handle.remove(timer);
     }
     self.shell = Some((old.child, old.started));
+    self.shell_binary = old.binary;
     self.control = old.control;
     self.can_hand_off = true;
     // It held everything all along.
@@ -906,6 +1100,10 @@ impl Supervisor {
     if self.stopping {
       return;
     }
+    if self.initial_build.is_some() {
+      self.pending_rebuild = Some(self.pending_rebuild.unwrap_or(false) || asked);
+      return;
+    }
     log(if asked {
       "the shell asked for a reload; building the config"
     } else {
@@ -919,10 +1117,20 @@ impl Supervisor {
         report(&mut self.asking, &format!("failed\n{problem}\n"));
         notify::send(&self.handle, &self.scheduler, DIDNT_BUILD, &problem);
       }
-      Ok(built) if built.fresh && self.build.as_ref() == Some(&built.program) => {
+      Ok(built)
+        if (built.fresh && self.build.as_ref() == Some(&built.program))
+          || (self.build.is_none()
+            && self.shell_binary == Binary::LastGood
+            && matches_last_good(&built.program, &self.last_good)) =>
+      {
+        let from_last_good = self.build.is_none();
+        self.build = Some(built.program);
         if asked {
           log("nothing in the build changed; starting it again");
           self.starting_for.append(&mut self.asking);
+          if from_last_good {
+            self.policy.new_build();
+          }
           self.reload();
         } else {
           log("nothing in the build changed; the shell keeps running");
@@ -1025,6 +1233,7 @@ impl Supervisor {
     self.old = Some(Old {
       child,
       started,
+      binary: self.shell_binary,
       control: self.control.take(),
       saved: Instant::now(),
       healthy_due: self.healthy_due.take(),
@@ -1108,9 +1317,13 @@ impl Supervisor {
   }
 
   /// `crabshell use` asked, on `stream`, for the next build's outcome. It
-  /// is told at once that it will hear, as an older supervisor never says.
+  /// is told at once that it will hear, as an older supervisor never says,
+  /// or once the background first build finishes.
   fn wants_report(&mut self, stream: std::io::Result<UnixStream>) {
     match stream {
+      Ok(stream) if self.initial_build.is_some() => {
+        self.waiting_to_report.push(stream);
+      }
       Ok(mut stream) => {
         if stream.write_all(b"waiting\n").is_ok() {
           self.asking.push(stream);
@@ -1123,6 +1336,10 @@ impl Supervisor {
   /// SIGINT or SIGTERM: ends the shells, then `run`.
   fn stop(&mut self) {
     self.stopping = true;
+    if let Some(build) = &self.initial_build {
+      let _ =
+        rustix::process::kill_process(Pid::from_child(&build.child), rustix::process::Signal::TERM);
+    }
     if let Some(timer) = self.ready_deadline.take() {
       self.handle.remove(timer);
     }
@@ -1271,17 +1488,22 @@ fn private_dir(dir: &Path) -> Result<(), String> {
 }
 
 /// Copies `program` to `last_good` through a file beside it, so a crash
-/// mid-copy never leaves half a program there, and keeps its `name`.
+/// mid-copy never leaves half a program there, and keeps its `name` and
+/// source file stamp.
 pub(crate) fn keep(
   program: &Path,
   last_good: &Path,
   name: Option<OsString>,
 ) -> std::io::Result<()> {
+  let stamp = file_stamp(program);
   let partial = last_good.with_file_name("last-good.partial");
   std::fs::copy(program, &partial)?;
   std::fs::rename(&partial, last_good)?;
-  match name {
-    Some(name) => std::fs::write(name_file(last_good), name.as_bytes()),
+  if let Some(name) = name {
+    std::fs::write(name_file(last_good), name.as_bytes())?;
+  }
+  match stamp {
+    Some(stamp) => std::fs::write(stamp_file(last_good), stamp),
     None => Ok(()),
   }
 }
@@ -1289,6 +1511,47 @@ pub(crate) fn keep(
 /// Where the name of the build kept as `last_good` is kept.
 pub(crate) fn name_file(last_good: &Path) -> PathBuf {
   last_good.with_file_name("last-good.name")
+}
+
+/// Where the source file metadata of `last_good` is kept, so a fresh
+/// build on startup skips reloading an identical binary.
+pub(crate) fn stamp_file(last_good: &Path) -> PathBuf {
+  last_good.with_file_name("last-good.stamp")
+}
+
+/// Whether `program` is the exact file previously saved to `last_good`.
+pub(crate) fn matches_last_good(program: &Path, last_good: &Path) -> bool {
+  let Ok(saved) = std::fs::read_to_string(stamp_file(last_good)) else {
+    return false;
+  };
+  file_stamp(program).is_some_and(|stamp| stamp == saved)
+}
+
+fn file_stamp(path: &Path) -> Option<String> {
+  let meta = std::fs::metadata(path).ok()?;
+  Some(format!(
+    "{} {} {} {} {}\n",
+    meta.dev(),
+    meta.ino(),
+    meta.len(),
+    meta.mtime(),
+    meta.mtime_nsec()
+  ))
+}
+
+/// Reads what is ready in a non-blocking `pipe` into `out`. Returns `true`
+/// once the pipe reached EOF or failed.
+fn drain_pipe(pipe: &mut ChildStdout, out: &mut Vec<u8>) -> bool {
+  let mut chunk = [0_u8; 64 * 1024];
+  loop {
+    match pipe.read(&mut chunk) {
+      Ok(0) => return true,
+      Ok(read) => out.extend_from_slice(&chunk[..read]),
+      Err(error) if error.kind() == ErrorKind::WouldBlock => return false,
+      Err(error) if error.kind() == ErrorKind::Interrupted => {}
+      Err(_) => return true,
+    }
+  }
 }
 
 /// Builds the config, and logs how long it took.

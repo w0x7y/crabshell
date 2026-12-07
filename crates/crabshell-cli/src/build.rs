@@ -78,10 +78,32 @@ pub(crate) fn build(config: &Path, target: &Path) -> Result<Built, String> {
     .stderr(Stdio::inherit())
     .output()
     .map_err(|error| format!("can't run cargo ({error}); is Rust installed?"))?;
-  let report = read(&String::from_utf8_lossy(&output.stdout));
+  finish(target, output.status, &output.stdout)
+}
+
+/// Starts `cargo build` for `config` into `target` with its JSON messages
+/// piped on stdout, so the supervisor can keep running while it builds.
+pub(crate) fn spawn(config: &Path, target: &Path) -> Result<std::process::Child, String> {
+  cargo_in(config, target, "build")
+    .arg("--message-format=json")
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::inherit())
+    .spawn()
+    .map_err(|error| format!("can't run cargo ({error}); is Rust installed?"))
+}
+
+/// Interprets a finished `cargo build` from its `status` and JSON `stdout`,
+/// prints any compiler diagnostics, and tidies `target` on success.
+pub(crate) fn finish(
+  target: &Path,
+  status: std::process::ExitStatus,
+  stdout: &[u8],
+) -> Result<Built, String> {
+  let report = read(&String::from_utf8_lossy(stdout));
   // Not `eprint!`, which panics when stderr is closed.
   let _ = std::io::Write::write_all(&mut std::io::stderr(), report.rendered.as_bytes());
-  if !output.status.success() {
+  if !status.success() {
     return Err(
       report
         .first_error
