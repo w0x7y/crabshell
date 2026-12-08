@@ -136,8 +136,11 @@ impl Template {
   }
 }
 
-/// The template's dependency line, which `--path` replaces. It names this
-/// release, so a version bump that misses the template fails a test.
+/// The placeholder dependency line in the template manifest, replaced by
+/// `FROM_CRATES_IO` (or a local path with `--path`) during `crabshell init`.
+const TEMPLATE_DEP: &str = "crabshell = \"0.x\"";
+
+/// The crates.io dependency line `crabshell init` writes for this release.
 const FROM_CRATES_IO: &str = concat!(
   "crabshell = \"",
   env!("CARGO_PKG_VERSION_MAJOR"),
@@ -384,7 +387,7 @@ fn init(path: Option<&Path>, template: Template) -> Result<(), String> {
     ));
   }
   let manifest = match path {
-    None => TEMPLATE_MANIFEST.to_owned(),
+    None => TEMPLATE_MANIFEST.replacen(TEMPLATE_DEP, FROM_CRATES_IO, 1),
     Some(checkout) => {
       let crate_dir = checkout.join("crates").join("crabshell");
       let crate_dir = crate_dir
@@ -395,7 +398,7 @@ fn init(path: Option<&Path>, template: Template) -> Result<(), String> {
       let path = toml_string(&crate_dir)
         .ok_or_else(|| format!("{} isn't a UTF-8 path", crate_dir.display()))?;
       let line = format!("crabshell = {{ path = {path} }}");
-      TEMPLATE_MANIFEST.replacen(FROM_CRATES_IO, &line, 1)
+      TEMPLATE_MANIFEST.replacen(TEMPLATE_DEP, &line, 1)
     }
   };
   let parent = dir.parent().unwrap_or(&dir);

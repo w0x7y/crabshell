@@ -106,7 +106,7 @@ A config is a normal Cargo project in `~/.config/crabshell/`, created from a tem
     └── main.rs
 ```
 
-The template's `Cargo.toml` holds no profile: `crabshell run`, `check`, `preview` and `measure` give cargo one themselves, compiling dependencies once with full optimization, without debug assertions or overflow checks and with only line tables as debug info, and the config itself at `opt-level = 1`, so edits rebuild fast and the shell still runs fast.
+The template's `Cargo.toml` holds no profile: `crabshell run`, `check`, `preview` and `measure` give cargo one themselves, compiling dependencies once with full optimization, without debug assertions or overflow checks and with only line tables as debug info, and the config itself at `opt-level = 1`, so edits rebuild fast and the shell still runs fast. `crabshell init` fills in the current release minor version in place of `"0.x"`.
 
 ```toml
 [package]
@@ -115,7 +115,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "0.16"
+crabshell = "0.x"
 ```
 
 The whole v0.1 bar as a user writes it, with an Alt+Tab window switcher:

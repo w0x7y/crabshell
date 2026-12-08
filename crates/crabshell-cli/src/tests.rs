@@ -10,7 +10,7 @@ use super::policy::{Binary, Exit, Next, Policy};
 use super::session::Compositor;
 use super::tidy::{Kind, forget_unused, hashed, tidy};
 use super::watch::relevant;
-use super::{FROM_CRATES_IO, TEMPLATE_MANIFEST, Task, Template, parse, toml_string};
+use super::{TEMPLATE_DEP, TEMPLATE_MANIFEST, Task, Template, parse, toml_string};
 
 fn args(line: &str) -> Vec<String> {
   line.split_whitespace().map(String::from).collect()
@@ -94,8 +94,8 @@ fn a_path_becomes_a_toml_string() {
 }
 
 #[test]
-fn the_template_has_the_line_path_replaces() {
-  assert_eq!(TEMPLATE_MANIFEST.matches(FROM_CRATES_IO).count(), 1);
+fn the_template_has_the_line_init_replaces() {
+  assert_eq!(TEMPLATE_MANIFEST.matches(TEMPLATE_DEP).count(), 1);
 }
 
 fn secs(secs: u64) -> Duration {
