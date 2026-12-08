@@ -1,5 +1,5 @@
 ---
-name: port-from-quickshell
+name: port-quickshell-to-crabshell
 description: Port a Quickshell or Qt/QML desktop shell config to Crabshell. Use when migrating .qml shell configs, bars, popups, launchers, or lock screens to a Crabshell Rust crate.
 ---
 
