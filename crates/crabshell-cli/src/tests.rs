@@ -71,6 +71,13 @@ fn commands_parse_and_anything_else_is_refused() {
     parse(&args("help init")),
     Err(String::from("can't make sense of `help init`"))
   );
+  assert_eq!(parse(&args("version")), Ok(Task::Version));
+  assert_eq!(parse(&args("--version")), Ok(Task::Version));
+  assert_eq!(parse(&args("-V")), Ok(Task::Version));
+  assert_eq!(
+    parse(&args("--version extra")),
+    Err(String::from("can't make sense of `--version extra`"))
+  );
   assert_eq!(parse(&args("")), Err(String::from("no command given")));
   assert_eq!(
     parse(&args("init --force")),

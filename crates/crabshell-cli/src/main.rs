@@ -62,6 +62,8 @@ commands:
                      yours and readable by the greeter's group (default
                      greeter), where cx.share_wallpaper leaves the wallpaper
                      for the greeter
+  version, --version, -V
+                     show the crabshell-cli version
   help               show this
 ";
 
@@ -163,6 +165,7 @@ enum Task {
   Preview(preview::Ask),
   Measure(measure::Ask),
   Setup(setup::Setup),
+  Version,
   Help,
 }
 
@@ -191,6 +194,10 @@ fn main() -> ExitCode {
     Task::Preview(ask) => show_preview(&ask),
     Task::Measure(ask) => measure_config(&ask),
     Task::Setup(what) => set_up(&what),
+    Task::Version => {
+      println!("crabshell {}", env!("CARGO_PKG_VERSION"));
+      Ok(ExitCode::SUCCESS)
+    }
     Task::Help => {
       print!("{USAGE}");
       Ok(ExitCode::SUCCESS)
@@ -228,10 +235,12 @@ fn parse(args: &[String]) -> Result<Task, String> {
         group: (*group).to_owned(),
       }))
     }
+    ["version" | "--version" | "-V"] => Ok(Task::Version),
     ["help" | "--help" | "-h"] => Ok(Task::Help),
     [] => Err(String::from("no command given")),
     [
-      "check" | "run" | "ipc" | "use" | "setup" | "help" | "--help" | "-h",
+      "check" | "run" | "ipc" | "use" | "setup" | "version" | "--version" | "-V" | "help"
+      | "--help" | "-h",
       ..,
     ] => Err(format!("can't make sense of `{}`", args.join(" "))),
     [command, ..] => Err(format!("unknown command `{command}`")),

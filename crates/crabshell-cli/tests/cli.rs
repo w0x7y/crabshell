@@ -21,6 +21,18 @@ fn doc_block(heading: &str, language: &str) -> String {
 }
 
 #[test]
+fn version_prints_the_package_version() {
+  let home = Home::new("version");
+  let expected = format!("crabshell {}\n", env!("CARGO_PKG_VERSION"));
+  for flag in ["--version", "-V", "version"] {
+    let done = home.run(&[flag]);
+    assert!(done.status.success(), "{flag}: {}", text(&done.stderr));
+    assert_eq!(text(&done.stdout), expected, "{flag}");
+    assert!(done.stderr.is_empty(), "{flag}: {}", text(&done.stderr));
+  }
+}
+
+#[test]
 fn the_template_is_the_design_docs_config() {
   let manifest = std::fs::read_to_string(
     Path::new(env!("CARGO_MANIFEST_DIR")).join("template/Cargo.toml.template"),
