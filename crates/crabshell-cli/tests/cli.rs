@@ -27,7 +27,7 @@ fn the_template_is_the_design_docs_config() {
   )
   .expect("the template's manifest");
   let main =
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("template/src/main.rs"))
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("template/sway.rs"))
       .expect("the template's bar");
   assert_eq!(manifest, doc_block("## Writing a config", "toml"));
   assert_eq!(

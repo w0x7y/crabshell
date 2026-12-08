@@ -68,7 +68,7 @@ commands:
 /// The template's manifest and the bars it starts with. The default (`sway`)
 /// is the design doc's "Writing a config", word for word.
 const TEMPLATE_MANIFEST: &str = include_str!("../template/Cargo.toml.template");
-const TEMPLATE_SWAY: &str = include_str!("../template/src/main.rs");
+const TEMPLATE_SWAY: &str = include_str!("../template/sway.rs");
 const TEMPLATE_HYPRLAND: &str = include_str!("../template/hyprland.rs");
 const TEMPLATE_NIRI: &str = include_str!("../template/niri.rs");
 const TEMPLATE_MINIMAL: &str = include_str!("../template/minimal.rs");
