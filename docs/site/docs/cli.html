@@ -631,7 +631,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "0.16"</code></pre>
+crabshell = "0.x"  # set to the current minor version by crabshell init</code></pre>
         <p>
           It holds no profile. <code>run</code>, <code>check</code>,
           <code>preview</code> and <code>measure</code> build with cargo's dev
@@ -649,9 +649,10 @@ crabshell = "0.16"</code></pre>
           <code>[dependencies]</code>. To opt into the
           <a href="drawing.html#gpu">GPU renderer</a>, change the dependency
           line to
-          <code>crabshell = { version = "0.16", features = ["gpu"] }</code>,
-          after reading <a href="performance.html#gpu">what it costs</a>. The
-          config must build exactly one program.
+          <code>crabshell = { version = "...", features = ["gpu"] }</code>
+          (keeping your version), after reading
+          <a href="performance.html#gpu">what it costs</a>. The config must
+          build exactly one program.
         </p>
       </article>
     </main>
