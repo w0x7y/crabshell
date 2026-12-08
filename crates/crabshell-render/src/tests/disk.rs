@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use crabshell_ui::{Align, Color, Dither, Fit, Image, ImageFilters, Row};
+use crabshell_ui::{Align, Color, Fit, Image, ImageFilters, Row};
 
 use super::{Scene, fixture};
 use crate::disk::{MAGIC, evict, kept_or_filtered};
@@ -32,21 +32,9 @@ fn kept(home: &Path) -> Vec<PathBuf> {
   files
 }
 
-const WASHED: ImageFilters = ImageFilters {
-  tint: None,
-  brightness: 1.0,
-  contrast: 1.0,
-  saturation: 1.0,
-  blur: 0.0,
-  pixelate: 0.0,
-  halftone: 0.0,
-  min_dot: 0.0,
-  dither: 4,
-  dither_mode: Dither::Ordered,
-  decode_size: None,
-  wash: Some(Color::rgba(0, 0, 255, 64)),
-  thumbnail: None,
-};
+const WASHED: ImageFilters = ImageFilters::new()
+  .dither(4)
+  .wash(Color::rgba(0, 0, 255, 64));
 
 fn make(home: &Path, source: &Encoded, filters: &ImageFilters) -> tiny_skia::Pixmap {
   kept_or_filtered(Some(home), source, (300, 256), Fit::Cover, filters, 1.0).expect("made")
@@ -83,10 +71,7 @@ fn a_filtered_picture_is_kept_and_read_back_instead_of_made_again() {
   assert!(used.expect("a time") > old + Duration::from_secs(60));
 
   // Other filters are another picture; the first stays.
-  let dimmer = ImageFilters {
-    brightness: 0.5,
-    ..WASHED
-  };
+  let dimmer = WASHED.brightness(0.5);
   assert!(make(&home, &source, &dimmer).data() != made.data());
   assert_eq!(kept(&home).len(), 2);
 
@@ -130,10 +115,7 @@ fn a_kept_picture_cut_short_or_of_another_key_is_made_again() {
 fn plain_small_and_bundled_pictures_are_not_kept() {
   let home = scratch("not-kept");
   let file = Encoded::File(fixture("stripes.png"));
-  let plain = ImageFilters {
-    decode_size: Some((100, 100)),
-    ..ImageFilters::default()
-  };
+  let plain = ImageFilters::new().decode_size((100, 100));
   make(&home, &file, &plain);
   kept_or_filtered(Some(&home), &file, (255, 256), Fit::Cover, &WASHED, 1.0).expect("small");
   let bytes = std::fs::read(fixture("stripes.png")).expect("fixture");

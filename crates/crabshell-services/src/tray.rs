@@ -53,6 +53,7 @@ const MAX_PIXMAP_BYTES: usize = 512 * 512 * 4;
 
 /// Whether a tray item wants to be seen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TrayStatus {
   /// Nothing to report now, so a bar may hide it.
   Passive,
@@ -67,6 +68,7 @@ pub enum TrayStatus {
 /// What kind of app a tray item is, from its `Category`, so a bar can
 /// group or order its items.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TrayCategory {
   /// An ordinary app, and the kind of any item that says none or one
   /// the spec doesn't name.
@@ -867,12 +869,7 @@ fn pixmaps(id: &str, raw: Pixmaps) -> Vec<IconPixels> {
         return None;
       }
       let (width, height) = (width as u32, height as u32);
-      Some(IconPixels {
-        width,
-        height,
-        data: data.into(),
-        pixel_art: false,
-      })
+      Some(IconPixels::new(width, height, data.into()))
     })
     .collect();
   kept.sort_by_key(|pixels| pixels.data.len());

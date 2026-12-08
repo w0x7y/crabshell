@@ -222,7 +222,7 @@ fn condition_name(c: Condition) -> &'static str {
     Condition::Rain => "Rain",
     Condition::Snow => "Snow",
     Condition::Thunderstorm => "Thunderstorm",
-    Condition::Unknown => "Unknown",
+    _ => "Unknown",
   }
 }
 

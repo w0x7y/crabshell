@@ -48,7 +48,7 @@ pub fn lock(cx: &Cx, locked: Signal<bool>) {
             locked.set(false);
           }
           PamResult::Failure => notice.set("WRONG PASSWORD".into()),
-          PamResult::Error { .. } => notice.set("COULDN'T CHECK THE PASSWORD".into()),
+          _ => notice.set("COULDN'T CHECK THE PASSWORD".into()),
         }
       }
       _ => {}

@@ -309,10 +309,8 @@ fn a_picture_scaled_to_its_own_size_keeps_its_pixels() {
 fn a_decode_size_makes_the_picture_small_then_scales_it_up() {
   let stripes = fixture("stripes.png");
   let at = |decode_size| {
-    let filters = ImageFilters {
-      decode_size,
-      ..ImageFilters::default()
-    };
+    let mut filters = ImageFilters::new();
+    filters.decode_size = decode_size;
     filtered(
       &crate::images::Encoded::File(stripes.clone()),
       (40, 20),
@@ -337,10 +335,7 @@ fn a_decode_size_makes_the_picture_small_then_scales_it_up() {
   );
   assert!(at(Some((4, 0))) == coarse, "a side of 0 doesn't limit it");
   // The size is logical: at scale 2 the same size makes the picture twice as fine.
-  let filters = ImageFilters {
-    decode_size: Some((2, 1)),
-    ..ImageFilters::default()
-  };
+  let filters = ImageFilters::new().decode_size((2, 1));
   let doubled = filtered(
     &crate::images::Encoded::File(stripes.clone()),
     (40, 20),
@@ -356,10 +351,8 @@ fn a_decode_size_makes_the_picture_small_then_scales_it_up() {
 
   let mut icons = icons();
   let sizes = [None, Some((4, 2))].map(|decode_size| {
-    let filters = ImageFilters {
-      decode_size,
-      ..ImageFilters::default()
-    };
+    let mut filters = ImageFilters::new();
+    filters.decode_size = decode_size;
     let picture = icons.picture(&view(&stripes, Fit::Fill, filters), (40, 20), 1.0);
     picture.expect("cached").pixel(9, 10).expect("inside")
   });

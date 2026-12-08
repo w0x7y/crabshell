@@ -1021,6 +1021,7 @@ impl Encoder<'_, '_> {
         );
         self.scene.pop_layer();
       }
+      _ => {}
     }
   }
 
@@ -1181,6 +1182,7 @@ impl Encoder<'_, '_> {
         let turn = Affine::rotate_about(f64::from(angle - 90.0).to_radians(), center);
         (Brush::Gradient(grad), Some(turn))
       }
+      _ => (Brush::Solid(PenikoColor::TRANSPARENT), None),
     }
   }
 
@@ -1294,6 +1296,7 @@ impl Encoder<'_, '_> {
           };
           (brush, Some(combined))
         }
+        _ => continue,
       };
       match op {
         CanvasOp::Fill(..) | CanvasOp::Shadow(..) => {
@@ -1808,8 +1811,8 @@ fn corner_pts(rect: KurboRect, corners: Corners, index: usize) -> [Point; 4] {
 /// vello's fill rule for a canvas path's.
 fn fill_rule(path: &crabshell_ui::Path) -> Fill {
   match path.rule() {
-    crabshell_ui::FillRule::Nonzero => Fill::NonZero,
     crabshell_ui::FillRule::EvenOdd => Fill::EvenOdd,
+    _ => Fill::NonZero,
   }
 }
 
@@ -2047,6 +2050,10 @@ fn draw_image_transition(
         let img = cache.transient_image(&scratch);
         scene.draw_image(&ImageBrush::new(img), at);
       }
+    }
+    _ => {
+      let img = cache.image(to);
+      scene.draw_image(&ImageBrush::new(img), at);
     }
   }
 }

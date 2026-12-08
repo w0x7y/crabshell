@@ -51,8 +51,8 @@ pub(crate) fn stylize(pixmap: &mut Pixmap, filters: &ImageFilters, scale: f32) {
     // The pattern's step is a block, or a logical pixel.
     let step = if block > 1 { block } else { pixels(1.0, scale) };
     match filters.dither_mode {
-      Dither::Ordered => dither(data, width, filters.dither, step),
       Dither::Diffuse => diffuse(data, width, height, filters.dither, step),
+      _ => dither(data, width, filters.dither, step),
     }
   }
 }

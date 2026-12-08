@@ -720,13 +720,7 @@ fn a_capture_in_a_kept_layer_stays_cached_through_a_long_fade_or_move() {
     let id = window.captures()[0].id;
     window.show_capture(
       id,
-      CaptureFrame {
-        width: 16,
-        height: 16,
-        logical_width: 16,
-        logical_height: 16,
-        rgba: Rc::from([0, 200, 100, 255].repeat(256)),
-      },
+      CaptureFrame::new(16, 16, Rc::from([0, 200, 100, 255].repeat(256))),
     );
     let mut history = DamageHistory::new();
     let mut buffer = Buffer::new(&window, 1.0);

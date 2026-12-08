@@ -35,7 +35,8 @@ const MAX_TOPLEVELS: usize = 1024;
 
 /// A window the compositor shows, from any program, the shell's own
 /// floating windows included.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Toplevel {
   /// Names the window while it is open. Ids aren't reused.
   pub id: u64,

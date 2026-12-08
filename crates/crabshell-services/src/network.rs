@@ -96,6 +96,7 @@ const NOT_ALLOWED: &str = "org.freedesktop.NetworkManager.Device.NotAllowed";
 
 /// What a network device is, from NetworkManager's `DeviceType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NetworkKind {
   /// A cable.
   Ethernet,
@@ -108,6 +109,7 @@ pub enum NetworkKind {
 /// How a network device or an active connection is doing, from
 /// NetworkManager's `State`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NetworkState {
   /// Connected.
   Connected,
@@ -125,6 +127,7 @@ pub enum NetworkState {
 
 /// How far the host reaches, from NetworkManager's `Connectivity`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Connectivity {
   /// Not known: NetworkManager isn't running, its checks are off, or
   /// they haven't run yet.
@@ -142,6 +145,7 @@ pub enum Connectivity {
 /// Why a device's last try to connect failed, from the reason
 /// NetworkManager gave with its `Failed` state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ConnectionFailReason {
   /// It needed secrets, such as a Wi-Fi password, and got none.
   NoSecrets,
@@ -160,6 +164,7 @@ pub enum ConnectionFailReason {
 
 /// What a Wi-Fi device does, from NetworkManager's `NM80211Mode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WifiMode {
   /// Not known, and for a device that isn't Wi-Fi.
   Unknown,
@@ -178,6 +183,7 @@ pub enum WifiMode {
 /// Dynamic WEP and LEAP look the same as WEP from an access point, so
 /// all three show as [`Wep`](Self::Wep).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WifiSecurity {
   /// No encryption.
   Open,
@@ -312,6 +318,7 @@ pub struct WifiNetwork {
 /// A connection NetworkManager has up or is bringing up, from
 /// [`Network::active_connections`].
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ActiveConnection {
   /// Its name, as [`SavedConnection::id`].
   pub id: String,

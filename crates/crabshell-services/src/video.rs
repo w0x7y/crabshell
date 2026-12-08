@@ -566,6 +566,7 @@ fn filter_graph(spec: &Spec) -> String {
     Fit::Contain => format!(
       "fps={fps},scale={w}:{h}:force_original_aspect_ratio=decrease,format=rgba,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black@0"
     ),
+    _ => format!("fps={fps},scale={w}:{h}"),
   }
 }
 
@@ -775,13 +776,7 @@ impl Run {
 
     let frame = latest.map(|mut rgba| {
       premultiply_rgba(&mut rgba);
-      CaptureFrame {
-        width: self.width,
-        height: self.height,
-        logical_width: self.width,
-        logical_height: self.height,
-        rgba: Rc::from(rgba),
-      }
+      CaptureFrame::new(self.width, self.height, Rc::from(rgba))
     });
     (frame, eof)
   }

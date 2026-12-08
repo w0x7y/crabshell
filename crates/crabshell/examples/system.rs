@@ -360,6 +360,7 @@ fn clipboard_popup(clipboard: Clipboard) -> PopupWindow {
             ClipboardContent::Image(path) => {
               row.child(Image::new(path).height(48).width(96).fit(Fit::Contain))
             }
+            _ => row,
           };
           Button::new(row)
             .style(CLIP)

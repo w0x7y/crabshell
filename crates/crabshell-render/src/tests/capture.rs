@@ -82,13 +82,11 @@ fn a_buffer_becomes_premultiplied_rgba_scaled_down() {
 
 /// A frame of `width` by `height` pixels of one color.
 fn solid(width: u32, height: u32, rgba: [u8; 4]) -> CaptureFrame {
-  CaptureFrame {
+  CaptureFrame::new(
     width,
     height,
-    logical_width: width,
-    logical_height: height,
-    rgba: Rc::from(rgba.repeat((width * height) as usize)),
-  }
+    Rc::from(rgba.repeat((width * height) as usize)),
+  )
 }
 
 #[test]
@@ -198,16 +196,17 @@ fn a_crop_draws_that_part_of_the_frame_into_the_box() {
   let id = window.captures()[0].id;
   let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
   // 4 by 2 pixels of a 2 by 1 source at scale 2: red left, blue right.
-  let halves = |width: u32, height: u32| CaptureFrame {
-    width,
-    height,
-    logical_width: 2,
-    logical_height: 1,
-    rgba: Rc::from(
-      (0..width * height)
-        .flat_map(|at| if at % width < width / 2 { red } else { blue })
-        .collect::<Vec<u8>>(),
-    ),
+  let halves = |width: u32, height: u32| {
+    CaptureFrame::new(
+      width,
+      height,
+      Rc::from(
+        (0..width * height)
+          .flat_map(|at| if at % width < width / 2 { red } else { blue })
+          .collect::<Vec<u8>>(),
+      ),
+    )
+    .logical_size(2, 1)
   };
   window.show_capture(id, halves(4, 2));
   for scale in [1.0, 2.0] {
@@ -250,17 +249,15 @@ fn a_crop_at_its_boxs_size_draws_the_frames_pixels_as_they_are() {
     .style(Style::new().width(5.0).height(4.0));
   let window = scene.window(scene.panel().child(view), 5.0, 4.0);
   let pixel = |x: u32, y: u32| [(x * 20) as u8, (y * 40) as u8, 90, 255];
-  let frame = CaptureFrame {
-    width: 10,
-    height: 8,
-    logical_width: 10,
-    logical_height: 8,
-    rgba: Rc::from(
+  let frame = CaptureFrame::new(
+    10,
+    8,
+    Rc::from(
       (0..80u32)
         .flat_map(|at| pixel(at % 10, at / 10))
         .collect::<Vec<u8>>(),
     ),
-  };
+  );
   window.show_capture(window.captures()[0].id, frame);
   scene.frame(&window);
   let drawn = scene.full(&window, 1.0);
@@ -281,17 +278,15 @@ fn a_crop_a_pixel_off_its_box_draws_the_frames_pixels_as_they_are() {
     .style(Style::new().width(5.0).height(4.0));
   let window = scene.window(scene.panel().child(view), 5.0, 4.0);
   let pixel = |x: u32, y: u32| [(x * 20) as u8, (y * 40) as u8, 90, 255];
-  let frame = CaptureFrame {
-    width: 10,
-    height: 8,
-    logical_width: 10,
-    logical_height: 8,
-    rgba: Rc::from(
+  let frame = CaptureFrame::new(
+    10,
+    8,
+    Rc::from(
       (0..80u32)
         .flat_map(|at| pixel(at % 10, at / 10))
         .collect::<Vec<u8>>(),
     ),
-  };
+  );
   window.show_capture(window.captures()[0].id, frame);
   scene.frame(&window);
   let drawn = scene.full(&window, 1.0);

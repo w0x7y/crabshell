@@ -82,13 +82,7 @@ pub fn capture_frame(
     false => (width, height),
   };
   let (width, height, rgba) = upright(kept_width, kept_height, kept.take(), turn);
-  Some(CaptureFrame {
-    width,
-    height,
-    logical_width,
-    logical_height,
-    rgba: Rc::from(rgba),
-  })
+  Some(CaptureFrame::new(width, height, Rc::from(rgba)).logical_size(logical_width, logical_height))
 }
 
 /// A `width` by `height` image the compositor `turn`ed, turned back.

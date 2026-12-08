@@ -209,6 +209,7 @@ pub(crate) struct ImageProps {
 /// The filters an [`Image`] is drawn through, for the renderer. Each
 /// number is finite and at least 0, and the default changes nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ImageFilters {
   /// The color every pixel is painted in, keeping its alpha.
   pub tint: Option<Color>,
@@ -499,6 +500,7 @@ impl Default for ImageFilters {
 
 /// How [`Image::dither`] spreads each pixel's rounding to its levels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Dither {
   /// An 8x8 Bayer pattern tied to each pixel's place, so it stays put
   /// while the picture changes, as an animation or a binding's wash.
@@ -513,6 +515,7 @@ pub enum Dither {
 /// How an [`Image`] fills its box when their shapes differ, as CSS's
 /// `object-fit`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Fit {
   /// Stretched to the box. The default.
   #[default]
@@ -579,6 +582,7 @@ pub enum Justify {
 
 /// What an [`Icon`] or an [`Image::from_source`] shows.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum IconSource {
   /// A freedesktop icon name such as `"audio-volume-high"`, looked up in
   /// the icon theme.
@@ -745,6 +749,7 @@ impl std::fmt::Debug for IconSource {
 /// Raw icon pixels: ARGB32 in network byte order (A, R, G, B bytes), row
 /// by row, as the StatusNotifierItem spec sends them.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct IconPixels {
   /// Width in pixels.
   pub width: u32,
@@ -755,6 +760,24 @@ pub struct IconPixels {
   /// Drawn as pixel art, with hard edges, instead of smoothly scaled:
   /// what [`IconSource::pixels`] makes.
   pub pixel_art: bool,
+}
+
+impl IconPixels {
+  /// Raw ARGB32 icon pixels in network byte order, smoothly scaled by default.
+  pub fn new(width: u32, height: u32, data: Rc<[u8]>) -> IconPixels {
+    IconPixels {
+      width,
+      height,
+      data,
+      pixel_art: false,
+    }
+  }
+
+  /// Marks the pixels as pixel art (nearest-neighbor scaling) or smooth.
+  pub fn pixel_art(mut self, pixel_art: bool) -> IconPixels {
+    self.pixel_art = pixel_art;
+    self
+  }
 }
 
 /// The methods every container has: `child`, `children_keyed`,
@@ -1265,6 +1288,7 @@ impl Widget for Spacer {
 
 /// Where text that doesn't fit is cut, with "…" in its place.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Elide {
   /// Not cut: the text keeps its width and overflows. The default.
   #[default]
@@ -1279,6 +1303,7 @@ pub enum Elide {
 
 /// How much of its lines a text's box holds, as CSS's `text-box-trim`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Trim {
   /// Each line's whole height, with the room above and below its glyphs.
   /// The default.

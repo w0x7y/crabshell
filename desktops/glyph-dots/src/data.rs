@@ -85,7 +85,7 @@ pub fn sky_word(condition: Condition) -> &'static str {
     Condition::Rain => "RAIN",
     Condition::Snow => "SNOW",
     Condition::Thunderstorm => "STORM",
-    Condition::Unknown => "--",
+    _ => "--",
   }
 }
 

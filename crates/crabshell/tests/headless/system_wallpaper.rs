@@ -32,27 +32,24 @@ pub(super) fn pinned_backlight() -> Backlight {
 /// another sensor.
 fn pinned_stats() -> SystemStats {
   let gib = 1 << 30;
-  SystemStats {
-    cpu: 0.23,
-    cpus: vec![0.2, 0.26],
-    memory_total: 16 * gib,
-    memory_available: 16 * gib * 3 / 5,
-    swap_total: 0,
-    swap_free: 0,
-    temperatures: vec![
-      Temperature {
-        name: String::from("acpitz temp1"),
-        celsius: 40.0,
-      },
-      Temperature {
-        name: String::from("k10temp Tctl"),
-        celsius: 52.4,
-      },
-    ],
-    cpu_temp: Some(52.4),
-    sampled: true,
-    ..SystemStats::default()
-  }
+  let mut stats = SystemStats::default();
+  stats.cpu = 0.23;
+  stats.cpus = vec![0.2, 0.26];
+  stats.memory_total = 16 * gib;
+  stats.memory_available = 16 * gib * 3 / 5;
+  stats.temperatures = vec![
+    Temperature {
+      name: String::from("acpitz temp1"),
+      celsius: 40.0,
+    },
+    Temperature {
+      name: String::from("k10temp Tctl"),
+      celsius: 52.4,
+    },
+  ];
+  stats.cpu_temp = Some(52.4);
+  stats.sampled = true;
+  stats
 }
 
 /// The system example with its clock and stats pinned and `backlights`,
@@ -74,7 +71,7 @@ pub(super) fn run_system(cx: &Cx, backlights: ReadSignal<Vec<Backlight>>) {
     let top = history.with(|all| match all.first().map(|entry| &entry.content) {
       Some(ClipboardContent::Text(text)) => text.clone(),
       Some(ClipboardContent::Image(_)) => String::from("<image>"),
-      None => String::new(),
+      _ => String::new(),
     });
     eprintln!(
       "clipboard: {} entries, {top} on top",

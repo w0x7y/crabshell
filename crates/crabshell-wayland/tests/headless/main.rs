@@ -405,6 +405,7 @@ impl Shell {
           on_removed.borrow_mut().push(output.name.clone());
         }
         Event::WindowClosed(_) => {}
+        _ => {}
       });
     Shell {
       runtime,

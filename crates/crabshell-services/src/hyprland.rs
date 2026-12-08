@@ -96,6 +96,7 @@ impl HyprlandWorkspace {
 
 /// The main keyboard's layouts, from `j/devices`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HyprlandKeyboardLayouts {
   /// The keyboard's name, such as `at-translated-set-2-keyboard`.
   pub keyboard: String,
@@ -134,7 +135,8 @@ pub struct HyprlandMonitor {
 }
 
 /// One of Hyprland's windows, as `j/clients` describes it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HyprlandToplevel {
   /// Its address, such as `0x55d4c8a3b0c0`: the key to give
   /// `children_keyed`, and what a dispatcher names it by, as

@@ -32,6 +32,7 @@ const MAX_KEPT: usize = 1024 * 1024;
 /// A connection NetworkManager saved, as for a Wi-Fi network joined
 /// before.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SavedConnection {
   /// What names it for good, as [`forget`](super::Network::forget) and
   /// [`clear_secrets`](super::Network::clear_secrets) take.

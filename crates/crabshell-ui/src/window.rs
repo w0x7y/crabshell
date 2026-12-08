@@ -117,6 +117,7 @@ impl BitOr<Edge> for Anchors {
 
 /// The layer-shell layer a window is drawn in, from bottom to top.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Layer {
   /// Below everything, with the wallpaper.
   Background,
@@ -131,6 +132,7 @@ pub enum Layer {
 
 /// Whether and when a window takes the keyboard.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KeyboardFocus {
   /// Never. The default.
   #[default]
@@ -528,6 +530,7 @@ pub(crate) struct Hints {
 
 /// What draws a window's pixels: see [`PanelWindow::renderer`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RenderBackend {
   /// Draws on the CPU with `tiny-skia`: the default, with the lowest
   /// memory and the fastest start.

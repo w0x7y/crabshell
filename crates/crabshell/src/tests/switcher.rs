@@ -9,21 +9,11 @@ use crate::shell::Toplevels;
 use crate::switcher::WindowSwitcher;
 
 fn toplevel(id: u64) -> Toplevel {
-  Toplevel {
-    id,
-    title: format!("window {id}"),
-    app_id: String::from("app"),
-    outputs: Vec::new(),
-    activated: false,
-    maximized: false,
-    minimized: false,
-    fullscreen: false,
-    parent: None,
-    hyprland_address: None,
-    workspace: None,
-    rect: None,
-    hidden: false,
-  }
+  let mut toplevel = Toplevel::default();
+  toplevel.id = id;
+  toplevel.title = format!("window {id}");
+  toplevel.app_id = String::from("app");
+  toplevel
 }
 
 /// A switcher over windows `ids`, focused in the order `recent` gives.

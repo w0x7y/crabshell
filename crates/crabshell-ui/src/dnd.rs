@@ -17,6 +17,7 @@ use crate::window::Window;
 /// [`Button::drag_content`](crate::Button::drag_content) gives it, and
 /// [`Button::on_drop_content`](crate::Button::on_drop_content) takes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DragContent {
   /// Text, offered as `text/plain;charset=utf-8` and `UTF8_STRING`.
   Text(String),

@@ -121,6 +121,7 @@ pub struct AuthRequest {
 
 /// Where a request's conversation is.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum AuthState {
   /// polkit's helper is starting, or has only told the user something.
   Waiting,

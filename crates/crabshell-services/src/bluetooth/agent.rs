@@ -59,6 +59,7 @@ pub struct PairingRequest {
 
 /// What a [`PairingRequest`] wants, and the answer it takes.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum PairingKind {
   /// The device's PIN code, for [`BluetoothAgent::answer_pin_code`].
   PinCode,

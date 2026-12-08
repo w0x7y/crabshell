@@ -196,6 +196,7 @@ pub(crate) fn renderer_backend(value: Option<&str>) -> (Option<RenderBackend>, O
 
 /// Why the shell couldn't start.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
   /// The root closure panicked; nothing would be shown.
   RootPanicked(String),
@@ -378,6 +379,7 @@ impl Shell {
         Event::WindowClosed(window) => {
           per_output::closed(&state, &mut Shown(platform), *window);
         }
+        _ => {}
       }
     });
     let mut shell = Shell {

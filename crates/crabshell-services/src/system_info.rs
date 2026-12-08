@@ -38,6 +38,7 @@ const MAX_TEXT: usize = 256;
 
 /// The machine, from `cx.system_info()`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct SystemInfo {
   /// os-release's `NAME`, such as `Arch Linux`; `Linux` when unset.
   pub os_name: String,

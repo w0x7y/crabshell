@@ -250,6 +250,7 @@ impl Cover {
           amount: amount((t - 0.25) * 2.0),
         }
       }
+      _ => Cover::All(amount(t)),
     }
   }
 

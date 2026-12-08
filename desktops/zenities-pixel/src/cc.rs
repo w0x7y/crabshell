@@ -427,7 +427,7 @@ fn networks(cx: &Cx) -> Column {
         ConnectionFailReason::WifiClientFailed | ConnectionFailReason::WifiClientDisconnected => {
           "wi-fi failed to connect"
         }
-        ConnectionFailReason::Unknown => "couldn't connect",
+        _ => "couldn't connect",
       })
     })
   });

@@ -55,6 +55,7 @@ const MAX_TEXT: usize = 4096;
 
 /// Whether a player plays, from MPRIS's `PlaybackStatus`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PlaybackStatus {
   /// Playing.
   Playing,
@@ -66,6 +67,7 @@ pub enum PlaybackStatus {
 
 /// What a player does at the end, from MPRIS's `LoopStatus`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LoopStatus {
   /// Stops at the end of the playlist.
   None,

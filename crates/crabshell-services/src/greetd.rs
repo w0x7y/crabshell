@@ -35,6 +35,7 @@ pub(crate) const MAX_MESSAGES: usize = 64;
 
 /// Where a session being made stands.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub enum GreetState {
   /// No session is being made.
   #[default]

@@ -170,7 +170,7 @@ fn is_empty(source: &IconSource) -> bool {
   match source {
     IconSource::File(path) => path.as_os_str().is_empty(),
     IconSource::Name(name) => name.is_empty(),
-    IconSource::Pixels(_) | IconSource::Bytes(_) => false,
+    _ => false,
   }
 }
 
@@ -671,6 +671,7 @@ impl Icons {
         side,
         tint,
       },
+      _ => return None,
     };
     if !self.cache.contains_key(&key) {
       let rasterized = match (&key, source) {
@@ -1183,6 +1184,15 @@ impl Icons {
             return (Key::Missing { theme, name }, 0);
           }
         }
+      }
+      _ => {
+        return (
+          Key::Missing {
+            theme: String::new(),
+            name: String::new(),
+          },
+          0,
+        );
       }
     };
     let (modified, length) = match self.modified.get(&path) {
@@ -1727,6 +1737,7 @@ fn describe(source: &IconSource) -> String {
     IconSource::File(path) => format!("file {}", path.display()),
     IconSource::Pixels(pixels) => format!("{}x{} pixels", pixels.width, pixels.height),
     IconSource::Bytes(data) => format!("{} bytes", data.len()),
+    _ => String::from("icon"),
   }
 }
 

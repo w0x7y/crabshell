@@ -10,6 +10,7 @@ use smithay_client_toolkit::reexports::client::protocol::wl_output::{Subpixel, T
 /// describes a screen. The compositor tells a change at any time, as when
 /// the user sets a new scale.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct OutputInfo {
   /// The name, such as `DP-1` or `HEADLESS-1`. Windows name their output
   /// with it.

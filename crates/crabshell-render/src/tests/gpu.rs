@@ -803,18 +803,8 @@ mod accelerated {
     let mut gpu = gpu_scene();
     let capture = gpu.cx.capture(CaptureSource::Output(String::from("DP-1")));
     let crop = gpu.cx.signal(Some(Rect::new(16.0, 0.0, 16.0, 16.0)));
-    let tex1_blue = IconSource::Pixels(IconPixels {
-      width: 1,
-      height: 1,
-      data: Rc::from([255, 0, 0, 255]),
-      pixel_art: false,
-    });
-    let tex0_red = IconSource::Pixels(IconPixels {
-      width: 1,
-      height: 1,
-      data: Rc::from([255, 255, 0, 0]),
-      pixel_art: false,
-    });
+    let tex1_blue = IconSource::Pixels(IconPixels::new(1, 1, Rc::from([255, 0, 0, 255])));
+    let tex0_red = IconSource::Pixels(IconPixels::new(1, 1, Rc::from([255, 255, 0, 0])));
     let wgsl = r#"
       fn shade(uv: vec2<f32>) -> vec4<f32> {
         let first = textureSample(tex0, samp, uv);
@@ -843,13 +833,7 @@ mod accelerated {
       }
       assert!(deliver_capture(
         wanted[0].0,
-        CaptureFrame {
-          width: 64,
-          height: 32,
-          logical_width: 32,
-          logical_height: 16,
-          rgba: Rc::from(pixels),
-        },
+        CaptureFrame::new(64, 32, Rc::from(pixels)).logical_size(32, 16),
       ));
     };
     deliver([0, 128, 0, 128]);
@@ -887,13 +871,7 @@ mod accelerated {
     capture.refresh();
     assert!(deliver_capture(
       wanted_captures()[0].0,
-      CaptureFrame {
-        width: 64,
-        height: 32,
-        logical_width: 32,
-        logical_height: 16,
-        rgba: Rc::from([0, 0, 0, 255]),
-      },
+      CaptureFrame::new(64, 32, Rc::from([0, 0, 0, 255])).logical_size(32, 16),
     ));
     gpu.frame(&window);
     let logs = super::super::capture_logs(|| {
@@ -919,13 +897,7 @@ mod accelerated {
       .flat_map(|color| [color, color].into_iter().flatten())
       .collect::<Vec<_>>(),
     );
-    let captured = |width, height| CaptureFrame {
-      width,
-      height,
-      logical_width: width,
-      logical_height: height,
-      rgba: Rc::clone(&rgba),
-    };
+    let captured = |width, height| CaptureFrame::new(width, height, Rc::clone(&rgba));
     let frame = gpu.cx.signal(Some(captured(4, 2)));
     let panel = gpu.panel().child(
       ShaderEffect::new(
@@ -949,14 +921,13 @@ mod accelerated {
 
     // 1. Custom WGSL sampling uniforms, color, and tex0, with rounded corners and a child overlay.
     // IconPixels uses ARGB32 byte order: [255, 0, 255, 0] is opaque green.
-    let tex_pixels = IconSource::Pixels(IconPixels {
-      width: 2,
-      height: 2,
-      data: std::rc::Rc::from([
+    let tex_pixels = IconSource::Pixels(IconPixels::new(
+      2,
+      2,
+      std::rc::Rc::from([
         255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0,
       ]),
-      pixel_art: false,
-    });
+    ));
     let custom_wgsl = r#"
       fn shade(uv: vec2<f32>) -> vec4<f32> {
         let sampled = textureSample(tex0, samp, uv);
@@ -1162,12 +1133,11 @@ mod accelerated {
 
     // Window 1: draws an Image, an Icon (ARGB32 red), and a ScreencopyView
     // (RGBA blue) so every GPU image-atlas consumer is verified together.
-    let red_icon = IconSource::Pixels(IconPixels {
-      width: 16,
-      height: 16,
-      data: std::rc::Rc::from([255, 255, 0, 0].repeat(16 * 16)),
-      pixel_art: false,
-    });
+    let red_icon = IconSource::Pixels(IconPixels::new(
+      16,
+      16,
+      std::rc::Rc::from([255, 255, 0, 0].repeat(16 * 16)),
+    ));
     let img_panel = PanelWindow::new(&Output::new("DP-1"))
       .style(Style::new().background(Color::rgb(0x10, 0x10, 0x14)))
       .child(
@@ -1189,13 +1159,7 @@ mod accelerated {
     let cap_id = img_win.captures()[0].id;
     img_win.show_capture(
       cap_id,
-      CaptureFrame {
-        width: 8,
-        height: 8,
-        logical_width: 8,
-        logical_height: 8,
-        rgba: std::rc::Rc::from([0, 40, 240, 255].repeat(64)),
-      },
+      CaptureFrame::new(8, 8, std::rc::Rc::from([0, 40, 240, 255].repeat(64))),
     );
     gpu.frame(&img_win);
 

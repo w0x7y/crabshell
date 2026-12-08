@@ -735,7 +735,6 @@ pub(crate) fn apply(surface: &LayerSurface, config: &SurfaceConfig) {
 /// is a protocol error, so the window takes no keys instead of all of them.
 pub(crate) fn keyboard(focus: KeyboardFocus, version: u32) -> KeyboardInteractivity {
   match focus {
-    KeyboardFocus::None => KeyboardInteractivity::None,
     KeyboardFocus::Exclusive => KeyboardInteractivity::Exclusive,
     KeyboardFocus::OnDemand if version >= 4 => KeyboardInteractivity::OnDemand,
     KeyboardFocus::OnDemand => {
@@ -748,6 +747,7 @@ pub(crate) fn keyboard(focus: KeyboardFocus, version: u32) -> KeyboardInteractiv
       }
       KeyboardInteractivity::None
     }
+    _ => KeyboardInteractivity::None,
   }
 }
 
@@ -782,9 +782,9 @@ pub(crate) fn anchor(anchors: Anchors) -> Anchor {
 /// The layer-shell layer for `layer`.
 pub(crate) fn layer(layer: Layer) -> wlr_layer::Layer {
   match layer {
-    Layer::Background => wlr_layer::Layer::Background,
     Layer::Bottom => wlr_layer::Layer::Bottom,
     Layer::Top => wlr_layer::Layer::Top,
     Layer::Overlay => wlr_layer::Layer::Overlay,
+    _ => wlr_layer::Layer::Background,
   }
 }

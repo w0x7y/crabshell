@@ -167,7 +167,11 @@ pub fn mark(text: &str, hits: Option<&[usize]>, color: Color) -> Vec<Span> {
 
 /// `text` with `query` highlighted, or plain when the query doesn't match it.
 pub fn highlight(text: &str, query: &str, color: Color) -> Vec<Span> {
-  let found = if query.is_empty() { None } else { find(query, text) };
+  let found = if query.is_empty() {
+    None
+  } else {
+    find(query, text)
+  };
   mark(text, found.as_ref().map(|(_, hits)| hits.as_slice()), color)
 }
 
@@ -184,6 +188,7 @@ pub fn rank_entries(entries: &[ClipboardEntry], query: &str) -> Vec<ClipboardEnt
       let text = match &e.content {
         ClipboardContent::Text(t) => t.as_str(),
         ClipboardContent::Image(_) => "image png jpeg picture",
+        _ => "",
       };
       find(q, text).map(|(s, _)| (s, i, e))
     })
@@ -231,6 +236,7 @@ pub fn entry_info(entry: &ClipboardEntry) -> (ClipKind, String, String) {
       (ClipKind::Image, format!("{ext} image"), hint)
     }
     ClipboardContent::Text(raw) => text_clip_info(raw),
+    _ => (ClipKind::Text, String::new(), String::new()),
   }
 }
 
@@ -241,19 +247,29 @@ pub fn text_clip_info(raw: &str) -> (ClipKind, String, String) {
     .filter(|l| !l.is_empty())
     .collect::<Vec<_>>()
     .join(" ");
-  let preview = if preview.is_empty() { raw.to_owned() } else { preview };
+  let preview = if preview.is_empty() {
+    raw.to_owned()
+  } else {
+    preview
+  };
   let s = raw.trim();
   let lower = s.to_lowercase();
   let link = ["http://", "https://", "ftp://", "file://"]
     .iter()
     .any(|scheme| lower.starts_with(scheme))
     && !s.contains(char::is_whitespace)
-    && s.split_once("://").is_some_and(|(_, rest)| !rest.is_empty());
+    && s
+      .split_once("://")
+      .is_some_and(|(_, rest)| !rest.is_empty());
   if link {
     return (ClipKind::Link, preview, "link".into());
   }
   if let Some(info) = super::calc::parse_color(s) {
-    return (ClipKind::Color, preview, format!("color · {} · {}", info.hex, info.rgb));
+    return (
+      ClipKind::Color,
+      preview,
+      format!("color · {} · {}", info.hex, info.rgb),
+    );
   }
   let path = (s.starts_with('/') || s.starts_with("~/")) && !s.contains(char::is_whitespace);
   if path {

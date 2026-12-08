@@ -68,11 +68,9 @@ fn entry(
   let Encoded::File(file) = source else {
     return None;
   };
-  let unfiltered = ImageFilters {
-    decode_size: filters.decode_size,
-    thumbnail: filters.thumbnail,
-    ..ImageFilters::default()
-  };
+  let mut unfiltered = ImageFilters::default();
+  unfiltered.decode_size = filters.decode_size;
+  unfiltered.thumbnail = filters.thumbnail;
   if *filters == unfiltered || u64::from(size.0) * u64::from(size.1) < MIN_PIXELS {
     return None;
   }

@@ -813,17 +813,15 @@ fn rich_text() {
 
 #[test]
 fn icons() {
-  let pixels = IconPixels {
-    width: 2,
-    height: 2,
-    // ARGB in network order: red, green, blue and half-transparent white.
-    data: Rc::from(
+  let pixels = IconPixels::new(
+    2,
+    2,
+    Rc::from(
       &[
         255, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 128, 255, 255, 255,
       ][..],
     ),
-    pixel_art: false,
-  };
+  );
   check("icons", 120.0, 32.0, |scene| {
     scene.panel().style(BAR).child(
       Row::new()
@@ -1175,12 +1173,7 @@ fn stylized_images() {
       [255, (x * 255 / 47) as u8, (255 - y * 10) as u8, 96]
     })
     .collect();
-  let gradient = IconPixels {
-    width,
-    height,
-    data: Rc::from(data),
-    pixel_art: false,
-  };
+  let gradient = IconPixels::new(width, height, Rc::from(data));
   check("stylized_images", 370.0, 34.0, |scene| {
     let image = || {
       Image::from_source(Some(IconSource::Pixels(gradient.clone())))

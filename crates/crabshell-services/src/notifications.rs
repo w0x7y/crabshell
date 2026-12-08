@@ -72,6 +72,7 @@ const MAX_PIXELS_KEPT: usize = 8 * 1024 * 1024;
 /// Why a notification closed, from [`Notifications::on_closed`]. Its app
 /// hears the same in `NotificationClosed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CloseReason {
   /// It went by itself: a transient one's popup timed out, or it was the
   /// oldest when the history was full.
@@ -96,6 +97,7 @@ impl CloseReason {
 
 /// How urgent a notification is, from its `urgency` hint.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum Urgency {
   /// It can wait, such as a finished download.
   Low,
@@ -109,6 +111,7 @@ pub enum Urgency {
 
 /// How long a notification's popup shows, as its app asks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum Timeout {
   /// As long as the server likes: 5 s, or what
   /// [`Notifications::set_default_timeout`] set.
@@ -499,7 +502,7 @@ impl Kept {
     let image = match &notification.image {
       Some(IconSource::Name(name)) => Some(Image::Name(name.clone())),
       Some(IconSource::File(path)) => Some(Image::File(path.clone())),
-      Some(IconSource::Pixels(_) | IconSource::Bytes(_)) | None => None,
+      _ => None,
     };
     Kept {
       id: notification.id,

@@ -368,12 +368,7 @@ fn bytes_formats_caps_missing_folder_and_non_file_sources() {
   let mut big = b"\x89PNG\r\n\x1a\n".to_vec();
   big.resize((32 << 20) + 1, 0);
   let big: &'static [u8] = Box::leak(big.into_boxed_slice());
-  let pixels = IconSource::Pixels(IconPixels {
-    width: 1,
-    height: 1,
-    data: std::rc::Rc::from([255, 255, 0, 0]),
-    pixel_art: false,
-  });
+  let pixels = IconSource::Pixels(IconPixels::new(1, 1, std::rc::Rc::from([255, 255, 0, 0])));
   let logs = capture_logs(|| {
     let _bad = sharing_source(&runtime, dirs.cache(), IconSource::Bytes(b"not a picture"));
     let _empty = sharing_source(&runtime, dirs.cache(), IconSource::Bytes(b""));

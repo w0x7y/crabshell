@@ -169,6 +169,7 @@ fn clipboard(cx: &Cx, output: &Output, open: Signal<bool>) -> PanelWindow {
         .filter(|e| match &e.content {
           ClipboardContent::Text(text) => text.to_lowercase().contains(&query),
           ClipboardContent::Image(_) => query.is_empty(),
+          _ => false,
         })
         .cloned()
         .collect()
@@ -184,14 +185,14 @@ fn clipboard(cx: &Cx, output: &Output, open: Signal<bool>) -> PanelWindow {
     |_cx, entry| {
       let image = entry.with_untracked(|e| match &e.content {
         ClipboardContent::Image(path) => Some(path.clone()),
-        ClipboardContent::Text(_) => None,
+        _ => None,
       });
       let label: Label = match image {
         Some(_) => Box::new(|| "image".into()),
         None => Box::new(move || {
           entry.with(|e| match &e.content {
             ClipboardContent::Text(text) => text.split_whitespace().collect::<Vec<_>>().join(" "),
-            ClipboardContent::Image(_) => String::new(),
+            _ => String::new(),
           })
         }),
       };
@@ -855,7 +856,7 @@ fn condition(c: Condition) -> &'static str {
     Condition::Rain => "rain",
     Condition::Snow => "snow",
     Condition::Thunderstorm => "storm",
-    Condition::Unknown => "",
+    _ => "",
   }
 }
 

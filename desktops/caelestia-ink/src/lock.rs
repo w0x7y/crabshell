@@ -52,6 +52,7 @@ pub fn lock_screen(cx: &Cx, s: State) {
           }
           PamResult::Failure => notice.set("Wrong password, try again".into()),
           PamResult::Error { message, .. } => notice.set(message),
+          _ => notice.set("Authentication failed".into()),
         }
       }
       _ => {}

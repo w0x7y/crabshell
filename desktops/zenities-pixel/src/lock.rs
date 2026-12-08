@@ -57,6 +57,7 @@ pub fn setup(cx: &Cx, wallpaper: Signal<String>) -> Signal<bool> {
           }
           PamResult::Failure => notice.set("wrong password, try again".into()),
           PamResult::Error { message, .. } => notice.set(message),
+          _ => notice.set("authentication failed".into()),
         }
       }
       _ => {}

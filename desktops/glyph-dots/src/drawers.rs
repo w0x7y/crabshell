@@ -154,7 +154,7 @@ pub fn wifi(cx: &Cx, width: f32, open: impl Fn() -> bool + 'static) -> Column {
         ConnectionFailReason::WifiClientFailed | ConnectionFailReason::WifiClientDisconnected => {
           "THE CONNECTION FAILED"
         }
-        ConnectionFailReason::Unknown => "COULDN'T CONNECT",
+        _ => "COULDN'T CONNECT",
       }
       .into(),
     )

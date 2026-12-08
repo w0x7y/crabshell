@@ -49,6 +49,7 @@ pub struct ClipboardEntry {
 
 /// A history entry's text, or its image.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ClipboardContent {
   /// Text, up to 4 MiB.
   Text(String),

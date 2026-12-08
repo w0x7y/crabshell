@@ -217,6 +217,7 @@ fn question(kind: &PairingKind, device: &str) -> (String, Option<String>, bool) 
     ),
     PairingKind::Authorization => (format!("Let {device} pair with this computer?"), None, true),
     PairingKind::Service { uuid } => (format!("Let {device} use the service {uuid}?"), None, true),
+    _ => (format!("Let {device} pair with this computer?"), None, true),
   }
 }
 

@@ -392,6 +392,7 @@ pub struct Gradient {
 
 /// Which way a [`Gradient`]'s colors run.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum GradientShape {
   /// Along a line through the middle at this many degrees, as in CSS: 0
   /// runs from the bottom up, 90 from left to right, 180 from the top
@@ -802,6 +803,7 @@ impl Animate for Shadow {
 /// const STAR: Style = Style::new().mask(Mask::image("/usr/share/my-shell/star.png"));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Mask {
   /// An ellipse filling the box.
   Ellipse,

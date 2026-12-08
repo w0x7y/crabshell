@@ -263,10 +263,7 @@ fn a_gif_whose_frames_would_keep_too_much_shows_its_first_frame_and_says_so() {
 #[test]
 fn a_blurred_gif_shows_its_first_frame_still() {
   let gif = three_frames("blurred");
-  let blurred = ImageFilters {
-    blur: 1.0,
-    ..ImageFilters::default()
-  };
+  let blurred = ImageFilters::new().blur(1.0);
   let (frames, _) = decode_logged(&gif, (4, 4), blurred, ANY);
   assert_eq!(frames.frames.len(), 1);
   assert_eq!(frames.repeats, Some(0));

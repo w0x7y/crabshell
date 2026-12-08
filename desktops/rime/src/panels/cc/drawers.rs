@@ -63,23 +63,30 @@ pub fn wifi_drawer(
   let wifi_on = s.net.wifi_enabled;
   let enter = enter_motion(cx, t);
 
-  let wifi_dev = cx.memo(move || devices.with(|all| all.iter().find(|d| d.kind == NetworkKind::Wifi).cloned()));
+  let wifi_dev =
+    cx.memo(move || devices.with(|all| all.iter().find(|d| d.kind == NetworkKind::Wifi).cloned()));
   let fail_msg = cx.memo(move || {
     wifi_dev.with(|d| match d.as_ref().and_then(|d| d.fail_reason) {
       Some(ConnectionFailReason::NoSecrets) => Some("Password required"),
-      Some(ConnectionFailReason::WifiAuthTimeout) => Some("Authentication timed out — check password"),
-      Some(ConnectionFailReason::WifiNetworkLost) => Some("Network went out of range"),
-      Some(ConnectionFailReason::WifiClientFailed | ConnectionFailReason::WifiClientDisconnected) => {
-        Some("Wi-Fi connection failed")
+      Some(ConnectionFailReason::WifiAuthTimeout) => {
+        Some("Authentication timed out — check password")
       }
-      Some(ConnectionFailReason::Unknown) => Some("Could not connect"),
+      Some(ConnectionFailReason::WifiNetworkLost) => Some("Network went out of range"),
+      Some(
+        ConnectionFailReason::WifiClientFailed | ConnectionFailReason::WifiClientDisconnected,
+      ) => Some("Wi-Fi connection failed"),
+      Some(_) => Some("Could not connect"),
       None => None,
     })
   });
 
   let sorted = cx.memo(move || {
     let mut list = networks.get();
-    list.sort_by(|a, b| b.connected.cmp(&a.connected).then(b.strength.cmp(&a.strength)));
+    list.sort_by(|a, b| {
+      b.connected
+        .cmp(&a.connected)
+        .then(b.strength.cmp(&a.strength))
+    });
     list
   });
 
@@ -93,7 +100,13 @@ pub fn wifi_drawer(
     .child(Spacer::new())
     .child(
       label(
-        move || wifi_dev.with(|d| d.as_ref().map(|d| d.ipv4_address.clone()).unwrap_or_default()),
+        move || {
+          wifi_dev.with(|d| {
+            d.as_ref()
+              .map(|d| d.ipv4_address.clone())
+              .unwrap_or_default()
+          })
+        },
         move || text_style(t, theme::FONT_TINY, p().comment),
       )
       .visible(move || wifi_dev.with(|d| d.as_ref().is_some_and(|d| !d.ipv4_address.is_empty()))),
@@ -106,7 +119,11 @@ pub fn wifi_drawer(
 
   let rows = Column::new().gap(6).children_keyed(
     move || {
-      if wifi_on.get() { sorted.get() } else { Vec::new() }
+      if wifi_on.get() {
+        sorted.get()
+      } else {
+        Vec::new()
+      }
     },
     |w: &WifiNetwork| format!("{}:{}", w.device, w.ssid),
     move |cx, item| wifi_row(cx, t, item, saved, asking, password),
@@ -120,7 +137,9 @@ pub fn wifi_drawer(
     .child(label("Wi-Fi is turned off", move || {
       text_style(t, theme::FONT_SMALL, p().comment)
     }))
-    .child(small_pill(cx, "Turn on", move |cx| cx.network().set_wifi_enabled(true)));
+    .child(small_pill(cx, "Turn on", move |cx| {
+      cx.network().set_wifi_enabled(true)
+    }));
 
   let empty_notice = Row::new()
     .visible(move || wifi_on.get() && sorted.with(Vec::is_empty))
@@ -130,7 +149,9 @@ pub fn wifi_drawer(
     }));
 
   let submit_pw = move |cx: &Cx| {
-    let Some(target) = asking.get_untracked() else { return };
+    let Some(target) = asking.get_untracked() else {
+      return;
+    };
     let pw = password.get_untracked();
     if pw.is_empty() {
       return;
@@ -279,7 +300,10 @@ fn wifi_row(
 ) -> Row {
   let p = move || t.pal.get();
   let (hovered, held) = (cx.signal(false), cx.signal(false));
-  let scale = cx.animate(move || if held.get() { 0.97 } else { 1.0 }, move || t.bouncy());
+  let scale = cx.animate(
+    move || if held.get() { 0.97 } else { 1.0 },
+    move || t.bouncy(),
+  );
   let saved_uuid = cx.memo(move || {
     let ssid = item.with(|w| w.ssid.clone());
     saved.with(|all| {
@@ -320,7 +344,11 @@ fn wifi_row(
               text_style(
                 t,
                 theme::FONT_SMALL,
-                if is_connected() { p().blue } else { p().fg_bright },
+                if is_connected() {
+                  p().blue
+                } else {
+                  p().fg_bright
+                },
               )
               .font(theme::font(theme::FONT_SMALL).weight(if is_connected() {
                 theme::DEMI_BOLD
@@ -345,7 +373,8 @@ fn wifi_row(
           )),
       )
       .child(
-        glyph(cx, 0xF033E, 13.0, move || p().comment).visible(move || item.with(|w| w.secured) && !is_connected()),
+        glyph(cx, 0xF033E, 13.0, move || p().comment)
+          .visible(move || item.with(|w| w.secured) && !is_connected()),
       ),
   )
   .style(Style::new().grow(1.0).shrink(1.0).min_width(0.0))
@@ -467,7 +496,11 @@ pub fn bluetooth_drawer(
 
   let rows = Column::new().gap(6).children_keyed(
     move || {
-      if bt_on.get() { sorted.get() } else { Vec::new() }
+      if bt_on.get() {
+        sorted.get()
+      } else {
+        Vec::new()
+      }
     },
     |d: &BluetoothDevice| d.path.clone(),
     move |cx, dev| bluetooth_row(cx, t, dev),
@@ -481,7 +514,9 @@ pub fn bluetooth_drawer(
     .child(label("Bluetooth is turned off", move || {
       text_style(t, theme::FONT_SMALL, p().comment)
     }))
-    .child(small_pill(cx, "Turn on", move |cx| s.bt.set_enabled(cx, true)));
+    .child(small_pill(cx, "Turn on", move |cx| {
+      s.bt.set_enabled(cx, true)
+    }));
 
   let empty_notice = Row::new()
     .visible(move || bt_on.get() && sorted.with(Vec::is_empty))
@@ -519,7 +554,10 @@ fn bt_device_glyph(icon: &str) -> u32 {
 fn bluetooth_row(cx: &Cx, t: Theme, dev: Memo<BluetoothDevice>) -> Row {
   let p = move || t.pal.get();
   let (hovered, held) = (cx.signal(false), cx.signal(false));
-  let scale = cx.animate(move || if held.get() { 0.97 } else { 1.0 }, move || t.bouncy());
+  let scale = cx.animate(
+    move || if held.get() { 0.97 } else { 1.0 },
+    move || t.bouncy(),
+  );
   let connected = move || dev.with(|d| d.connected);
   let busy = move || {
     dev.with(|d| {
@@ -547,8 +585,16 @@ fn bluetooth_row(cx: &Cx, t: Theme, dev: Memo<BluetoothDevice>) -> Row {
           .child(label(
             move || dev.with(|d| d.name.clone()),
             move || {
-              text_style(t, theme::FONT_SMALL, if connected() { p().blue } else { p().fg_bright })
-                .font(theme::font(theme::FONT_SMALL).weight(if connected() { theme::DEMI_BOLD } else { 400 }))
+              text_style(
+                t,
+                theme::FONT_SMALL,
+                if connected() { p().blue } else { p().fg_bright },
+              )
+              .font(theme::font(theme::FONT_SMALL).weight(if connected() {
+                theme::DEMI_BOLD
+              } else {
+                400
+              }))
             },
           ))
           .child(label(
@@ -559,7 +605,7 @@ fn bluetooth_row(cx: &Cx, t: Theme, dev: Memo<BluetoothDevice>) -> Row {
                   BluetoothDeviceState::Disconnecting => "Disconnecting…".to_owned(),
                   BluetoothDeviceState::Connected => "Connected".to_owned(),
                   BluetoothDeviceState::Disconnected if d.paired => "Paired".to_owned(),
-                  BluetoothDeviceState::Disconnected => "Available".to_owned(),
+                  _ => "Available".to_owned(),
                 };
                 if let Some(pct) = d.battery {
                   status.push_str(&format!(" · {pct}%"));
@@ -639,7 +685,10 @@ pub fn audio_drawer(cx: &Cx, width: f32, max_list_h: Memo<f32>) -> Column {
     |s: &AudioNode| s.name.clone(),
     move |cx, sink| {
       let (hovered, held) = (cx.signal(false), cx.signal(false));
-      let scale = cx.animate(move || if held.get() { 0.97 } else { 1.0 }, move || t.bouncy());
+      let scale = cx.animate(
+        move || if held.get() { 0.97 } else { 1.0 },
+        move || t.bouncy(),
+      );
       let active = move || {
         let name = sink.with(|s| s.name.clone());
         default_sink.with(|d| d.as_ref().is_some_and(|d| d.name == name))
@@ -658,10 +707,14 @@ pub fn audio_drawer(cx: &Cx, width: f32, max_list_h: Memo<f32>) -> Column {
           .child(label(
             move || sink.with(|s| s.description.clone()),
             move || {
-              text_style(t, theme::FONT_SMALL, if active() { p().blue } else { p().fg_bright })
-                .grow(1.0)
-                .shrink(1.0)
-                .min_width(0.0)
+              text_style(
+                t,
+                theme::FONT_SMALL,
+                if active() { p().blue } else { p().fg_bright },
+              )
+              .grow(1.0)
+              .shrink(1.0)
+              .min_width(0.0)
             },
           )),
       )
@@ -680,12 +733,17 @@ pub fn audio_drawer(cx: &Cx, width: f32, max_list_h: Memo<f32>) -> Column {
       })
       .hovered(hovered)
       .pressed(held)
-      .on_click(move |cx| cx.audio().set_default_sink(&sink.with_untracked(|s| s.name.clone())))
+      .on_click(move |cx| {
+        cx.audio()
+          .set_default_sink(&sink.with_untracked(|s| s.name.clone()))
+      })
     },
   );
 
   let mic_slider = ValueSlider {
-    value: Rc::new(move || default_source.with(|s| s.as_ref().map_or(0.0, |s| s.volume_percent as f32))),
+    value: Rc::new(move || {
+      default_source.with(|s| s.as_ref().map_or(0.0, |s| s.volume_percent as f32))
+    }),
     dim: Rc::new(move || default_source.with(|s| s.as_ref().is_some_and(|s| s.muted))),
     moved: Rc::new(move |cx, v| {
       if let Some(name) = default_source.with_untracked(|s| s.as_ref().map(|s| s.name.clone())) {
@@ -705,7 +763,9 @@ pub fn audio_drawer(cx: &Cx, width: f32, max_list_h: Memo<f32>) -> Column {
     },
     mic_slider,
     Some(Rc::new(move |cx: &Cx| {
-      if let Some((name, muted)) = default_source.with_untracked(|s| s.as_ref().map(|s| (s.name.clone(), s.muted))) {
+      if let Some((name, muted)) =
+        default_source.with_untracked(|s| s.as_ref().map(|s| (s.name.clone(), s.muted)))
+      {
         cx.audio().set_source_mute(&name, !muted);
       }
     })),
@@ -719,7 +779,10 @@ pub fn audio_drawer(cx: &Cx, width: f32, max_list_h: Memo<f32>) -> Column {
       |s: &AudioNode| s.name.clone(),
       move |cx, src| {
         let (hovered, held) = (cx.signal(false), cx.signal(false));
-        let scale = cx.animate(move || if held.get() { 0.97 } else { 1.0 }, move || t.bouncy());
+        let scale = cx.animate(
+          move || if held.get() { 0.97 } else { 1.0 },
+          move || t.bouncy(),
+        );
         let active = move || {
           let name = src.with(|s| s.name.clone());
           default_source.with(|d| d.as_ref().is_some_and(|d| d.name == name))
@@ -738,10 +801,14 @@ pub fn audio_drawer(cx: &Cx, width: f32, max_list_h: Memo<f32>) -> Column {
             .child(label(
               move || src.with(|s| s.description.clone()),
               move || {
-                text_style(t, theme::FONT_TINY, if active() { p().blue } else { p().fg })
-                  .grow(1.0)
-                  .shrink(1.0)
-                  .min_width(0.0)
+                text_style(
+                  t,
+                  theme::FONT_TINY,
+                  if active() { p().blue } else { p().fg },
+                )
+                .grow(1.0)
+                .shrink(1.0)
+                .min_width(0.0)
               },
             )),
         )
@@ -760,7 +827,10 @@ pub fn audio_drawer(cx: &Cx, width: f32, max_list_h: Memo<f32>) -> Column {
         })
         .hovered(hovered)
         .pressed(held)
-        .on_click(move |cx| cx.audio().set_default_source(&src.with_untracked(|s| s.name.clone())))
+        .on_click(move |cx| {
+          cx.audio()
+            .set_default_source(&src.with_untracked(|s| s.name.clone()))
+        })
       },
     );
 
@@ -796,7 +866,13 @@ pub fn audio_drawer(cx: &Cx, width: f32, max_list_h: Memo<f32>) -> Column {
         ))
         .child(slider_row(
           cx,
-          move || if stream.with(|s| s.muted) { 0xF075F } else { 0xF057E },
+          move || {
+            if stream.with(|s| s.muted) {
+              0xF075F
+            } else {
+              0xF057E
+            }
+          },
           slider,
           Some(Rc::new(move |cx: &Cx| {
             let muted = stream.with_untracked(|s| s.muted);
@@ -878,17 +954,28 @@ fn small_pill(cx: &Cx, text: impl IntoProp<String>, click: impl Fn(&Cx) + 'stati
   let t = Theme::get(cx);
   let p = move || t.pal.get();
   let (hovered, held) = (cx.signal(false), cx.signal(false));
-  let scale = cx.animate(move || if held.get() { 0.94 } else { 1.0 }, move || t.bouncy());
+  let scale = cx.animate(
+    move || if held.get() { 0.94 } else { 1.0 },
+    move || t.bouncy(),
+  );
   Button::new(label(text, move || {
-    text_style(t, theme::FONT_TINY, if hovered.get() { p().blue } else { p().fg })
-      .font(theme::font(theme::FONT_TINY).weight(theme::DEMI_BOLD))
+    text_style(
+      t,
+      theme::FONT_TINY,
+      if hovered.get() { p().blue } else { p().fg },
+    )
+    .font(theme::font(theme::FONT_TINY).weight(theme::DEMI_BOLD))
   }))
   .style(move || {
     Style::new()
       .height(24.0)
       .padding(0, 10)
       .radius(7.0)
-      .background(if hovered.get() { p().accent_soft } else { p().card2 })
+      .background(if hovered.get() {
+        p().accent_soft
+      } else {
+        p().card2
+      })
       .scale(scale.get())
       .transition(t.canim())
   })
@@ -906,14 +993,9 @@ fn small_icon_btn(
 ) -> Button {
   let t = Theme::get(cx);
   let hovered = cx.signal(false);
-  Button::new(glyph(
-    cx,
-    code,
-    14.0,
-    move || {
-      if hovered.get() { hover_fg() } else { fg() }
-    },
-  ))
+  Button::new(glyph(cx, code, 14.0, move || {
+    if hovered.get() { hover_fg() } else { fg() }
+  }))
   .style(move || {
     Style::new()
       .width(26.0)

@@ -67,6 +67,7 @@ impl Painter<'_> {
           }
         }
       }
+      _ => return,
     }
     layer.apply_mask(&cut);
   }

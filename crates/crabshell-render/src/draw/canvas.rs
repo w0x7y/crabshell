@@ -73,7 +73,6 @@ impl Painter<'_> {
         }
       };
       let ramp = match paint {
-        Paint::Color(_) => None,
         Paint::Gradient(gradient) => {
           // Worked out only where the path can paint, not the whole box.
           let reach = match op {
@@ -94,6 +93,7 @@ impl Painter<'_> {
           };
           Some(ramp)
         }
+        _ => None,
       };
       let Some(paint) = tiny_paint(paint, ramp.as_ref(), at) else {
         continue;
@@ -435,6 +435,7 @@ fn tiny_paint<'a>(
       shader.transform(at.invert()?);
       out.shader = shader;
     }
+    _ => return None,
   }
   Some(out)
 }

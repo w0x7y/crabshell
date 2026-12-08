@@ -185,6 +185,7 @@ impl Widget for ScreencopyView {
 
 /// A captured frame, as a view keeps it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CaptureFrame {
   /// The width in pixels.
   pub width: u32,
@@ -206,6 +207,24 @@ pub struct CaptureFrame {
 }
 
 impl CaptureFrame {
+  /// A captured frame whose logical size equals its pixel size by default.
+  pub fn new(width: u32, height: u32, rgba: Rc<[u8]>) -> CaptureFrame {
+    CaptureFrame {
+      width,
+      height,
+      logical_width: width,
+      logical_height: height,
+      rgba,
+    }
+  }
+
+  /// Sets the source's logical size in logical pixels for [`ScreencopyView::crop`].
+  pub fn logical_size(mut self, logical_width: u32, logical_height: u32) -> CaptureFrame {
+    self.logical_width = logical_width;
+    self.logical_height = logical_height;
+    self
+  }
+
   /// The part of the frame a view with `crop` draws, in the frame's
   /// pixels: left, top, width and height. The crop, in the source's
   /// logical pixels, is rounded to whole pixels and cut to the frame.

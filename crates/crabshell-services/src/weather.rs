@@ -47,6 +47,7 @@ const MAX_PLACE: usize = 256;
 
 /// Where to forecast for, from `cx.weather(location, units)`.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Location {
   /// Latitude and longitude in degrees, north and east positive.
   Coordinates {
@@ -62,6 +63,7 @@ pub enum Location {
 
 /// The units a forecast is in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Units {
   /// °C and km/h.
   #[default]
@@ -147,6 +149,7 @@ pub struct DailyWeather {
 
 /// The kinds of weather, from a WMO weather code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Condition {
   /// WMO 0.
   Clear,

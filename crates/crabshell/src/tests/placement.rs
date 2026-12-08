@@ -8,21 +8,12 @@ use crabshell_wayland::Toplevel;
 use crate::placement::Placement;
 
 fn toplevel(id: u64, title: &str, address: Option<&str>) -> Toplevel {
-  Toplevel {
-    id,
-    title: title.to_owned(),
-    app_id: String::from("app"),
-    outputs: Vec::new(),
-    activated: false,
-    maximized: false,
-    minimized: false,
-    fullscreen: false,
-    parent: None,
-    hyprland_address: address.map(str::to_owned),
-    workspace: None,
-    rect: None,
-    hidden: false,
-  }
+  let mut toplevel = Toplevel::default();
+  toplevel.id = id;
+  toplevel.title = title.to_owned();
+  toplevel.app_id = String::from("app");
+  toplevel.hyprland_address = address.map(str::to_owned);
+  toplevel
 }
 
 fn hyprland(
@@ -31,22 +22,16 @@ fn hyprland(
   x: i32,
   focus_history_id: Option<u32>,
 ) -> HyprlandToplevel {
-  HyprlandToplevel {
-    address: address.to_owned(),
-    stable_id: None,
-    at: Some([x, 30]),
-    size: Some([800, 600]),
-    class: String::from("app"),
-    title: String::new(),
-    workspace: workspace.to_owned(),
-    monitor: String::from("DP-1"),
-    floating: false,
-    fullscreen: false,
-    focused: false,
-    urgent: false,
-    focus_history_id,
-    hidden: address == "0xc",
-  }
+  let mut toplevel = HyprlandToplevel::default();
+  toplevel.address = address.to_owned();
+  toplevel.at = Some([x, 30]);
+  toplevel.size = Some([800, 600]);
+  toplevel.class = String::from("app");
+  toplevel.workspace = workspace.to_owned();
+  toplevel.monitor = String::from("DP-1");
+  toplevel.focus_history_id = focus_history_id;
+  toplevel.hidden = address == "0xc";
+  toplevel
 }
 
 fn sway(id: i64, title: &str, workspace: &str, x: f32) -> SwayWindow {

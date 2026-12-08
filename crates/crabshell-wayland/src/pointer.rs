@@ -170,6 +170,7 @@ pub(crate) fn shape(cursor: CursorShape, version: u32) -> Shape {
     CursorShape::DndAsk => Shape::ContextMenu,
     CursorShape::AllResize if version >= 2 => Shape::AllResize,
     CursorShape::AllResize => Shape::Move,
+    _ => Shape::Default,
   }
 }
 

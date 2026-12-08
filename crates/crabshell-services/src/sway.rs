@@ -133,6 +133,7 @@ impl From<RawOutput> for SwayOutput {
 /// A kind of event Sway sends, for [`Sway::on_event`]. sway-ipc(7) says
 /// what each one's data holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SwayEventKind {
   /// A workspace was made, emptied, focused, moved, renamed or marked
   /// urgent.

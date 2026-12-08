@@ -26,6 +26,7 @@ const RATE: u32 = 25;
 
 /// What a peak meter listens to, for [`Audio::peaks`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PeakTarget {
   /// The sink called this, through its monitor: what it plays.
   Sink(String),

@@ -132,7 +132,7 @@ pub fn wifi(cx: &Cx, s: State) -> Column {
       | ConnectionFailReason::WifiClientFailed
       | ConnectionFailReason::WifiClientDisconnected => "Couldn't join. Check the password",
       ConnectionFailReason::WifiNetworkLost => "The network is out of range",
-      ConnectionFailReason::Unknown => "Couldn't connect",
+      _ => "Couldn't connect",
     })
   };
   // A wrong or missing password asks for it again.

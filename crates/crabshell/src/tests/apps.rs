@@ -17,21 +17,12 @@ fn app_icon(name: &str, entry: Option<&str>, in_theme: fn(&str) -> bool) -> Opti
 }
 
 fn window(id: u64, app_id: &str, title: &str) -> Toplevel {
-  Toplevel {
-    id,
-    title: title.into(),
-    app_id: app_id.into(),
-    outputs: vec!["DP-1".into()],
-    activated: false,
-    maximized: false,
-    minimized: false,
-    fullscreen: false,
-    parent: None,
-    hyprland_address: None,
-    workspace: None,
-    rect: None,
-    hidden: false,
-  }
+  let mut toplevel = Toplevel::default();
+  toplevel.id = id;
+  toplevel.title = title.into();
+  toplevel.app_id = app_id.into();
+  toplevel.outputs = vec!["DP-1".into()];
+  toplevel
 }
 
 fn name(name: &str) -> Option<IconSource> {

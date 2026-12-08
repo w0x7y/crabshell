@@ -118,6 +118,7 @@ pub(crate) struct Handlers {
 
 /// A pointer button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PointerButton {
   /// The primary button; it runs `on_click`.
   Left,
@@ -135,6 +136,7 @@ pub enum PointerButton {
 
 /// Where scrolling came from, as `wl_pointer.axis_source` says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ScrollSource {
   /// A mouse wheel, which turns in notches. The default.
   #[default]
@@ -242,6 +244,7 @@ pub struct Drag {
 /// The cursor the platform should show: every shape of
 /// `wp_cursor_shape_device_v1`, named as in CSS.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum CursorShape {
   /// The default arrow.
   #[default]

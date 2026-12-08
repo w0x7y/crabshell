@@ -160,12 +160,11 @@ fn sample_item(id: &str) -> TrayItem {
     title: "Test".into(),
     status: TrayStatus::NeedsAttention,
     icon_name: "network-wireless".into(),
-    icon_pixmaps: vec![IconPixels {
-      width: 2,
-      height: 1,
-      data: Rc::from(&[255, 1, 2, 3, 255, 4, 5, 6][..]),
-      pixel_art: false,
-    }],
+    icon_pixmaps: vec![IconPixels::new(
+      2,
+      1,
+      Rc::from(&[255, 1, 2, 3, 255, 4, 5, 6][..]),
+    )],
     attention_icon_name: "dialog-warning".into(),
     icon_theme_path: "/nonexistent".into(),
     tooltip: "Connected".into(),
@@ -816,12 +815,7 @@ fn registrations_parse_as_the_spec_and_watchers_write_them() {
 
 #[test]
 fn the_icon_is_the_attention_name_the_name_or_the_closest_pixmap() {
-  let pixels = |side: u32| IconPixels {
-    width: side,
-    height: side,
-    data: vec![0; (side * side * 4) as usize].into(),
-    pixel_art: false,
-  };
+  let pixels = |side: u32| IconPixels::new(side, side, vec![0; (side * side * 4) as usize].into());
   let mut item = sample_item("x");
   item.icon_theme_path.clear();
   let name = |name: &str| Some(IconSource::Name(name.into()));

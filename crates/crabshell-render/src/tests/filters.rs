@@ -7,21 +7,7 @@ use tiny_skia::Pixmap;
 use super::fixture;
 use crate::filters::{apply, bayer, blur, pixels};
 
-const NONE: ImageFilters = ImageFilters {
-  tint: None,
-  brightness: 1.0,
-  contrast: 1.0,
-  saturation: 1.0,
-  blur: 0.0,
-  pixelate: 0.0,
-  halftone: 0.0,
-  min_dot: 0.0,
-  dither: 0,
-  dither_mode: Dither::Ordered,
-  decode_size: None,
-  wash: None,
-  thumbnail: None,
-};
+const NONE: ImageFilters = ImageFilters::new();
 
 /// One premultiplied pixel run through `filters`.
 fn filtered(pixel: [u8; 4], filters: ImageFilters) -> [u8; 4] {
@@ -33,26 +19,17 @@ fn filtered(pixel: [u8; 4], filters: ImageFilters) -> [u8; 4] {
 
 #[test]
 fn a_tint_paints_every_pixel_and_keeps_its_alpha() {
-  let red = ImageFilters {
-    tint: Some(Color::rgb(255, 0, 0)),
-    ..NONE
-  };
+  let red = NONE.tint(Color::rgb(255, 0, 0));
   assert_eq!(filtered([20, 60, 100, 128], red), [128, 0, 0, 128]);
   assert_eq!(filtered([0, 0, 0, 0], red), [0, 0, 0, 0]);
   // A translucent tint scales the alpha too.
-  let faint = ImageFilters {
-    tint: Some(Color::rgba(0, 0, 255, 128)),
-    ..NONE
-  };
+  let faint = NONE.tint(Color::rgba(0, 0, 255, 128));
   assert_eq!(filtered([255, 255, 255, 255], faint), [0, 0, 128, 128]);
 }
 
 #[test]
 fn a_wash_lays_its_color_over_the_picture_only_where_it_is() {
-  let wash = |color| ImageFilters {
-    wash: Some(color),
-    ..NONE
-  };
+  let wash = |color| NONE.wash(color);
   // A quarter of red over white.
   let red = wash(Color::rgba(255, 0, 0, 64));
   assert_eq!(filtered([255, 255, 255, 255], red), [255, 191, 191, 255]);
@@ -69,10 +46,7 @@ fn a_wash_lays_its_color_over_the_picture_only_where_it_is() {
     [10, 20, 30, 255]
   );
   // It runs after the color filters, so dimming doesn't dim the wash.
-  let both = ImageFilters {
-    brightness: 0.0,
-    ..red
-  };
+  let both = red.brightness(0.0);
   assert_eq!(filtered([255, 255, 255, 255], both), [64, 0, 0, 255]);
 }
 
@@ -80,23 +54,14 @@ fn a_wash_lays_its_color_over_the_picture_only_where_it_is() {
 fn brightness_contrast_and_saturation_follow_css() {
   let pixel = [200, 100, 50, 255];
   assert_eq!(filtered(pixel, NONE), pixel, "the defaults change nothing");
-  let brightness = |value| ImageFilters {
-    brightness: value,
-    ..NONE
-  };
+  let brightness = |value| NONE.brightness(value);
   assert_eq!(filtered(pixel, brightness(0.0)), [0, 0, 0, 255]);
   assert_eq!(filtered(pixel, brightness(0.5)), [100, 50, 25, 255]);
   assert_eq!(filtered(pixel, brightness(2.0)), [255, 200, 100, 255]);
-  let contrast = |value| ImageFilters {
-    contrast: value,
-    ..NONE
-  };
+  let contrast = |value| NONE.contrast(value);
   assert_eq!(filtered(pixel, contrast(0.0)), [128, 128, 128, 255]);
   assert_eq!(filtered(pixel, contrast(2.0)), [255, 73, 0, 255]);
-  let saturation = |value| ImageFilters {
-    saturation: value,
-    ..NONE
-  };
+  let saturation = |value| NONE.saturation(value);
   // Gray is 0.213 R + 0.715 G + 0.072 B.
   assert_eq!(filtered(pixel, saturation(0.0)), [118, 118, 118, 255]);
   let vivid = filtered(pixel, saturation(2.0));
@@ -118,11 +83,7 @@ fn brightness_contrast_and_saturation_follow_css() {
 #[test]
 fn each_color_filter_clamps_before_the_next() {
   // Brightened past white, then gray: the clamp keeps it at white's gray.
-  let both = ImageFilters {
-    brightness: 4.0,
-    saturation: 0.0,
-    ..NONE
-  };
+  let both = NONE.brightness(4.0).saturation(0.0);
   assert_eq!(filtered([200, 200, 0, 255], both), [237, 237, 237, 255]);
 }
 
@@ -219,10 +180,7 @@ fn view(fit: Fit, filters: ImageFilters) -> ImageView<'static> {
 #[test]
 fn the_cache_keeps_each_filtered_copy_and_filters_once() {
   let mut icons = crate::icons::Icons::with_themes(crate::theme::Themes::new(Vec::new()));
-  let dim = ImageFilters {
-    brightness: 0.5,
-    ..NONE
-  };
+  let dim = NONE.brightness(0.5);
   let plain = icons
     .picture(&view(Fit::Fill, NONE), (40, 20), 1.0)
     .and_then(|pixmap| pixmap.pixel(2, 10))
@@ -239,7 +197,7 @@ fn the_cache_keeps_each_filtered_copy_and_filters_once() {
   }
   assert_eq!(icons.rasterized(), 2, "a filtered copy is made once");
   // The same blur at another scale is another copy.
-  let blurred = ImageFilters { blur: 2.0, ..NONE };
+  let blurred = NONE.blur(2.0);
   icons.picture(&view(Fit::Fill, blurred), (40, 20), 1.0);
   icons.picture(&view(Fit::Fill, blurred), (40, 20), 2.0);
   assert_eq!(icons.rasterized(), 4);
@@ -249,7 +207,7 @@ fn the_cache_keeps_each_filtered_copy_and_filters_once() {
 fn a_contained_blur_blurs_the_picture_alone_and_keeps_the_box_clear() {
   let mut icons = crate::icons::Icons::with_themes(crate::theme::Themes::new(Vec::new()));
   // The 40 by 20 stripes in a 40 by 40 box: rows 10 to 30.
-  let blurred = ImageFilters { blur: 3.0, ..NONE };
+  let blurred = NONE.blur(3.0);
   let pixmap = icons
     .picture(&view(Fit::Contain, blurred), (40, 40), 1.0)
     .expect("drawn")
@@ -371,10 +329,7 @@ fn a_huge_blur_is_the_blur_of_the_picture_s_longer_side_and_ends_quickly() {
   // Through the filters, where blur times scale overflows to infinity.
   let mut pixmap = Pixmap::new(width as u32, height as u32).expect("a pixmap");
   pixmap.data_mut().copy_from_slice(&picture);
-  let huge = ImageFilters {
-    blur: f32::MAX,
-    ..NONE
-  };
+  let huge = NONE.blur(f32::MAX);
   apply(&mut pixmap, &huge, 2.0);
   assert_eq!(pixmap.data(), longest);
 }
@@ -422,10 +377,7 @@ fn the_bayer_matrix_is_the_8x8_one() {
 fn pixelate_fills_each_block_with_its_middle_pixel() {
   // Each pixel its own color, so a block shows which one it took.
   let mut picture = pixmap(5, 3, |x, y| [(x * 40) as u8, (y * 80) as u8, 0, 255]);
-  let blocks = ImageFilters {
-    pixelate: 2.0,
-    ..NONE
-  };
+  let blocks = NONE.pixelate(2.0);
   apply(&mut picture, &blocks, 1.0);
   for (x, y, from) in [
     (0, 0, (1, 1)),
@@ -441,14 +393,7 @@ fn pixelate_fills_each_block_with_its_middle_pixel() {
   }
   // At scale 2, a block of 1.5 is 3 pixels.
   let mut picture = pixmap(6, 1, |x, _| [x as u8 * 40, 0, 0, 255]);
-  apply(
-    &mut picture,
-    &ImageFilters {
-      pixelate: 1.5,
-      ..NONE
-    },
-    2.0,
-  );
+  apply(&mut picture, &NONE.pixelate(1.5), 2.0);
   let reds: Vec<u8> = (0..6).map(|x| at(&picture, x, 0)[0]).collect();
   assert_eq!(reds, [40, 40, 40, 160, 160, 160]);
 }
@@ -457,10 +402,7 @@ fn pixelate_fills_each_block_with_its_middle_pixel() {
 fn a_halftone_dot_s_area_follows_the_cell_s_luminance_in_its_color() {
   let cell = |pixel: [u8; 4]| {
     let mut picture = pixmap(8, 8, |_, _| pixel);
-    let dots = ImageFilters {
-      halftone: 8.0,
-      ..NONE
-    };
+    let dots = NONE.halftone(8.0);
     apply(&mut picture, &dots, 1.0);
     picture
   };
@@ -472,14 +414,7 @@ fn a_halftone_dot_s_area_follows_the_cell_s_luminance_in_its_color() {
   // An odd cell has a pixel at its middle, which a dot of no size leaves
   // clear too.
   let mut black = pixmap(3, 3, |_, _| [0, 0, 0, 255]);
-  apply(
-    &mut black,
-    &ImageFilters {
-      halftone: 3.0,
-      ..NONE
-    },
-    1.0,
-  );
+  apply(&mut black, &NONE.halftone(3.0), 1.0);
   assert_eq!(at(&black, 1, 1), [0; 4]);
   // A gray a quarter of white, in sRGB values as CSS filters work, covers
   // about a quarter of the cell.
@@ -506,10 +441,7 @@ fn a_halftone_dot_s_area_follows_the_cell_s_luminance_in_its_color() {
 fn dither_leaves_n_levels_averaging_the_color() {
   let dithered = |pixel: [u8; 4], levels, scale| {
     let mut picture = pixmap(16, 16, |_, _| pixel);
-    let filters = ImageFilters {
-      dither: levels,
-      ..NONE
-    };
+    let filters = NONE.dither(levels);
     apply(&mut picture, &filters, scale);
     picture
   };
@@ -562,12 +494,7 @@ fn dither_leaves_n_levels_averaging_the_color() {
 fn pixelated_and_dithered_blocks_stay_whole() {
   for dither_mode in [Dither::Ordered, Dither::Diffuse] {
     let mut picture = pixmap(16, 16, |x, y| [(x * 16) as u8, (y * 16) as u8, 128, 255]);
-    let filters = ImageFilters {
-      pixelate: 4.0,
-      dither: 2,
-      dither_mode,
-      ..NONE
-    };
+    let filters = NONE.pixelate(4.0).dither(2).dither_mode(dither_mode);
     apply(&mut picture, &filters, 1.0);
     for y in 0..16 {
       for x in 0..16 {
@@ -584,11 +511,7 @@ fn pixelated_and_dithered_blocks_stay_whole() {
 #[test]
 fn diffuse_dither_carries_each_rounding_to_the_next_pixels() {
   let diffused = |picture: &mut Pixmap, levels, scale| {
-    let filters = ImageFilters {
-      dither: levels,
-      dither_mode: Dither::Diffuse,
-      ..NONE
-    };
+    let filters = NONE.dither(levels).dither_mode(Dither::Diffuse);
     apply(picture, &filters, scale);
   };
   // Worked by hand with Floyd–Steinberg's 7, 3, 5 and 1 sixteenths: 0.4
@@ -647,11 +570,7 @@ fn diffuse_dither_carries_each_rounding_to_the_next_pixels() {
 fn huge_stylizing_sizes_make_one_block_or_cell_and_end_quickly() {
   let started = std::time::Instant::now();
   let mut picture = pixmap(9, 5, |x, y| [x as u8 * 20, y as u8 * 40, 0, 255]);
-  let huge = ImageFilters {
-    pixelate: f32::MAX,
-    halftone: f32::MAX,
-    ..NONE
-  };
+  let huge = NONE.pixelate(f32::MAX).halftone(f32::MAX);
   apply(&mut picture, &huge, 2.0);
   let first = at(&picture, 4, 2);
   assert!(first[3] > 0, "the one dot is drawn");
@@ -661,10 +580,7 @@ fn huge_stylizing_sizes_make_one_block_or_cell_and_end_quickly() {
 #[test]
 fn a_stylized_picture_is_cached_once_per_setting_and_contained_blocks_start_at_its_corner() {
   let mut icons = crate::icons::Icons::with_themes(crate::theme::Themes::new(Vec::new()));
-  let blocks = ImageFilters {
-    pixelate: 4.0,
-    ..NONE
-  };
+  let blocks = NONE.pixelate(4.0);
   let pixmap = icons
     .picture(&view(Fit::Contain, blocks), (40, 40), 1.0)
     .expect("drawn")
@@ -675,15 +591,9 @@ fn a_stylized_picture_is_cached_once_per_setting_and_contained_blocks_start_at_i
     (alpha(9), alpha(10), alpha(29), alpha(30)),
     (0, 255, 255, 0)
   );
-  let dots = ImageFilters {
-    halftone: 3.0,
-    ..NONE
-  };
-  let dither = ImageFilters { dither: 3, ..NONE };
-  let diffuse = ImageFilters {
-    dither_mode: Dither::Diffuse,
-    ..dither
-  };
+  let dots = NONE.halftone(3.0);
+  let dither = NONE.dither(3);
+  let diffuse = dither.dither_mode(Dither::Diffuse);
   for filters in [NONE, dots, dither, diffuse, dots, dither, diffuse, NONE] {
     icons.picture(&view(Fit::Fill, filters), (40, 20), 1.0);
     icons.end_frame();
@@ -694,11 +604,7 @@ fn a_stylized_picture_is_cached_once_per_setting_and_contained_blocks_start_at_i
 #[test]
 fn stylizing_after_a_small_decode_size_stays_crisp_at_the_box_s_size() {
   let mut icons = crate::icons::Icons::with_themes(crate::theme::Themes::new(Vec::new()));
-  let filters = ImageFilters {
-    pixelate: 4.0,
-    decode_size: Some((10, 5)),
-    ..NONE
-  };
+  let filters = NONE.pixelate(4.0).decode_size((10, 5));
   let pixmap = icons
     .picture(&view(Fit::Fill, filters), (40, 20), 1.0)
     .expect("drawn")
@@ -751,11 +657,7 @@ fn repainting_part_of_a_stylized_image_matches_drawing_everything() {
 fn a_least_dot_keeps_dark_cells_dotted_and_clear_ones_clear() {
   let dots = |pixel: [u8; 4], min_dot: f32, scale: f32| {
     let mut picture = pixmap(8, 8, |_, _| pixel);
-    let filters = ImageFilters {
-      halftone: 8.0 / scale,
-      min_dot,
-      ..NONE
-    };
+    let filters = NONE.halftone(8.0 / scale).min_dot(min_dot);
     apply(&mut picture, &filters, scale);
     picture
   };

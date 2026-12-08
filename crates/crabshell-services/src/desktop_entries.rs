@@ -47,6 +47,7 @@ const MAX_ENTRIES: usize = 10_000;
 
 /// An installed application, from its desktop entry.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DesktopEntry {
   /// Its desktop file ID: the file's path under `applications/`, with
   /// `/` as `-` and without `.desktop`, such as `org.gnome.Nautilus`.

@@ -327,7 +327,7 @@ fn state(device: Option<&PowerDevice>) -> String {
     Some(BatteryState::FullyCharged) => "Full",
     Some(BatteryState::Empty) => "Empty",
     Some(BatteryState::PendingCharge) => "Plugged in",
-    Some(BatteryState::Unknown) => "",
+    Some(_) => "",
   }
   .to_owned()
 }

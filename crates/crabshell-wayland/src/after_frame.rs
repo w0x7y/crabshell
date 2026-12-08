@@ -281,7 +281,7 @@ fn layer_rank(surface: &Surface) -> Option<u8> {
         Some(Layer::Overlay) => 3,
         Some(Layer::Top) => 2,
         Some(Layer::Bottom) => 1,
-        Some(Layer::Background) | None => 0,
+        _ => 0,
       },
     ),
     Role::Toplevel(_) | Role::Popup(_) => None,

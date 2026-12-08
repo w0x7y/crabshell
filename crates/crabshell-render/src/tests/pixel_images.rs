@@ -21,12 +21,7 @@ fn columns() -> IconSource {
   let row = [green, red, blue, green]
     .map(|color| color.repeat(4))
     .concat();
-  IconSource::Pixels(IconPixels {
-    width: 16,
-    height: 8,
-    data: Rc::from(row.repeat(8)),
-    pixel_art: false,
-  })
+  IconSource::Pixels(IconPixels::new(16, 8, Rc::from(row.repeat(8))))
 }
 
 /// A 20 by 20 image of `source`, cover-cropped, in a box with round
@@ -101,12 +96,7 @@ fn bad_pixels_fail_and_are_logged_once() {
   for (width, height, data, error) in bad {
     let mut scene = Scene::new();
     let status = scene.cx.signal(ImageStatus::Empty);
-    let source = IconSource::Pixels(IconPixels {
-      width,
-      height,
-      data: Rc::from(data),
-      pixel_art: false,
-    });
+    let source = IconSource::Pixels(IconPixels::new(width, height, Rc::from(data)));
     let window = tile(&mut scene, source, status);
     let logs = capture_logs(|| {
       let first = scene.full(&window, 1.0);
@@ -208,12 +198,7 @@ fn a_transition_leaves_one_set_of_pixels_for_another() {
   let mut icons = crate::icons::Icons::with_themes(crate::theme::Themes::new(Vec::new()));
   let (from, to) = (
     columns(),
-    IconSource::Pixels(IconPixels {
-      width: 1,
-      height: 1,
-      data: Rc::from(&[255, 0, 0, 255][..]),
-      pixel_art: false,
-    }),
+    IconSource::Pixels(IconPixels::new(1, 1, Rc::from(&[255, 0, 0, 255][..]))),
   );
   let view = |leaving| crabshell_ui::ImageView {
     id: 1,
@@ -248,12 +233,7 @@ fn a_gone_images_pixels_leave_the_cache() {
   let data: Rc<[u8]> = Rc::from(vec![255; 512 * 512 * 4]);
   // A strong count here would be the config still holding the pixels.
   let weak = Rc::downgrade(&data);
-  let pixels = IconSource::Pixels(IconPixels {
-    width: 512,
-    height: 512,
-    data,
-    pixel_art: false,
-  });
+  let pixels = IconSource::Pixels(IconPixels::new(512, 512, data));
   let source = scene.cx.signal(Some(pixels));
   let status = scene.cx.signal(ImageStatus::Empty);
   let window = tile(&mut scene, move || source.get(), status);
@@ -336,12 +316,7 @@ fn filtered_tray_pixmaps_draw_at_every_scale_and_keep_size_caps() {
       [255, (x * 16) as u8, (240 - y * 15) as u8, 80]
     })
     .collect();
-  let source = IconSource::Pixels(IconPixels {
-    width: 16,
-    height: 16,
-    data: Rc::from(data),
-    pixel_art: false,
-  });
+  let source = IconSource::Pixels(IconPixels::new(16, 16, Rc::from(data)));
 
   for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
     let side = (16.0 * scale).round() as u32;
@@ -437,12 +412,7 @@ fn filtered_tray_pixmaps_draw_at_every_scale_and_keep_size_caps() {
 
   // Oversized tray pixmaps are still refused through `Image::filters`.
   let mut scene = Scene::new();
-  let huge = IconSource::Pixels(IconPixels {
-    width: 513,
-    height: 1,
-    data: Rc::from(vec![255; 513 * 4]),
-    pixel_art: false,
-  });
+  let huge = IconSource::Pixels(IconPixels::new(513, 1, Rc::from(vec![255; 513 * 4])));
   let image = Image::from_source(Some(huge))
     .width(16)
     .height(16)

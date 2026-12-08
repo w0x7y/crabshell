@@ -9,6 +9,7 @@ use crate::windows::WindowId;
 
 /// Something the platform's listener hears about.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Event {
   /// An output was announced. Windows can be built for it now.
   OutputAdded(OutputInfo),

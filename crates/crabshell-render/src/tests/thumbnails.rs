@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crabshell_ui::{Align, Dither, Fit, Image, ImageFilters, Row};
+use crabshell_ui::{Align, Fit, Image, ImageFilters, Row};
 use tiny_skia::Pixmap;
 
 use super::{Scene, fixture};
@@ -60,21 +60,7 @@ fn stamp(file: &Path) -> Vec<(&'static str, String)> {
   ]
 }
 
-const THUMBNAIL: ImageFilters = ImageFilters {
-  tint: None,
-  brightness: 1.0,
-  contrast: 1.0,
-  saturation: 1.0,
-  blur: 0.0,
-  pixelate: 0.0,
-  halftone: 0.0,
-  min_dot: 0.0,
-  dither: 0,
-  dither_mode: Dither::Ordered,
-  decode_size: None,
-  wash: None,
-  thumbnail: Some((200, 100)),
-};
+const THUMBNAIL: ImageFilters = ImageFilters::new().thumbnail((200, 100));
 
 /// The picture of `file` at 200 by 100 through `filters` at `scale`.
 fn made(home: Option<&Path>, file: &Path, filters: &ImageFilters, scale: f32) -> Pixmap {
@@ -223,10 +209,7 @@ fn past_the_largest_size_without_a_home_or_for_a_gif_the_file_is_read() {
   picture(&file);
   let plain = made(None, &file, &ImageFilters::default(), 1.0);
   // 1200 pixels at scale 2 is past the 1024 ones.
-  let wide = ImageFilters {
-    thumbnail: Some((600, 300)),
-    ..THUMBNAIL
-  };
+  let wide = THUMBNAIL.thumbnail((600, 300));
   let at_two = Encoded::File(file.clone());
   kept_or_filtered(Some(&home), &at_two, (200, 100), Fit::Cover, &wide, 2.0).expect("made");
   assert!(made(None, &file, &THUMBNAIL, 1.0).data() == plain.data());

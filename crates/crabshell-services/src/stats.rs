@@ -48,6 +48,7 @@ const MAX_LISTED: usize = 1024;
 
 /// The system's load, from `cx.system_stats(period)`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct SystemStats {
   /// Whether a sample arrived: `false` only in the empty stats a signal
   /// starts with, before the first read comes back.
@@ -126,6 +127,7 @@ pub struct NetworkThroughput {
 /// while it sleeps or when its driver doesn't give them; AMD's and
 /// Intel's come from sysfs, NVIDIA's from `nvidia-smi`.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct GpuStats {
   /// The DRM card name, such as `card0`.
   pub card: String,

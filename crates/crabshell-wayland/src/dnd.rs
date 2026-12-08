@@ -113,7 +113,7 @@ impl Platform {
       let (types, bytes): (&[&str], _) = match out.content {
         Some(DragContent::Text(text)) => (&CONTENT_TEXT, Some(text.into_bytes())),
         Some(DragContent::Uris(uris)) => (&[URI_LIST], Some(uri_list(&uris))),
-        None => (&[], None),
+        _ => (&[], None),
       };
       // The private type last, so a program that takes the first it knows
       // gets the text or URIs.

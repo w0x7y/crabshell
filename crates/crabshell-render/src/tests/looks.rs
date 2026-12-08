@@ -128,12 +128,7 @@ fn halftone_least_dots() {
       [255, gray, gray, gray]
     })
     .collect();
-  let ramp = IconSource::Pixels(IconPixels {
-    width,
-    height,
-    data: Rc::from(data),
-    pixel_art: false,
-  });
+  let ramp = IconSource::Pixels(IconPixels::new(width, height, Rc::from(data)));
   check("halftone_least_dots", (140.0, 30.0), |scene| {
     let image = || {
       Image::from_source(Some(ramp.clone()))
@@ -174,12 +169,7 @@ fn dither_dark_art() {
       ]
     })
     .collect();
-  let art = IconSource::Pixels(IconPixels {
-    width: side,
-    height: side,
-    data: Rc::from(data),
-    pixel_art: false,
-  });
+  let art = IconSource::Pixels(IconPixels::new(side, side, Rc::from(data)));
   check("dither_dark_art", (190.0, 50.0), |scene| {
     let image = |mode| {
       Image::from_source(Some(art.clone()))

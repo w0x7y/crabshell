@@ -166,6 +166,9 @@ fn warn_skipped(source: &IconSource, why: &str) {
         "the wallpaper isn't shared with the greeter"
       );
     }
+    _ => {
+      tracing::warn!(why, "the wallpaper isn't shared with the greeter");
+    }
   }
 }
 
@@ -197,6 +200,7 @@ fn plan_source(
     IconSource::Bytes(bytes) => plan_bytes(folder, bytes, check_held),
     IconSource::Name(_) => Err(String::from("an icon name isn't a file or image bytes")),
     IconSource::Pixels(_) => Err(String::from("raw pixels aren't a file or image bytes")),
+    _ => Err(String::from("this source isn't a file or image bytes")),
   }
 }
 

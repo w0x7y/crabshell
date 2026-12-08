@@ -8,7 +8,9 @@ use std::rc::Rc;
 use crabshell::prelude::*;
 
 use super::polkit::action_button;
-use crate::components::{ShadowLook, boxed, glyph, label, panel_shadow, screen_size, surface, text_style};
+use crate::components::{
+  ShadowLook, boxed, glyph, label, panel_shadow, screen_size, surface, text_style,
+};
 use crate::theme::{self, Theme};
 
 const WIDTH: u32 = 360;
@@ -52,7 +54,9 @@ pub fn bt_agent(cx: &Cx, output: &Output) {
   let active = cx.memo(move || {
     request.with(Option::is_some)
       && polkit_req.with(Option::is_none)
-      && state.target_output.with(|t| t.as_deref().is_none_or(|n| n == out_name))
+      && state
+        .target_output
+        .with(|t| t.as_deref().is_none_or(|n| n == out_name))
   });
   let card_rect = cx.signal(Rect::new(0.0, 0.0, WIDTH as f32, 220.0));
 
@@ -150,7 +154,9 @@ fn card_surface(
   let subtitle = cx.memo(move || {
     let name = dev_name.get();
     request.with(|r| match r.as_ref().map(|r| &r.kind) {
-      Some(PairingKind::Confirmation { passkey }) => format!("Confirm passkey {passkey:06} matches {name}."),
+      Some(PairingKind::Confirmation { passkey }) => {
+        format!("Confirm passkey {passkey:06} matches {name}.")
+      }
       Some(PairingKind::PinCode) => format!("Enter the PIN code for {name}."),
       Some(PairingKind::Passkey) => format!("Enter the 6-digit passkey shown on {name}."),
       Some(PairingKind::DisplayPinCode { pin_code }) => format!("Type PIN {pin_code} on {name}."),
@@ -163,7 +169,7 @@ fn card_surface(
       }
       Some(PairingKind::Authorization) => format!("Allow {name} to pair with this computer?"),
       Some(PairingKind::Service { uuid }) => format!("Allow {name} to use service {uuid}?"),
-      None => String::new(),
+      _ => String::new(),
     })
   });
 
@@ -174,9 +180,12 @@ fn card_surface(
       let trimmed = text.trim();
       match request.with_untracked(|r| r.as_ref().map(|r| r.kind.clone())) {
         Some(PairingKind::PinCode) => {
-          let valid = (1..=16).contains(&trimmed.len()) && trimmed.bytes().all(|b| b.is_ascii_alphanumeric());
+          let valid =
+            (1..=16).contains(&trimmed.len()) && trimmed.bytes().all(|b| b.is_ascii_alphanumeric());
           if !valid {
-            state.error.set("PIN must be 1 to 16 letters and digits.".into());
+            state
+              .error
+              .set("PIN must be 1 to 16 letters and digits.".into());
             return;
           }
           state.error.set(String::new());
@@ -282,9 +291,13 @@ fn card_surface(
         .visible(move || is_display_only.get()),
     )
     .child(
-      action_button(cx, "Reject", false, || true, move |_| reject_btn.reject()).visible(move || !is_display_only.get()),
+      action_button(cx, "Reject", false, || true, move |_| reject_btn.reject())
+        .visible(move || !is_display_only.get()),
     )
-    .child(action_button(cx, "Confirm", true, || true, move |_| submit_btn()).visible(move || !is_display_only.get()));
+    .child(
+      action_button(cx, "Confirm", true, || true, move |_| submit_btn())
+        .visible(move || !is_display_only.get()),
+    );
 
   let card = Column::new()
     .gap(14)

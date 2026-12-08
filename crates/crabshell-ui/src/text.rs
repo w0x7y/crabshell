@@ -102,6 +102,7 @@ pub(crate) fn fonts_added() -> u64 {
 /// The size of text shaped with one font, from
 /// [`Cx::measure_text`](crate::Cx::measure_text), in logical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct TextMetrics {
   /// The advance of the widest line.
   pub width: f32,

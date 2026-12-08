@@ -340,7 +340,7 @@ fn pairing(cx: &Cx) -> Column {
       }
       Some(PairingKind::Authorization) => "It asks to pair with this computer.".into(),
       Some(PairingKind::Service { uuid }) => format!("It asks to use the service {uuid}."),
-      None => String::new(),
+      _ => String::new(),
     },
     body,
     String::new,

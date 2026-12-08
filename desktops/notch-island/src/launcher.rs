@@ -83,6 +83,7 @@ fn clip_matches(e: &ClipboardEntry, query: &str) -> bool {
   match &e.content {
     ClipboardContent::Text(t) => t.to_lowercase().contains(query),
     ClipboardContent::Image(_) => "image".contains(query),
+    _ => false,
   }
 }
 
@@ -409,7 +410,7 @@ fn clip_list(s: State, results: Results) -> Column {
         let on = move || item.with(|(i, _)| *i) == s.picked.get();
         let image = move || match item.with(|(_, e)| e.content.clone()) {
           ClipboardContent::Image(path) => Some(path),
-          ClipboardContent::Text(_) => None,
+          _ => None,
         };
         let line = move || {
           item.with(|(_, e)| match &e.content {
@@ -418,6 +419,7 @@ fn clip_list(s: State, results: Results) -> Column {
               t.split_whitespace().take(40).collect::<Vec<_>>().join(" ")
             }
             ClipboardContent::Image(_) => "Image".into(),
+            _ => String::new(),
           })
         };
         Button::new(

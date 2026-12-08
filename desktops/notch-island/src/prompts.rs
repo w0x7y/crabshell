@@ -231,7 +231,7 @@ pub fn pairing(cx: &Cx, shown: Memo<bool>) -> Column {
     Some(PairingKind::Service { uuid }) => {
       format!("The device wants to use a service ({uuid}).")
     }
-    None => String::new(),
+    _ => String::new(),
   };
   let answer = {
     let agent = agent.clone();

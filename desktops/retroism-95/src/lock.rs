@@ -45,6 +45,7 @@ pub fn setup(cx: &Cx, ui: Ui) {
           }
           PamResult::Failure => notice.set("The password is incorrect. Try again.".into()),
           PamResult::Error { message, .. } => notice.set(message),
+          _ => notice.set("Authentication failed.".into()),
         }
       }
       _ => {}

@@ -255,11 +255,11 @@ pub fn sky_glyph(condition: Condition, night: bool) -> &'static str {
     Condition::Clear if night => "moon-stars-fill",
     Condition::Clear => "sun-fill",
     Condition::PartlyCloudy => "cloud-sun-fill",
-    Condition::Overcast | Condition::Unknown => "cloud-fill",
     Condition::Fog => "cloud-fog-fill",
     Condition::Thunderstorm => "cloud-lightning-fill",
     Condition::Snow => "cloud-snow-fill",
     Condition::Drizzle | Condition::Rain => "cloud-rain-fill",
+    _ => "cloud-fill",
   }
 }
 
@@ -273,7 +273,7 @@ fn sky_name(condition: Condition) -> &'static str {
     Condition::Rain => "Rain",
     Condition::Snow => "Snow",
     Condition::Thunderstorm => "Thunderstorm",
-    Condition::Unknown => "",
+    _ => "",
   }
 }
 

@@ -69,6 +69,7 @@ pub struct PwNode {
 /// Where a link is in being set up, as PipeWire says. The order is from
 /// worst to best.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum PwLinkState {
   /// It failed.
   Error,

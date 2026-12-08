@@ -76,6 +76,7 @@ pub fn lock_screen(cx: &Cx, locked: Signal<bool>, service: &str) {
           }
           PamResult::Failure => notice.set(String::from("Wrong password")),
           PamResult::Error { message, .. } => notice.set(message),
+          _ => notice.set(String::from("Authentication failed")),
         }
       }
       _ => {}

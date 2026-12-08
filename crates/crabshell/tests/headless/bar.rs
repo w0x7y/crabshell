@@ -1665,6 +1665,7 @@ fn the_clipboard_follows_other_programs_keeps_a_history_and_sets_what_they_paste
     let text = |entry: &ClipboardEntry| match &entry.content {
       ClipboardContent::Text(text) => text.clone(),
       ClipboardContent::Image(_) => String::from("<image>"),
+      _ => String::from("<other>"),
     };
     entries.iter().map(text).collect::<Vec<_>>()
   };

@@ -353,12 +353,11 @@ fn a_scaled_image_waiting_on_the_worker_is_decoded_once() {
 
 /// One pixel of `seed` red-green, as an icon's pixels.
 fn pixel(seed: u8) -> crabshell_ui::IconSource {
-  crabshell_ui::IconSource::Pixels(crabshell_ui::IconPixels {
-    width: 1,
-    height: 1,
-    data: std::rc::Rc::from(&[255, seed, 0, 0][..]),
-    pixel_art: false,
-  })
+  crabshell_ui::IconSource::Pixels(crabshell_ui::IconPixels::new(
+    1,
+    1,
+    std::rc::Rc::from(&[255, seed, 0, 0][..]),
+  ))
 }
 
 #[test]

@@ -169,6 +169,7 @@ impl EventLoop {
 
 /// Why the platform couldn't start or keep running.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
   /// There was no compositor to connect to, or the connection broke.
   Connect(String),
@@ -240,6 +241,7 @@ pub struct Stats {
 
 /// What a window's surface last showed.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct WindowInfo {
   /// The output the window is for.
   pub output: String,

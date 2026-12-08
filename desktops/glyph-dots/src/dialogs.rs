@@ -226,7 +226,7 @@ pub fn pairing(cx: &Cx, o: &Output) -> PanelWindow {
       }
       Some(PairingKind::Authorization) => format!("Let {name} pair with this computer?"),
       Some(PairingKind::Service { uuid }) => format!("Let {name} use the service {uuid}?"),
-      None => String::new(),
+      _ => String::new(),
     }
   };
   let shown = move || match kind.get() {

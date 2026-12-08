@@ -221,7 +221,7 @@ fn pair(cx: &Cx, output: &Output) -> PanelWindow {
       }
       Some(PairingKind::Authorization) => format!("pair with {name}?"),
       Some(PairingKind::Service { uuid }) => format!("let {name} use service {uuid}?"),
-      None => String::new(),
+      _ => String::new(),
     }
   });
   let answer = {

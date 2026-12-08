@@ -79,6 +79,7 @@ pub struct HttpError {
 
 /// The kinds of [`HttpError`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HttpErrorKind {
   /// `curl` isn't installed, or couldn't start.
   NoCurl,

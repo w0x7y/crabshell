@@ -122,6 +122,7 @@ pub struct AudioStream {
 /// Quickshell's names for `PwAudioChannel`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(missing_docs, reason = "each name says where it plays")]
+#[non_exhaustive]
 pub enum AudioChannel {
   Mono,
   FrontLeft,

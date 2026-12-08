@@ -26,6 +26,7 @@ mod tests;
 
 /// How often a clock changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Precision {
   /// On every whole second.
   Second,

@@ -673,12 +673,7 @@ fn the_picture_comes_from_the_hints_in_the_specs_order() {
   let bus = PrivateBus::start();
   let (mut shell, notifications, app) = serve(&bus, online(&bus));
   let rgba = || vec![10u8, 20, 30, 40];
-  let argb = IconSource::Pixels(IconPixels {
-    width: 1,
-    height: 1,
-    data: vec![40, 10, 20, 30].into(),
-    pixel_art: false,
-  });
+  let argb = IconSource::Pixels(IconPixels::new(1, 1, vec![40, 10, 20, 30].into()));
   // The app's icon, the hints, and the picture they make.
   type Case = (
     &'static str,
@@ -791,12 +786,11 @@ fn outside_data_is_cut_to_the_caps_and_wrong_types_read_as_defaults() {
 fn pictures_past_the_budget_fall_back_to_the_app_icon_oldest_first() {
   let with_pixels = |app_icon: &str, bytes: usize| Notification {
     app_icon: app_icon.to_owned(),
-    image: Some(IconSource::Pixels(IconPixels {
-      width: 1,
-      height: 1,
-      data: vec![0; bytes].into(),
-      pixel_art: false,
-    })),
+    image: Some(IconSource::Pixels(IconPixels::new(
+      1,
+      1,
+      vec![0; bytes].into(),
+    ))),
     ..sample("picture")
   };
   let mut history = [

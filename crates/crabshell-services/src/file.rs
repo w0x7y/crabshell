@@ -246,6 +246,7 @@ pub struct FileError {
 
 /// The kinds of [`FileError`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FileErrorKind {
   /// Nothing is at the path.
   NotFound,

@@ -51,6 +51,7 @@ thread_local! {
 /// Where an [`Image`](crate::Image)'s picture is, as Qt's `Image.status`,
 /// written to the signal [`Image::status`](crate::Image::status) takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ImageStatus {
   /// The source is an empty path or icon name, or none, so nothing is
   /// shown. The default.
@@ -312,6 +313,7 @@ impl ImageNode {
 ///     ImageTransition::wipe(Transition::new(800).easing(Easing::InOutCubic), 90.0);
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub enum ImageTransition {
   /// The new picture replaces the old at once. The default.
   #[default]

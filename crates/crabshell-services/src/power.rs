@@ -29,6 +29,7 @@ const MAX_DEVICES: usize = 64;
 
 /// What a power device is, from UPower's `Type`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DeviceKind {
   /// Not known, or a kind this list leaves out.
   #[default]
@@ -61,6 +62,7 @@ pub enum DeviceKind {
 
 /// How a battery is doing, from UPower's `State`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BatteryState {
   /// Not known, or not a battery.
   #[default]
@@ -424,6 +426,7 @@ impl Daemon for UPowerService {
 
 /// A power profile power-profiles-daemon can set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PowerProfile {
   /// Saves battery at the cost of speed.
   PowerSaver,
@@ -455,6 +458,7 @@ impl PowerProfile {
 /// Why the performance profile runs slower than it could, from the
 /// daemon's `PerformanceDegraded`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PerformanceDegradation {
   /// It isn't, as far as the daemon can tell, or the daemon isn't
   /// running.

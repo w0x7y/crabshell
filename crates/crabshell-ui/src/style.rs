@@ -21,6 +21,7 @@ use crate::widgets::Align;
 /// A group of style fields a fade moves together, which
 /// [`Style::transition_for`] gives its own transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Property {
   /// `background`.
   Background,
@@ -189,6 +190,7 @@ impl Property {
 /// const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Style {
   /// Fills the widget's rectangle.
   pub background: Option<Color>,

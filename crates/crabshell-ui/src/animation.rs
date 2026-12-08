@@ -19,6 +19,7 @@ use crate::style::Color;
 /// How an animation moves from its start to its end: what fraction of
 /// the way it has gone at each fraction of its time.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub enum Easing {
   /// The same speed all the way.
   Linear,
@@ -278,6 +279,7 @@ fn bezier(x: f32, (x0, y0): (f32, f32), segment: [f32; 6]) -> f32 {
 /// How long an animation takes, how it moves, and how long it waits
 /// first. Copy it into styles and constants like a color.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Transition {
   /// The time it takes, in milliseconds. 0 with no delay jumps straight
   /// to the end in the flush that sets the new target, so the same turn's
@@ -472,6 +474,7 @@ impl Transition {
 /// default, 700 and 0.9, is Material 3's default spatial spring; its
 /// expressive one is 380 and 0.8.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Spring {
   /// How hard the target pulls, per second squared: higher is faster.
   pub stiffness: f32,

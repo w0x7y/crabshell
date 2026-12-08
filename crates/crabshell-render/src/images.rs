@@ -98,14 +98,12 @@ pub(crate) fn finish(
       // shortcut: they are laid from the box's corner, so a contained
       // picture's edge may move by half a block; stylize the picture alone
       // if a config needs both.
-      let plain = ImageFilters {
-        decode_size: None,
-        pixelate: 0.0,
-        halftone: 0.0,
-        min_dot: 0.0,
-        dither: 0,
-        ..*filters
-      };
+      let mut plain = *filters;
+      plain.decode_size = None;
+      plain.pixelate = 0.0;
+      plain.halftone = 0.0;
+      plain.min_dot = 0.0;
+      plain.dither = 0;
       let made = finish(picture, small, fit, &plain, scale * factor)?;
       let mut pixmap = Pixmap::new(width, height).ok_or("an image with no pixels")?;
       let paint = PixmapPaint {
@@ -682,6 +680,7 @@ pub(crate) fn factors(source: (f32, f32), target: (u32, u32), fit: Fit) -> (f32,
     Fit::Fill => (across, down),
     Fit::Contain => (across.min(down), across.min(down)),
     Fit::Cover => (across.max(down), across.max(down)),
+    _ => (across, down),
   }
 }
 

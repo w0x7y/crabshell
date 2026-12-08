@@ -145,7 +145,7 @@ fn fail_text(reason: ConnectionFailReason) -> &'static str {
     ConnectionFailReason::WifiClientFailed | ConnectionFailReason::WifiClientDisconnected => {
       "The Wi-Fi connection failed."
     }
-    ConnectionFailReason::Unknown => "It couldn't connect.",
+    _ => "It couldn't connect.",
   }
 }
 
@@ -611,8 +611,8 @@ fn sound(cx: &Cx, ui: Ui) -> Column {
 fn profile_name(p: PowerProfile) -> &'static str {
   match p {
     PowerProfile::PowerSaver => "Power saver",
-    PowerProfile::Balanced => "Balanced",
     PowerProfile::Performance => "Performance",
+    _ => "Balanced",
   }
 }
 

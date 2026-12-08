@@ -253,7 +253,7 @@ pub fn lists(cx: &Cx, s: State) -> Lists {
                 ClipboardContent::Image(p) if q.is_empty() => {
                   ("Image".into(), IconSource::File(p.clone()))
                 }
-                ClipboardContent::Image(_) => return None,
+                _ => return None,
               };
               Some(Item {
                 key: format!("clip:{}", e.id),

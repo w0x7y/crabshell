@@ -37,6 +37,7 @@ pub struct KeyEvent {
 
 /// A key, as the keyboard layout names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Key {
   /// Enter or Return, on the main keys or the keypad.
   Enter,

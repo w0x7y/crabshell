@@ -67,6 +67,7 @@ pub fn setup(cx: &Cx, s: State) {
           PamResult::Success => s.locked.set(false),
           PamResult::Failure => fail("Wrong password".into()),
           PamResult::Error { message, .. } => fail(message),
+          _ => fail("Authentication failed".into()),
         }
       }
       _ => {}

@@ -29,6 +29,7 @@ pub(crate) struct Service(pub(crate) Rc<Shared>);
 
 /// Where an authentication is, from [`Pam::state`].
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum PamState {
   /// Nothing started, or the last attempt was aborted.
   Idle,
@@ -49,6 +50,7 @@ pub enum PamState {
 
 /// How an attempt ended.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum PamResult {
   /// The user is who they said.
   Success,
@@ -72,6 +74,7 @@ impl PamResult {
 
 /// Where an attempt that ended in [`PamResult::Error`] went wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PamError {
   /// It never began: libpam refused to start the service, a service or
   /// user name held a NUL, or NSS doesn't know the shell's own user.
@@ -90,6 +93,7 @@ pub enum PamError {
 /// A line PAM sent during an attempt, from [`Pam::messages`], cut to
 /// 4 KiB.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum PamMessage {
   /// Something to show, such as how to use a fingerprint reader.
   Info(String),

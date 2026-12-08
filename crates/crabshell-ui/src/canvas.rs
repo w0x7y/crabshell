@@ -32,6 +32,7 @@ const MOST_SHADOW_REACH: f32 = 64.0;
 /// How a [`Canvas`] paints a path: in one color, or in a gradient laid
 /// over the canvas's box, as a style's is.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Paint {
   /// One color.
   Color(Color),
@@ -118,6 +119,7 @@ pub struct Path {
 /// Which points a [`Path`] covers when filled, as Qt's `Qt::FillRule`
 /// says. A stroke ignores it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum FillRule {
   /// Inside where the pieces wind around the point other than zero times
   /// on balance, so a piece inside another fills unless it winds the

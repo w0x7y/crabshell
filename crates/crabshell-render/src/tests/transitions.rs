@@ -534,10 +534,7 @@ fn both_pictures_go_through_the_same_fit_and_filters() {
   let mut icons = icons();
   let dim = |path, leaving| ImageView {
     fit: Fit::Contain,
-    filters: ImageFilters {
-      brightness: 0.5,
-      ..ImageFilters::default()
-    },
+    filters: ImageFilters::new().brightness(0.5),
     ..view(path, leaving)
   };
   icons.image(&dim(&a, None), (8, 8), 1.0);

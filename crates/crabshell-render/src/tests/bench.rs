@@ -254,12 +254,8 @@ fn time_the_animated_scenes() {
   // The lock's wallpaper, as the worker makes it: read, scaled to the box
   // and blurred, at the box's size and at half of it.
   for decode_size in [None, Some((1020, 600))] {
-    let filters = ImageFilters {
-      saturation: 0.2,
-      blur: 32.0,
-      decode_size,
-      ..ImageFilters::default()
-    };
+    let mut filters = ImageFilters::new().saturation(0.2).blur(32.0);
+    filters.decode_size = decode_size;
     let start = std::time::Instant::now();
     crate::images::filtered(
       &crate::images::Encoded::File(wallpaper.clone()),

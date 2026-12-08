@@ -345,12 +345,7 @@ pub(super) fn image_pixels(raw: &RawImage<'_>) -> Option<IconPixels> {
       argb.extend_from_slice(&[opacity, pixel[0], pixel[1], pixel[2]]);
     }
   }
-  Some(IconPixels {
-    width: width as u32,
-    height: height as u32,
-    data: argb.into(),
-    pixel_art: false,
-  })
+  Some(IconPixels::new(width as u32, height as u32, argb.into()))
 }
 
 /// A hint's value, as far as the server reads one. Any other type is

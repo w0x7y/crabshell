@@ -37,7 +37,7 @@ pub fn describe(c: Condition) -> &'static str {
     Condition::Rain => "Rain",
     Condition::Snow => "Snow",
     Condition::Thunderstorm => "Thunderstorm",
-    Condition::Unknown => "Unknown",
+    _ => "Unknown",
   }
 }
 
@@ -47,10 +47,10 @@ pub fn glyph_for(c: Condition, day: bool) -> u32 {
     Condition::Clear => 0xF0594,
     Condition::PartlyCloudy if day => 0xF0595,
     Condition::PartlyCloudy => 0xF0F31,
-    Condition::Overcast | Condition::Unknown => 0xF0590,
     Condition::Fog => 0xF0591,
     Condition::Drizzle | Condition::Rain => 0xF0597,
     Condition::Snow => 0xF0598,
     Condition::Thunderstorm => 0xF067E,
+    _ => 0xF0590,
   }
 }

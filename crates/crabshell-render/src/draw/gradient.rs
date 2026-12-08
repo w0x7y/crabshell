@@ -195,6 +195,7 @@ impl Painter<'_> {
       }
       // As CSS: 0 degrees points up and the colors go clockwise.
       GradientShape::Sweep(angle) => Laid::Sweep(center, angle),
+      _ => Laid::Radial(center, 0.0),
     }
   }
 }

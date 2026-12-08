@@ -29,12 +29,7 @@ fn an_icon_is_rasterized_once_per_size() {
 
 /// A one-pixel icon; each call makes new pixel data.
 fn pixels(seed: u8) -> IconSource {
-  IconSource::Pixels(IconPixels {
-    width: 1,
-    height: 1,
-    data: Rc::from(&[255, seed, 0, 0][..]),
-    pixel_art: false,
-  })
+  IconSource::Pixels(IconPixels::new(1, 1, Rc::from(&[255, seed, 0, 0][..])))
 }
 
 #[test]
@@ -67,12 +62,11 @@ fn an_icon_that_fails_is_logged_once_and_draws_nothing() {
     .child(Icon::new(
       std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
     ))
-    .child(Icon::new(IconSource::Pixels(IconPixels {
-      width: 4,
-      height: 4,
-      data: Rc::from(&[0; 5][..]),
-      pixel_art: false,
-    })))
+    .child(Icon::new(IconSource::Pixels(IconPixels::new(
+      4,
+      4,
+      Rc::from(&[0; 5][..]),
+    ))))
     .child(Icon::new("audio-volume-high"));
   let window = scene.window(scene.panel().child(row), 100.0, 24.0);
   let logs = capture_logs(|| {
@@ -106,12 +100,7 @@ fn the_icon_theme_is_part_of_a_names_cache_key() {
 
 #[test]
 fn a_failed_icon_dropped_from_the_cache_is_not_logged_again() {
-  let bad = IconSource::Pixels(IconPixels {
-    width: 2,
-    height: 2,
-    data: Rc::from(&[0; 3][..]),
-    pixel_art: false,
-  });
+  let bad = IconSource::Pixels(IconPixels::new(2, 2, Rc::from(&[0; 3][..])));
   let others: Vec<IconSource> = (0..=200).map(pixels).collect();
   let mut icons = Icons::new();
   let logs = capture_logs(|| {
@@ -421,12 +410,11 @@ fn halving_rounds_to_the_nearest_value() {
 fn tray_pixels_over_512_are_refused() {
   for (width, allowed) in [(512, true), (513, false)] {
     let source = move || {
-      IconSource::Pixels(IconPixels {
+      IconSource::Pixels(IconPixels::new(
         width,
-        height: 1,
-        data: Rc::from(vec![255; width as usize * 4]),
-        pixel_art: false,
-      })
+        1,
+        Rc::from(vec![255; width as usize * 4]),
+      ))
     };
     let (drawn, logs) = rasterize_briefly(source).expect("it returned quickly");
     assert_eq!(drawn, allowed, "{width}x1");
@@ -439,14 +427,7 @@ fn tray_pixels_over_512_are_refused() {
 #[test]
 fn tray_pixels_are_cached_by_their_shared_data() {
   let data: Rc<[u8]> = Rc::from(&[255, 1, 2, 3][..]);
-  let source = |data: Rc<[u8]>| {
-    IconSource::Pixels(IconPixels {
-      width: 1,
-      height: 1,
-      data,
-      pixel_art: false,
-    })
-  };
+  let source = |data: Rc<[u8]>| IconSource::Pixels(IconPixels::new(1, 1, data));
   let mut icons = Icons::new();
   icons.get(&source(Rc::clone(&data)), (8, 8, 1), None);
   icons.get(&source(Rc::clone(&data)), (8, 8, 1), None);
@@ -465,12 +446,11 @@ fn icons_used_by_any_recent_draw_stay_cached() {
   let row = |seeds: std::ops::Range<u16>| {
     seeds.fold(Row::new(), |row, seed| {
       row.child(
-        Icon::new(IconSource::Pixels(IconPixels {
-          width: 1,
-          height: 1,
-          data: Rc::from(&[255, (seed % 256) as u8, (seed / 256) as u8, 7][..]),
-          pixel_art: false,
-        }))
+        Icon::new(IconSource::Pixels(IconPixels::new(
+          1,
+          1,
+          Rc::from(&[255, (seed % 256) as u8, (seed / 256) as u8, 7][..]),
+        )))
         .size(2),
       )
     })

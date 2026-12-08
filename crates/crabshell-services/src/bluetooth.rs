@@ -56,6 +56,7 @@ fn read(interface: &str, name: &str) -> bool {
 
 /// Whether an adapter is on, from BlueZ's `PowerState`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BluetoothAdapterState {
   /// On.
   Enabled,
@@ -72,6 +73,7 @@ pub enum BluetoothAdapterState {
 /// Whether a device is connected, from BlueZ's `Connected` and the calls
 /// made through [`Bluetooth`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BluetoothDeviceState {
   /// Not connected.
   Disconnected,

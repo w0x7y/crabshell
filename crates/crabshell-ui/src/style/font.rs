@@ -61,6 +61,7 @@ static FONT_FAMILIES: LazyLock<Mutex<FontInterner>> =
 
 /// How glyph positions and stems snap to the pixel grid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TextHinting {
   /// Unhinted glyph layout (default). Smooth across fractional scales and
   /// animations.
@@ -75,6 +76,7 @@ pub enum TextHinting {
 /// Subpixel antialiasing layout for text rendered on the CPU at 1x scale on
 /// opaque backgrounds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum SubpixelOrder {
   /// Grayscale coverage masks (default). Works on any background and scale.
   #[default]
@@ -100,6 +102,7 @@ pub enum SubpixelOrder {
 /// const NOTE: Font = Font::new("sans-serif", 11.0).italic().letter_spacing(0.5);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Font {
   /// The family name, such as `"Inter"` or `"sans-serif"`.
   pub family: &'static str,
