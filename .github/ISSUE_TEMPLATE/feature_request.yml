@@ -1,0 +1,21 @@
+name: Feature request
+description: Propose a missing widget, service, compositor integration, or CLI improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to build?
+      description: Describe the shell feature or workflow and why current Crabshell APIs require a workaround or cannot express it.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API or behavior
+      description: Sketch how you would expect to use this in a config crate or CLI command.
+  - type: input
+    id: compositor
+    attributes:
+      label: Target compositor(s)
+      placeholder: "All / Sway / Hyprland / niri"

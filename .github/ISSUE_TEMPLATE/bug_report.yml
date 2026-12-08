@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a crash, rendering glitch, or unexpected behavior in Crabshell
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe what went wrong and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: cli_version
+    attributes:
+      label: crabshell-cli version
+      description: Output of `crabshell --version`.
+      placeholder: "crabshell 1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: crate_version
+    attributes:
+      label: crabshell crate version & features
+      description: From `~/.config/crabshell/Cargo.toml` (and note if `--features gpu` is enabled).
+      placeholder: 'crabshell = "1.0"'
+    validations:
+      required: true
+  - type: input
+    id: compositor
+    attributes:
+      label: Compositor & version
+      description: For example, Sway 1.11, Hyprland 0.57, niri 25.08, or labwc.
+      placeholder: "Hyprland 0.57"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Distro, Rust version, and output scale
+      description: Output of `rustc --version` and whether fractional scaling or NVIDIA/AMD/Intel GPU is used.
+      placeholder: "Arch Linux, rustc 1.99.0, 1.5x scale"
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal config or steps to reproduce
+      description: Include the smallest config snippet or desktop name and steps that reproduce the bug.
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant terminal or `journalctl` output (with `CRABSHELL_LOG=debug` if helpful).
+      render: shell
