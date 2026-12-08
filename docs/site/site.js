@@ -141,6 +141,7 @@
         ["docs/install.html", "Install and run"],
         ["docs/desktops.html", "Base desktops"],
         ["docs/first-bar.html", "Your first bar"],
+        ["docs/from-quickshell.html", "Porting from Quickshell"],
         ["docs/examples.html", "Examples"],
       ],
     ],

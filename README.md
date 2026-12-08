@@ -90,6 +90,7 @@ every widget property takes a value or a closure, and only what changed repaints
 ### more
 
 ~ [docs](https://w0x7y.dev/crabshell/) - full guides and api reference\
+~ [porting from quickshell](https://w0x7y.dev/crabshell/docs/from-quickshell.html) - mapping guide and [agent skill](skills/port-from-quickshell/) (`npx skills add w0x7y/crabshell`)\
 ~ [performance](https://w0x7y.dev/crabshell/docs/performance.html) and [known limits](https://w0x7y.dev/crabshell/docs/limits.html) - memory/cpu costs and compositor caveats\
 ~ [docs/design.md](docs/design.md) - architecture decisions, settled rules and breaking changes between releases\
 ~ [AGENTS.md](AGENTS.md) - running tests, headless suites and formatting

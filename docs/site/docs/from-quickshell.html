@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Porting from Quickshell | Crabshell docs</title>
+    <meta
+      name="description"
+      content="Move a Quickshell or Qt QML desktop shell config to Crabshell: install the porting agent skill, map QML types to Crabshell APIs and verify with preview and measure."
+    />
+    <script>
+      try {
+        var t = localStorage.getItem("crabshell:theme");
+        if (t === "light" || t === "dark")
+          document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+    <link rel="icon" href="../logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../site.css" />
+    <script src="../site.js" defer></script>
+  </head>
+  <body class="docs">
+    <header class="bar">
+      <a class="brand" href="../index.html"
+        ><img src="../logo.svg" alt="" width="20" height="20" />crabshell</a
+      >
+      <a class="ws" href="../docs/index.html">Docs</a>
+    </header>
+    <main>
+      <article>
+        <h1>Porting from Quickshell</h1>
+        <p class="lede">
+          Crabshell doesn't run QML files or transpile JavaScript. You port a
+          Quickshell or Qt config into a Rust crate, either by hand using the
+          tables below or with a coding agent using the repo's porting skill.
+        </p>
+        <h2 id="with-an-agent">Port with an AI agent</h2>
+        <p>
+          Crabshell ships an agent skill at
+          <a
+            href="https://github.com/w0x7y/crabshell/tree/main/skills/port-from-quickshell"
+            ><code>skills/port-from-quickshell</code></a
+          >
+          that works with Claude Code, Codex, Cursor, Antigravity and other
+          tools that read <code>SKILL.md</code>. Install it with:
+        </p>
+        <pre><code class="sh">$ npx skills add w0x7y/crabshell</code></pre>
+        <p>
+          Point your agent at your QML folder and tell it to port the shell. The
+          skill makes the agent:
+        </p>
+        <ul>
+          <li>
+            Inventory your <code>.qml</code> files and ask you whenever anything
+            is ambiguous or missing instead of guessing.
+          </li>
+          <li>
+            Replace <code>Process</code> polling scripts and timers with native
+            Crabshell services so idle stays asleep.
+          </li>
+          <li>
+            Build incrementally, running <code>crabshell check</code> after each
+            module and rendering screenshots with
+            <code>crabshell preview</code>.
+          </li>
+          <li>
+            Finish with a short report comparing before (Qt/QML) and after
+            (Crabshell) screenshots, listing any missing features or blockers,
+            and pointing you to the issue tracker for anything Crabshell lacks.
+          </li>
+        </ul>
+        <p>
+          If your editor doesn't load skills, copy the prompt below and fill in
+          your paths:
+        </p>
+        <pre><code>Port my Quickshell config in ~/.config/quickshell to a Crabshell Rust crate in ~/.config/crabshell for [Sway/Hyprland/niri].
+Follow https://raw.githubusercontent.com/w0x7y/crabshell/main/skills/port-from-quickshell/SKILL.md and its references/mapping.md and references/patterns.md.
+Ask me instead of guessing whenever anything is unclear or unsupported.
+Verify with `crabshell check`, `crabshell preview`, and `crabshell measure`, then give me a short before (Qt) vs after (Crabshell) screenshot report and list any missing features or blockers.</code></pre>
+        <h2 id="differences">What changes</h2>
+        <ul>
+          <li>
+            <strong>Builders and <code>Copy</code> signals.</strong> There is no
+            QML markup or JavaScript runtime. Widgets are Rust builder calls,
+            every property takes a value or a closure, and
+            <a href="reactivity.html">signals</a> are <code>Copy</code> handles.
+          </li>
+          <li>
+            <strong>Flexbox instead of anchors.</strong> Qt's
+            <code>anchors.left</code>, <code>anchors.right</code> and
+            <code>anchors.centerIn</code> become <code>Row</code>,
+            <code>Column</code>, <code>Spacer</code> and <code>Stack</code>. See
+            <a href="layout.html">Layout</a>.
+          </li>
+          <li>
+            <strong>Alpha goes last in hex colors.</strong> Qt writes 8-digit
+            hex as <code>#AARRGGBB</code>. Crabshell's
+            <code>Color::hex("#1e1e2e80")</code> and
+            <code>Color::rgba(r, g, b, a)</code> put alpha last. See
+            <a href="styles.html#colors">Colors</a>.
+          </li>
+          <li>
+            <strong>Native services beat shell polling.</strong> Replace
+            <code>Process</code> loops around <code>wpctl</code>,
+            <code>playerctl</code>, <code>nmcli</code>, <code>hyprctl</code> or
+            <code>swaymsg</code> with <code>cx.*</code> services so nothing
+            wakes up at idle.
+          </li>
+          <li>
+            <strong>CPU by default, GPU per window.</strong> Leave bars on the
+            default CPU renderer (~20 MiB idle) and opt into
+            <code>features = ["gpu"]</code> only for windows that need
+            <code>ShaderEffect</code> or <code>WallPicker</code>. See
+            <a href="drawing.html#gpu">GPU rendering</a>.
+          </li>
+          <li>
+            <strong>Compiled reload.</strong> Saving a file rebuilds and swaps
+            the running shell in about a second without blanking the bar. If you
+            change colors often without rebuilding, load them from JSON with
+            <a href="styles.html#live-themes"><code>cx.json_file</code></a
+            >.
+          </li>
+        </ul>
+        <h2 id="mapping">Where each part goes</h2>
+        <h3 id="map-windows">Windows and surfaces</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Quickshell / Qt</th>
+              <th>Crabshell</th>
+              <th>Read</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>PanelWindow</code></td>
+              <td><code>PanelWindow::new(output)</code></td>
+              <td><a href="windows.html#panels">Panels</a></td>
+            </tr>
+            <tr>
+              <td><code>Variants { model: Quickshell.screens }</code></td>
+              <td><code>cx.per_output(|cx, output| ...)</code></td>
+              <td><a href="windows.html#per-output">Per output</a></td>
+            </tr>
+            <tr>
+              <td><code>PopupWindow</code> / drawers</td>
+              <td>
+                <code>cx.popover(open, reveal, build)</code> or
+                <code>PopupWindow</code>
+              </td>
+              <td><a href="windows.html#popovers">Popovers</a></td>
+            </tr>
+            <tr>
+              <td><code>FloatingWindow</code></td>
+              <td><code>cx.floating(FloatingWindow::new()...)</code></td>
+              <td><a href="windows.html#floating">Floating windows</a></td>
+            </tr>
+            <tr>
+              <td><code>LazyLoader</code> / <code>Loader { active }</code></td>
+              <td>
+                <code>cx.popover</code>, <code>cx.lazy_window</code> or
+                <code>.child_when(active, build)</code>
+              </td>
+              <td>
+                <a href="reactivity.html#child-when">Build only while shown</a>
+              </td>
+            </tr>
+            <tr>
+              <td><code>WlSessionLock</code></td>
+              <td>
+                <code>cx.session_lock(SessionLock::new(...))</code> +
+                <code>cx.pam("crabshell")</code>
+              </td>
+              <td><a href="lock.html#lock">Lock screen</a></td>
+            </tr>
+            <tr>
+              <td><code>mask: Region { ... }</code></td>
+              <td>
+                <code>.mask(...)</code> or <code>.mask_content(true)</code>
+              </td>
+              <td><a href="windows.html#masks">Input masks</a></td>
+            </tr>
+          </tbody>
+        </table>
+        <h3 id="map-widgets">Layout and widgets</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Qt Quick / QML</th>
+              <th>Crabshell</th>
+              <th>Read</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <code>Row</code> / <code>Column</code> / <code>Grid</code>
+              </td>
+              <td>
+                <code>Row::new()</code>, <code>Column::new()</code>,
+                <code>Grid::new()</code>
+              </td>
+              <td><a href="widgets.html#row">Row and Column</a></td>
+            </tr>
+            <tr>
+              <td><code>Item</code> overlays / <code>anchors.fill</code></td>
+              <td>
+                <code>Stack::new()</code> + <code>align_self</code> or
+                <code>.top</code> / <code>.right</code>
+              </td>
+              <td><a href="layout.html#absolute">Stacks</a></td>
+            </tr>
+            <tr>
+              <td><code>Rectangle</code></td>
+              <td>
+                <code>Row</code> / <code>Column</code> with
+                <code>.style(...)</code>
+              </td>
+              <td><a href="styles.html">Styles</a></td>
+            </tr>
+            <tr>
+              <td><code>Text</code> / <code>MouseArea</code></td>
+              <td>
+                <code>Text::new(...)</code>, <code>Button::new(child)</code>
+              </td>
+              <td><a href="widgets.html#text">Widgets</a></td>
+            </tr>
+            <tr>
+              <td><code>Repeater</code></td>
+              <td><code>.children_keyed(items, key, build)</code></td>
+              <td><a href="reactivity.html#lists">Lists</a></td>
+            </tr>
+            <tr>
+              <td><code>ListView</code> / <code>GridView</code></td>
+              <td>
+                <code>ListView</code>, <code>GridView</code>,
+                <code>ScrollView</code>
+              </td>
+              <td><a href="widgets.html#listview">ListView</a></td>
+            </tr>
+            <tr>
+              <td><code>TextField</code> / <code>Slider</code></td>
+              <td>
+                <code>TextInput::new(signal)</code>,
+                <code>Slider::new(signal).range(min, max)</code>
+              </td>
+              <td><a href="widgets.html#textinput">TextInput</a></td>
+            </tr>
+            <tr>
+              <td><code>Image</code> / <code>IconImage</code></td>
+              <td>
+                <code>Image::new(path)</code>, <code>Icon::new(name)</code>,
+                <code>cx.app_icon(name, size)</code>
+              </td>
+              <td><a href="drawing.html#icons">Icons and images</a></td>
+            </tr>
+            <tr>
+              <td><code>Canvas</code> / <code>ShaderEffect</code> (GLSL)</td>
+              <td>
+                <code>Canvas::new(draw)</code>, <code>ShaderEffect</code> (WGSL
+                on GPU)
+              </td>
+              <td><a href="drawing.html#shaders">Drawing and shaders</a></td>
+            </tr>
+          </tbody>
+        </table>
+        <h3 id="map-services">Services, reactivity and IPC</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Quickshell / Qt</th>
+              <th>Crabshell</th>
+              <th>Read</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>property var x</code> / binding</td>
+              <td><code>cx.signal(val)</code>, <code>cx.memo(...)</code></td>
+              <td><a href="reactivity.html#signals">Signals</a></td>
+            </tr>
+            <tr>
+              <td>
+                <code>Timer</code> / <code>Behavior</code> /
+                <code>NumberAnimation</code>
+              </td>
+              <td>
+                <code>cx.after</code>, <code>cx.interval</code>,
+                <code>Style::transition</code>, <code>cx.animate</code>,
+                <code>Spring</code>
+              </td>
+              <td><a href="motion.html">Timers and motion</a></td>
+            </tr>
+            <tr>
+              <td><code>SystemClock</code></td>
+              <td><code>cx.clock(Precision::Minute)</code></td>
+              <td><a href="services.html#clock">Clock</a></td>
+            </tr>
+            <tr>
+              <td><code>I3</code> / <code>Hyprland</code> / niri</td>
+              <td>
+                <code>cx.sway()</code>, <code>cx.hyprland()</code>,
+                <code>cx.niri()</code>, <code>cx.toplevels()</code>
+              </td>
+              <td><a href="compositors.html">Compositors</a></td>
+            </tr>
+            <tr>
+              <td>
+                <code>Pipewire</code> / <code>SystemTray</code> /
+                <code>NotificationServer</code> / <code>Mpris</code> /
+                <code>UPower</code>
+              </td>
+              <td>
+                <code>cx.audio()</code>, <code>cx.pipewire()</code>,
+                <code>Tray::new()</code>, <code>cx.notifications()</code>,
+                <code>cx.mpris()</code>, <code>cx.upower()</code>
+              </td>
+              <td><a href="services.html">Desktop services</a></td>
+            </tr>
+            <tr>
+              <td>
+                <code>Process</code> / <code>FileView</code> /
+                <code>Socket</code>
+              </td>
+              <td>
+                <code>cx.process</code>, <code>cx.exec_detached</code>,
+                <code>cx.file_view</code>, <code>cx.folder_view</code>,
+                <code>cx.json_file</code>, <code>cx.socket</code>
+              </td>
+              <td><a href="system.html">Programs and files</a></td>
+            </tr>
+            <tr>
+              <td><code>IpcHandler</code></td>
+              <td>
+                <code>cx.ipc(target, fn_name, handler)</code>,
+                <code>cx.ipc_toggle(target, open)</code>
+              </td>
+              <td><a href="system.html#ipc">IPC</a></td>
+            </tr>
+            <tr>
+              <td><code>PersistentProperties</code></td>
+              <td>
+                <code>cx.session_state(key, default)</code>,
+                <code>cx.saved_state(key, default)</code>
+              </td>
+              <td><a href="system.html#saved-state">Saved state</a></td>
+            </tr>
+          </tbody>
+        </table>
+        <h2 id="examples">Side by side</h2>
+        <h3 id="example-popover">A drawer toggled by IPC</h3>
+        <p>In QML, a lazy popup with an IPC toggle:</p>
+        <pre><code>IpcHandler {
+  target: "dashboard"
+  function toggle(): void { root.open = !root.open }
+}
+LazyLoader {
+  active: root.open
+  PanelWindow {
+    anchors { top: true }
+    implicitWidth: 420
+    implicitHeight: 300
+    Dashboard {}
+  }
+}</code></pre>
+        <p>
+          In Crabshell, <code>cx.popover</code> owns the lazy lifetime, slide
+          animation, Escape handling and Hyprland focus grab:
+        </p>
+        <pre><code class="rs">let open = cx.signal(false);
+cx.ipc_toggle("dashboard", open); // crabshell ipc dashboard toggle
+cx.popover(open, Reveal::slide(Edge::Top), |cx, output| {
+  PanelWindow::new(output)
+    .anchors(Edge::Top)
+    .margins(Margins::new(36, 0, 0, 0))
+    .width(420)
+    .height(300)
+    .style(PANEL)
+    .child(dashboard(cx))
+});</code></pre>
+        <h3 id="example-workspaces">A reactive workspace strip</h3>
+        <p>
+          Instead of a <code>Repeater</code> rebuilding items, use
+          <code>children_keyed</code> so each button keeps its state while its
+          key stays in the list:
+        </p>
+        <pre><code class="rs">let workspaces = cx.hyprland().workspaces_on(&amp;output.name());
+Row::new().gap(4).children_keyed(
+  move || workspaces.get(),
+  |ws: &amp;HyprlandWorkspace| ws.name.clone(),
+  |_cx, ws| {
+    Button::new(Text::new(move || ws.get().name))
+      .style(move || if ws.get().focused { WS_FOCUSED } else { WS })
+      .on_click(move |cx| cx.hyprland().focus_workspace(&amp;ws.get_untracked().name))
+  },
+)</code></pre>
+        <h2 id="verify">Check, preview and measure</h2>
+        <p>
+          Keep a screenshot of your old Quickshell bar and panels before you
+          switch, then check the ported crate without touching your live
+          session:
+        </p>
+        <pre><code class="sh">$ crabshell check
+$ crabshell preview --size 1920x1080 --output after-bar.png --ipc dashboard toggle
+$ crabshell measure</code></pre>
+        <p>
+          <code>crabshell preview</code> saves <code>after-bar.png</code> and
+          one extra PNG per <code>--ipc</code> call so you can compare before
+          and after side by side. Note that <code>preview</code> runs in a
+          private headless Sway or labwc session without audio or system D-Bus;
+          test live D-Bus or Hyprland blur with <code>crabshell run</code>.
+          <code>crabshell measure</code> catches stray timers or polling left
+          over from QML.
+        </p>
+        <p>
+          When you switch your compositor binds, replace
+          <code>qs ipc call &lt;target&gt; &lt;fn&gt;</code> with
+          <code>crabshell ipc &lt;target&gt; &lt;fn&gt;</code>. On Hyprland,
+          also add a <code>no_anim</code> layer rule for
+          <code>^crabshell</code> so Hyprland doesn't animate popovers on top of
+          Crabshell's own transitions (see
+          <a href="compositors.html#hyprland">Hyprland</a>).
+        </p>
+        <h2 id="gaps">Missing features and blockers</h2>
+        <p>
+          Read <a href="limits.html">Known limits</a> for Wayland and compositor
+          boundaries (such as WGSL instead of GLSL shaders, click-outside grabs
+          outside Hyprland, and SVG filter caps). If a feature in your
+          Quickshell config has no clean equivalent in Crabshell,
+          <a href="https://github.com/w0x7y/crabshell/issues/new"
+            >open an issue on GitHub</a
+          >
+          with the QML snippet and what blocked you.
+        </p>
+      </article>
+    </main>
+  </body>
+</html>

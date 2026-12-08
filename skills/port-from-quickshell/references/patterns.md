@@ -1,0 +1,89 @@
+# Common QML-to-Crabshell conversion patterns
+
+Use these patterns when translating idiomatic QML/JS constructs into idiomatic Rust.
+
+## 1. Qt anchors -> Taffy flexbox (`Row` / `Column` / `Stack` / `Spacer`)
+
+QML bars commonly pin left, center, and right groups with `anchors.left`, `anchors.centerIn`, and `anchors.right`.
+
+- **Left + right split:** use `Row::new().child(left).child(Spacer::new()).child(right)`.
+- **True centered middle group** (so a wide left group doesn't push the center off-center): use `Stack::new()` with a full-width `Row` (`left` + `Spacer` + `right`) underneath and a second `Row::new().justify(Justify::Center)` for the center group, or equal-width `Style::grow(1.0)` left and right containers.
+- **Badges / overlays on an icon:** wrap both in `Stack::new()` and position the badge with `align_self`/`justify_self` or `.top(0.0).right(0.0)` on `Style`.
+
+## 2. `Repeater` and `ListView` -> `children_keyed` and `ListView`
+
+Never rebuild a whole container in a reactive closure. Use `.children_keyed`:
+
+```rust
+Row::new().gap(4).children_keyed(
+  move || workspaces.get(),
+  |ws: &Workspace| ws.id,
+  |_cx, ws| {
+    Button::new(Text::new(move || ws.get().name))
+      .style(move || if ws.get().focused { WS_FOCUSED } else { WS })
+      .on_click(move |cx| cx.sway().focus_workspace(&ws.get_untracked().name))
+  },
+)
+```
+
+For large lists (launchers with hundreds of apps, clipboard history, wallpaper grids), use virtualized `ListView` or `GridView` instead of `ScrollView` + `children_keyed`.
+
+## 3. `Loader` / `LazyLoader` + `PopupWindow` -> `cx.popover` or `.child_when`
+
+Do not keep hidden panels alive with background timers or polling.
+
+- **Dropdown / drawer / launcher panel:** use `cx.popover(open, Reveal::slide(Edge::Top), move |cx, output| ...)` + `cx.ipc_toggle("launcher", open)`. Nothing exists while `open` is false; timers and `cx.system_stats` created inside the closure stop automatically on close.
+- **Mutually exclusive drawers (control center, calendar, launcher):** use `let [control, calendar, launcher] = cx.popover_group(["control", "calendar", "launcher"]);` so opening one closes the others and registers IPC toggles for all three.
+- **Conditional subtree inside an always-open panel:** use `.child_when(move || expanded.get(), |cx| ...)`.
+
+## 4. `Process` polling -> native services (or scoped `cx.process`)
+
+Check [mapping.md](mapping.md) before porting any QML `Process` + `Timer`:
+
+- `pactl` / `wpctl` -> `cx.audio()`
+- `playerctl` -> `cx.mpris()`
+- `nmcli` -> `cx.network()`
+- `bluetoothctl` -> `cx.bluetooth()`
+- `brightnessctl` -> `cx.brightness()`
+- `upower` / `/sys/class/power_supply` -> `cx.upower()`
+- `hyprctl` / `swaymsg` / `niri msg` -> `cx.hyprland()` / `cx.sway()` / `cx.niri()`
+- `date` -> `cx.clock(Precision::Minute)`
+
+When a genuinely custom command has no native service:
+
+- Prefer a streaming command with `cx.process(|| [...]).on_line(...)` over polling.
+- For one-shot actions on click (e.g. screenshot), chain `.stopped()` and call `proc.restart()` inside `.on_click(...)`.
+- For unavoidable polling, put `cx.interval(...)` inside a `cx.popover` or `.child_when(...)` context so it stops when hidden.
+
+## 5. `IpcHandler` -> `cx.ipc` and `cx.ipc_toggle`
+
+QML `IpcHandler { target: "bar"; function toggle() { ... } }` becomes:
+
+```rust
+// For simple open/close/toggle booleans:
+cx.ipc_toggle("launcher", open); // registers toggle, open, close
+
+// For custom functions with arguments:
+cx.ipc("wallpaper", "set", move |args| {
+  let path = args.first().ok_or("missing path")?;
+  wallpaper.set(path.into());
+  Ok(format!("set {path}"))
+});
+```
+
+Remind the user to update their compositor keybinds from `qs ipc call <target> <fn>` to `crabshell ipc <target> <fn>`.
+
+## 6. `QtObject` theme singletons -> `const Style` or live `cx.json_file`
+
+- **Static theme (zero runtime cost, fastest):** put palette `Color`s and `const Style` values in `src/theme.rs`. Derive variants by chaining methods on base constants (`const WS_FOCUSED: Style = WS.background(SURFACE);`).
+- **Dynamic / hot-swappable theme (Matugen, Pywal, Wallust, JSON config):** define a `#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]` struct holding `Color`s and font names, load it with `cx.json_file(path, Theme::default())`, and read it inside `.style(move || ...)` closures using `Font::named(...)`. Changes on disk update live with zero rebuild.
+
+## 7. QML `Qt.rgba` / hex colors -> `Color`
+
+- `#1e1e2e` -> `Color::hex("#1e1e2e")` or `Color::rgb(0x1e, 0x1e, 0x2e)` (both `const fn`).
+- `#801e1e2e` (Qt `#AARRGGBB`) -> `Color::hex("#1e1e2e80")` or `Color::rgba(0x1e, 0x1e, 0x2e, 0x80)` (watch byte order: Qt puts alpha first in 8-digit hex; Crabshell puts alpha last in `#RRGGBBAA` and `Color::rgba(r, g, b, a)`).
+- `Color::parse(&str)` returns `Option<Color>` for runtime parsing.
+
+## 8. Shared state across outputs
+
+Create shared signals (`let open = cx.signal(false);`) and services (`let audio = cx.audio();`) in the root closure before `cx.per_output(...)`, then move those `Copy` handles into each output's closure. Keep per-output state (hover, local menus, output-filtered workspaces) inside `per_output`.

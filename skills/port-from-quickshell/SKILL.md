@@ -1,0 +1,83 @@
+---
+name: port-from-quickshell
+description: Port a Quickshell or Qt/QML desktop shell config to Crabshell. Use when migrating .qml shell configs, bars, popups, launchers, or lock screens to a Crabshell Rust crate.
+---
+
+# Port from Quickshell to Crabshell
+
+Port an existing Quickshell / Qt QML config into an idiomatic Crabshell Rust crate, verify it visually and at idle, and finish with a short before/after report.
+
+## Operating rules
+
+- **Ask instead of guessing.** When anything is unclear or blocked (compositor target, ambiguous QML/JS behavior, missing custom scripts or assets, whether to keep a live JSON theme vs static Rust styles, or how to handle an unsupported Qt feature), stop and ask the user before inventing behavior.
+- **No blind translation.** Replace QML `Process` shell-scraping and `Timer` polling with native Crabshell `cx.*` services wherever one exists. Idle must stay asleep.
+- **Keep docs as the source of truth.** Read [references/mapping.md](references/mapping.md) before mapping widgets, windows, or services. Read [references/patterns.md](references/patterns.md) when converting Qt anchors, `Repeater`/`ListView`, `Loader`/`LazyLoader`, `IpcHandler`, `Process`, or `QtObject` themes. Check `https://w0x7y.dev/crabshell/docs/` (or `docs/site/docs/` if inside the Crabshell repo) for exact method signatures.
+
+## Procedure
+
+### 1. Capture the "before" state and inventory the QML config
+
+1. Ask the user for the path to their Quickshell/Qt config directory, their target compositor (Sway, Hyprland, niri, labwc, or other), and a **before screenshot** of their current Qt/QML shell (bar, plus any popups/launchers they want matched). If their shell is currently running and they approve capturing it directly, save it (for example with `grim` to a scratch path) so you can compare against it at the end.
+2. Read the entry file (usually `shell.qml`) and every imported `.qml` / `.js` / theme file.
+3. Produce a short inventory before writing Rust:
+   - **Windows and layers:** bars, docks, popovers/drawers, launchers, OSDs, notification popups, lock screen, greeter, floating dialogs.
+   - **Services and data sources:** compositor workspaces/windows, audio/PipeWire, tray, notifications, MPRIS, network, Bluetooth, battery/power, brightness, weather, system stats, clipboard, files/folders, `Process` commands, Unix sockets, HTTP calls.
+   - **Theme and motion:** colors, fonts, spacing, radii, shadows, blur, animations, and any custom shaders (GLSL -> WGSL).
+   - **IPC and keybinds:** every `IpcHandler` target/function and global shortcut.
+   - **Gaps and questions:** list anything missing in Crabshell or ambiguous in the QML config. Ask the user to confirm how to handle every ambiguity or blocker before coding.
+
+**Done when:** Every `.qml` file is accounted for, the user has answered any open questions, and you have (or asked for) a before screenshot.
+
+### 2. Plan the Crabshell crate shape
+
+Decide these upfront with the user when non-obvious:
+
+- **Theme format:** static `const Style` values in `src/theme.rs`, or a live JSON file via `cx.json_file` + `Color` serde + `Font::named` if the user swaps themes without rebuilding.
+- **Renderer:** default CPU renderer (~20 MiB idle) for everything possible; opt into `features = ["gpu"]` only on specific windows that need `ShaderEffect`, heavy full-screen masks, or `WallPicker` (keep bars on CPU unless they run a shader).
+- **Module layout:** split `src/` cleanly by feature (for example `src/theme.rs`, `src/bar.rs`, `src/launcher.rs`, `src/osd.rs`, `src/lock.rs`) rather than dumping everything into `src/main.rs`.
+- **Native replacements:** note which `Process` / `Timer` blocks are replaced by `cx.sway()`, `cx.hyprland()`, `cx.niri()`, `cx.audio()`, `cx.tray()`, `cx.upower()`, `cx.network()`, `cx.bluetooth()`, `cx.mpris()`, `cx.notifications()`, `cx.brightness()`, `cx.system_stats()`, `cx.weather()`, `cx.clipboard()`, `cx.desktop_entries()`, or `cx.file_view()`.
+
+**Done when:** Target crate path, module list, theme strategy, and renderer choice are settled.
+
+### 3. Scaffold and port incrementally
+
+1. Create the crate (or back up an existing config first with `crabshell use` or ask the user where to write it):
+   ```sh
+   crabshell init --template <sway|hyprland|niri|minimal>
+   ```
+   Use `--path <crabshell-repo>` only if the user wants to build against a local Crabshell checkout.
+2. Port in this order, running `crabshell check` after each unit until it compiles cleanly with zero errors:
+   1. Theme tokens and shared styles (`src/theme.rs`).
+   2. Primary bar (`cx.per_output(...)` + `PanelWindow`).
+   3. Popovers, drawers, and launcher (`cx.popover`, `cx.popover_group`, `cx.ipc_toggle`, `cx.lazy_window`).
+   4. OSDs, notifications, lock screen, or greeter (`cx.session_lock`, `cx.pam`, `cx.greetd`, `cx.polkit_agent`).
+3. Keep Crabshell's invariants intact while porting:
+   - Use `Signal` (`Copy` handle) and reactive closures; never rebuild whole widget subtrees when a single property changes.
+   - Use `children_keyed` for dynamic lists (and `ListView` / `GridView` for long scrollable lists).
+   - Wrap panel-only polls (`cx.system_stats`, `cx.interval`, `cx.process`) inside `cx.popover`, `cx.lazy_window`, or `.child_when(...)` so nothing ticks while closed.
+   - Track every feature that needed a workaround or could not be ported.
+
+**Done when:** `crabshell check` passes cleanly and every planned window/module is implemented.
+
+### 4. Capture the "after" screenshots and measure idle cost
+
+1. Render screenshots of the ported shell with `crabshell preview`:
+   ```sh
+   crabshell preview <config-dir> --size 1920x1080 --output after-bar.png \
+     --ipc <target> <fn> ...
+   ```
+   Pass one `--ipc` per interactive panel/drawer/launcher you want captured (`after-bar-1.png`, `after-bar-2.png`, ...). Note that `preview` runs in a private headless Sway/labwc session without audio or system D-Bus, so live audio/network/Hyprland widgets show empty there. If the user needs a full live screenshot (e.g. on Hyprland with live audio/tray/blur), ask them to test with `crabshell run` and take a live screenshot.
+2. Inspect the saved PNGs against the before screenshot and fix visual mismatches (alignment, padding, font size, colors, spacing, clipping).
+3. Run `crabshell measure <config-dir>` (if Sway or labwc is installed) to verify first-frame latency, resident memory, and idle wakeups. Fix any unexpected wakeups caused by leftover timers or polls.
+
+**Done when:** After screenshots match the user's layout/styling as closely as possible (or gaps are noted) and `crabshell measure` shows no stray idle wakeups.
+
+### 5. Deliver the final porting report
+
+Keep the final reply short and concrete, covering these five items:
+
+1. **Before (Qt/QML) vs After (Crabshell) photos:** show or link the before and after screenshot paths (note any preview-environment differences such as empty D-Bus/audio in headless preview).
+2. **What ported and where it lives:** crate path, module breakdown, and any `crabshell measure` numbers (first frame, idle wakeups, RSS).
+3. **Compositor setup needed:** exact lines the user must add for `crabshell ipc` keybinds, Hyprland `no_anim` layer rule, or `crabshell setup lock` / `crabshell setup greeter`.
+4. **Missing features and blockers:** every QML/Qt feature, widget, service, shader, or compositor behavior that Crabshell could not reproduce or required a workaround for, stated plainly.
+5. **Issue suggestion:** if any missing features or blockers came up, explicitly suggest opening an issue at `https://github.com/w0x7y/crabshell/issues/new` with the original QML snippet and what Crabshell lacked so the maintainers can prioritize it.
