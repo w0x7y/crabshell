@@ -140,7 +140,7 @@ impl Template {
 
 /// The placeholder dependency line in the template manifest, replaced by
 /// `FROM_CRATES_IO` (or a local path with `--path`) during `crabshell init`.
-const TEMPLATE_DEP: &str = "crabshell = \"0.x\"";
+const TEMPLATE_DEP: &str = "crabshell = \"1.x\"";
 
 /// The crates.io dependency line `crabshell init` writes for this release.
 const FROM_CRATES_IO: &str = concat!(

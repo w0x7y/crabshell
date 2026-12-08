@@ -268,18 +268,19 @@
             <li>
               Updating <code>crabshell-cli</code> never auto-upgrades your
               shell's <code>crabshell</code> library; your config crate waits
-              until you edit <code>~/.config/crabshell/Cargo.toml</code> (or run
-              <code>cargo update</code> and reload for patches).
+              until you run <code>cargo update</code> (for compatible
+              <code>1.x</code> releases) or edit
+              <code>~/.config/crabshell/Cargo.toml</code> (for major releases).
             </li>
             <li>
-              Before 1.0, Cargo treats every <code>0.x</code> minor release as
-              breaking so an update can't silently break your shell. Read the
-              release's breaking changes in
+              Cargo never crosses major versions automatically, so a breaking
+              release can't silently break your shell. Read the release's
+              breaking changes in
               <a
                 href="https://github.com/w0x7y/crabshell/blob/main/CHANGELOG.md"
                 >the changelog</a
               >
-              before bumping <code>Cargo.toml</code>, and see
+              before bumping major versions in <code>Cargo.toml</code>, and see
               <a href="install.html#update">Update or remove it</a>.
             </li>
           </ul>

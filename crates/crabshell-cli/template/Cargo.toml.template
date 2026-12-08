@@ -4,4 +4,4 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "0.x"
+crabshell = "1.x"

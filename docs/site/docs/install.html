@@ -268,17 +268,18 @@ $ cargo update --manifest-path ~/.config/crabshell/Cargo.toml</code></pre>
               <code>Cargo.lock</code>, so it does not upgrade automatically.
             </li>
             <li>
-              For patch updates, run <code>cargo update</code> and edit
-              <code>Cargo.toml</code> or restart <code>crabshell run</code> (the
-              watcher tracks <code>Cargo.toml</code> and <code>src/</code>, not
+              For compatible <code>1.x</code> updates, run
+              <code>cargo update</code> and edit <code>Cargo.toml</code> or
+              restart <code>crabshell run</code> (the watcher tracks
+              <code>Cargo.toml</code> and <code>src/</code>, not
               <code>Cargo.lock</code>).
             </li>
             <li>
-              For minor releases, edit
-              <code>~/.config/crabshell/Cargo.toml</code> yourself. Before 1.0,
-              Cargo treats every <code>0.x</code> bump as breaking so an update
-              never silently breaks your shell. Check each release's breaking
-              changes in
+              For major releases (or upgrading from <code>0.x</code>), edit
+              <code>~/.config/crabshell/Cargo.toml</code> yourself. Cargo never
+              crosses major versions automatically, so a breaking release can't
+              silently break your shell. Check each release's breaking changes
+              in
               <a
                 href="https://github.com/w0x7y/crabshell/blob/main/CHANGELOG.md"
                 >the changelog</a

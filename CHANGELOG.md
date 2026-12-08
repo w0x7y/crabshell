@@ -2,7 +2,20 @@
 
 Breaking changes and notable fixes between Crabshell releases.
 
-Before 1.0, Cargo treats every `0.x` minor release as breaking, so your config's `Cargo.toml` stays on its minor series until you bump it. Check the entries below before upgrading.
+From 1.0.0 onward, Crabshell follows SemVer: `1.x` minor and patch releases stay backwards-compatible, and Cargo keeps your config's `Cargo.toml` on the `1.x` line until you choose to bump to a new major version. Check the entries below before crossing a major release (or upgrading from `0.x`).
+
+## 1.0.0
+
+### Breaking changes
+
+- Extensible public config, info, and service structs are now `#[non_exhaustive]`: `Style`, `Font`, `Transition`, `Spring`, `ImageFilters`, `IconPixels`, `CaptureFrame`, `TextMetrics`, `OutputInfo`, `Toplevel`, `WindowInfo`, `SystemStats`, `GpuStats`, `SystemInfo`, `DesktopEntry`, `HyprlandToplevel`, `HyprlandKeyboardLayouts`, `SavedConnection`, and `ActiveConnection`. Construct style and config structs with their builders (`Style::new()`, `Font::new()`, `Transition::new()`, `Spring::new()`, `ImageFilters::new()`, `IconPixels::new()`, `CaptureFrame::new()`) instead of struct literals. `Toplevel`, `HyprlandToplevel`, and `FloatingConfig` now derive `Default`.
+- User-facing public enums across `crabshell-ui`, `crabshell-wayland`, `crabshell-services`, and `crabshell` (such as `Key`, `Easing`, `IconSource`, `CaptureSource`, `Condition`, `Units`, `PairingKind`, `PamResult`, `ConnectionFailReason`, `BatteryState`, `PowerProfile`, `ClipboardContent`, `Event`, and `Error`) are now `#[non_exhaustive]`, so `match` expressions outside their defining crate need a wildcard arm.
+
+### Changes
+
+- External crate dependencies now use caret requirements (`"x.y.z"`) instead of exact `=x.y.z` pins, avoiding Cargo resolution conflicts in user configs and letting configs pick up upstream patch updates with `cargo update`.
+- `crabshell` now supports `--version`, `-V`, and `crabshell version`.
+- Added `SECURITY.md`, GitHub issue templates, `--features gpu` and base desktop checks in CI, and split release notes into `CHANGELOG.md` and per-crate settled rules into `docs/crates/`.
 
 ## 0.16
 

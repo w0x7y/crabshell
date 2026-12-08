@@ -26,8 +26,8 @@ pass `--template hyprland`, `--template niri` or `--template minimal` to `init` 
 > **updating crabshell?**
 >
 > - installing a newer `crabshell-cli` does not auto-upgrade your shell config: your config is its own rust crate whose `Cargo.lock` pins the library version.
-> - for patch updates, run `cargo update` in `~/.config/crabshell` and edit `Cargo.toml` or restart `crabshell run` (the watcher tracks `Cargo.toml` and `src/`, not `Cargo.lock`).
-> - for minor updates, edit the version in `~/.config/crabshell/Cargo.toml` yourself. before 1.0, cargo treats every `0.x` bump as breaking so a release never silently breaks your desktop shell. see [the update guide](https://w0x7y.dev/crabshell/docs/install.html#update).
+> - for compatible `1.x` updates, run `cargo update` in `~/.config/crabshell` and edit `Cargo.toml` or restart `crabshell run` (the watcher tracks `Cargo.toml` and `src/`, not `Cargo.lock`).
+> - for major updates, edit the version in `~/.config/crabshell/Cargo.toml` yourself after checking [CHANGELOG.md](CHANGELOG.md), so a breaking release never silently breaks your desktop shell. see [the update guide](https://w0x7y.dev/crabshell/docs/install.html#update).
 
 ### base desktops
 

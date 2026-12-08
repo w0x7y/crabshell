@@ -264,8 +264,7 @@
               edit <code>Cargo.toml</code> or reload.
             </li>
             <li>
-              Before 1.0, Cargo treats every <code>0.x</code> release as
-              breaking and won't cross minor versions automatically, so a new
+              Cargo never crosses major versions automatically, so a breaking
               release never silently breaks your running shell. See
               <a href="install.html#update">Update or remove it</a>.
             </li>
@@ -638,7 +637,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "0.x"  # set to the current minor version by crabshell init</code></pre>
+crabshell = "1.x"  # set to the current release version by crabshell init</code></pre>
         <p>
           It holds no profile. <code>run</code>, <code>check</code>,
           <code>preview</code> and <code>measure</code> build with cargo's dev

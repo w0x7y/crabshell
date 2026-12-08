@@ -233,14 +233,14 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
         <h2 id="versions">Versions</h2>
         <p>
           These pages track the latest release on
-          <a href="https://crates.io/crates/crabshell">crates.io</a>. Before
-          1.0, a new <code>0.x</code> minor version can change the API, and
+          <a href="https://crates.io/crates/crabshell">crates.io</a>. From 1.0
+          onward, <code>1.x</code> releases stay backwards-compatible, and
           <a href="https://github.com/w0x7y/crabshell/blob/main/CHANGELOG.md"
             >the changelog</a
           >
-          lists each release's breaking changes. The
-          <code>crabshell = "..."</code> line in your
-          <code>Cargo.toml</code> keeps you on that minor version until you
+          lists breaking changes across major versions (and older
+          <code>0.x</code> releases). The <code>crabshell = "..."</code> line in
+          your <code>Cargo.toml</code> keeps you on that major version until you
           change it. <a href="https://docs.rs/crabshell">docs.rs</a> has
           reference docs for every public item.
         </p>
