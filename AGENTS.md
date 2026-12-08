@@ -2,7 +2,7 @@
 
 Crabshell is a full Rust replacement for Quickshell: every feature Quickshell has, Crabshell gets. A user's whole desktop shell is a Rust crate. The first milestone, v0.1, is a bar for Sway and other wlroots compositors, a checkpoint that proves the approach; the design doc's "Beyond v0.1" phases bring the rest, from notifications and lock screens to Hyprland. Don't design anything as if a bar were the whole scope.
 
-The spec is the design doc, [docs/design.md](docs/design.md). Before changing a crate, read the doc's Overview, "Writing a config", and that crate's section with its "Rules settled while building …" list. When the doc and the code disagree, stop and ask.
+The spec is the design doc, [docs/design.md](docs/design.md). Before changing a crate, read the doc's Overview, "Writing a config", that crate's section, and its settled rules in `docs/crates/<crate>.md` (except `crabshell-reactive`, whose rules stay in `docs/design.md`). When the doc and the code disagree, stop and ask.
 
 ## What we never compromise on
 
@@ -36,7 +36,7 @@ User code (bindings, effects, event handlers, `per_output` builders, listeners) 
 
 I'm new to Rust and review every change through agents, so make your work reviewable: one crate per task, about 500 changed lines per commit, and a plain-words reason for each Rust choice in your report (`Rc` or `Arc`, a lifetime, `Box<dyn Trait>` or generics). Build the smallest thing that fully does the job; _yagni_ beats architecture that only looks impressive. Say in the report what I must check by hand on a real screen. Don't add a widget, service or option the design doc doesn't list; propose it in your report instead.
 
-Breaking changes are free until I say otherwise: Crabshell has no users to protect yet. When an API, a name or a saved format changes, change it outright in the same commit, update every example, test, template, doc and site page that used it, and list the break under the release's "Breaking changes" in `docs/design.md`. The old form is gone: no deprecated alias, compatibility shim, migration reader or fallback kept for old configs or old files.
+Breaking changes are free until I say otherwise: Crabshell has no users to protect yet. When an API, a name or a saved format changes, change it outright in the same commit, update every example, test, template, doc and site page that used it, and list the break under the release's "Breaking changes" in `CHANGELOG.md`. The old form is gone: no deprecated alias, compatibility shim, migration reader or fallback kept for old configs or old files.
 
 Configs show what Crabshell is missing. When you write or change a config (an example, a template, a showcase or my own) and it needs a workaround a person writing their own config wouldn't think of or would give up on, stop and ask me before going further. That covers dozens of lines for a simple effect, a timer that dodges an ordering problem, parsing another program's output, assets prepared by hand, or copying the same helper into several configs. Propose the Crabshell option or component that would replace it: the API, what it removes and the rough size. Build it only after I approve; until then, keep the workaround and mark it with a `shortcut:` comment.
 
@@ -65,7 +65,7 @@ The most common defect here is a change that works where you tested it and break
 - **Owners.** Everything a change creates is disposed with its owner, and `Runtime::node_count()` returns to where it started.
 - **Damage.** Only the changed area repaints, a buffer that missed frames catches up, and more than half dirty repaints whole.
 - **Outside data.** Icons, theme files, tray pixmaps, D-Bus replies, IPC JSON and compositor events come from other programs. Log and skip bad input, and keep to the size caps and refusals in render's settled rules.
-- **Docs.** A rule settled during the work belongs in that crate's "Rules settled" list.
+- **Docs.** A rule settled during the work belongs in `docs/crates/<crate>.md` (or `docs/design.md` for `crabshell-reactive`).
 
 ## Verifying
 
@@ -101,7 +101,7 @@ Everything is indented with 2 spaces, the maintainer's editor settings. Format e
 
 ## Documentation
 
-- The design doc holds the decisions and settled rules. Put proposed doc changes in your report, and edit `docs/design.md` only when asked.
+- The design doc (`docs/design.md`) and `docs/crates/*.md` hold the decisions and settled rules; `CHANGELOG.md` holds breaking changes and fixes. Put proposed doc changes in your report, and edit `docs/design.md` or `docs/crates/*.md` only when asked.
 - A code comment says why, in one line, when the code can't.
 - `README.md` uses the maintainer's lowercase style. Match it when you edit.
 
