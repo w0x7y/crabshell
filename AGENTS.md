@@ -128,7 +128,7 @@ Everything runs on one thread: a calloop loop dispatches ready sources, runs `ru
 
 - Every crate root has `#![forbid(unsafe_code)]`, a new crate's too, and tests and examples stay free of `unsafe`. If a task seems to need it, stop and explain why. The one accepted exception: the Hyprland protocol bindings `wayland-scanner` generates in crabshell-wayland hold `unsafe` that the lint doesn't see, as `wayland-protocols`' own do.
 - `expect` is for internal invariants, with a message naming the invariant.
-- Dependencies come from the doc's crate table, pinned once as `=x.y.z` under `[workspace.dependencies]`, and licensed MIT, Apache-2.0, BSD, ISC, Zlib or Unicode. That's why the icon theme lookup is in-house: `freedesktop-icons` pulls in an MPL-2.0 crate.
+- Dependencies come from the doc's crate table, declared once under `[workspace.dependencies]` with caret requirements (`"x.y.z"`) for external crates (`Cargo.lock` pins CI and binary builds) and exact `=x.y.z` pins only for sibling `crabshell-*` crates, and licensed MIT, Apache-2.0, BSD, ISC, Zlib or Unicode. That's why the icon theme lookup is in-house: `freedesktop-icons` pulls in an MPL-2.0 crate.
 - Work from specs: the Wayland protocol XML, the freedesktop specs, sway-ipc(7) and the PulseAudio docs. Quickshell is LGPL-3.0, so its source stays unread.
 - One thread means `Rc` and `RefCell`.
 - Children are `Box<dyn Widget>`. Deeply nested `impl Widget` types slow compiles, and compile time is reload time.

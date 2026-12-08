@@ -684,7 +684,7 @@ One Cargo workspace with seven crates. Each crate owns one area, so an agent can
 
 ### Dependency policy
 
-- Pin every external version once, in the workspace `Cargo.toml` under `[workspace.dependencies]`.
+- Declare every external version once in the workspace `Cargo.toml` under `[workspace.dependencies]` using caret requirements (`"x.y.z"`), so published crates don't block downstream Cargo resolution or patch updates while `Cargo.lock` pins CI and binary builds. Keep exact `=x.y.z` pins only between sibling `crabshell-*` workspace crates.
 - `frus-cosmic-text` 0.6.0 (MIT or Apache-2.0) adds variable axes across shaping and glyph caches while keeping the `cosmic_text` library name. The frozen Phase 0 spike still uses upstream cosmic-text 0.19.
 - Add a crate only when it saves more than about 200 lines or implements a protocol or file format. Add it to the table above first.
 - `nix` 0.31.3 (MIT), with only its `user` feature, looks users up by uid through NSS with a safe `getpwuid_r`, and is the version calloop already uses. `wayland-server` (MIT) builds the fake compositor the wayland and `crabshell` tests run against, and is a dev-dependency only.
