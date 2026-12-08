@@ -122,7 +122,7 @@ Everything runs on one thread: a calloop loop dispatches ready sources, runs `ru
 - `crates/crabshell-services`: what configs read from other programs, from Sway, Hyprland, niri, the tray, audio and PipeWire's graph to D-Bus services, logind, the screen reader's AT-SPI, HTTP and the weather through curl, system info, processes, files, folders, sockets, PAM, greetd and polkit, with a fake daemon for tests in `testing.rs`.
 - `crates/crabshell`: `run`, `Shell`, `ShellExt`, the prelude and the examples. Its headless tests, goldens and exit-code tests are in `tests/`.
 - `crates/crabshell-cli`: the `crabshell` command (`init`, `check`, `ipc`, `use`, `preview`, and `run` with the supervisor) and the compositor config templates in `template/`, whose default (`sway`) must match the design doc's "Writing a config".
-- `spike/` and `baseline/`: the frozen Phase 0 prototype, the Quickshell bar it was measured against, and `baseline/harness.py`, which measured both.
+- `baseline/`: the Quickshell bar Crabshell was measured against in Phase 0, and `baseline/harness.py`, which measured it.
 
 ## Taste
 

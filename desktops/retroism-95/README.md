@@ -2,7 +2,7 @@
 
 ![Retroism 95 preview](../../docs/site/img/desktop-retroism-95.jpg)
 
-Late-1990s beveled desktop shell for Hyprland, built on Crabshell 0.16.2.
+Late-1990s beveled desktop shell for Hyprland, built on Crabshell.
 
 Retroism 95 brings beveled frames, navy title bars, a top taskbar with a cascading Start menu, desktop shortcuts, real draggable floating dialogs (`Your Computer`, `Settings`, `Control Panel`), four color schemes (`Silver`, `Platinum`, `Cherry`, `Sand`), classic teal or pixel-lake wallpaper, notification balloons and message center, tray popup with calendar/weather/media/meters, Run dialog with inline calculator and clipboard history, Alt+Tab task switcher, PAM lock screen, and polkit and Bluetooth pairing dialogs.
 

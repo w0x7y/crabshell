@@ -2,7 +2,7 @@
 
 ![Notch Island preview](../../docs/site/img/desktop-notch-island.jpg)
 
-Dynamic Island-style single-notch desktop shell for Hyprland, built on Crabshell 0.16.2.
+Dynamic Island-style single-notch desktop shell for Hyprland, built on Crabshell.
 
 Notch Island pairs rounded screen corners with a single black pill anchored to the top edge of the primary monitor. Every surface springs out of that same island: launcher with inline calculator and clipboard history, media player with audio spectrum, quick controls (Wi-Fi, Bluetooth, Sound, power profiles, screenshots), notifications, calendar with weather and system meters, status/tray tab, wallpaper row, power menu, live Alt+Tab window switcher, polkit/Bluetooth pairing prompts, OSD, and notification toasts.
 

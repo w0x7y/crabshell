@@ -2,7 +2,7 @@
 
 ![Zenities Pixel preview](../../docs/site/img/desktop-zenities-pixel.jpg)
 
-Stepped-motion pixel-art desktop shell for Hyprland, built on Crabshell 0.16.2.
+Stepped-motion pixel-art desktop shell for Hyprland, built on Crabshell.
 
 Zenities Pixel combines Departure Mono at crisp 2x scaling, custom 7 x 7 bitmap icons, six pixel-art wallpapers with a pixelate transition, and stepped 4-frame motion (`Easing::Steps(4)`). Every panel drops cleanly from the 45 px top bar: launcher with inline calculator, control center with Networks/Devices/Mixer drawers, system info, music player with block equalizer, calendar, dashboard with weather, clipboard history, notification center and popups, wallpaper picker, live Alt+Tab window switcher, OSD, PAM lock screen, and polkit and Bluetooth pairing dialogs.
 

@@ -1,6 +1,6 @@
 # Base desktops
 
-Six complete, ready-to-run Hyprland desktop shells you can copy into `~/.config/crabshell`, run as-is, or customize as a starting point. All six target Crabshell 0.16.2 and share the same IPC keybind interface so you can swap between them without changing your Hyprland binds.
+Six complete, ready-to-run Hyprland desktop shells you can copy into `~/.config/crabshell`, run as-is, or customize as a starting point. All six share the same IPC keybind interface so you can swap between them without changing your Hyprland binds.
 
 | Desktop                           | Look and layout                                                                               | Renderer                   | Notable details                                                                                         |
 | --------------------------------- | --------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------- |

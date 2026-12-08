@@ -2,7 +2,7 @@
 
 ![Glyph Dots preview](../../docs/site/img/desktop-glyph-dots.jpg)
 
-Nothing OS-inspired pure-black dot-matrix desktop shell for Hyprland, built on Crabshell 0.16.2.
+Nothing OS-inspired pure-black dot-matrix desktop shell for Hyprland, built on Crabshell.
 
 Glyph Dots keeps the resting desktop minimal: a pre-dotted monochrome wallpaper and a 52 px top bar. Everything else slides in on demand: a left panel with a 27 x 7 animated dot-matrix clock, weather, date, GPU ring, halftone media player, and live CPU/network graphs; a multi-mode launcher (`APPS`, `RUN`, `WINDOWS`, `CALC`, `CLIP`); quick settings with Network/Bluetooth/Sound drawers; notification popups and center; calendar; wallpaper carousel; live Alt+Tab window switcher; PAM lock screen; and polkit and Bluetooth pairing dialogs.
 

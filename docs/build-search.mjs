@@ -1,14 +1,14 @@
-// Writes search.js, the index the site's search reads, and checks every
+// Writes site/search.js, the index the site's search reads, and checks every
 // link between the pages. Run it after editing a page:
 //
-//   node docs/site/build-search.mjs
+//   node docs/build-search.mjs
 //
 // It exits with 1 and names each link that leads nowhere.
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = dirname(fileURLToPath(import.meta.url));
+const root = join(dirname(fileURLToPath(import.meta.url)), "site");
 const pages = readdirSync(root, { recursive: true })
   .filter((file) => file.endsWith(".html"))
   .map((file) => file.split("\\").join("/"))

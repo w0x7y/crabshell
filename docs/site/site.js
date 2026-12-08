@@ -511,7 +511,7 @@
     if (!found.length) {
       results.after(
         el(
-          `<p class="empty">${words.length ? "Nothing matches. Try a method name, such as per_output." : "The index didn't load. Run node build-search.mjs in docs/site."}</p>`,
+          `<p class="empty">${words.length ? "Nothing matches. Try a method name, such as per_output." : "The index didn't load. Run node docs/build-search.mjs."}</p>`,
         ),
       );
     }

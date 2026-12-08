@@ -2,7 +2,7 @@
 
 ![Caelestia Ink preview](../../docs/site/img/desktop-caelestia-ink.jpg)
 
-Light "ink on paper" desktop shell for Hyprland, built on Crabshell 0.16.2.
+Light "ink on paper" desktop shell for Hyprland, built on Crabshell.
 
 Caelestia Ink draws a 60 px left bar and a 6 px paper frame around the primary monitor, with every drawer growing out of the paper edge using concave fillets. It includes six bundled ink-wash wallpapers, a tabbed Dashboard / Media / Performance drawer, bottom launcher with inline calculator and clipboard history, control center, notification center and popups, volume/brightness OSD, Alt+Tab live window switcher, wallpaper carousel, session menu, PAM lock screen, and polkit and Bluetooth pairing dialogs.
 

@@ -2,7 +2,7 @@
 
 ![Rime preview](../../docs/site/img/desktop-rime.jpg)
 
-Frosted-glass floating islands desktop shell for Hyprland, built on Crabshell 0.16.2.
+Frosted-glass floating islands desktop shell for Hyprland, built on Crabshell.
 
 Rime places compact floating islands along the top of every monitor (workspaces, active window, clock, media, tray, audio, battery) and opens translucent dropdown panels for the dashboard, control center, launcher (apps, inline calculator, CSS color preview, clipboard history), notification center, slanted wallpaper picker (`WallPicker`), Alt+Tab live window switcher, OSD, polkit/Bluetooth agents, and PAM lock screen.
 
