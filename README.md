@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/site/logo.svg" width="400" alt="the crabshell logo, a pixel hermit crab out of its shell"></p>
+<p align="center"><img src="docs/site/logo.svg" width="350" alt="the crabshell logo, a pixel hermit crab out of its shell"></p>
 
 # crabshell
 
