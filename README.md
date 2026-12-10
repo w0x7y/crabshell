@@ -87,6 +87,20 @@ every widget property takes a value or a closure, and only what changed repaints
 ~ gradients, shadows, masks, canvas, image filters, custom wgsl shaders, spring and keyframe animations, wallpaper crossfades and live json themes\
 ~ ~20 MiB cpu renderer by default, plus an opt-in gpu backend (`--features gpu`) per window
 
+### contributing
+
+cargo keeps debug and release builds, test binaries, and incremental compiler data in `target/`. changing features or toolchains can leave several builds of the same dependencies there. each checkout or worktree can have its own copy.
+
+run `du -sh target` from the repo root to check its size. point `du` at your configured target directory if you moved it. stop any builds using that directory, then use `cargo clean --dry-run` to see what would go and `cargo clean` to reclaim the space. `cargo clean --release` clears just the release build. cargo rebuilds what it needs next time. see the [cargo clean docs](https://doc.rust-lang.org/cargo/commands/cargo-clean.html).
+
+for an automatic heads-up, run this from the repo root in a weekly dev job. it warns at 20 GiB and leaves cleanup for when you can afford a rebuild.
+
+```sh
+if [ -d target ]; then
+  du -sm target | awk '$1 >= 20480 { printf "Crabshell target/ uses %s MiB. Try cargo clean --dry-run.\n", $1 > "/dev/stderr" }'
+fi
+```
+
 ### more
 
 ~ [docs](https://w0x7y.dev/crabshell/) - full guides and api reference\
