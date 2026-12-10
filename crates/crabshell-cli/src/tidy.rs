@@ -71,6 +71,60 @@ pub(crate) fn tidy(target: &Path, kind: Kind, used: &[PathBuf]) {
   }
 }
 
+/// Reports how much space the target uses after a build or check.
+pub(crate) fn warn_if_large(target: &Path) {
+  const MIB: u64 = 1 << 20;
+  const DEFAULT_LIMIT: u64 = 10 * 1024;
+  const SETTING: &str = "CRABSHELL_CACHE_WARN_MIB";
+
+  let limit = match std::env::var_os(SETTING) {
+    None => DEFAULT_LIMIT,
+    Some(value) => match value.to_str().and_then(|text| text.parse::<u64>().ok()) {
+      Some(limit) => limit,
+      None => {
+        log(&format!(
+          "warning: {SETTING} takes a whole number in MiB, using {DEFAULT_LIMIT}"
+        ));
+        DEFAULT_LIMIT
+      }
+    },
+  };
+  if limit == 0 {
+    return;
+  }
+  let Ok(directory) = target.canonicalize() else {
+    return;
+  };
+  let bytes = allocated_bytes(&directory, &mut HashSet::new());
+  if bytes > limit.saturating_mul(MIB) {
+    log(&format!(
+      "warning: build cache {} uses {} MiB, above the {limit} MiB limit ({SETTING})",
+      target.display(),
+      bytes.div_ceil(MIB)
+    ));
+  }
+}
+
+fn allocated_bytes(path: &Path, links: &mut HashSet<(u64, u64)>) -> u64 {
+  let Ok(data) = path.symlink_metadata() else {
+    return 0;
+  };
+  // Cargo gives one artifact multiple names, so count its blocks once.
+  if !data.is_dir() && data.nlink() > 1 && !links.insert((data.dev(), data.ino())) {
+    return 0;
+  }
+  let bytes = data.blocks() * 512;
+  if data.is_dir() {
+    bytes
+      + entries(path)
+        .iter()
+        .map(|entry| allocated_bytes(&entry.path(), links))
+        .sum::<u64>()
+  } else {
+    bytes
+  }
+}
+
 /// The profile directory, such as `target/debug`, that the build's
 /// `deps` or `build` directory is in.
 fn profile_dir(target: &Path, used: &[PathBuf]) -> Option<PathBuf> {

@@ -530,6 +530,7 @@ fn check() -> Result<ExitCode, String> {
     let used = build::read(&String::from_utf8_lossy(&output.stdout)).used;
     tidy::tidy(&target, tidy::Kind::Check, &used);
   }
+  tidy::warn_if_large(&target);
   Ok(match status.code() {
     Some(0) => ExitCode::SUCCESS,
     Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),

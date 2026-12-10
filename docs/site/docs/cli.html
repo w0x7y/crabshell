@@ -570,6 +570,15 @@ journalctl --user -u crabshell -f</code></pre>
               </td>
             </tr>
             <tr>
+              <td><code>CRABSHELL_CACHE_WARN_MIB</code></td>
+              <td>
+                After a build or check, Crabshell warns on stderr if the target
+                directory it used exceeds this size in MiB. The default is 10240
+                (10 GiB). Set it to <code>0</code> to turn off the warning. The
+                threshold only controls the warning.
+              </td>
+            </tr>
+            <tr>
               <td><code>CARGO</code></td>
               <td>
                 The cargo that <code>run</code> and <code>check</code> call,
