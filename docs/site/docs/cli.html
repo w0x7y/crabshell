@@ -110,6 +110,13 @@
               <td>Lists the backups, oldest first.</td>
             </tr>
             <tr>
+              <td><code>crabshell cleanup [--prune]</code></td>
+              <td>
+                Shows backup sizes. With <code>--prune</code>, deletes all but
+                the newest backup.
+              </td>
+            </tr>
+            <tr>
               <td>
                 <code
                   >crabshell preview [DIR] [--output PATH] [--size WxH] [--scale
@@ -317,6 +324,12 @@ $ crabshell use --restore</code></pre>
           This is also the fastest way to install or try any of the six
           <a href="desktops.html">base desktops</a> under
           <code>desktops/</code>.
+        </p>
+        <p>
+          Run <code>crabshell cleanup</code> to see each backup's size in bytes.
+          Run <code>crabshell cleanup --prune</code> to delete the older backups
+          and keep the one <code>crabshell use --restore</code> would restore.
+          Copy any older backup you still want before pruning.
         </p>
         <p>
           <code>target/</code> and <code>.git/</code> stay where they are.

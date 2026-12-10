@@ -42,6 +42,7 @@ commands:
                      `crabshell run` to reload it
   use --restore      put the newest backup back the same way
   use --list         list the backups, oldest first
+  cleanup [--prune]  show backup sizes, or remove older backups and keep the newest
   preview [DIR] [--output PATH] [--size WxH] [--scale S]
           [--ipc TARGET FN [ARGS...]]...
                      build the config (or the one at DIR), run it in a
@@ -162,6 +163,9 @@ enum Task {
   Run,
   Ipc(ipc::Ask),
   Use(switch::Use),
+  Cleanup {
+    prune: bool,
+  },
   Preview(preview::Ask),
   Measure(measure::Ask),
   Setup(setup::Setup),
@@ -191,6 +195,7 @@ fn main() -> ExitCode {
     Task::Run => run(),
     Task::Ipc(ask) => ipc::run(&ask),
     Task::Use(what) => use_config(&what),
+    Task::Cleanup { prune } => backups_dir().and_then(|backups| switch::cleanup(&backups, prune)),
     Task::Preview(ask) => show_preview(&ask),
     Task::Measure(ask) => measure_config(&ask),
     Task::Setup(what) => set_up(&what),
@@ -224,6 +229,8 @@ fn parse(args: &[String]) -> Result<Task, String> {
     ["use", "--restore"] => Ok(Task::Use(switch::Use::Restore)),
     ["use", "--list"] => Ok(Task::Use(switch::Use::List)),
     ["use", dir] if !dir.starts_with('-') => Ok(Task::Use(switch::Use::Dir(PathBuf::from(dir)))),
+    ["cleanup"] => Ok(Task::Cleanup { prune: false }),
+    ["cleanup", "--prune"] => Ok(Task::Cleanup { prune: true }),
     ["preview", rest @ ..] => parse_preview(rest, args),
     ["measure", rest @ ..] => parse_measure(rest, args),
     ["setup", "lock"] => Ok(Task::Setup(setup::Setup::Lock)),

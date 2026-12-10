@@ -5,6 +5,7 @@
 //! pick them up. It tells `use` over its control socket how that went.
 
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
@@ -43,9 +44,14 @@ const ANSWER: Duration = Duration::from_secs(30);
 const LIMIT: Duration = Duration::from_secs(20 * 60);
 
 pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode, String> {
+  let mut lock = if matches!(what, Use::List) {
+    None
+  } else {
+    lock_backups(backups)?
+  };
   let source = match what {
     Use::List => {
-      let all = list(backups);
+      let all = list(backups)?;
       if all.is_empty() {
         crate::log(&format!("there are no backups in {}", backups.display()));
       }
@@ -55,7 +61,7 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
       return Ok(ExitCode::SUCCESS);
     }
     // Taken before the backup below, which would be the newest.
-    Use::Restore => list(backups)
+    Use::Restore => list(backups)?
       .pop()
       .ok_or_else(|| format!("there are no backups in {}", backups.display()))?,
     Use::Dir(dir) => dir.clone(),
@@ -87,6 +93,14 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
     }
     true => None,
   };
+  if lock.is_none() && config.is_dir() {
+    std::fs::DirBuilder::new()
+      .recursive(true)
+      .mode(0o700)
+      .create(backups)
+      .map_err(|error| format!("can't create {}: {error}", backups.display()))?;
+    lock = lock_backups(backups)?;
+  }
   let backup = back_up(config, backups)?;
   let saved = match &backup {
     Some(backup) => format!("; the config you had is in {}", backup.display()),
@@ -102,6 +116,7 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
     };
     format!("can't put {} in place: {error}{back}", source.display())
   })?;
+  drop(lock);
   let Some((pid, stream)) = supervisor else {
     crate::log(&format!("switched to {}{saved}", source.display()));
     crate::log("no `crabshell run` is running, so the next one builds it");
@@ -120,6 +135,60 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
   Ok(ExitCode::SUCCESS)
 }
 
+pub(crate) fn cleanup(backups: &Path, prune: bool) -> Result<ExitCode, String> {
+  let lock = if prune {
+    if backups.is_symlink() {
+      return Err(format!("{} is a symlink", backups.display()));
+    }
+    lock_backups(backups)?
+  } else {
+    None
+  };
+  let all = if prune && lock.is_none() {
+    Vec::new()
+  } else {
+    list(backups)?
+  };
+  let Some((latest, older)) = all.split_last() else {
+    crate::log(&format!("there are no backups in {}", backups.display()));
+    return Ok(ExitCode::SUCCESS);
+  };
+  for backup in older {
+    println!("{} bytes\t{}", crate::tidy::size(backup), backup.display());
+  }
+  println!(
+    "{} bytes\t{} (kept)",
+    crate::tidy::size(latest),
+    latest.display()
+  );
+  if prune {
+    for backup in older {
+      std::fs::remove_dir_all(backup)
+        .map_err(|error| format!("can't remove {}: {error}", backup.display()))?;
+    }
+    crate::log(&format!("removed {} older backups", older.len()));
+  }
+  Ok(ExitCode::SUCCESS)
+}
+
+/// Excludes pruning while a switch is copying its source.
+fn lock_backups(backups: &Path) -> Result<Option<File>, String> {
+  let file = match File::open(backups) {
+    Ok(file) => file,
+    Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+    Err(error) => return Err(format!("can't read {}: {error}", backups.display())),
+  };
+  rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).map_err(
+    |error| {
+      format!(
+        "can't lock {}; try again after the other command ends ({error})",
+        backups.display()
+      )
+    },
+  )?;
+  Ok(Some(file))
+}
+
 /// Whether `dir` is one of the backups in `backups`.
 fn is_backup(dir: &Path, backups: &Path) -> bool {
   let (Ok(dir), Ok(backups)) = (dir.canonicalize(), backups.canonicalize()) else {
@@ -128,21 +197,43 @@ fn is_backup(dir: &Path, backups: &Path) -> bool {
   dir.parent() == Some(backups.as_path())
 }
 
-/// The backups, oldest first. A name is the UTC time it was made, so
-/// sorting by name sorts by age; an unfinished one ends in `.partial`.
-fn list(backups: &Path) -> Vec<PathBuf> {
-  let mut found: Vec<PathBuf> = std::fs::read_dir(backups)
-    .map(|entries| {
-      entries
-        .flatten()
-        .filter(|entry| !entry.file_name().to_string_lossy().ends_with(".partial"))
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.path())
-        .collect()
-    })
-    .unwrap_or_default();
-  found.sort();
-  found
+/// Completed backups, oldest first, including the numeric order within a second.
+fn list(backups: &Path) -> Result<Vec<PathBuf>, String> {
+  let collect = || -> std::io::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(backups) {
+      Ok(entries) => entries,
+      Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+      Err(error) => return Err(error),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+      let entry = entry?;
+      let path = entry.path();
+      if backup_order(&path).is_some() && entry.file_type()?.is_dir() {
+        found.push(path);
+      }
+    }
+    found.sort_by(|a, b| backup_order(a).cmp(&backup_order(b)));
+    Ok(found)
+  };
+  collect().map_err(|error| format!("can't read backups in {}: {error}", backups.display()))
+}
+
+fn backup_order(path: &Path) -> Option<(&str, &str, u64)> {
+  let (date, rest) = path.file_name()?.to_str()?.split_once('-')?;
+  let (time, suffix) = rest.split_once('-').unwrap_or((rest, "1"));
+  if date.len() == 8
+    && time.len() == 6
+    && date
+      .bytes()
+      .chain(time.bytes())
+      .all(|byte| byte.is_ascii_digit())
+    && suffix.bytes().all(|byte| byte.is_ascii_digit())
+  {
+    Some((date, time, suffix.parse().ok()?))
+  } else {
+    None
+  }
 }
 
 /// `dir`, made absolute, if it isn't `config`, inside it or around it, and
@@ -270,22 +361,36 @@ fn back_up(config: &Path, backups: &Path) -> Result<Option<PathBuf>, String> {
   if !config.is_dir() {
     return Ok(None);
   }
-  std::fs::DirBuilder::new()
-    .recursive(true)
-    .mode(0o700)
-    .create(backups)
-    .map_err(|error| format!("can't create {}: {error}", backups.display()))?;
   let seconds = SystemTime::now()
     .duration_since(SystemTime::UNIX_EPOCH)
     .map_or(0, |since| since.as_secs());
   let name = stamp(seconds);
-  let mut done = backups.join(&name);
-  for count in 2.. {
-    if done.symlink_metadata().is_err() {
-      break;
+  let mut next = list(backups)?
+    .iter()
+    .rev()
+    .find(|path| {
+      path
+        .file_name()
+        .is_some_and(|file| file.to_string_lossy().starts_with(&name))
+    })
+    .and_then(|path| backup_order(path))
+    .map_or(1, |(_, _, suffix)| suffix.saturating_add(1));
+  let done = loop {
+    let path = if next == 1 {
+      backups.join(&name)
+    } else {
+      backups.join(format!("{name}-{next}"))
+    };
+    match path.symlink_metadata() {
+      Err(error) if error.kind() == ErrorKind::NotFound => break path,
+      Err(error) => return Err(format!("can't read {}: {error}", path.display())),
+      Ok(_) => {
+        next = next
+          .checked_add(1)
+          .ok_or("too many backups in one second")?
+      }
     }
-    done = backups.join(format!("{name}-{count}"));
-  }
+  };
   // Renamed once checked, so a half-made backup is never the newest.
   let partial = backups.join(format!("{name}.partial"));
   let _ = std::fs::remove_dir_all(&partial);
