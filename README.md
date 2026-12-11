@@ -4,15 +4,18 @@
 
 a rust replacement for quickshell for sway, hyprland, niri and other wlroots compositors. your whole desktop shell is a rust crate.
 
-a still bar uses 23.4 MiB of ram (vs quickshell's 125.2 MiB) and sleeps when idle except for the clock; the counter example lands its first frame in 12.9 ms. full docs live at [w0x7y.dev/crabshell](https://w0x7y.dev/crabshell/).
+a still bar uses 23.4 MiB of ram (vs quickshell's 125.2 MiB) and sleeps when idle except for the clock. the counter example lands its first frame in 12.9 ms. full docs live at [w0x7y.dev/crabshell](https://w0x7y.dev/crabshell/).
 
 ### ai disclosure
 
-ai agents write the code, tests and most of the docs, and other agents review each step against [docs/design.md](docs/design.md). a person sets the direction, makes the design calls, reads the reviews and checks the results on a real desktop.
+ai agents write the code, tests and most of the docs. other agents review each step against [docs/design.md](docs/design.md). a person sets the direction, makes the design calls, reads the reviews and checks the results on a real desktop.
 
 ### get started
 
-needs rust 1.99+, linux 5.3+, a layer-shell compositor, `pkg-config`, and dev libraries for fontconfig, libpulse, libxkbcommon and libpam. see [the install guide](https://w0x7y.dev/crabshell/docs/install.html) for distro packages, compositor startup or an optional systemd user service, and [packaging/README.md](packaging/README.md) for prebuilt binaries, nix and the aur.
+needs rust 1.99+, linux 5.3+, a layer-shell compositor, `pkg-config` and dev libraries for fontconfig, libpulse, libxkbcommon and libpam. see [the install guide](https://w0x7y.dev/crabshell/docs/install.html) for distro packages, compositor startup or an optional systemd user service. see [packaging/README.md](packaging/README.md) for prebuilt binaries, nix and the aur.
+
+> [!IMPORTANT]
+> the commands below use the sway template. for hyprland or niri, change the `init` line to `crabshell init --template hyprland` or `crabshell init --template niri`. use `crabshell init --template minimal` for another layer-shell compositor.
 
 ```sh
 cargo install --locked crabshell-cli
@@ -20,7 +23,9 @@ crabshell init
 crabshell run
 ```
 
-pass `--template hyprland`, `--template niri` or `--template minimal` to `init` if you aren't on sway. saving `~/.config/crabshell/src/main.rs` rebuilds and swaps the shell in about a second without blanking the bar; broken edits stay on the old shell, and three quick crashes fall back to `last-good`. see [the cli docs](https://w0x7y.dev/crabshell/docs/cli.html) for `check`, `ipc`, `use`, `preview` and `measure`.
+the first build can take a few minutes. when it finishes, a bar appears at the top of each monitor.
+
+saving `~/.config/crabshell/src/main.rs` rebuilds and swaps the shell in about a second without blanking the bar. if an edit fails to build, the old shell keeps running. three quick crashes trigger a fallback to `last-good` if a previous build is available. see [the cli docs](https://w0x7y.dev/crabshell/docs/cli.html) for `check`, `ipc`, `use`, `preview` and `measure`.
 
 > [!WARNING]
 > **updating crabshell?**
@@ -33,20 +38,38 @@ pass `--template hyprland`, `--template niri` or `--template minimal` to `init` 
 
 six complete hyprland shells live in [desktops/](desktops/):
 
-~ [rime](desktops/rime/) - frosted-glass top islands, dark and light themes, wallpaper picker, launcher, control center and lock screen (gpu)\
-~ [caelestia-ink](desktops/caelestia-ink/) - warm paper theme, vertical left bar, stacked clock and hot screen edges (gpu)\
-~ [glyph-dots](desktops/glyph-dots/) - monochrome dot-matrix bar, sliding dashboard and a-z launcher (cpu)\
-~ [notch-island](desktops/notch-island/) - dynamic top-center notch with lazy panes and live alt+tab previews (cpu)\
-~ [retroism-95](desktops/retroism-95/) - 90s beveled taskbar, start menu, floating dialogs and four color schemes (cpu)\
+~ [rime](desktops/rime/) - frosted-glass top islands, dark and light themes, wallpaper picker, launcher, control center and lock screen (gpu)
+
+![rime on hyprland, showing its floating top bar and dashboard](docs/site/img/desktop-rime.jpg)
+
+~ [caelestia-ink](desktops/caelestia-ink/) - warm paper theme, vertical left bar, stacked clock and hot screen edges (gpu)
+
+![caelestia-ink with a cream frame, stacked clock and open dashboard drawer](docs/site/img/desktop-caelestia-ink.jpg)
+
+~ [glyph-dots](desktops/glyph-dots/) - monochrome dot-matrix bar, sliding dashboard and a-z launcher (cpu)
+
+![glyph-dots with a monochrome top bar and open dot-matrix dashboard](docs/site/img/desktop-glyph-dots.jpg)
+
+~ [notch-island](desktops/notch-island/) - dynamic top-center notch with lazy panes and live alt+tab previews (cpu)
+
+![notch-island with the top-center notch expanded to show the calendar](docs/site/img/desktop-notch-island.jpg)
+
+~ [retroism-95](desktops/retroism-95/) - 90s beveled taskbar, start menu, floating dialogs and four color schemes (cpu)
+
+![retroism-95 with a silver taskbar, pixel lake wallpaper and open start menu](docs/site/img/desktop-retroism-95.jpg)
+
 ~ [zenities-pixel](desktops/zenities-pixel/) - pixel-art bar and panels with 7x7 hand-drawn icons (cpu)
 
-try one without losing your config (`crabshell use --restore` puts it back):
+![zenities-pixel with a pixel-art top bar and open control center](docs/site/img/desktop-zenities-pixel.jpg)
+
+to try rime on hyprland, `crabshell use` backs up your current config and replaces the active files. `crabshell use --restore` puts your previous config back.
 
 ```sh
 git clone --depth 1 https://github.com/w0x7y/crabshell
 crabshell use crabshell/desktops/rime
-crabshell run
 ```
+
+if `crabshell run` is already active, it builds and switches to rime automatically. otherwise, start it with `crabshell run`.
 
 screenshots, keybinds and hyprland rules are on [the desktops page](https://w0x7y.dev/crabshell/docs/desktops.html) and in [desktops/README.md](desktops/README.md).
 
@@ -77,7 +100,7 @@ fn bar(cx: &Cx, output: &Output) -> PanelWindow {
 }
 ```
 
-every widget property takes a value or a closure, and only what changed repaints. more examples live in [crates/crabshell/examples/](crates/crabshell/examples/) and on [the examples page](https://w0x7y.dev/crabshell/docs/examples.html).
+widget properties take values or closures, with a `Signal` for properties the widget writes back to, such as the text in `TextInput`. crabshell normally repaints only the areas that changed and repaints the whole window when more than half is dirty. more examples live in [crates/crabshell/examples/](crates/crabshell/examples/) and on [the examples page](https://w0x7y.dev/crabshell/docs/examples.html).
 
 ### what it has
 
