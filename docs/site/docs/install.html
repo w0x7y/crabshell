@@ -30,8 +30,9 @@
       <article>
         <h1>Install and run</h1>
         <p class="lede">
-          Three commands put a bar on every monitor. The first build takes a few
-          minutes, and after that an edit shows in about a second.
+          Install the supervisor and choose a starter bar for your compositor.
+          The first build takes a few minutes. Later saves rebuild and reload
+          the bar.
         </p>
         <h2 id="requirements">What you need</h2>
         <ul>
@@ -40,11 +41,13 @@
             <a href="https://rustup.rs">rustup</a> installs both.
           </li>
           <li>
-            <strong>A compositor with layer-shell</strong>, such as Sway,
-            Hyprland, niri or labwc. <code>crabshell init</code> defaults to a
-            Sway bar, and <code>--template hyprland</code>,
-            <code>--template niri</code> and <code>--template minimal</code>
-            start a bar for those instead.
+            <strong>A compatible Wayland compositor</strong>, such as Sway,
+            Hyprland, niri or labwc. Crabshell needs
+            <a href="compositors.html#protocols"
+              >layer-shell and the other required Wayland protocols</a
+            >. Run it from the compositor's session, with
+            <code>XDG_RUNTIME_DIR</code> set and access to the Wayland display
+            named by <code>WAYLAND_DISPLAY</code>.
           </li>
           <li><strong>Linux 5.3 or newer.</strong></li>
           <li>
@@ -57,8 +60,9 @@
         </ul>
         <pre><code class="sh">$ sudo apt install pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev</code></pre>
         <p>
-          Four more are optional. Without one, what needs it goes quiet or
-          empty.
+          You need Cargo and these development files even if you install a
+          prebuilt CLI. It builds your config when you run it. The following
+          programs are optional and support specific features.
         </p>
         <table>
           <thead>
@@ -92,39 +96,79 @@
           </tbody>
         </table>
         <h2 id="install">Install</h2>
-        <pre><code class="sh">$ cargo install --locked crabshell-cli
-$ crabshell init
-$ crabshell run</code></pre>
         <ol>
           <li>
-            <code>cargo install</code> puts the <code>crabshell</code> command
-            in <code>~/.cargo/bin</code>. Prebuilt Linux binaries are also
-            attached to each
-            <a href="https://github.com/w0x7y/crabshell/releases"
-              >GitHub Release</a
-            >, and the repository ships a Nix flake (<code>flake.nix</code>) and
-            an Arch <code>PKGBUILD</code> under
-            <code>packaging/aur/crabshell-cli/</code>.
+            <p>Install the <code>crabshell</code> command.</p>
+            <pre><code class="sh">$ cargo install --locked crabshell-cli</code></pre>
+            <p>
+              Cargo normally installs it in <code>~/.cargo/bin</code>. You can
+              also use a
+              <a href="https://github.com/w0x7y/crabshell/releases"
+                >prebuilt Linux binary</a
+              >
+              or the
+              <a
+                href="https://github.com/w0x7y/crabshell/blob/main/packaging/README.md"
+                >Nix or Arch packaging</a
+              >. Run <code>crabshell --version</code> to check that your
+              terminal can find it.
+            </p>
           </li>
           <li>
-            <code>crabshell init</code> writes a Cargo project to
-            <code>~/.config/crabshell</code>. Pass
-            <code>--template hyprland</code>, <code>--template niri</code> or
-            <code>--template minimal</code> for another starter bar (the default
-            is <code>sway</code>). It refuses if that directory exists, so it
-            never overwrites a config.
+            <p>
+              Choose the starter for your compositor and run its init command.
+              <code>crabshell init</code> writes to
+              <code>~/.config/crabshell</code> by default and refuses to replace
+              an existing config. If you already have a config, use the
+              <a href="cli.html#use">switching guide</a>.
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th>Compositor</th>
+                  <th>Command</th>
+                  <th>What you'll see</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Sway</td>
+                  <td><code>crabshell init --template sway</code></td>
+                  <td>Sway workspaces, tray, volume and clock</td>
+                </tr>
+                <tr>
+                  <td>Hyprland</td>
+                  <td><code>crabshell init --template hyprland</code></td>
+                  <td>Hyprland workspaces, tray, volume and clock</td>
+                </tr>
+                <tr>
+                  <td>niri</td>
+                  <td><code>crabshell init --template niri</code></td>
+                  <td>niri workspaces, tray, volume and clock</td>
+                </tr>
+                <tr>
+                  <td>Other compatible compositors</td>
+                  <td><code>crabshell init --template minimal</code></td>
+                  <td>A click counter, output name, tray, volume and clock</td>
+                </tr>
+              </tbody>
+            </table>
           </li>
           <li>
-            <code>crabshell run</code> builds the config and starts it. The
-            first build compiles the toolkit and its dependencies, which takes a
-            few minutes.
+            <p>Stop any other bar, then start Crabshell.</p>
+            <pre><code class="sh">$ crabshell run</code></pre>
+            <p>
+              After the first build, look for the bar at the top of each
+              monitor. The Sway, Hyprland and niri starters include a window
+              switcher. Add the
+              <a href="compositors.html#window-switcher"
+                >keybinds for your compositor</a
+              >
+              printed by <code>init</code> to open it with Alt+Tab.
+            </p>
           </li>
         </ol>
-        <p>
-          A bar then shows at the top of every monitor, with Sway's workspaces,
-          the tray, the volume and the clock. Stop any other bar first.
-        </p>
-        <pre><code>~/.config/crabshell/
+        <pre class="term"><code>~/.config/crabshell/
 ├── Cargo.toml
 └── src/
     └── main.rs</code></pre>
@@ -135,29 +179,17 @@ $ crabshell run</code></pre>
         </p>
         <h2 id="base-desktops">Or start from a base desktop</h2>
         <p>
-          If you want a full Hyprland desktop shell instead of a minimal bar,
-          the repository includes six complete base desktops under
-          <code>desktops/</code>: <code>rime</code>, <code>caelestia-ink</code>,
-          <code>glyph-dots</code>, <code>notch-island</code>,
-          <code>retroism-95</code> and <code>zenities-pixel</code>.
-        </p>
-        <pre><code class="sh">$ git clone --depth 1 https://github.com/w0x7y/crabshell
-$ crabshell use crabshell/desktops/rime
-$ crabshell run</code></pre>
-        <p>
-          Swap <code>rime</code> for any of the six names, or copy
-          <code>desktops/&lt;name&gt;</code> directly into
-          <code>~/.config/crabshell</code>. See
-          <a href="desktops.html">Base desktops</a> for screenshots, shared
-          keybinds and optional Hyprland rules.
+          For a full Hyprland shell, choose one of the six
+          <a href="desktops.html">base desktops</a>, then follow the
+          <a href="desktops.html#use-one">preview or activation steps</a>.
         </p>
         <h2 id="edit">Edit it while it runs</h2>
         <p>
           Leave <code>crabshell run</code> running and change
           <code>src/main.rs</code>. Each save rebuilds the config and swaps the
-          bar. A one-line edit builds in about 1.0 s. The new bar starts beside
-          the old one, which exits once the new one is ready, so the bar never
-          leaves the screen.
+          bar. In the template bar benchmark, a one-line edit built in about 1
+          s. The new bar starts beside the old one. The old bar exits once the
+          replacement is ready.
         </p>
         <ul>
           <li>
@@ -166,9 +198,10 @@ $ crabshell run</code></pre>
             notification.
           </li>
           <li>
-            <strong>The new shell crashes.</strong> It is started again. If a
-            new build crashes three times within a minute of its first start,
-            <code>crabshell run</code> goes back to the last build that worked.
+            <strong>The new shell crashes.</strong> The supervisor restarts it.
+            If the new build crashes three times within a minute,
+            <code>crabshell run</code> falls back to the last known-good build
+            when one is available.
           </li>
           <li>
             <strong>You only want to check.</strong>
@@ -186,43 +219,64 @@ $ crabshell run</code></pre>
           <code>~/.config/crabshell</code> as in any Cargo project.
         </p>
         <h2 id="autostart">Start it with your session</h2>
-        <pre><code># Sway: ~/.config/sway/config
-exec ~/.cargo/bin/crabshell run
-
-# Hyprland before 0.57: ~/.config/hypr/hyprland.conf
-exec-once = ~/.cargo/bin/crabshell run
-
--- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
-hl.on("hyprland.start", function()
-    hl.exec_cmd("~/.cargo/bin/crabshell run")
-end)
-
-# niri 25.08 or later: ~/.config/niri/config.kdl
-spawn-sh-at-startup "~/.cargo/bin/crabshell run"</code></pre>
+        <p>
+          Choose either compositor autostart below or a
+          <a href="#systemd">systemd user service</a>. The examples assume
+          <code>crabshell</code> is in <code>~/.cargo/bin</code>. Run
+          <code>command -v crabshell</code> to find your installed binary and
+          use that path if it differs. Cargo must be available on the session's
+          <code>PATH</code>, or you can set <code>CARGO</code> to its full path.
+          The <code>PATH</code> in an interactive shell can differ from the one
+          your display manager gives the session.
+        </p>
+        <h3 id="autostart-sway">Sway</h3>
+        <p>Add to <code>~/.config/sway/config</code>.</p>
+        <pre><code>exec ~/.cargo/bin/crabshell run</code></pre>
+        <h3 id="autostart-hyprland">Hyprland</h3>
+        <p>
+          For a Lua config, add to <code>~/.config/hypr/hyprland.lua</code>.
+        </p>
+        <pre><code class="lua">hl.on("hyprland.start", function()
+  hl.exec_cmd("~/.cargo/bin/crabshell run")
+end)</code></pre>
+        <p>
+          For Hyprland before 0.57 with Hyprlang, add to
+          <code>~/.config/hypr/hyprland.conf</code>.
+        </p>
+        <pre><code>exec-once = ~/.cargo/bin/crabshell run</code></pre>
+        <h3 id="autostart-niri">niri 25.08 or later</h3>
+        <p>Add to <code>~/.config/niri/config.kdl</code>.</p>
+        <pre><code>spawn-sh-at-startup "~/.cargo/bin/crabshell run"</code></pre>
+        <p>At the next login, check that one bar appears on each monitor.</p>
+        <h3 id="systemd">Systemd user service</h3>
+        <p>
+          Use a service if your session activates
+          <code>graphical-session.target</code> and puts
+          <code>WAYLAND_DISPLAY</code> in the user manager's environment, as in
+          <a href="https://github.com/Vladimir-csp/uwsm">UWSM</a>. The service
+          gives you <code>systemctl --user restart crabshell</code> and sends
+          the logs to <code>journalctl</code>.
+        </p>
         <div class="note">
-          <p class="callout-title">Session PATH and cargo</p>
+          <p class="callout-title">Use one supervisor</p>
           <p>
-            <code>crabshell run</code> invokes <code>cargo</code>, so cargo must
-            be on the <code>PATH</code> your session starts with. A
-            <code>PATH</code> set only in your shell's startup file isn't enough
-            under a display manager.
+            Stop any running <code>crabshell run</code> and remove its
+            compositor autostart entry before enabling the service. Find the
+            paths with <code>command -v crabshell</code> and
+            <code>command -v cargo</code>. Set <code>ExecStart</code> and
+            <code>CARGO</code> in the unit to those paths.
           </p>
         </div>
-        <h3 id="systemd">Systemd user service (optional)</h3>
-        <p>
-          If your compositor runs inside a systemd user session that activates
-          <code>graphical-session.target</code> and exports
-          <code>WAYLAND_DISPLAY</code> (such as
-          <a href="https://github.com/Vladimir-csp/uwsm">UWSM</a>), you can run
-          the supervisor as a user service instead of a compositor autostart
-          line. That gives you <code>systemctl --user restart crabshell</code>,
-          rotated logs in <code>journalctl</code> and an isolated cgroup. Save
-          this to <code>~/.config/systemd/user/crabshell.service</code>:
-        </p>
-        <pre><code>[Unit]
+        <ol>
+          <li>
+            <p>
+              Save this to
+              <code>~/.config/systemd/user/crabshell.service</code>, adjusting
+              the paths for your installation.
+            </p>
+            <pre><code>[Unit]
 Description=Crabshell desktop shell supervisor
 PartOf=graphical-session.target
-After=graphical-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]
@@ -234,19 +288,20 @@ RestartSec=2
 
 [Install]
 WantedBy=graphical-session.target</code></pre>
-        <pre><code class="sh">$ systemctl --user daemon-reload
-$ systemctl --user enable --now crabshell.service
-$ journalctl --user -u crabshell -f</code></pre>
-        <div class="note">
-          <p class="callout-title">Avoid starting two supervisors</p>
-          <p>
-            Remove any <code>crabshell run</code> line from your compositor
-            config once the service is enabled. If you installed
-            <code>crabshell</code> from a distro package instead of cargo,
-            change <code>ExecStart</code> to
-            <code>/usr/bin/crabshell run</code>.
-          </p>
-        </div>
+          </li>
+          <li>
+            <p>Reload the user manager and enable the service.</p>
+            <pre><code class="sh">$ systemctl --user daemon-reload
+$ systemctl --user enable --now crabshell.service</code></pre>
+          </li>
+          <li>
+            <p>
+              Check that the service reports <code>active (running)</code>
+              and the bar appears on each monitor.
+            </p>
+            <pre><code class="sh">$ systemctl --user status crabshell.service</code></pre>
+          </li>
+        </ol>
         <h2 id="from-a-clone">Build against a clone</h2>
         <pre><code class="sh">$ git clone https://github.com/w0x7y/crabshell
 $ cd crabshell
@@ -257,49 +312,63 @@ $ cargo run --release -p crabshell --example launcher</code></pre>
           depends on the clone instead of crates.io.
         </p>
         <h2 id="update">Update or remove it</h2>
-        <pre><code class="sh">$ cargo install --locked crabshell-cli
-$ cargo update --manifest-path ~/.config/crabshell/Cargo.toml</code></pre>
-        <div class="warn">
-          <p class="callout-title">Updating Crabshell?</p>
-          <ul>
-            <li>
-              Updating <code>crabshell-cli</code> only replaces the supervisor;
-              your shell config is a separate Rust crate pinned by its own
-              <code>Cargo.lock</code>, so it does not upgrade automatically.
-            </li>
-            <li>
-              For compatible <code>1.x</code> updates, run
-              <code>cargo update</code> and edit <code>Cargo.toml</code> or
-              restart <code>crabshell run</code> (the watcher tracks
-              <code>Cargo.toml</code> and <code>src/</code>, not
-              <code>Cargo.lock</code>).
-            </li>
-            <li>
-              For major releases (or upgrading from <code>0.x</code>), edit
-              <code>~/.config/crabshell/Cargo.toml</code> yourself. Cargo never
-              crosses major versions automatically, so a breaking release can't
-              silently break your shell. Check each release's breaking changes
-              in
-              <a
-                href="https://github.com/w0x7y/crabshell/blob/main/CHANGELOG.md"
-                >the changelog</a
-              >
-              first.
-            </li>
-            <li>
-              Restart the running supervisor (<code
-                >systemctl --user restart crabshell</code
-              >
-              or at next login) so it runs the new
-              <code>crabshell-cli</code> binary.
-            </li>
-          </ul>
-        </div>
         <p>
-          To remove everything, run
-          <code>cargo uninstall crabshell-cli</code> and delete
-          <code>~/.config/crabshell</code> and <code>~/.cache/crabshell</code>.
+          The CLI and the library in your config have separate versions.
+          Updating one leaves the other at its current version.
         </p>
+        <h3 id="update-cli">Update the supervisor</h3>
+        <p>
+          Use the same installation method as before. For Cargo, run the install
+          command again.
+        </p>
+        <pre><code class="sh">$ cargo install --locked crabshell-cli</code></pre>
+        <p>
+          Check <code>crabshell --version</code>, then restart the running
+          supervisor. Use <code>systemctl --user restart crabshell</code> for a
+          user service, or restart <code>crabshell run</code> from your session.
+        </p>
+        <h3 id="update-config">Update the config's library</h3>
+        <p>
+          To update within the dependency range in your
+          <code>Cargo.toml</code>, run <code>cargo update</code> in the config
+          directory. With <code>crabshell = "1.0"</code>, Cargo can use
+          compatible <code>1.x</code> releases.
+        </p>
+        <p>
+          To move from <code>0.x</code> or between major releases, check
+          <a href="https://github.com/w0x7y/crabshell/blob/main/CHANGELOG.md"
+            >the changelog</a
+          >
+          for breaking changes, then edit the dependency in your config's
+          <code>Cargo.toml</code>.
+        </p>
+        <p>
+          Run <code>crabshell check</code> to verify the config. The supervisor
+          watches <code>Cargo.toml</code> and <code>src/</code>. After a
+          lockfile-only update, restart it to load the updated build.
+        </p>
+        <h3 id="remove">Remove Crabshell</h3>
+        <ol>
+          <li>
+            Stop the supervisor and remove its compositor autostart entry. If
+            you enabled the user service, run
+            <code>systemctl --user disable --now crabshell.service</code>
+            before removing its unit file.
+          </li>
+          <li>
+            Use your package manager to remove the CLI, or run
+            <code>cargo uninstall crabshell-cli</code> if you installed it with
+            Cargo.
+          </li>
+          <li>
+            Keep your config, backups and saved state if you plan to return. To
+            delete them, first back up what you need. The
+            <a href="cli.html#files">files and directories table</a> lists their
+            default paths, the XDG overrides and the optional lock screen PAM
+            file and greeter wallpaper directory. Restore your previous greetd
+            setup before removing a greeter it starts.
+          </li>
+        </ol>
       </article>
     </main>
   </body>
