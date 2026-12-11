@@ -272,9 +272,9 @@
         </ul>
         <p>
           Text is shaped by
-          <a href="https://docs.rs/cosmic-text">cosmic-text</a>. The shell asks
-          fontconfig for the families your styles name and loads only those
-          files.
+          <a href="https://docs.rs/frus-cosmic-text">frus-cosmic-text</a>, a
+          fork of cosmic-text. The shell asks fontconfig for the families your
+          styles name and loads only those files.
         </p>
         <p>
           A frame of the effects example, with a sliding indicator and a fading
@@ -406,7 +406,11 @@
             </tr>
             <tr>
               <td>Idle wakeups, counter bar</td>
-              <td>0, and the bar wakes once a minute for its clock</td>
+              <td>0</td>
+            </tr>
+            <tr>
+              <td>Idle wakeups, bar with a minute clock</td>
+              <td>1 per minute</td>
             </tr>
             <tr>
               <td>Workspace switch to the frame that shows it</td>
@@ -423,8 +427,9 @@
           </tbody>
         </table>
         <p>
-          The dashboard is over the 30 MB target. A 1080p wallpaper takes about
-          16 MiB of its 38.6 MiB, with its window buffer.
+          The memory target applies to the bar benchmark. The dashboard held
+          38.6 MiB, including about 16 MiB for the wallpaper and its window
+          buffer.
         </p>
         <h2 id="crates">The crates</h2>
         <table>

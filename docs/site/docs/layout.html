@@ -105,10 +105,11 @@
   .child(Spacer::new())
   .child(clock)</code></pre>
         <p>
-          Two spacers share the leftover space, which centers the clock between
-          its neighbors. If the two sides differ in width, that is off the bar's
-          true center. To pin it there, use an
-          <a href="#absolute">absolute position</a>.
+          For a clock at the bar's true center, put a centered clock over the
+          full-width row in a <a href="#absolute">Stack</a>. If you want it
+          centered in the space between its neighbors, use two spacers. When the
+          neighbors have different widths, the middle of that space shifts with
+          them.
         </p>
         <pre><code class="rs">Row::new()
   .child(workspaces)
@@ -261,6 +262,12 @@ Stack::new().child(Icon::new("mail-unread")).child(Row::new().style(BADGE))</cod
           Use them for motion, since they only repaint.
         </p>
         <h2 id="geometry">Reading a widget's place</h2>
+        <p>
+          Choose <code>geometry</code> for the box layout assigned,
+          <code>mapped_geometry</code> for where that box draws after
+          transforms, or <a href="#measured"><code>measured</code></a> for the
+          size the widget would take with room to spare.
+        </p>
         <p>
           <code>geometry(signal)</code> on any widget writes its rectangle to a
           <code>Signal&lt;Rect&gt;</code> after each layout that moves it, in

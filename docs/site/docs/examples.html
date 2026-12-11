@@ -36,16 +36,24 @@
           and run right away? See
           <a href="desktops.html">Base desktops</a>.
         </p>
+        <p>
+          Before running an example, install the
+          <a href="install.html#requirements">build prerequisites</a> and check
+          the requirements in the table. Run it in a compatible nested
+          compositor for isolation, or stop your current bar before running
+          another bar in the same session.
+        </p>
         <pre><code class="sh">$ git clone https://github.com/w0x7y/crabshell
 $ cd crabshell
 $ cargo run --release -p crabshell --example counter</code></pre>
         <p>
-          Replace <code>counter</code> with any name below, and stop your own
-          bar first, or the two will stack. To run any example on the optional
-          <a href="drawing.html#gpu">GPU renderer</a>, pass
-          <code>--features gpu</code> and <code>CRABSHELL_RENDERER=gpu</code>,
-          which draws every window on the GPU. The pictures are the test suite's
-          reference screenshots, drawn by Crabshell on a headless Sway.
+          The counter shows a button on every monitor. Click it to change its
+          label, or replace <code>counter</code> in the command with another
+          example. The optional
+          <a href="drawing.html#gpu">GPU renderer</a> needs
+          <code>--features gpu</code> and <code>CRABSHELL_RENDERER=gpu</code> to
+          draw every example window on the GPU. The images are the test suite's
+          screenshots from headless Sway.
         </p>
         <table>
           <thead>
@@ -64,17 +72,20 @@ $ cargo run --release -p crabshell --example counter</code></pre>
             <tr>
               <td><a href="#bar">bar</a></td>
               <td>Workspaces, tray, volume and clock</td>
-              <td>A bar for Sway</td>
+              <td>A bar for Sway. The workspace row uses Sway IPC.</td>
             </tr>
             <tr>
               <td><a href="#hyprland">hyprland</a></td>
               <td>Workspaces and the focused window's title</td>
-              <td>A bar for Hyprland</td>
+              <td>
+                A bar for Hyprland. Workspaces and window titles use Hyprland
+                IPC.
+              </td>
             </tr>
             <tr>
               <td><a href="#launcher">launcher</a></td>
               <td>A search field over a filtered list</td>
-              <td>Keyboard input and long lists</td>
+              <td>Use a nested compositor. This demo keeps the keyboard.</td>
             </tr>
             <tr>
               <td><a href="#effects">effects</a></td>
@@ -111,7 +122,7 @@ $ cargo run --release -p crabshell --example counter</code></pre>
             <tr>
               <td><a href="#system">system</a></td>
               <td>Weather, stats, brightness, clipboard and wallpapers</td>
-              <td>Outside data, for niri or Sway</td>
+              <td>Outside data. For workspace names, use niri or Sway.</td>
             </tr>
             <tr>
               <td><a href="#overview">overview</a></td>
@@ -126,12 +137,15 @@ $ cargo run --release -p crabshell --example counter</code></pre>
             <tr>
               <td><a href="#lock">lock</a></td>
               <td>A lock screen checked by PAM</td>
-              <td>A lock screen</td>
+              <td>
+                A lock screen. Requires <code>ext-session-lock-v1</code> and
+                PAM.
+              </td>
             </tr>
             <tr>
               <td><a href="#greeter">greeter</a></td>
               <td>A login screen for greetd</td>
-              <td>A greeter</td>
+              <td>A greeter. Requires greetd for login and session launch.</td>
             </tr>
           </tbody>
         </table>
@@ -203,6 +217,13 @@ $ cargo run --release -p crabshell --example counter</code></pre>
           >.
         </p>
         <h2 id="launcher">launcher</h2>
+        <p>
+          Run this demo in a nested compositor. It keeps keyboard focus even
+          after launching an app. For your own shell, use the
+          <a href="input.html#text-fields"
+            >launcher that closes on Escape or Enter</a
+          >.
+        </p>
         <figure class="shot">
           <img
             src="../img/launcher.png"
@@ -514,10 +535,14 @@ $ printf '{"name":"crimson","background":"#2b0f18","accent":"#f38ba8","font":"De
         </figure>
         <p>
           A lock screen. Every monitor shows a password field, and Enter checks
-          the password with PAM. Try it in a nested compositor first.
+          the password with PAM. Follow the
+          <a href="lock.html#lock">recovery checks</a> and
+          <a href="lock.html#pam">PAM setup</a> first. Start the example in a
+          disposable nested compositor with <code>ext-session-lock-v1</code>.
+          Run the following command from that same nested session, where it can
+          reach the example's IPC socket.
         </p>
-        <pre><code class="sh">$ sudo crabshell setup lock
-$ crabshell ipc lock on</code></pre>
+        <pre><code class="sh">$ crabshell ipc lock on</code></pre>
         <p>
           It shows
           <a href="lock.html#session-lock"><code>cx.session_lock</code></a
@@ -533,10 +558,13 @@ $ crabshell ipc lock on</code></pre>
         <p>
           A login screen for greetd. One field on every monitor asks for a user
           name, then for whatever greetd asks. Once the user is authenticated it
-          starts the session and exits. greetd starts it inside a compositor
-          such as cage, so it doesn't run from a terminal like the others. It
-          shows the wallpaper your shell shares once
-          <code>sudo crabshell setup greeter</code> has made its folder.
+          asks greetd to start the session and exits. Run it through greetd in a
+          dedicated compositor with layer-shell, such as Sway. It shows the
+          wallpaper your shell shares once the
+          <a href="lock.html#greeter-wallpaper">wallpaper folder</a> is set up.
+          Follow the
+          <a href="lock.html#greeter">greeter recovery and test steps</a>
+          before enabling it.
         </p>
         <p>
           It shows <a href="lock.html#greeter"><code>cx.greetd()</code></a

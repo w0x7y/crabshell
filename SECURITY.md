@@ -4,10 +4,10 @@
 
 Security fixes are released on the latest `1.x` minor line.
 
-| Version | Supported |
-| ------- | --------- |
-| 1.x     | Yes       |
-| < 1.0   | No        |
+| Version                                         | Supported |
+| ----------------------------------------------- | --------- |
+| Latest 1.x minor line                           | Yes       |
+| Earlier 1.x minor lines and releases before 1.0 | No        |
 
 ## Reporting a vulnerability
 

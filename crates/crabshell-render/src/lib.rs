@@ -1,6 +1,6 @@
-//! Draws Crabshell windows on the CPU: backgrounds, rounded corners,
-//! borders and opacity with tiny-skia, glyphs from cosmic-text, and icons
-//! from SVG, PNG or raw pixels. Only what changed is repainted.
+//! Draws Crabshell windows with tiny-skia on the CPU by default.
+//! The optional `gpu` feature adds Vello on wgpu. Both backends use
+//! damage to limit repainting and draw text shaped by frus-cosmic-text.
 //!
 //! The platform keeps one [`Renderer`], a [`DamageHistory`] per window and
 //! a [`BufferAge`] per buffer. Each frame it hands the renderer the window's

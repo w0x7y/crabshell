@@ -2,7 +2,7 @@
 
 Nov 10, 2026 · @Idan Gilboa
 
-Build a new shell toolkit in Rust instead of porting Quickshell, and make it a full replacement: everything Quickshell can do, Crabshell does. Configs are compiled Rust crates and the toolkit draws on the CPU. The first milestone, v0.1, is a bar for Sway and other wlroots compositors. It is a checkpoint that proves the approach works, not the scope; the phases after it bring the rest of Quickshell's features (see "Beyond v0.1"). The overview is for you. Every section after it is the spec that AI agents build from.
+Crabshell aims to be a full Rust replacement for Quickshell. Configs are compiled Rust crates and the toolkit draws on the CPU by default. The first milestone, v0.1, was a bar for Sway and other wlroots compositors. Later phases built counterparts for the types in Quickshell 0.3.2 and added features its configs use from Qt. See [Beyond v0.1](#beyond-v01) for what was covered and [known limits](site/docs/limits.html) for remaining differences. The overview introduces the design. The sections that follow specify it.
 
 ## Overview
 
@@ -15,16 +15,16 @@ Nothing from Quickshell carries over. Users write their shell as a Rust crate th
 | Reload             | Supervisor rebuilds, saves state, starts the new shell beside the old one | Both shells run side by side for each reload; nothing blinks.                                                                                                      |
 | Styling            | Typed Rust styles, plus optional live JSON themes                         | Rust styles compile into constants; colors, fonts and spacing can also hot-reload from JSON via `cx.json_file`, `Color` serde and `Font::named` with zero rebuild. |
 | Rendering          | Own CPU renderer by default, optional GPU (`vello` on `wgpu`)             | Default CPU keeps ~20 MiB idle RSS with gradients, shadows and compositor blur; opt-in `--features gpu` accelerates full-screen masks and `WallPicker`.            |
-| Scope              | Everything Quickshell does, in milestones                                 | v0.1 is a bar with workspaces, clock, tray and volume. Notifications, launchers, lock screens, OSDs and the rest come in the phases after it.                      |
+| Scope              | A full Quickshell replacement, built in milestones                        | v0.1 proved the approach with a bar. Later phases added notifications, launchers, lock screens and more.                                                           |
 | Compositors        | Sway and other wlroots compositors first                                  | Hyprland came in Phase 12 and niri's IPC in Phase 18.                                                                                                              |
 | C libraries        | Fine when the system ships them                                           | Links libpulse, fontconfig, libxkbcommon and libpam at runtime. Wayland itself is pure Rust.                                                                       |
-| Quickshell configs | No compatibility, no migration                                            | Users rewrite their configs by hand.                                                                                                                               |
+| Quickshell configs | Port QML configs to Rust                                                  | Configs need a Rust port. See [Porting from Quickshell](site/docs/from-quickshell.html) for the API map and agent skill.                                           |
 | License            | MIT or Apache-2.0                                                         | Agents write fresh code and never translate Quickshell's LGPL-3.0 source.                                                                                          |
 | Team               | You plus AI agents, you new to Rust                                       | The spec spells out every rule, and each phase ends in a check you can run yourself.                                                                               |
 
 ### Better than Quickshell
 
-- **Memory.** No QML engine, no JavaScript engine and no GPU context in v0.1. The target is 30 MB or less at idle for the v0.1 bar, checked in Phase 0, and every later feature keeps to the same budget.
+- **Memory.** No QML engine, no JavaScript engine and no GPU context in v0.1. The target is 30 MB or less at idle for the v0.1 bar. Later changes keep that bar within the same budget.
 - **Idle CPU.** With nothing changing on screen, the clock's once-a-minute tick is the only wakeup.
 - **Startup.** The shell is a compiled binary. The first frame should land within 100 ms of launch.
 - **Crashes.** Rust rules out memory bugs in the toolkit. A panic inside one config closure disables that binding and logs it, and the rest of the shell keeps running. If the process dies anyway, the supervisor restarts it and falls back to the last build that worked.
@@ -34,7 +34,7 @@ Nothing from Quickshell carries over. Users write their shell as a Rust crate th
 
 - **Reload is slower.** Quickshell reloads QML in well under a second. Here every edit costs a rebuild plus a restart, measured at 1.0 s for a one-line edit (see Performance targets).
 - **Configs need Rust.** That is a higher bar than QML for users, and for you while you learn.
-- **No ecosystem.** There are no existing configs to copy from.
+- **A smaller ecosystem.** Start from the [base desktops](../desktops/README.md) or copy parts from the [examples](site/docs/examples.html).
 
 ## At a glance
 
@@ -488,7 +488,7 @@ v0.1 draws on the CPU with `tiny-skia`, straight into shared-memory buffers, and
 ### Text
 
 - `frus-cosmic-text` (a cosmic-text fork) shapes, lays out and rasterizes variable fonts with their axis settings. Both renderers use the coordinates it shaped with. It uses `swash` for bitmap glyphs.
-- Don't scan every system font at startup. On a machine with thousands of font files, that alone could miss the 100 ms startup target. Resolve the families the config names through fontconfig and load only those files into `cosmic-text`'s font database. Missing glyphs use fontconfig's fallback list. Fonts a config bundles with `cx.add_font` are read from its bytes, and a family they provide at the weight and slant asked for skips fontconfig. In Phase 0, fontconfig's startup took about 15 of the 17.7 ms to first frame (`spike/RESULTS.md`).
+- Don't scan every system font at startup. On a machine with thousands of font files, that alone could miss the 100 ms startup target. Resolve the families the config names through fontconfig and load only those files into `cosmic-text`'s font database. Missing glyphs use fontconfig's fallback list. Fonts a config bundles with `cx.add_font` are read from its bytes, and a family they provide at the weight and slant asked for skips fontconfig. In Phase 0, fontconfig's startup took about 15 of the 17.7 ms to first frame ([Phase 0 results](https://github.com/w0x7y/crabshell/blob/v0.16.3/spike/RESULTS.md)).
 - A weight of 600 or more drawn from a face at least 300 lighter, whose weight axis doesn't reach it either, gets synthetic bold. Each glyph's outline grows to the right, never up, by a 24th of the font size rounded to whole logical pixels, at least 1, and its advance grows as much, so layout, carets and ink boxes match the drawing. At native sizes a pixel font stays on its grid. Color glyphs keep their weight.
 - Glyphs are drawn as grayscale alpha masks by default. `TextHinting::Normal` snaps horizontal glyph positions and advances to whole pixels (and enables Vello hinting on GPU). `SubpixelOrder::Rgb`, `Bgr` or `Auto` enables horizontal LCD subpixel rasterization through `swash` on untransformed 1x CPU surfaces over opaque pixels, falling back to grayscale on translucent pixels to avoid color fringing.
 
@@ -695,20 +695,20 @@ One Cargo workspace with seven crates. Each crate owns one area, so an agent can
 
 ## Performance targets
 
-The baseline is Quickshell running the same bar, with workspaces, tray, volume and clock, on the same machine and output. Use Quickshell's `Quickshell.I3` module for workspaces, and check that it connects to Sway's socket. Don't compare against numbers found online.
+For a new comparison, run the same workload on the same machine and output. If the bar shows workspaces, use Quickshell's `Quickshell.I3` module and check its Sway connection. The historical Phase 0 comparison used identical static text bars. The 0.16 measurements below are from Crabshell's counter and service bar.
 
-| Metric                                          | Target                                                     | Measured                                                              | How to measure                                                      |
-| ----------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Idle memory (RSS), v0.1 bar on one 1080p output | 30 MB or less, and at most a quarter of Quickshell's       | 23.4 MiB, 19% of Quickshell's 125.2 MiB; the counter example 20.6 MiB | `ps -o rss= -p <pid>` after 60 s idle                               |
-| Idle wakeups                                    | 1 per minute with a minute clock and nothing else changing | The bar wakes at the minute boundary only. Counter: 0                 | `perf stat -e 'syscalls:sys_exit_epoll_wait' -p <pid> -- sleep 300` |
-| Startup to first frame                          | 100 ms or less                                             | 12.9 ms for the counter, counted from the first start                 | The shell logs the time from `main` to its first committed buffer   |
-| Workspace switch to screen                      | Within one frame, 16 ms at 60 Hz                           | Median 0.7 ms                                                         | The shell logs the time from the IPC event to the commit            |
-| Rebuild after a one-line edit                   | 10 s or less                                               | 1.0 s                                                                 | The supervisor logs each build's duration                           |
-| Time a reload leaves the screen without a bar   | 200 ms or less                                             | None: 112 screenshots through a reload all show it                    | The CLI's exit check screenshots the private Sway through a reload  |
-| Back after `kill -9`                            | 2 s or less                                                | 1.026 s                                                               | `crates/crabshell-cli/tests/exit_check.rs`                          |
-| Supervisor RSS with the shell up                | No target                                                  | 4.2 MiB                                                               | `ps -o rss= -p <pid>`                                               |
+| Metric                                          | Target                                                     | Measured                                               | How to measure                                                      |
+| ----------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------- |
+| Idle memory (RSS), v0.1 bar on one 1080p output | 30 MB or less, and at most a quarter of Quickshell's       | 23.4 MiB for the service bar, 20.6 MiB for the counter | `ps -o rss= -p <pid>` after 60 s idle                               |
+| Idle wakeups                                    | 1 per minute with a minute clock and nothing else changing | The bar wakes at the minute boundary only. Counter: 0  | `perf stat -e 'syscalls:sys_exit_epoll_wait' -p <pid> -- sleep 300` |
+| Startup to first frame                          | 100 ms or less                                             | 12.9 ms for the counter, counted from the first start  | The shell logs the time from `main` to its first committed buffer   |
+| Workspace switch to screen                      | Within one frame, 16 ms at 60 Hz                           | Median 0.7 ms                                          | The shell logs the time from the IPC event to the commit            |
+| Rebuild after a one-line edit                   | 10 s or less                                               | 1.0 s                                                  | The supervisor logs each build's duration                           |
+| Time a reload leaves the screen without a bar   | 200 ms or less                                             | None: 112 screenshots through a reload all show it     | The CLI's exit check screenshots the private Sway through a reload  |
+| Back after `kill -9`                            | 2 s or less                                                | 1.026 s                                                | `crates/crabshell-cli/tests/exit_check.rs`                          |
+| Supervisor RSS with the shell up                | No target                                                  | 4.2 MiB                                                | `ps -o rss= -p <pid>`                                               |
 
-Memory, wakeup, first-frame and workspace-switch rows measured on 2026-12-06 in release builds on headless Sway (0.16, CPU default). The last four rows are from the 2026-12-03 supervisor exit check. With `--features gpu` and `RenderBackend::Gpu` active on an AMD Radeon integrated GPU (RADV REMBRANDT), RSS is ~52.7 MiB and a 1080p 15-card slanted `WallPicker` renders in 4.9 ms (0 bytes / 0 ms added to default CPU builds). The counter uses 20.6 MiB (20.0 MiB at 0.15, 19.7 MiB at 0.12, 19.8 MiB at 0.11.1, 19.7 MiB at 0.9.5, 19.5 MiB at 0.8.2, 18.0 MiB at 0.7 before reading whether a screen reader is on). The memory, wakeup, first-frame and workspace-switch rows come from `measure_the_counter_bar` on one 1920×1080 output at scale 1. The exit check uses the template bar under `crabshell run`. Phase 0 was the go/no-go gate: the spike used 13.2 MiB against Quickshell 0.3.2's 125.2 MiB for the same bar, with the full data in `spike/RESULTS.md`.
+Memory, wakeup, first-frame and workspace-switch rows measured on 2026-12-06 in release builds on headless Sway (0.16, CPU default). The last four rows are from the 2026-12-03 supervisor exit check. With `--features gpu` and `RenderBackend::Gpu` active on an AMD Radeon integrated GPU (RADV REMBRANDT), RSS is ~52.7 MiB and a 1080p 15-card slanted `WallPicker` renders in 4.9 ms (0 bytes / 0 ms added to default CPU builds). The counter uses 20.6 MiB (20.0 MiB at 0.15, 19.7 MiB at 0.12, 19.8 MiB at 0.11.1, 19.7 MiB at 0.9.5, 19.5 MiB at 0.8.2, 18.0 MiB at 0.7 before reading whether a screen reader is on). The memory, wakeup, first-frame and workspace-switch rows come from `measure_the_counter_bar` on one 1920×1080 output at scale 1. The exit check uses the template bar under `crabshell run`. At the Phase 0 go/no-go check, the static text bar used 13.2 MiB in the spike and 125.2 MiB in Quickshell 0.3.2. The [archived Phase 0 results](https://github.com/w0x7y/crabshell/blob/v0.16.3/spike/RESULTS.md#quickshell-baseline) have both runs.
 
 This table holds the latest numbers. A change that moves one updates its row; older runs are in git history.
 
@@ -734,7 +734,7 @@ Seven phases to v0.1, then the phases in "Beyond v0.1". A phase is done only whe
 
 ### Beyond v0.1
 
-After v0.1, the phases bring every feature Quickshell has, so any Quickshell setup can be rebuilt in Crabshell. Phases 7 to 13 follow Quickshell 0.3.2's modules, from its public docs; its source stays unread. Phases 14 to 19 bring what configs take from Qt itself. Every phase keeps the four rules: lighter than Quickshell, idle means asleep, a config is plain Rust, and one bad binding never takes the shell down.
+The phases after v0.1 worked toward porting full Quickshell desktops. Phases 7 to 13 used Quickshell 0.3.2's public module documentation. Phases 14 to 19 added features that configs use from Qt itself. Every phase keeps the four rules: lighter than Quickshell, idle means asleep, a config is plain Rust, and one bad binding never takes the shell down.
 
 | Phase | Area                             | What it brings                                                                                                                  |
 | ----- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -773,7 +773,7 @@ Upstream reports, with their drafts, are tracked in [issue #3](https://github.co
 - A config-local PAM directory, as Quickshell's `PamContext.configDirectory`, waits on nonstick too: it has no `pam_start_confdir`, and the crates forbid the `unsafe` a call of their own would need. A lock screen's own PAM stack goes in `/etc/pam.d`.
 - On the default CPU backend, an animated full-screen mask region costs about 22 to 25 ms a frame at scale 2, and a 1080p `WallPicker` slide or bloom repaints the whole window in about 28 ms. Opting into `--features gpu` and giving the picker's window `.renderer(RenderBackend::Gpu)` cuts the 1080p `WallPicker` to ~4.9 ms (~17.9 ms at 4K 2×).
 - The text shaper still needs Crabshell's leading-space fix on elided lines and still uses `fontdb 0.23` with unmaintained `ttf-parser 0.25.1` (`RUSTSEC-2026-0192`). Upstream cosmic-text fixed these on `main` through PR #535 and `fontdb 0.24`.
-- Settled limits: wlr window views pair by app id and title. Hyprland 0.57 gives exact capture IDs and window geometry through IPC. Wayland doesn't give clients output-relative positions for their own windows. Hyprland 0.42 and later are supported. The dashboard uses 38.6 MiB with a 1080p wallpaper, which takes about 16 MiB with its window buffer. The 30 MB cap is for the counter bar.
+- Settled limits: wlr window views pair by app id and title. Hyprland 0.57 gives exact capture IDs and window geometry through IPC. Wayland doesn't give clients output-relative positions for their own windows. Hyprland 0.42 and later are supported. The dashboard uses 38.6 MiB with a 1080p wallpaper, which takes about 16 MiB with its window buffer. The 30 MB cap applies to the still-bar benchmark.
 - Output captures include the shell itself. The compositor can blur what is behind a panel, but it cannot give `ShaderEffect` a live texture of the layers under it. The GPU backend still presents through `wl_shm`. A direct buffer path needs safe GPU ownership transfer to the compositor as well as export and synchronization.
 - Crabshell has no wrapper widgets, since a `Stack` or `Button` with a padded style covers `WrapperItem`, `WrapperRectangle` and `WrapperMouseArea`, and `Style::clip` covers `ClippingRectangle`.
 

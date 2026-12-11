@@ -2,9 +2,9 @@
 
 # crabshell
 
-a rust replacement for quickshell for sway, hyprland, niri and other wlroots compositors. your whole desktop shell is a rust crate.
+a rust replacement for quickshell for sway, hyprland, niri and other wlroots compositors. your whole desktop shell is a rust crate. see the [docs overview](https://w0x7y.dev/crabshell/docs/).
 
-a still bar uses 23.4 MiB of ram (vs quickshell's 125.2 MiB) and sleeps when idle except for the clock. the counter example lands its first frame in 12.9 ms. full docs live at [w0x7y.dev/crabshell](https://w0x7y.dev/crabshell/).
+in the [phase 0 benchmark](https://github.com/w0x7y/crabshell/blob/v0.16.3/spike/RESULTS.md#quickshell-baseline), the crabshell spike used 13.2 MiB of ram and quickshell 0.3.2 used 125.2 MiB for the same static text bar. in [crabshell 0.16 measurements](docs/design.md#performance-targets), the sway bar with workspaces, tray, volume and clock used 23.4 MiB and woke only for its minute clock. the counter example drew its first frame in 12.9 ms.
 
 ### ai disclosure
 
@@ -12,10 +12,10 @@ ai agents write the code, tests and most of the docs. other agents review each s
 
 ### get started
 
-needs rust 1.99+, linux 5.3+, a layer-shell compositor, `pkg-config` and dev libraries for fontconfig, libpulse, libxkbcommon and libpam. see [the install guide](https://w0x7y.dev/crabshell/docs/install.html) for distro packages, compositor startup or an optional systemd user service. see [packaging/README.md](packaging/README.md) for prebuilt binaries, nix and the aur.
+needs rust 1.99+, linux 5.3+, a layer-shell compositor, `pkg-config` and dev libraries for fontconfig, libpulse, libxkbcommon and libpam. see [install and run](https://w0x7y.dev/crabshell/docs/install.html#install) for setup and alternate packages.
 
 > [!IMPORTANT]
-> the commands below use the sway template. for hyprland or niri, change the `init` line to `crabshell init --template hyprland` or `crabshell init --template niri`. use `crabshell init --template minimal` for another layer-shell compositor.
+> the commands below use the sway template. for hyprland or niri, change the `init` line to `crabshell init --template hyprland` or `crabshell init --template niri`. use `crabshell init --template minimal` for another layer-shell compositor. stop your current bar before running the new one.
 
 ```sh
 cargo install --locked crabshell-cli
@@ -25,24 +25,22 @@ crabshell run
 
 the first build can take a few minutes. when it finishes, a bar appears at the top of each monitor.
 
-saving `~/.config/crabshell/src/main.rs` rebuilds and swaps the shell in about a second without blanking the bar. if an edit fails to build, the old shell keeps running. three quick crashes trigger a fallback to `last-good` if a previous build is available. see [the cli docs](https://w0x7y.dev/crabshell/docs/cli.html) for `check`, `ipc`, `use`, `preview` and `measure`.
+saving `~/.config/crabshell/src/main.rs` rebuilds and swaps the shell. a one-line edit to the template took about a second in the [reload benchmark](docs/design.md#performance-targets). a failed build leaves the old shell running. see [what run does](https://w0x7y.dev/crabshell/docs/cli.html#run) for reloads and crash recovery.
 
 > [!WARNING]
 > **updating crabshell?**
 >
-> - installing a newer `crabshell-cli` does not auto-upgrade your shell config: your config is its own rust crate whose `Cargo.lock` pins the library version.
-> - for compatible `1.x` updates, run `cargo update` in `~/.config/crabshell` and edit `Cargo.toml` or restart `crabshell run` (the watcher tracks `Cargo.toml` and `src/`, not `Cargo.lock`).
-> - for major updates, edit the version in `~/.config/crabshell/Cargo.toml` yourself after checking [CHANGELOG.md](CHANGELOG.md), so a breaking release never silently breaks your desktop shell. see [the update guide](https://w0x7y.dev/crabshell/docs/install.html#update).
+> the cli and the library your config uses have separate updates. follow [the update guide](https://w0x7y.dev/crabshell/docs/install.html#update) for both.
 
 ### base desktops
 
 six complete hyprland shells live in [desktops/](desktops/):
 
-~ [rime](desktops/rime/) - frosted-glass top islands, dark and light themes, wallpaper picker, launcher, control center and lock screen (gpu)
+~ [rime](desktops/rime/) - frosted-glass top islands, dark and light themes, wallpaper picker, launcher, control center and lock screen (cpu, gpu for the picker)
 
 ![rime on hyprland, showing its floating top bar and dashboard](docs/site/img/desktop-rime.jpg)
 
-~ [caelestia-ink](desktops/caelestia-ink/) - warm paper theme, vertical left bar, stacked clock and hot screen edges (gpu)
+~ [caelestia-ink](desktops/caelestia-ink/) - warm paper theme, vertical left bar, stacked clock and hot screen edges (cpu at rest, gpu for the active drawers and tray menu)
 
 ![caelestia-ink with a cream frame, stacked clock and open dashboard drawer](docs/site/img/desktop-caelestia-ink.jpg)
 
@@ -62,16 +60,7 @@ six complete hyprland shells live in [desktops/](desktops/):
 
 ![zenities-pixel with a pixel-art top bar and open control center](docs/site/img/desktop-zenities-pixel.jpg)
 
-to try rime on hyprland, `crabshell use` backs up your current config and replaces the active files. `crabshell use --restore` puts your previous config back.
-
-```sh
-git clone --depth 1 https://github.com/w0x7y/crabshell
-crabshell use crabshell/desktops/rime
-```
-
-if `crabshell run` is already active, it builds and switches to rime automatically. otherwise, start it with `crabshell run`.
-
-screenshots, keybinds and hyprland rules are on [the desktops page](https://w0x7y.dev/crabshell/docs/desktops.html) and in [desktops/README.md](desktops/README.md).
+preview, switch to or restore a base desktop with [the desktop guide](https://w0x7y.dev/crabshell/docs/desktops.html). see the [shared keybinds](desktops/README.md#shared-keybinds) for hyprland.
 
 ### a config
 
@@ -100,7 +89,7 @@ fn bar(cx: &Cx, output: &Output) -> PanelWindow {
 }
 ```
 
-widget properties take values or closures, with a `Signal` for properties the widget writes back to, such as the text in `TextInput`. crabshell normally repaints only the areas that changed and repaints the whole window when more than half is dirty. more examples live in [crates/crabshell/examples/](crates/crabshell/examples/) and on [the examples page](https://w0x7y.dev/crabshell/docs/examples.html).
+widget properties take values or closures, with a `Signal` for properties the widget writes back to, such as the text in `TextInput`. a change can also move neighboring widgets during layout. see [bindings and repainting](https://w0x7y.dev/crabshell/docs/reactivity.html#bindings) and [examples](https://w0x7y.dev/crabshell/docs/examples.html).
 
 ### what it has
 
@@ -112,11 +101,13 @@ widget properties take values or closures, with a `Signal` for properties the wi
 
 ### more
 
-~ [docs](https://w0x7y.dev/crabshell/) - full guides and api reference\
+~ [docs](https://w0x7y.dev/crabshell/docs/) - full guides and api reference\
 ~ [porting from quickshell](https://w0x7y.dev/crabshell/docs/from-quickshell.html) - mapping guide and [agent skill](skills/port-quickshell-to-crabshell/) (`npx skills add w0x7y/crabshell`)\
 ~ [performance](https://w0x7y.dev/crabshell/docs/performance.html) and [known limits](https://w0x7y.dev/crabshell/docs/limits.html) - memory/cpu costs and compositor caveats\
 ~ [CHANGELOG.md](CHANGELOG.md) - breaking changes and fixes between releases\
 ~ [docs/design.md](docs/design.md) - architecture decisions and per-crate rules in [docs/crates/](docs/crates/)\
 ~ [AGENTS.md](AGENTS.md) - running tests, headless suites and formatting
+
+report bugs or propose features in [github issues](https://github.com/w0x7y/crabshell/issues/new/choose). send security reports through [the private reporting form](SECURITY.md#reporting-a-vulnerability). pull requests are welcome. see [the repository instructions](AGENTS.md) before making changes.
 
 _license: [mit](./LICENSE-MIT) or [apache-2.0](./LICENSE-APACHE), your choice_

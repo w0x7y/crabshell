@@ -35,6 +35,24 @@
           moment it is drawn for. When the last animation settles, the shell
           goes back to sleep.
         </p>
+        <ul>
+          <li>
+            Use a <a href="#transitions">transition</a> to fade a style or slide
+            between two positions.
+          </li>
+          <li>
+            Use a <a href="#springs">spring</a> when a moving value should carry
+            its velocity into a new target.
+          </li>
+          <li>
+            Use a <a href="#sequences">sequence</a> for a series of moves and
+            holds.
+          </li>
+          <li>
+            Use a <a href="#timers">timer</a> to run work after a delay or at an
+            interval.
+          </li>
+        </ul>
         <h2 id="timers">Timers</h2>
         <pre><code class="rs">let hide = cx.after(Duration::from_millis(1500), move || shown.set(false));
 let poll = cx.interval(Duration::from_secs(1), move || samples.update(|all| all.push(read_cpu())));</code></pre>
@@ -275,6 +293,12 @@ const CARD: Style = Style::new().transition(BOUNCE); // hover fades on a spring<
           <code>cx.cycle(running, transition)</code> gives progress from 0 to 1
           that repeats while <code>running</code> is true, for spinners and
           pulses. With <code>alternate()</code> it goes there and back.
+        </p>
+        <p>
+          A cycle wakes the shell while it runs. Keep it active only while its
+          widget is visible. For a reduced-motion setting, also turn
+          <code>running</code> off and show a static busy state. See
+          <a href="#cost">what motion costs</a>.
         </p>
         <pre><code class="rs">const SPIN: Transition = Transition::new(900).easing(Easing::Linear);
 const PULSE: Transition = Transition::new(600).easing(Easing::InOutSine).alternate();
