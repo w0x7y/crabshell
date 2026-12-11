@@ -2,9 +2,18 @@
 
 Rules settled while building `crabshell-cli` and the supervisor, split out from [docs/design.md](../design.md#process-model-and-reload).
 
+## Find a rule by topic
+
+- [Config paths and init](#config-paths)
+- [Reload handoff](#reload-handoff) and [last-good startup](#last-good-startup)
+- [Switching configs and restoring backups](#switch-transaction)
+- [Preview and measure](#preview-session)
+
+## Rule history
+
 Rules settled while building `crabshell-cli` (Phase 5, step 2):
 
-- The config lives in `$XDG_CONFIG_HOME/crabshell` and builds in `$XDG_CACHE_HOME/crabshell/target`, falling back to `~/.config` and `~/.cache`. A relative path in either variable is ignored, as the XDG spec says.
+- <a id="config-paths"></a>The config lives in `$XDG_CONFIG_HOME/crabshell` and builds in `$XDG_CACHE_HOME/crabshell/target`, falling back to `~/.config` and `~/.cache`. A relative path in either variable is ignored, as the XDG spec says.
 - `crabshell init` refuses if the directory exists at all, even empty, so it never overwrites a config. It creates the directory with a call that fails if it appeared meanwhile, and removes a half-written config if a write fails, so a retry isn't blocked. `--template NAME` picks `sway` (default), `hyprland`, `niri` or `minimal`, refusing unknown names with exit 2. Without `--path` the config depends on `crabshell` from crates.io. `crabshell init --path DIR` builds against the Crabshell checkout at `DIR` instead. A `DIR` without `crates/crabshell/Cargo.toml` is refused.
 - The template in `crates/crabshell-cli/template/` is "Writing a config"'s two blocks word for word, and a test compares them, so the doc and the template can't drift apart.
 - The template line `--path` replaces is built from the CLI's own major and minor version, which the library shares, so a release bump that misses the template fails a test.
@@ -18,7 +27,7 @@ Rules settled while building `crabshell run` (Phase 5, step 3):
 - The control socket is `$XDG_RUNTIME_DIR/crabshell/control-<supervisor pid>.sock`, in a directory made private the way the shell's `state.json` directory is. It is removed when `run` ends. Without `XDG_RUNTIME_DIR`, `run` refuses to start. The supervisor logs `ready` with the milliseconds since the shell started, and doesn't wait for it.
 - Exit status 0 or 2 stops `run` with 0, since 2 means the session is gone. Any other end restarts the shell. A program that can't be started counts as a crash.
 - A crash counts toward the fallback only within 60 s of the newest build's first start. Starting `last-good` resets the wait to 1 s. `last-good` that keeps crashing restarts with the same growing wait. Only a build is ever copied to `last-good`, from the running shell's `/proc/<pid>/exe`, so it is the program that ran even if a newer build replaced the file. The copy goes through `last-good.partial` and a rename.
-- If the first build fails, `run` starts `last-good` when there is one, and otherwise exits with 1.
+- <a id="last-good-startup"></a>`run` starts `last-good` immediately if it exists and builds the config in the background. It keeps that shell if the build matches or fails. With no `last-good`, a failed initial build exits with status 1.
 - SIGINT and SIGTERM end the shell with SIGTERM, then `run` with 0. Waiting to restart, `run` ends at once. signalfd needs the two signals blocked, and a child inherits that mask, so they are unblocked while the shell spawns.
 - Logs go to stderr with a `crabshell:` prefix. The shell's stdout and stderr pass straight through.
 
@@ -31,7 +40,7 @@ Rules settled while building the watcher and reload (Phase 5, step 4):
 - A new build starts over: no crashes counted, and it replaces `last-good` if that was running.
 - Each notification opens its own session-bus connection, which closes after the call, so an idle supervisor stays asleep. A server gets 25 s to answer, timed by a loop timer. A failure, such as no notification server, is logged. The body escapes `&`, `<` and `>`, since servers read it as markup. The supervisor notifies when an edit doesn't build, when the first build fails and `last-good` starts, and when it falls back to `last-good`.
 - The supervisor logs each build's duration, and the time from the old shell's `saved` to the new one's `ready`.
-- A build blocks the loop. A signal that arrives meanwhile is handled when it ends.
+- A rebuild after an edit blocks the loop. The loop handles signals that arrive during the build once it ends. The initial build that runs beside [last-good](#last-good-startup) is asynchronous.
 - Every crate's tests run their buses on a private `dbus-daemon` whose config lists no service directories, since `--session` would start real services, such as the desktop's notification daemon. `crabshell-cli`'s other tests get a session bus address that leads nowhere, and none of its tests passes on the desktop's `DISPLAY`, `XAUTHORITY`, `WAYLAND_DISPLAY` or `SWAYSOCK`: libpulse alone reads X's root window, which would start the desktop's Xwayland.
 
 Rules settled for IPC and the supervisor (Phase 10):
@@ -45,7 +54,7 @@ Rules settled for IPC and the supervisor (Phase 10):
 
 Rules settled for the reload handoff (Phase 19):
 
-- An edit or `cx.reload()` while the new shell isn't ready ends it, asks the old shell to save again, and starts the newest build beside it once it has. A new shell that fails leaves the old one running, and the next crash starts the newest build afresh, counting toward `last-good`. The 10 s deadline holds only while the old shell runs.
+- <a id="reload-handoff"></a>An edit or `cx.reload()` while the new shell isn't ready ends it, asks the old shell to save again, and starts the newest build beside it once it has. A new shell that fails leaves the old one running, and the next crash starts the newest build afresh, counting toward `last-good`. The 10 s deadline holds only while the old shell runs.
 - The supervisor learns which shell a control connection belongs to from `SO_PEERCRED`, and writes `alone` when the old shell's connection closes after `exit`, right after it exits. A shell started beside an old one gets `CRABSHELL_BESIDE=1`, which `cx.process` programs don't inherit, and only such a shell waits for `alone`.
 - The new shell says `ready` only once it has taken the notifications over, so none is lost or doubled. SIGTERM during a swap ends both shells, then `run`.
 - Told to stop, the supervisor sends each shell SIGTERM and SIGKILL 5 s later. If the old shell exits while the new one is being replaced, the newest build starts at once rather than as a crash's restart.
@@ -54,7 +63,7 @@ Rules settled for the reload handoff (Phase 19):
 
 Rules settled for `crabshell use` (0.14):
 
-- The supervisor watches one directory and can't be told to watch another, so `use` moves the new config's files into the config directory. It copies the new config into a hidden `.crabshell-use-new` there, parks each old entry it replaces or lacks in `.crabshell-use-old`, renames each new entry into place with `src` and `Cargo.toml` last, then removes both. The supervisor builds 300 ms after its last change, by when every file has arrived.
+- <a id="switch-transaction"></a>The supervisor watches one directory and can't be told to watch another, so `use` moves the new config's files into the config directory. It copies the new config into a hidden `.crabshell-use-new` there, parks each old entry it replaces or lacks in `.crabshell-use-old`, renames each new entry into place with `src` and `Cargo.toml` last, then removes both. The supervisor builds 300 ms after its last change, by when every file has arrived.
 - `target/` and `.git/` at the top of either directory are never copied, backed up or replaced.
 - From a config crate it copies only the top-level entries the build reads: `Cargo.toml`, `Cargo.lock`, `build.rs`, `src/` and `assets/`, and any other that a `path = "..."` or `build = "..."` in `Cargo.toml`, or a plain string literal in an `include_bytes!` or `include_str!` under `src/`, resolves into; a path outside the directory, or one built with `concat!`, adds nothing. It logs the names it left out. The old config's other entries are backed up and removed as before, and `--restore` puts a backup back whole.
 - First it copies the config to `$XDG_STATE_HOME/crabshell/backups/<YYYYMMDD-HHMMSS>` in UTC (`~/.local/state` without the variable), in a directory only the user can read. It compares the copy with the config byte for byte and only then renames it from `.partial`; a copy that doesn't match switches nothing. Crabshell never removes a backup, since one may be the only copy of the user's config: `use --list` lists them, oldest first, and old ones go with `rm -r`.
@@ -64,8 +73,9 @@ Rules settled for `crabshell use` (0.14):
 
 Rules settled for `crabshell preview` (0.14):
 
-- It runs the config in a private headless Sway, started from a copy of `sway` (SwayFX's `cap_sys_nice` would make the original realtime) in `/tmp/crabshell-preview-<pid>`, a directory only the user can read and short enough for socket paths. That directory is the shell's `XDG_RUNTIME_DIR`, so its IPC socket, `cx.session_state` file and Wayland display are private too. Hyprland can't run headless, so preview needs Sway, or labwc (0.16), whatever compositor the user runs.
-- The shell's environment is cleared but for `PATH`, `HOME`, the locale, the XDG config, data and cache variables, `CRABSHELL_LOG`, `CRABSHELL_RENDERER` and `RUST_BACKTRACE`. It gets the private Sway's `WAYLAND_DISPLAY` and `SWAYSOCK`, a private `dbus-daemon` with no service directories as its session bus, and a system bus and PulseAudio server that don't exist, so nothing reaches the desktop, logind or the user's audio.
+- <a id="preview-session"></a>Preview and measure run in a private headless Sway or, when Sway isn't installed, labwc with `wlr-randr`. The CLI copies the Sway executable to avoid SwayFX's realtime file capability. Labwc starts with an empty config directory. The private runtime directory is `/tmp/crabshell-preview-<pid>` or `/tmp/crabshell-measure-<pid>`. Its short path leaves room for the Wayland and IPC socket names.
+- The shell gets the private `WAYLAND_DISPLAY`, Sway's private `SWAYSOCK` when applicable, a private session bus and system-bus and PulseAudio addresses that lead nowhere. The greeter wallpaper folder also points into the private directory.
+- The config runs with the user's permissions and keeps `HOME`, `PATH`, locale and the XDG config, data and cache variables. Measure gives its shell a private cache. The shell can still run programs and access user files. Because the launcher clears `XDG_STATE_HOME`, `cx.saved_state` can write to the user's default `~/.local/state` directory.
 - It speaks the control socket as the supervisor does, waits up to 30 s for `ready`, then 500 ms more for the compositor to show the frame, and saves `grim -o HEADLESS-1` to `--output` (default `crabshell-preview.png`). Each `--ipc TARGET FUNCTION [ARGS...]` is called through the private IPC socket with the words after the function as its arguments, up to the next word that starts with `--`, its reply printed, and after another 500 ms the screen is saved as `<name>-1.png`, `-2.png` and so on. The toolkit's own screencopy serves a running shell's views and has no client API the CLI could call without linking the toolkit, so grim takes the shots.
 - `--size` is the output's size in pixels (default 1920x1080) and `--scale` its scale (default 1), so a screenshot has the asked size at any scale.
 - The user's own config builds in the cache's target directory. Any other builds in `$XDG_CACHE_HOME/crabshell/preview-target`, so its program never replaces the one `crabshell run` runs, which may have the same name; the first such preview builds the toolkit once more.

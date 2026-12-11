@@ -6,15 +6,11 @@ Late-1990s beveled desktop shell for Hyprland, built on Crabshell.
 
 Retroism 95 brings beveled frames, navy title bars, a top taskbar with a cascading Start menu, desktop shortcuts, real draggable floating dialogs (`Your Computer`, `Settings`, `Control Panel`), four color schemes (`Silver`, `Platinum`, `Cherry`, `Sand`), classic teal or pixel-lake wallpaper, notification balloons and message center, tray popup with calendar/weather/media/meters, Run dialog with inline calculator and clipboard history, Alt+Tab task switcher, PAM lock screen, and polkit and Bluetooth pairing dialogs.
 
-## Install and run
+## Try this desktop
 
-```sh
-git clone --depth 1 https://github.com/w0x7y/crabshell
-crabshell use crabshell/desktops/retroism-95
-crabshell run
-```
+Use the [Hyprland rules below](#recommended-hyprland-rules) to stop the compositor from animating menus and dialogs that Retroism 95 draws in one frame.
 
-Or copy `desktops/retroism-95` directly to `~/.config/crabshell` and run `crabshell run`. Return to your previous config with `crabshell use --restore`.
+[Preview, switch to or restore a base desktop](https://w0x7y.dev/crabshell/docs/desktops.html#use-one). Choose `retroism-95`. `crabshell use` backs up an existing config before replacing its active files. `crabshell use --restore` restores the newest CLI backup.
 
 ## What's included
 
@@ -28,7 +24,7 @@ Or copy `desktops/retroism-95` directly to `~/.config/crabshell` and run `crabsh
 
 ## Recommended Hyprland rules
 
-To disable Hyprland's compositor animations, shadows, and rounding on Retroism 95 menus and dialogs, add these rules to `~/.config/hypr/hyprland.lua` (Hyprland 0.57+):
+The layer rule disables Hyprland's animations for panels and menus. The floating window rule also removes shadows and rounding from dialogs. Add both to `~/.config/hypr/hyprland.lua` on Hyprland 0.57 and later.
 
 ```lua
 hl.layer_rule({

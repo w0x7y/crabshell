@@ -6,19 +6,14 @@ Light "ink on paper" desktop shell for Hyprland, built on Crabshell.
 
 Caelestia Ink draws a 60 px left bar and a 6 px paper frame around the primary monitor, with every drawer growing out of the paper edge using concave fillets. It includes six bundled ink-wash wallpapers, a tabbed Dashboard / Media / Performance drawer, bottom launcher with inline calculator and clipboard history, control center, notification center and popups, volume/brightness OSD, Alt+Tab live window switcher, wallpaper carousel, session menu, PAM lock screen, and polkit and Bluetooth pairing dialogs.
 
-## Install and run
+## Try this desktop
 
-```sh
-git clone --depth 1 https://github.com/w0x7y/crabshell
-crabshell use crabshell/desktops/caelestia-ink
-crabshell run
-```
+The frame uses the CPU while the drawers are closed. The frame requests the optional GPU renderer while any drawer is open or moving. The tray menu requests the GPU while open. Both fonts and the wallpapers are bundled.
 
-Or copy `desktops/caelestia-ink` directly to `~/.config/crabshell` and run `crabshell run`. Return to your previous config with `crabshell use --restore`.
+[Preview, switch to or restore a base desktop](https://w0x7y.dev/crabshell/docs/desktops.html#use-one). Choose `caelestia-ink`. `crabshell use` backs up an existing config before replacing its active files. `crabshell use --restore` restores the newest CLI backup.
 
 ## What's included
 
-- **Renderer:** `crabshell` with `features = ["gpu"]`. The idle bar stays on the CPU renderer; drawers switch to the GPU while open and return to the CPU once closed.
 - **Bundled assets:** Six ink-wash wallpapers and both fonts (`Rubik`, `Cascadia Code`) are compiled into the binary from `src/assets/`.
 - **Hot edges:** Top (dashboard), top-left (media tab), top-right (notifications), bottom (launcher), and right (session menu) open on pointer touch and close 120 ms after leaving.
 - **Weather:** Starts as `UNSET` (zero network requests until configured). Edit the location inline in the Dashboard tab or via `crabshell ipc weather set <city>`.

@@ -2,19 +2,13 @@
 
 ![Notch Island preview](../../docs/site/img/desktop-notch-island.jpg)
 
-Dynamic Island-style single-notch desktop shell for Hyprland, built on Crabshell.
+Notch Island puts a single black pill at the top of the primary Hyprland monitor and rounds the screen corners. Every surface springs out of that same island: launcher with inline calculator and clipboard history, media player with audio spectrum, quick controls (Wi-Fi, Bluetooth, Sound, power profiles, screenshots), notifications, calendar with weather and system meters, status/tray tab, wallpaper row, power menu, live Alt+Tab window switcher, polkit/Bluetooth pairing prompts, OSD, and notification toasts.
 
-Notch Island pairs rounded screen corners with a single black pill anchored to the top edge of the primary monitor. Every surface springs out of that same island: launcher with inline calculator and clipboard history, media player with audio spectrum, quick controls (Wi-Fi, Bluetooth, Sound, power profiles, screenshots), notifications, calendar with weather and system meters, status/tray tab, wallpaper row, power menu, live Alt+Tab window switcher, polkit/Bluetooth pairing prompts, OSD, and notification toasts.
+## Try this desktop
 
-## Install and run
+The top bar and island work with the bundled fonts and wallpapers. The lock screen and greeter wallpaper need the optional setup below. Use the [shared Hyprland keybinds](../README.md#shared-keybinds) to open panels from the keyboard.
 
-```sh
-git clone --depth 1 https://github.com/w0x7y/crabshell
-crabshell use crabshell/desktops/notch-island
-crabshell run
-```
-
-Or copy `desktops/notch-island` directly to `~/.config/crabshell` and run `crabshell run`. Return to your previous config with `crabshell use --restore`.
+[Preview, switch to or restore a base desktop](https://w0x7y.dev/crabshell/docs/desktops.html#use-one). Choose `notch-island`. `crabshell use` backs up an existing config before replacing its active files. `crabshell use --restore` restores the newest CLI backup.
 
 ## What's included
 
