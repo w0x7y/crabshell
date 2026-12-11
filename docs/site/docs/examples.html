@@ -85,7 +85,7 @@ $ cargo run --release -p crabshell --example counter</code></pre>
             <tr>
               <td><a href="#launcher">launcher</a></td>
               <td>A search field over a filtered list</td>
-              <td>Keyboard input and long lists</td>
+              <td>Use a nested compositor. This demo keeps the keyboard.</td>
             </tr>
             <tr>
               <td><a href="#effects">effects</a></td>
@@ -217,6 +217,13 @@ $ cargo run --release -p crabshell --example counter</code></pre>
           >.
         </p>
         <h2 id="launcher">launcher</h2>
+        <p>
+          Run this demo in a nested compositor. It keeps keyboard focus even
+          after launching an app. For your own shell, use the
+          <a href="input.html#text-fields"
+            >launcher that closes on Escape or Enter</a
+          >.
+        </p>
         <figure class="shot">
           <img
             src="../img/launcher.png"
@@ -551,9 +558,9 @@ $ printf '{"name":"crimson","background":"#2b0f18","accent":"#f38ba8","font":"De
         <p>
           A login screen for greetd. One field on every monitor asks for a user
           name, then for whatever greetd asks. Once the user is authenticated it
-          starts the session and exits. greetd starts it inside a compositor
-          such as cage, so it doesn't run from a terminal like the others. It
-          shows the wallpaper your shell shares once the
+          asks greetd to start the session and exits. Run it through greetd in a
+          dedicated compositor with layer-shell, such as Sway. It shows the
+          wallpaper your shell shares once the
           <a href="lock.html#greeter-wallpaper">wallpaper folder</a> is set up.
           Follow the
           <a href="lock.html#greeter">greeter recovery and test steps</a>

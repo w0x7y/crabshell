@@ -179,9 +179,11 @@ cx.ipc("lock", "on", move |_| {
         </p>
         <pre><code class="sh">$ sudo crabshell setup lock</code></pre>
         <p>
-          When <code>/etc/pam.d/crabshell</code> is absent, the shell logs the
-          setup command and checks the password through
-          <code>login</code> directly. If the stack uses
+          Crabshell looks for PAM services in <code>/etc/pam.d</code> and
+          <code>/usr/lib/pam.d</code>. If neither directory has a
+          <code>crabshell</code> file, the shell logs the setup command and uses
+          <code>login</code> if available. If both services are missing, PAM's
+          <code>other</code> rules usually deny access. If the stack uses
           <code>pam_faillock</code>, repeated failed attempts can temporarily
           lock the account.
         </p>
@@ -384,12 +386,48 @@ cx.session_lock(
           </ol>
         </div>
         <p>
-          After testing, point greetd at the installed binary and a compatible
-          compositor such as Cage.
+          The greeter needs a compositor with
+          <a href="compositors.html#protocols">layer-shell</a>. This example
+          uses a dedicated Sway session for the login screen.
         </p>
-        <pre><code class="toml">[default_session]
-command = "cage -s -- /usr/local/bin/greeter"</code></pre>
-        <p><code>cx.greetd()</code> talks to it.</p>
+        <ol>
+          <li>
+            <p>
+              Install Sway and <code>swaymsg</code>. Install the greeter binary
+              at <code>/usr/local/bin/greeter</code> or adjust the path below.
+              The <a href="examples.html#greeter">example greeter</a>
+              starts a new Sway session for the user after login.
+            </p>
+          </li>
+          <li>
+            <p>
+              Create <code>/etc/greetd/sway-config</code> with just these lines.
+              Back up the file first if it already exists. Keep desktop
+              shortcuts and startup programs out of the login screen. When the
+              greeter exits, <code>swaymsg exit</code> ends its compositor so
+              greetd can start the user's session.
+            </p>
+            <pre data-file="/etc/greetd/sway-config"><code>swaybg_command -
+xwayland disable
+exec "/usr/local/bin/greeter; swaymsg exit"</code></pre>
+          </li>
+          <li>
+            <p>
+              In <code>/etc/greetd/config.toml</code>, change the
+              <code>command</code> in the existing
+              <code>[default_session]</code> section. Keep the unprivileged
+              greeter account configured by your distribution.
+            </p>
+            <pre
+              data-file="/etc/greetd/config.toml"
+            ><code class="toml">command = "sway -c /etc/greetd/sway-config"</code></pre>
+          </li>
+          <li>
+            Confirm that a failed login returns to the prompt and a successful
+            login opens the user's desktop before enabling this at boot.
+          </li>
+        </ol>
+        <p>Use <code>cx.greetd()</code> to talk to greetd from your greeter.</p>
         <table>
           <thead>
             <tr>

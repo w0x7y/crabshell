@@ -10,7 +10,7 @@ Retroism 95 brings beveled frames, navy title bars, a top taskbar with a cascadi
 
 Use the [Hyprland rules below](#recommended-hyprland-rules) to stop the compositor from animating menus and dialogs that Retroism 95 draws in one frame.
 
-[Preview, switch to or restore a base desktop](https://w0x7y.dev/crabshell/docs/desktops.html#use-one). Choose `retroism-95`. `crabshell use` backs up an existing config before replacing its active files. `crabshell use --restore` restores the newest CLI backup.
+Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) for `retroism-95`.
 
 ## What's included
 

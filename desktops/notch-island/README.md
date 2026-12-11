@@ -6,9 +6,9 @@ Notch Island puts a single black pill at the top of the primary Hyprland monitor
 
 ## Try this desktop
 
-The top bar and island work with the bundled fonts and wallpapers. The lock screen and greeter wallpaper need the optional setup below. Use the [shared Hyprland keybinds](../README.md#shared-keybinds) to open panels from the keyboard.
+The top bar and island work with the bundled fonts and wallpapers. Use the [shared Hyprland keybinds](../README.md#shared-keybinds) to open panels from the keyboard.
 
-[Preview, switch to or restore a base desktop](https://w0x7y.dev/crabshell/docs/desktops.html#use-one). Choose `notch-island`. `crabshell use` backs up an existing config before replacing its active files. `crabshell use --restore` restores the newest CLI backup.
+Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) for `notch-island`.
 
 ## What's included
 

@@ -10,7 +10,7 @@ Caelestia Ink draws a 60 px left bar and a 6 px paper frame around the primary m
 
 The frame uses the CPU while the drawers are closed. The frame requests the optional GPU renderer while any drawer is open or moving. The tray menu requests the GPU while open. Both fonts and the wallpapers are bundled.
 
-[Preview, switch to or restore a base desktop](https://w0x7y.dev/crabshell/docs/desktops.html#use-one). Choose `caelestia-ink`. `crabshell use` backs up an existing config before replacing its active files. `crabshell use --restore` restores the newest CLI backup.
+Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) for `caelestia-ink`.
 
 ## What's included
 

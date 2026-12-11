@@ -13,7 +13,7 @@ Six Hyprland desktop shells you can preview, run or customize. They share the sa
 
 ## Preview or switch presets
 
-The [desktop guide](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) covers requirements, headless preview, activation and recovery. `crabshell use` backs up your existing config before replacing its active files. `crabshell use --restore` restores the newest CLI backup. Check each preset's README for its optional Hyprland rules and lock, greeter and screenshot setup.
+All six presets try to lock the screen on suspend. Follow the [desktop guide](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) to preview a preset and check unlocking and recovery before switching. `crabshell use` backs up your existing config before replacing its active files. `crabshell use --restore` restores the newest CLI backup. Check each preset's README for its Hyprland rules, greeter and screenshot setup.
 
 ## Shared keybinds
 

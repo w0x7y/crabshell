@@ -477,12 +477,23 @@ cx.effect(move || {
         </p>
         <h2 id="text-fields">Text fields</h2>
         <p>
-          Give the launcher panel a size and let its
-          <a href="widgets.html#textinput"><code>TextInput</code></a> take
-          focus. Typing updates the search signal. The field passes Up and Down
-          through to the window and handles Enter with <code>on_accept</code>.
+          Call <code>launcher(cx)</code> once inside
+          <code>crabshell::run</code>. The function registers the
+          <a href="#keybinds-ipc">launcher IPC handler</a> for you. When you
+          toggle the launcher on, it opens a
+          <a href="windows.html#popovers">popover</a>
+          on each monitor. The popover takes the keyboard while open and closes
+          on Escape.
         </p>
-        <pre><code class="rs">fn launcher(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
+        <pre><code class="rs">fn launcher(cx: &amp;Cx) {
+  let open = cx.signal(false);
+  cx.ipc_toggle("launcher", open);
+  cx.popover(open, Reveal::pop(), move |cx, output| {
+    launcher_panel(cx, output, open)
+  });
+}
+
+fn launcher_panel(cx: &amp;Cx, output: &amp;Output, open: Signal&lt;bool&gt;) -&gt; PanelWindow {
   let query = cx.signal(String::new());
   let picked = cx.signal(0_usize);
   let entries = cx.desktop_entries();
@@ -495,7 +506,6 @@ cx.effect(move || {
 
   PanelWindow::new(output)
     .layer(Layer::Overlay)
-    .keyboard_focus(KeyboardFocus::Exclusive)
     .width(420)
     .height(320)
     .style(Style::new().background(Color::rgb(30, 30, 46)).color(Color::rgb(230, 233, 240)))
@@ -515,6 +525,7 @@ cx.effect(move || {
           let id = results.with(|apps| apps.get(picked.get_untracked()).map(|app| app.id.clone()));
           if let Some(id) = id {
             entries.launch(&amp;id);
+            open.set(false);
           }
         }))
         .child(
@@ -529,10 +540,11 @@ cx.effect(move || {
     )
 }</code></pre>
         <p>
-          Use the function from a <code>cx.per_output</code> builder or add it
-          to a lazy window. Type part of an app name, pick a result with the
-          arrow keys and press Enter to launch it. See the
-          <a href="examples.html#launcher">complete launcher example</a>.
+          Run <code>crabshell ipc launcher toggle</code> to open the launcher.
+          Type part of an app name in the
+          <a href="widgets.html#textinput"><code>TextInput</code></a
+          >. Up and Down move the selection. Enter launches the selected app and
+          closes the launcher on every monitor.
         </p>
       </article>
     </main>

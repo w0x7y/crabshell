@@ -10,7 +10,7 @@ Glyph Dots keeps the resting desktop minimal: a pre-dotted monochrome wallpaper 
 
 Start with a [headless preview](https://w0x7y.dev/crabshell/docs/cli.html#preview) if you want to see Glyph Dots at your chosen output size. Glyph Dots uses the CPU renderer.
 
-[Preview, switch to or restore a base desktop](https://w0x7y.dev/crabshell/docs/desktops.html#use-one). Choose `glyph-dots`. `crabshell use` backs up an existing config before replacing its active files. `crabshell use --restore` restores the newest CLI backup.
+Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) for `glyph-dots`.
 
 ## What's included
 

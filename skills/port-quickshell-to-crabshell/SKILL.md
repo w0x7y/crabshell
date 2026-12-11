@@ -77,7 +77,7 @@ Decide these upfront with the user when non-obvious:
 
 2. Inspect the saved PNGs against the before screenshot and fix visual mismatches (alignment, padding, font size, colors, spacing, clipping).
 3. Run `crabshell measure "$port_config/crabshell"` to check first-frame latency, resident memory and idle wakeups. Fix unexpected wakeups from timers or polls.
-4. Once the port checks pass, use the [config switching procedure](https://w0x7y.dev/crabshell/docs/cli.html#use) to activate it. Run `crabshell use "$port_config/crabshell"` with the normal session environment so the supervisor sees it. The command replaces the active config files after backing them up. Use the live session to verify compositor-specific features or take screenshots that need live services.
+4. Leave the active config alone by default. Activate the port only if the user requests it and the checks pass. Follow the [config switching procedure](https://w0x7y.dev/crabshell/docs/cli.html#use) with `crabshell use "$port_config/crabshell"` in the normal session environment. This backs up and replaces the active files and can reload a running shell. Get permission before testing in the live session or capturing a live screenshot. List any unverified features in the report.
 
 **Done when:** After screenshots match the user's layout/styling as closely as possible (or gaps are noted) and `crabshell measure` shows no stray idle wakeups.
 

@@ -60,6 +60,14 @@
         <div class="warn">
           <p class="callout-title">This replaces the active config</p>
           <p>
+            All six desktops try to lock the screen when logind signals a
+            suspend, even without a lock keybind. Before switching, check that
+            you can sign in on another virtual terminal and
+            <a href="lock.html#lock">test unlocking and recovery</a> in a
+            disposable session. Check which
+            <a href="lock.html#pam">PAM service</a> will handle your password.
+          </p>
+          <p>
             <code>crabshell use</code> saves the current config in the
             <a href="cli.html#use">backup directory</a> before switching files.
             To put back the newest backup, run
@@ -88,12 +96,11 @@
         </ol>
         <div class="note">
           <p class="callout-title">
-            Optional setup for lock, greeter and weather
+            Optional setup for the greeter, screenshots and weather
           </p>
           <ul>
             <li>
-              Follow the <a href="lock.html#lock">lock screen checks</a>
-              before enabling the PAM lock screen. For the greeter, see
+              For the greeter, see
               <a href="lock.html#greeter-wallpaper"
                 >sharing wallpaper with greetd</a
               >.
