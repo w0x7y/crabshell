@@ -39,6 +39,22 @@
           The session lock tells the compositor to hide everything but your
           surfaces, and PAM checks the password.
         </p>
+        <div class="danger">
+          <p class="callout-title">Test lock and recovery before using it</p>
+          <ol>
+            <li>Confirm you can sign in on a separate virtual terminal.</li>
+            <li>
+              In a disposable nested compositor with
+              <code>ext-session-lock-v1</code>, test a failed password, a
+              successful unlock and recovery after the lock process exits.
+            </li>
+            <li>
+              If your live compositor stays locked, sign in on the other virtual
+              terminal and follow
+              <a href="troubleshooting.html#locked">lock recovery</a>.
+            </li>
+          </ol>
+        </div>
         <h3 id="session-lock">The session lock</h3>
         <pre><code class="rs">let locked = cx.signal(false);
 cx.session_lock(
@@ -152,34 +168,29 @@ cx.ipc("lock", "on", move |_| {
           <a href="services.html#idle"><code>cx.idle_monitor</code></a
           >.
         </p>
-        <div class="danger">
-          <p class="callout-title">Test lock screens before trusting them</p>
-          <p>
-            Try a lock screen in a nested compositor before you trust it with
-            your session. If it crashes or can't unlock, the compositor stays
-            locked until you switch to another virtual terminal to recover.
-          </p>
-        </div>
         <h3 id="pam">PAM</h3>
         <p>
-          <code>cx.pam(service)</code> checks a password through PAM. The
-          service is the name of a file in <code>/etc/pam.d</code>. Use
-          <code>crabshell</code>, whose file one command installs, once, as
-          root.
+          <code>cx.pam(service)</code> checks a password with the named PAM
+          service. For <code>cx.pam("crabshell")</code>, the setup command
+          installs root-owned rules in <code>/etc/pam.d/crabshell</code> that
+          include the system's <code>login</code> service. If that service is
+          missing, setup stops before writing. If you already have a custom
+          <code>crabshell</code> PAM file, setup keeps it.
         </p>
         <pre><code class="sh">$ sudo crabshell setup lock</code></pre>
         <p>
-          It prints the file and where it goes, then writes
-          <code>/etc/pam.d/crabshell</code>, owned by root so nothing in your
-          config folder can change how the lock screen checks passwords. Its
-          rules include your system's <code>login</code> service, so the lock
-          checks a password as a console login does. Until the file is there,
-          <code>cx.pam("crabshell")</code> logs a line naming the command and
-          checks passwords through <code>login</code> itself. Either way the
-          system's <code>pam_faillock</code> counts each wrong password, and
-          enough of them in a row lock the account for a while.
-          <code>start(None)</code> checks the shell's own user, found through
-          NSS, so users from LDAP or systemd-homed work.
+          When <code>/etc/pam.d/crabshell</code> is absent, the shell logs the
+          setup command and checks the password through
+          <code>login</code> directly. If the stack uses
+          <code>pam_faillock</code>, repeated failed attempts can temporarily
+          lock the account.
+        </p>
+        <p>
+          After PAM accepts the password, Crabshell runs PAM's account check. An
+          account check refusal is logged and the result remains
+          <code>PamResult::Success</code>. <code>start(None)</code> checks the
+          shell's own user, looked up through the system's Name Service Switch
+          (NSS).
         </p>
         <pre><code class="rs">let pam = cx.pam("crabshell");
 let state = pam.state();</code></pre>
@@ -257,14 +268,16 @@ let state = pam.state();</code></pre>
           </tbody>
         </table>
         <p>
-          <code>Failure</code> means the password was wrong.
-          <code>Error</code> means PAM couldn't check at all.
+          <code>Failure</code> means PAM refused the authentication.
+          <code>Error</code> means the attempt could not finish normally. The
+          enum is non-exhaustive. Keep the session locked for any result other
+          than <code>Success</code>.
         </p>
         <h3 id="pam-order">Take the password first</h3>
         <p>
-          An attempt that ends while PAM waits for an answer counts as a failed
-          login, and with <code>pam_faillock</code> enough of those lock the
-          account. So don't start PAM when the lock screen appears.
+          Start PAM only after the user submits a password. An attempt that ends
+          while PAM waits for an answer can count as a failed login if the stack
+          uses <code>pam_faillock</code>.
         </p>
         <p>
           Take the password into a signal, start PAM when the user presses
@@ -291,6 +304,7 @@ let notice = cx.signal(String::new());
         }
         PamResult::Failure =&gt; notice.set(String::from("Wrong password")),
         PamResult::Error { message, .. } =&gt; notice.set(message),
+        _ =&gt; notice.set(String::from("Authentication failed")),
       }
     }
     _ =&gt; {}
@@ -348,6 +362,30 @@ cx.session_lock(
           greetd starts your shell inside a small compositor, with
           <code>GREETD_SOCK</code> set, from a line in
           <code>/etc/greetd/config.toml</code>.
+        </p>
+        <div class="danger">
+          <p class="callout-title">
+            Test the greeter before enabling it at boot
+          </p>
+          <ol>
+            <li>
+              Confirm you can sign in on a separate virtual terminal and back up
+              <code>/etc/greetd/config.toml</code>.
+            </li>
+            <li>
+              Check the layout in a nested compositor. For authentication and
+              session launch, test with greetd in a disposable session so the
+              greeter receives <code>GREETD_SOCK</code>.
+            </li>
+            <li>
+              If a change blocks graphical login, use the working virtual
+              terminal to restore the backup, then restart greetd.
+            </li>
+          </ol>
+        </div>
+        <p>
+          After testing, point greetd at the installed binary and a compatible
+          compositor such as Cage.
         </p>
         <pre><code class="toml">[default_session]
 command = "cage -s -- /usr/local/bin/greeter"</code></pre>
@@ -439,22 +477,6 @@ let notice = cx.signal(String::new());
           config points. The
           <a href="examples.html#greeter">greeter example</a> is complete.
         </p>
-        <div class="danger">
-          <p class="callout-title">
-            Test a greetd greeter before enabling it at boot
-          </p>
-          <ul>
-            <li>
-              A greeter that crashes or fails to start a session leaves you
-              unable to log in graphically until you switch to another virtual
-              terminal and edit <code>/etc/greetd/config.toml</code>.
-            </li>
-            <li>
-              Run the binary in a nested compositor first and confirm you have a
-              working TTY login before pointing greetd at it.
-            </li>
-          </ul>
-        </div>
         <h3 id="greeter-wallpaper">Your wallpaper on the greeter</h3>
         <p>
           The greeter runs as greetd's own user, which can't read your home
