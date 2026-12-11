@@ -34,9 +34,9 @@
           whatever has the keyboard focus, then up to the window.
         </p>
         <p>
-          Every handler receives a <code>&amp;Cx</code> first, so it can reach
-          services, open popups and set signals. A handler that panics is logged
-          and never called again.
+          Input handlers receive a <code>&amp;Cx</code> first, so they can reach
+          services, open popups and set signals. Crabshell logs and disables a
+          handler that panics.
         </p>
         <h2 id="clicks">Clicks</h2>
         <pre><code class="rs">Button::new(Text::new("vol"))
@@ -292,10 +292,10 @@ Button::new(Text::new("Drop here"))
         <p>
           A key press goes to the focused text field, then the focused button's
           <code>on_key</code>, then the window's <code>on_key</code>. A handler
-          returns <code>true</code> if it used the key.
+          returns <code>true</code> if it used the key. Add the following
+          handler to a <a href="windows.html#panels">sized panel</a>.
         </p>
-        <pre><code class="rs">PanelWindow::new(output)
-  .keyboard_focus(KeyboardFocus::Exclusive)
+        <pre><code class="rs">panel.keyboard_focus(KeyboardFocus::Exclusive)
   .on_key(move |_cx, event| {
     match event.key {
       Key::Escape =&gt; open.set(false),
@@ -357,10 +357,10 @@ Button::new(Text::new("Drop here"))
           <a href="compositors.html#window-switcher"
             ><code>cx.window_switcher()</code></a
           >
-          does this on its own; a window's handler is for anything else.
+          handles the release for its own panel. To react to a release in your
+          own panel, add a handler to the sized window.
         </p>
-        <pre><code class="rs">PanelWindow::new(output)
-  .keyboard_focus(KeyboardFocus::Exclusive)
+        <pre><code class="rs">panel.keyboard_focus(KeyboardFocus::Exclusive)
   .on_key_release(move |cx, event| {
     if event.key == Key::Alt {
       if let Some(id) = picked.get_untracked() {
@@ -403,7 +403,7 @@ Button::new(Text::new("Drop here"))
           compositor's config, and the compositor tells the shell. There are two
           ways to tell it.
         </p>
-        <h3 id="keybinds-ipc">Through crabshell ipc, on any compositor</h3>
+        <h3 id="keybinds-ipc">Run crabshell ipc from a compositor bind</h3>
         <p>
           Register a function with
           <a href="system.html#ipc"
@@ -416,45 +416,30 @@ cx.ipc("launcher", "toggle", move |_args| {
   open.update(|open| *open = !*open);
   Ok(String::new())
 });</code></pre>
-        <pre><code># Sway: ~/.config/sway/config
-bindsym $mod+d exec crabshell ipc launcher toggle
-
-# Hyprland before 0.57: ~/.config/hypr/hyprland.conf
-bind = SUPER, D, exec, crabshell ipc launcher toggle
-
--- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
-hl.bind("SUPER + D", hl.dsp.exec_cmd("crabshell ipc launcher toggle"))
-
-// niri: ~/.config/niri/config.kdl
-binds {
-  Mod+D { spawn "crabshell" "ipc" "launcher" "toggle"; }
-}</code></pre>
         <p>
-          A
-          <a href="compositors.html#window-switcher">window switcher</a> binds
-          Alt+Tab and Alt+Shift+Tab, and the shell accepts when Alt comes up:
+          Use the block that matches your compositor and config format. Sway and
+          niri already use <code>Mod+D</code> for the launcher in their default
+          configs. Replace that binding or choose another key. If
+          <code>crabshell</code> is outside the compositor's <code>PATH</code>,
+          use its full path in the bind. See
+          <a href="install.html#autostart">autostart</a>.
         </p>
-        <pre><code># Sway: ~/.config/sway/config
-bindsym Mod1+Tab exec crabshell ipc switcher next
-bindsym Mod1+Shift+Tab exec crabshell ipc switcher prev
-
-# Hyprland before 0.57: ~/.config/hypr/hyprland.conf
-bind = ALT, Tab, exec, crabshell ipc switcher next
-bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev
-
--- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
-hl.bind("ALT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher next"))
-hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))
-
-// niri: ~/.config/niri/config.kdl
-binds {
-  Alt+Tab { spawn "crabshell" "ipc" "switcher" "next"; }
-  Alt+Shift+Tab { spawn "crabshell" "ipc" "switcher" "prev"; }
-}</code></pre>
+        <p>Sway, in <code>~/.config/sway/config</code></p>
+        <pre><code>bindsym $mod+d exec crabshell ipc launcher toggle</code></pre>
+        <p>Hyprland with Lua, in <code>~/.config/hypr/hyprland.lua</code></p>
+        <pre><code>hl.bind("SUPER + D", hl.dsp.exec_cmd("crabshell ipc launcher toggle"))</code></pre>
         <p>
-          niri 25.11 and later have an Alt+Tab switcher of their own, but a bind
-          in the top-level <code>binds</code> wins over its
-          <code>recent-windows</code> binds, so nothing needs turning off.
+          Hyprland with hyprlang, in <code>~/.config/hypr/hyprland.conf</code>
+        </p>
+        <pre><code>bind = SUPER, D, exec, crabshell ipc launcher toggle</code></pre>
+        <p>
+          niri, inside the <code>binds</code> block in
+          <code>~/.config/niri/config.kdl</code>
+        </p>
+        <pre><code>Mod+D { spawn "crabshell" "ipc" "launcher" "toggle"; }</code></pre>
+        <p>
+          For Alt+Tab and Alt+Shift+Tab, copy the bindings in the
+          <a href="compositors.html#window-switcher">window switcher guide</a>.
         </p>
         <p>
           For a signal that opens something,
@@ -463,13 +448,6 @@ binds {
           >
           registers <code>toggle</code>, <code>open</code> and
           <code>close</code> in one call.
-        </p>
-        <p>
-          Sway's and niri's default configs already give <code>Mod+D</code> to
-          their app launcher, so replace that binding or pick another key. If
-          the compositor's <code>PATH</code> lacks <code>~/.cargo/bin</code>,
-          write the full path, as the
-          <a href="install.html#autostart">autostart line</a> does.
         </p>
         <h3 id="keybinds-global">Global shortcuts, on Hyprland</h3>
         <p>
@@ -487,11 +465,10 @@ cx.effect(move || {
     open.update(|open| *open = !*open);
   }
 });</code></pre>
-        <pre><code># Hyprland before 0.57: ~/.config/hypr/hyprland.conf
-bind = SUPER, D, global, crabshell:launcher
-
--- Hyprland's Lua config, the only one from 0.57: ~/.config/hypr/hyprland.lua
-hl.bind("SUPER + D", hl.dsp.global("crabshell:launcher"))</code></pre>
+        <p>Lua</p>
+        <pre><code>hl.bind("SUPER + D", hl.dsp.global("crabshell:launcher"))</code></pre>
+        <p>hyprlang</p>
+        <pre><code>bind = SUPER, D, global, crabshell:launcher</code></pre>
         <p>
           Pick an app id of your own, since Hyprland drops a program that
           registers a pair another one holds. Sway and niri don't offer the
@@ -500,37 +477,63 @@ hl.bind("SUPER + D", hl.dsp.global("crabshell:launcher"))</code></pre>
         </p>
         <h2 id="text-fields">Text fields</h2>
         <p>
-          A launcher is a
-          <a href="widgets.html#textinput"><code>TextInput</code></a> that owns
-          the keyboard, a memo that filters by its text, and a window handler
-          for the keys the field passes on.
+          Give the launcher panel a size and let its
+          <a href="widgets.html#textinput"><code>TextInput</code></a> take
+          focus. Typing updates the search signal. The field passes Up and Down
+          through to the window and handles Enter with <code>on_accept</code>.
         </p>
-        <pre><code class="rs">let query = cx.signal(String::new());
-let picked = cx.signal(0_usize);
-let shown = cx.memo(move || {
-  let query = query.get().to_lowercase();
-  apps.iter().filter(|app| app.contains(&amp;query)).cloned().collect::&lt;Vec&lt;_&gt;&gt;()
-});
+        <pre><code class="rs">fn launcher(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
+  let query = cx.signal(String::new());
+  let picked = cx.signal(0_usize);
+  let entries = cx.desktop_entries();
+  let search = entries.clone();
+  let results = cx.memo(move || search.search(&amp;query.get()));
+  cx.effect(move || {
+    results.with(Vec::len);
+    picked.set(0);
+  });
 
-PanelWindow::new(output)
-  .layer(Layer::Overlay)
-  .keyboard_focus(KeyboardFocus::Exclusive)
-  .on_key(move |_cx, event| {
-    let count = shown.with(Vec::len);
-    match event.key {
-      Key::Down if picked.get_untracked() + 1 &lt; count =&gt; picked.update(|n| *n += 1),
-      Key::Up if picked.get_untracked() &gt; 0 =&gt; picked.update(|n| *n -= 1),
-      Key::Up | Key::Down =&gt; {}
-      _ =&gt; return false,
-    }
-    true
-  })
-  .child(
-    TextInput::new(query)
-      .placeholder("search")
-      .focus(true)
-      .on_accept(move |_cx, _text| launch()),
-  )</code></pre>
+  PanelWindow::new(output)
+    .layer(Layer::Overlay)
+    .keyboard_focus(KeyboardFocus::Exclusive)
+    .width(420)
+    .height(320)
+    .style(Style::new().background(Color::rgb(30, 30, 46)).color(Color::rgb(230, 233, 240)))
+    .on_key(move |_, event| {
+      let count = results.with(Vec::len);
+      match event.key {
+        Key::Down if picked.get_untracked() + 1 &lt; count =&gt; picked.update(|n| *n += 1),
+        Key::Up =&gt; picked.update(|n| *n = n.saturating_sub(1)),
+        Key::Down =&gt; {}
+        _ =&gt; return false,
+      }
+      true
+    })
+    .child(
+      Column::new()
+        .child(TextInput::new(query).placeholder("Search apps").focus(true).on_accept(move |_, _| {
+          let id = results.with(|apps| apps.get(picked.get_untracked()).map(|app| app.id.clone()));
+          if let Some(id) = id {
+            entries.launch(&amp;id);
+          }
+        }))
+        .child(
+          ListView::new(move || results.get(), |app| app.id.clone(), |_, app| {
+            Text::new(move || app.get().name)
+          })
+          .row_height(28)
+          .height(280)
+          .current(move || Some(picked.get()))
+          .highlight(Some(Style::new().background(Color::rgb(69, 71, 90)))),
+        ),
+    )
+}</code></pre>
+        <p>
+          Use the function from a <code>cx.per_output</code> builder or add it
+          to a lazy window. Type part of an app name, pick a result with the
+          arrow keys and press Enter to launch it. See the
+          <a href="examples.html#launcher">complete launcher example</a>.
+        </p>
       </article>
     </main>
   </body>

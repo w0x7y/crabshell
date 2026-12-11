@@ -281,6 +281,9 @@
   const article = document.querySelector("article");
   if (article) {
     const heads = [...article.querySelectorAll("h2[id], h3[id]")];
+    const titles = new Map(
+      heads.map((head) => [head, head.textContent.trim()]),
+    );
     for (const head of heads) {
       head.append(
         el(
@@ -293,13 +296,17 @@
       table.replaceWith(box);
       box.append(table);
     }
-    const tocHeads = heads.filter((head) => head.tagName === "H2");
+    const includeSubsections =
+      isHere("docs/windows.html") || isHere("docs/drawing.html");
+    const tocHeads = heads.filter(
+      (head) => head.tagName === "H2" || includeSubsections,
+    );
     if (inDocs && tocHeads.length > 1) {
       const toc = el(
         `<aside class="toc" aria-label="On this page"><h2>On this page</h2><ul>${tocHeads
           .map(
             (head) =>
-              `<li><a href="#${head.id}">${esc(head.firstChild.textContent)}</a></li>`,
+              `<li${head.tagName === "H3" ? ' class="subsection"' : ""}><a href="#${head.id}">${esc(titles.get(head))}</a></li>`,
           )
           .join("")}</ul></aside>`,
       );
@@ -444,8 +451,8 @@
   // Search. The index is search.js, made by build-search.mjs.
   const dialog = el(
     `<dialog class="search" aria-label="Search the docs">
-      <input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
-      <ol role="listbox" aria-label="Results"></ol>
+      <input type="search" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="doc-search-results" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
+      <ol id="doc-search-results" role="listbox" aria-label="Results" hidden></ol>
     </dialog>`,
   );
   document.body.append(dialog);
@@ -458,8 +465,9 @@
       if (entries) return done();
       const script = document.createElement("script");
       script.src = url("search.js");
-      script.onload = script.onerror = () => {
-        entries = (window.CRABSHELL_SEARCH ?? []).flatMap((page) =>
+      script.onerror = done;
+      script.onload = () => {
+        entries = window.CRABSHELL_SEARCH?.flatMap((page) =>
           page.s.map(([id, heading, words, defined]) => ({
             href: url(page.p) + (id ? `#${id}` : ""),
             page: page.t,
@@ -480,11 +488,17 @@
     items.forEach((item, at) =>
       item.setAttribute("aria-selected", String(at === picked)),
     );
-    items[picked]?.scrollIntoView({ block: "nearest" });
+    const active = items[picked];
+    if (active) {
+      field.setAttribute("aria-activedescendant", active.id);
+      active.scrollIntoView({ block: "nearest" });
+    } else {
+      field.removeAttribute("aria-activedescendant");
+    }
   };
   const find = () => {
     const words = field.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = entries
+    const found = (entries ?? [])
       .filter((entry) => words.every((word) => entry.hay.includes(word)))
       .map((entry) => ({
         entry,
@@ -503,15 +517,17 @@
       .slice(0, 30);
     results.innerHTML = found
       .map(
-        ({ entry }) =>
-          `<li role="option"><a href="${entry.href}">${esc(entry.heading)}<span>${esc(entry.page)}</span></a></li>`,
+        ({ entry }, index) =>
+          `<li id="doc-search-result-${index}" role="option"><a tabindex="-1" href="${entry.href}">${esc(entry.heading)}<span>${esc(entry.page)}</span></a></li>`,
       )
       .join("");
+    results.hidden = !found.length;
+    field.setAttribute("aria-expanded", String(!!found.length));
     results.nextElementSibling?.remove();
     if (!found.length) {
       results.after(
         el(
-          `<p class="empty">${words.length ? "Nothing matches. Try a method name, such as per_output." : "The index didn't load. Run node docs/build-search.mjs."}</p>`,
+          `<p class="empty" role="status">${entries ? "Nothing matches. Try a method name, such as per_output." : `Search is unavailable. <a href="${url("docs/index.html")}">Browse the docs index</a>.`}</p>`,
         ),
       );
     }
