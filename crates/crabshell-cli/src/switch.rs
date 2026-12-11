@@ -7,7 +7,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -44,12 +44,7 @@ const ANSWER: Duration = Duration::from_secs(30);
 const LIMIT: Duration = Duration::from_secs(20 * 60);
 
 pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode, String> {
-  let mut lock = if matches!(what, Use::List) {
-    None
-  } else {
-    lock_backups(backups)?
-  };
-  let source = match what {
+  let (source, lock) = match what {
     Use::List => {
       let all = list(backups)?;
       if all.is_empty() {
@@ -60,12 +55,25 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
       }
       return Ok(ExitCode::SUCCESS);
     }
-    // Taken before the backup below, which would be the newest.
-    Use::Restore => list(backups)?
-      .pop()
-      .ok_or_else(|| format!("there are no backups in {}", backups.display()))?,
-    Use::Dir(dir) => dir.clone(),
+    Use::Restore => {
+      let empty = || format!("there are no backups in {}", backups.display());
+      let lock = lock_backups(backups)?.ok_or_else(empty)?;
+      let latest = list(backups)?.pop().ok_or_else(empty)?;
+      (latest, lock)
+    }
+    Use::Dir(dir) => {
+      // Even two first switches would share the same staging names.
+      std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(backups)
+        .map_err(|error| format!("can't create {}: {error}", backups.display()))?;
+      let lock =
+        lock_backups(backups)?.ok_or_else(|| format!("{} disappeared", backups.display()))?;
+      (dir.clone(), lock)
+    }
   };
+  check_separate(config, backups)?;
   // A backup, by --restore or by its path, is put back as it was, config
   // crate or not; a config crate brings only what it builds from.
   let whole = matches!(what, Use::Restore) || is_backup(&source, backups);
@@ -93,14 +101,6 @@ pub(crate) fn run(what: &Use, config: &Path, backups: &Path) -> Result<ExitCode,
     }
     true => None,
   };
-  if lock.is_none() && config.is_dir() {
-    std::fs::DirBuilder::new()
-      .recursive(true)
-      .mode(0o700)
-      .create(backups)
-      .map_err(|error| format!("can't create {}: {error}", backups.display()))?;
-    lock = lock_backups(backups)?;
-  }
   let backup = back_up(config, backups)?;
   let saved = match &backup {
     Some(backup) => format!("; the config you had is in {}", backup.display()),
@@ -162,6 +162,9 @@ pub(crate) fn cleanup(backups: &Path, prune: bool) -> Result<ExitCode, String> {
     latest.display()
   );
   if prune {
+    if !older.is_empty() {
+      check_separate(&crate::config_dir()?, backups)?;
+    }
     for backup in older {
       std::fs::remove_dir_all(backup)
         .map_err(|error| format!("can't remove {}: {error}", backup.display()))?;
@@ -171,9 +174,33 @@ pub(crate) fn cleanup(backups: &Path, prune: bool) -> Result<ExitCode, String> {
   Ok(ExitCode::SUCCESS)
 }
 
+/// Never copy the store into itself or prune a user's live config.
+fn check_separate(config: &Path, backups: &Path) -> Result<(), String> {
+  let config = match config.canonicalize() {
+    Ok(path) => path,
+    Err(error) if error.kind() == ErrorKind::NotFound && !config.is_symlink() => return Ok(()),
+    Err(error) => return Err(format!("can't resolve {}: {error}", config.display())),
+  };
+  let store = backups
+    .canonicalize()
+    .map_err(|error| format!("can't resolve {}: {error}", backups.display()))?;
+  if config.starts_with(&store) || store.starts_with(&config) {
+    return Err(format!(
+      "backup directory {} overlaps the active config {}",
+      store.display(),
+      config.display()
+    ));
+  }
+  Ok(())
+}
+
 /// Excludes pruning while a switch is copying its source.
 fn lock_backups(backups: &Path) -> Result<Option<File>, String> {
-  let file = match File::open(backups) {
+  let file = match File::options()
+    .read(true)
+    .custom_flags(rustix::fs::OFlags::DIRECTORY.bits() as i32)
+    .open(backups)
+  {
     Ok(file) => file,
     Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
     Err(error) => return Err(format!("can't read {}: {error}", backups.display())),
@@ -209,31 +236,59 @@ fn list(backups: &Path) -> Result<Vec<PathBuf>, String> {
     for entry in entries {
       let entry = entry?;
       let path = entry.path();
-      if backup_order(&path).is_some() && entry.file_type()?.is_dir() {
-        found.push(path);
+      if let Some(order) = backup_order(&path)
+        && entry.file_type()?.is_dir()
+      {
+        found.push((order, path));
       }
     }
-    found.sort_by(|a, b| backup_order(a).cmp(&backup_order(b)));
-    Ok(found)
+    found.sort_unstable_by_key(|(order, _)| *order);
+    Ok(found.into_iter().map(|(_, path)| path).collect())
   };
   collect().map_err(|error| format!("can't read backups in {}: {error}", backups.display()))
 }
 
-fn backup_order(path: &Path) -> Option<(&str, &str, u64)> {
+/// Prune only names that `back_up` could have written.
+fn backup_order(path: &Path) -> Option<(u32, u32, u64)> {
   let (date, rest) = path.file_name()?.to_str()?.split_once('-')?;
-  let (time, suffix) = rest.split_once('-').unwrap_or((rest, "1"));
-  if date.len() == 8
-    && time.len() == 6
-    && date
-      .bytes()
-      .chain(time.bytes())
-      .all(|byte| byte.is_ascii_digit())
-    && suffix.bytes().all(|byte| byte.is_ascii_digit())
+  let (time, suffix) = match rest.split_once('-') {
+    None => (rest, 1),
+    Some((time, digits)) => {
+      let suffix = digits.parse::<u64>().ok()?;
+      if suffix < 2 || digits.starts_with(['0', '+']) {
+        return None;
+      }
+      (time, suffix)
+    }
+  };
+  if date.len() != 8
+    || time.len() != 6
+    || !date.bytes().chain(time.bytes()).all(|b| b.is_ascii_digit())
   {
-    Some((date, time, suffix.parse().ok()?))
-  } else {
-    None
+    return None;
   }
+  let date = date.parse::<u32>().ok()?;
+  let time = time.parse::<u32>().ok()?;
+  let year = date / 10000;
+  let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+  let days = match date / 100 % 100 {
+    2 => {
+      if leap {
+        29
+      } else {
+        28
+      }
+    }
+    4 | 6 | 9 | 11 => 30,
+    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+    _ => return None,
+  };
+  (year >= 1970
+    && (1..=days).contains(&(date % 100))
+    && time / 10000 < 24
+    && time / 100 % 100 < 60
+    && time % 100 < 60)
+    .then_some((date, time, suffix))
 }
 
 /// `dir`, made absolute, if it isn't `config`, inside it or around it, and

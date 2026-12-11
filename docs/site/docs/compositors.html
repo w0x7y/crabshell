@@ -620,14 +620,40 @@ cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
           used the key and uses none while the switcher is closed. The first
           call registers <code>crabshell ipc switcher next</code>,
           <code>prev</code>, <code>toggle</code>, <code>accept</code> and
-          <code>close</code>, so bind Alt+Tab to <code>next</code> and
-          Alt+Shift+Tab to <code>prev</code>, as in
-          <a href="input.html#keybinds-ipc">Keybinds</a>. Letting go of Alt in
-          any of the shell's windows accepts, so the switcher's window must hold
-          the keyboard, as a popover's does. An Alt+Tab let go before the window
-          takes the keyboard leaves it open until Alt is pressed and let go
-          again, or Escape.
+          <code>close</code>. Letting go of Alt in any of the shell's windows
+          accepts, so the switcher's window must hold the keyboard, as a
+          popover's does. An Alt+Tab let go before the window takes the keyboard
+          leaves it open until Alt is pressed and let go again, or Escape.
         </p>
+        <p>
+          Bind Alt+Tab to <code>next</code> and Alt+Shift+Tab to
+          <code>prev</code>. Replace an existing binding for either key. Use the
+          full path to <code>crabshell</code> if your compositor cannot find it
+          on its <code>PATH</code>.
+        </p>
+        <p>In Sway, add these lines to <code>~/.config/sway/config</code>.</p>
+        <pre><code>bindsym Mod1+Tab exec crabshell ipc switcher next
+bindsym Mod1+Shift+Tab exec crabshell ipc switcher prev</code></pre>
+        <p>
+          For Hyprland before 0.57, add these lines to
+          <code>~/.config/hypr/hyprland.conf</code>.
+        </p>
+        <pre><code>bind = ALT, Tab, exec, crabshell ipc switcher next
+bind = ALT SHIFT, Tab, exec, crabshell ipc switcher prev</code></pre>
+        <p>
+          For Hyprland 0.57 and later, add these lines to
+          <code>~/.config/hypr/hyprland.lua</code>.
+        </p>
+        <pre><code>hl.bind("ALT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher next"))
+hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("crabshell ipc switcher prev"))</code></pre>
+        <p>
+          In niri, put these bindings inside the top-level
+          <code>binds</code> block in <code>~/.config/niri/config.kdl</code>. On
+          niri 25.11 and later, the top-level binds take precedence over
+          <code>recent-windows</code> binds.
+        </p>
+        <pre><code>Alt+Tab { spawn "crabshell" "ipc" "switcher" "next"; }
+Alt+Shift+Tab { spawn "crabshell" "ipc" "switcher" "prev"; }</code></pre>
         <p>
           For a window's icon,
           <a href="system.html#app-icons"><code>cx.app_icon</code></a> looks its
@@ -637,7 +663,10 @@ cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
         <h2 id="screencopy">Live pictures of windows and monitors</h2>
         <p>
           <code>ScreencopyView</code> shows what a monitor or a window shows,
-          captured by the compositor. Its style gives it a size.
+          captured by the compositor. Its style gives it a size. It needs
+          <code>ext-image-copy-capture-v1</code>. Window captures also use
+          <code>ext-foreign-toplevel-list-v1</code>. See
+          <a href="#protocols">optional protocols</a>.
         </p>
         <pre><code class="rs">ScreencopyView::new(CaptureSource::Toplevel(id))
   .live(true)
@@ -703,7 +732,7 @@ cx.popover(switcher.open(), Reveal::pop(), move |_cx, output| {
         <p>
           A live view of a window that doesn't change wakes nothing. The view
           draws nothing until its first frame, and keeps the last frame when its
-          source goes. It needs <code>ext-image-copy-capture-v1</code>.
+          source goes.
         </p>
         <h3 id="capture">One picture, many views</h3>
         <p>
@@ -737,16 +766,29 @@ let corner = ScreencopyView::of(screen)
         </p>
         <h2 id="global-shortcuts">Global shortcuts</h2>
         <p>
-          A key that works anywhere is bound in the compositor's config. On any
-          compositor it runs <code>crabshell ipc</code>, and on Hyprland it can
-          also trigger <code>cx.global_shortcut</code>.
-          <a href="input.html#keybinds">Keybinds</a> shows both, with the lines
-          for Sway, Hyprland and niri.
+          To trigger the shell while another window has focus, bind a key in the
+          compositor to run <code>crabshell ipc</code>. See the
+          <a href="input.html#keybinds-ipc">IPC keybinds</a> for Sway, niri and
+          both Hyprland config formats. On Hyprland you can also use
+          <a href="input.html#keybinds-global"
+            ><code>cx.global_shortcut</code></a
+          >, which requires <code>hyprland-global-shortcuts-v1</code>.
         </p>
         <h2 id="protocols">What each feature needs</h2>
         <p>
-          Crabshell asks for a protocol only when a config uses the feature. A
-          compositor without it gets one log line and an empty result.
+          The shell needs <code>wl_compositor</code> version 4 or newer,
+          <code>wl_shm</code>, <code>zwlr_layer_shell_v1</code> and
+          <code>xdg_wm_base</code> to start. Run it from your Wayland session so
+          it can find the compositor. <code>crabshell run</code> also needs an
+          absolute <code>XDG_RUNTIME_DIR</code> for its control socket. See
+          <a href="troubleshooting.html#nothing-shows">Nothing shows</a>
+          if the shell exits.
+        </p>
+        <h3 id="optional-protocols">Optional protocols</h3>
+        <p>
+          If the compositor lacks an optional protocol, the shell can still
+          start. Affected features fall back or stay unavailable, as noted
+          below.
         </p>
         <table>
           <thead>
@@ -756,14 +798,6 @@ let corner = ScreencopyView::of(screen)
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td><code>PanelWindow</code></td>
-              <td><code>wlr-layer-shell</code>. Required.</td>
-            </tr>
-            <tr>
-              <td><code>PopupWindow</code>, <code>FloatingWindow</code></td>
-              <td><code>xdg-shell</code></td>
-            </tr>
             <tr>
               <td>Sharp drawing at 1.25, 1.5 and 1.75 scale</td>
               <td>
@@ -786,7 +820,10 @@ let corner = ScreencopyView::of(screen)
             </tr>
             <tr>
               <td><code>blur</code></td>
-              <td><code>ext-background-effect-v1</code></td>
+              <td>
+                <code>ext-background-effect-v1</code>. Without it, the
+                background stays unblurred.
+              </td>
             </tr>
             <tr>
               <td><code>cx.idle_monitor</code>, <code>inhibit_idle</code></td>
@@ -819,12 +856,16 @@ let corner = ScreencopyView::of(screen)
               <td><code>ScreencopyView</code></td>
               <td>
                 <code>ext-image-copy-capture-v1</code>, with
-                <code>ext-foreign-toplevel-list-v1</code> for windows
+                <code>ext-foreign-toplevel-list-v1</code> for windows. An
+                unavailable capture shows no frame.
               </td>
             </tr>
             <tr>
               <td><code>cx.session_lock</code></td>
-              <td><code>ext-session-lock-v1</code></td>
+              <td>
+                <code>ext-session-lock-v1</code>. Without it, the session stays
+                unlocked.
+              </td>
             </tr>
             <tr>
               <td><code>cx.window_manager()</code></td>
@@ -836,7 +877,20 @@ let corner = ScreencopyView::of(screen)
             </tr>
             <tr>
               <td><code>cx.global_shortcut</code></td>
-              <td><code>hyprland-global-shortcuts-v1</code></td>
+              <td>
+                <code>hyprland-global-shortcuts-v1</code>. Without it, the
+                shortcut signal stays false. Use
+                <a href="input.html#keybinds-ipc">IPC keybinds</a> instead.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <a href="system.html#clipboard">Global clipboard monitoring</a>
+              </td>
+              <td>
+                <code>ext-data-control-v1</code>. The fallback sees copies only
+                while the shell has keyboard focus.
+              </td>
             </tr>
             <tr>
               <td><code>focus_grab</code></td>

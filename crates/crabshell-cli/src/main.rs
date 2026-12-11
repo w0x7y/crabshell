@@ -3,6 +3,8 @@
 //! `~/.config/crabshell`), built into `$XDG_CACHE_HOME/crabshell/target`
 //! (by default `~/.cache/crabshell/target`) so the config directory stays
 //! small. `crabshell ipc` calls the running shell's `cx.ipc` handlers.
+//! See the [command table](https://w0x7y.dev/crabshell/docs/cli.html#commands)
+//! for config switching, preview and measurement.
 
 #![forbid(unsafe_code)]
 

@@ -3,12 +3,12 @@
 //! asks again; once authenticated, the session starts and the greeter
 //! exits so greetd can run it.
 //!
-//! greetd starts it inside a compositor, with `GREETD_SOCK` set, from a
-//! line in `/etc/greetd/config.toml` such as
-//! `command = "cage -s -- /usr/local/bin/greeter"`. It shows the wallpaper
-//! the user's shell shares with `cx.share_wallpaper`, once
-//! `sudo crabshell setup greeter` has made the folder for it, and its own
-//! plain background until then.
+//! greetd sets `GREETD_SOCK` and starts a compositor with layer-shell.
+//! The [greeter guide](https://w0x7y.dev/crabshell/docs/lock.html#greeter)
+//! shows how to start a dedicated Sway session that ends with the greeter.
+//! After `sudo crabshell setup greeter` creates the wallpaper folder,
+//! the greeter can show the picture shared through `cx.share_wallpaper`.
+//! Until then it shows a plain background.
 
 use crabshell::prelude::*;
 

@@ -1824,6 +1824,78 @@ fn read(path: impl AsRef<Path>) -> String {
 }
 
 #[test]
+fn cleanup_ignores_names_a_switch_cannot_make() {
+  let home = Home::new("cleanup-names");
+  let backups = home.0.join(".local/state/crabshell/backups");
+  let valid = backups.join("20240229-235959");
+  std::fs::create_dir_all(&valid).expect("leap day");
+  for name in [
+    "99999999-999999",
+    "20250229-000000",
+    "20240431-000000",
+    "20241201-240000",
+    "20241201-006000",
+    "20241201-000060",
+    "20240229-235959-0",
+    "20240229-235959-1",
+    "20240229-235959-02",
+  ] {
+    std::fs::create_dir(backups.join(name)).expect("unrelated directory");
+  }
+  let prune = home.run(&["cleanup", "--prune"]);
+  assert!(prune.status.success(), "{}", text(&prune.stderr));
+  assert_eq!(
+    text(&prune.stdout),
+    format!("0 bytes\t{} (kept)\n", valid.display())
+  );
+  assert_eq!(std::fs::read_dir(backups).expect("backups").count(), 10);
+}
+
+#[test]
+fn cleanup_refuses_to_delete_the_live_config_before_removing_any_backup() {
+  let home = Home::new("cleanup-live");
+  let backups = home.0.join(".local/state/crabshell/backups");
+  let oldest = backups.join("20241201-100000");
+  let live = backups.join("20241201-110000/config");
+  for dir in [&oldest, &live, &backups.join("20241201-120000")] {
+    std::fs::create_dir_all(dir).expect("backup");
+  }
+  std::fs::create_dir_all(home.config().parent().expect("config home")).expect("config home");
+  std::os::unix::fs::symlink(&live, home.config()).expect("live config");
+  let prune = home.run(&["cleanup", "--prune"]);
+  assert_eq!(prune.status.code(), Some(1), "{}", text(&prune.stderr));
+  assert!(oldest.is_dir() && home.config().is_dir());
+}
+
+#[test]
+fn first_switch_refuses_a_backup_store_inside_the_config() {
+  let home = Home::new("use-shared-home");
+  let source = home.0.join("source");
+  fake_source(&source, "fn main() {}");
+  let first = home.run_with(
+    &["use", source.to_str().expect("UTF-8")],
+    home.0.join(".local/state").to_str().expect("UTF-8"),
+  );
+  assert_eq!(first.status.code(), Some(1));
+  assert!(
+    text(&first.stderr).contains("overlaps the active config"),
+    "{}",
+    text(&first.stderr)
+  );
+}
+
+#[test]
+fn first_switch_creates_the_backup_directory_for_locking() {
+  let home = Home::new("use-first");
+  let source = home.0.join("source");
+  fake_source(&source, "fn main() {}");
+  let first = home.run(&["use", source.to_str().expect("UTF-8")]);
+  assert!(first.status.success(), "{}", text(&first.stderr));
+  assert!(home.0.join(".local/state/crabshell/backups").is_dir());
+  assert!(home.backups().is_empty());
+}
+
+#[test]
 fn cleanup_reports_sizes_and_prunes_only_older_backups() {
   let home = Home::new("cleanup");
   let empty = home.run(&["cleanup", "--prune"]);

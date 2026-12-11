@@ -6,7 +6,7 @@
     <title>Crabshell, a Rust toolkit for desktop shells</title>
     <meta
       name="description"
-      content="Write your Wayland desktop shell as a Rust crate: bars, launchers, lock screens and notifications that stay under 30 MiB and sleep while nothing changes."
+      content="Write a Wayland desktop shell in Rust, with bars, launchers, lock screens and notifications. The measured CPU-rendered service bar uses 23.4 MiB at idle."
     />
     <script>
       try {
@@ -37,7 +37,11 @@
             </h1>
             <p class="lede" style="--i: 3">
               Build bars, launchers, notifications and lock screens for Wayland
-              in Rust. Save a file and your shell reloads live.
+              in Rust. Save a file and your shell reloads live. Check the
+              <a href="docs/install.html#requirements"
+                >Linux and build requirements</a
+              >
+              before installing.
             </p>
             <pre
               class="install"
@@ -80,8 +84,8 @@
         <div class="wrap">
           <h2>Light, and asleep when idle</h2>
           <p class="intro">
-            When nothing changes, Crabshell sleeps. No background loops, no
-            wasted CPU, and a fraction of the RAM.
+            The counter bar stays asleep at idle. The bar with workspaces, tray
+            and volume wakes once a minute for its clock.
           </p>
           <figure class="mem">
             <dl>
@@ -93,18 +97,30 @@
                 </dd>
               </div>
               <div>
-                <dt>Crabshell</dt>
+                <dt>Crabshell prototype</dt>
                 <dd>
-                  <span class="mem-bar" style="--n: 20.6"></span>
-                  <b>20.6 <small>MiB</small></b>
+                  <span class="mem-bar" style="--n: 13.2"></span>
+                  <b>13.2 <small>MiB</small></b>
                 </dd>
               </div>
             </dl>
             <figcaption>
-              Same bar on one 1080p monitor. Crabshell starts in 13 ms vs 219
-              ms.
+              The
+              <a
+                href="https://github.com/w0x7y/crabshell/blob/v0.16.3/spike/RESULTS.md#quickshell-baseline"
+                >Phase 0 comparison</a
+              >
+              used the same static text bar on one 1080p monitor. The Crabshell
+              prototype drew its first frame in 21.67 ms and Quickshell in
+              219.35 ms.
             </figcaption>
           </figure>
+          <p class="intro">
+            In separate
+            <a href="docs/architecture.html#numbers">0.16 headless Sway tests</a
+            >, the counter used 20.6 MiB and drew its first frame in 12.9 ms.
+            The bar with workspaces, tray, volume and clock used 23.4 MiB.
+          </p>
         </div>
       </section>
 
@@ -268,10 +284,10 @@
                     <path
                       d="M4 0h4v1h-4zM5 1h2v1h-2zM3 2h6v1h-6zM2 3h8v1h-8zM1 4h4v1h-4zM6 4h5v1h-5zM1 5h4v1h-4zM6 5h5v1h-5zM1 6h4v1h-4zM8 6h3v1h-3zM1 7h10v1h-10zM1 8h10v1h-10zM2 9h8v1h-8zM3 10h6v1h-6z"
                     /></svg
-                  ><strong>1 s live reloads</strong>
+                  ><strong>Reloads on save</strong>
                   <span
-                    >Code edits rebuild in about a second. Theme JSON reloads
-                    instantly.</span
+                    >A one-line bar edit rebuilt in about a second in testing.
+                    Theme JSON applies without a build.</span
                   >
                 </li>
                 <li>
@@ -300,8 +316,11 @@
         <div class="wrap">
           <h2>Run your first bar</h2>
           <p class="intro">
-            Three commands to put a bar on screen. See the
-            <a href="docs/install.html">install guide</a> for prerequisites.
+            These commands start the default Sway bar. Check the
+            <a href="docs/install.html#requirements">requirements</a> and
+            <a href="docs/install.html#install">choose another template</a>
+            for Hyprland, niri or another layer-shell compositor. Stop any other
+            bar before you start Crabshell.
           </p>
           <ol class="steps">
             <li>

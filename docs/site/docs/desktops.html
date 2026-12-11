@@ -31,63 +31,87 @@
         <h1>Base desktops</h1>
         <p class="lede">
           Six complete Hyprland desktop shells under <code>desktops/</code> in
-          the repository. Copy one into <code>~/.config/crabshell</code> and run
-          it out of the box, or use it as a starting point for your own shell.
+          the repository. Preview one in a private compositor, activate it on
+          Hyprland or use it as a starting point for your own shell.
         </p>
 
-        <h2 id="use-one">Copy, install and run</h2>
+        <h2 id="use-one">Preview or activate a desktop</h2>
         <p>
-          Install <code>crabshell-cli</code>, clone the repository, and install
-          any desktop with <a href="cli.html#use"><code>crabshell use</code></a
-          >:
+          Install <code>crabshell-cli</code> and the
+          <a href="install.html#requirements">build prerequisites</a>, then
+          clone the repository. Choose a desktop from the list below.
         </p>
-        <pre><code class="sh">$ cargo install --locked crabshell-cli
-$ git clone --depth 1 https://github.com/w0x7y/crabshell
-$ crabshell use crabshell/desktops/rime
-$ crabshell run</code></pre>
+        <pre><code class="sh">$ git clone --depth 1 https://github.com/w0x7y/crabshell</code></pre>
+        <h3 id="preview-desktop">Preview a desktop</h3>
         <p>
-          Replace <code>rime</code> with <code>caelestia-ink</code>,
-          <code>glyph-dots</code>, <code>notch-island</code>,
-          <code>retroism-95</code> or <code>zenities-pixel</code>.
+          Follow the <a href="cli.html#preview">preview prerequisites</a>.
+          Preview runs a config you trust as your user in a private headless
+          compositor, so the screenshot may omit Hyprland or live desktop
+          features. This command saves <code>crabshell-preview.png</code>.
         </p>
-        <ul>
+        <pre><code class="sh">$ crabshell preview crabshell/desktops/rime</code></pre>
+        <h3 id="activate-desktop">Activate on Hyprland</h3>
+        <p>
+          Run this from your Hyprland session. Rime's wallpaper picker and
+          Caelestia Ink's animated drawers use the optional
+          <a href="drawing.html#gpu">GPU renderer</a> when a Vulkan adapter is
+          available. See the desktop's entry below for fonts and window rules.
+        </p>
+        <div class="warn">
+          <p class="callout-title">This replaces the active config</p>
+          <p>
+            All six desktops try to lock the screen when logind signals a
+            suspend, even without a lock keybind. Before switching, check that
+            you can sign in on another virtual terminal and
+            <a href="lock.html#lock">test unlocking and recovery</a> in a
+            disposable session. Check which
+            <a href="lock.html#pam">PAM service</a> will handle your password.
+          </p>
+          <p>
+            <code>crabshell use</code> saves the current config in the
+            <a href="cli.html#use">backup directory</a> before switching files.
+            To put back the newest backup, run
+            <a href="cli.html#restore"><code>crabshell use --restore</code></a
+            >.
+          </p>
+        </div>
+        <ol>
           <li>
-            <strong>Copy manually:</strong>
-            <code>cp -r crabshell/desktops/rime ~/.config/crabshell</code> and
-            then run <code>crabshell run</code> (back up any existing config
-            first).
+            <p>
+              Switch to the desktop. Substitute any of the names below for
+              <code>rime</code>.
+            </p>
+            <pre><code class="sh">$ crabshell use crabshell/desktops/rime</code></pre>
           </li>
           <li>
-            <strong>Switch live:</strong> while <code>crabshell run</code> is
-            running, <code>crabshell use crabshell/desktops/&lt;name&gt;</code>
-            backs up your current config, copies the new one in, builds it, and
-            swaps it without leaving the screen blank.
-            <code>crabshell use --restore</code> puts your previous config back.
+            If the supervisor is running, wait for it to build and reload. If it
+            is stopped, run <code>crabshell check</code> and
+            <code>crabshell run</code>.
           </li>
           <li>
-            <strong>Preview safely:</strong>
-            <code>crabshell preview crabshell/desktops/&lt;name&gt;</code>
-            renders a screenshot in a private headless compositor without
-            touching your live session.
+            Check that the bar appears, then add the
+            <a href="#keybinds">shared Hyprland keybinds</a> to open the
+            launcher or other panels.
           </li>
-        </ul>
+        </ol>
         <div class="note">
           <p class="callout-title">
-            Optional setup for lock, greeter and weather
+            Optional setup for the greeter, screenshots and weather
           </p>
           <ul>
             <li>
-              Run <code>sudo crabshell setup lock</code> for the PAM lock screen
-              and <code>sudo crabshell setup greeter</code> for greeter
-              wallpaper sharing.
+              For the greeter, see
+              <a href="lock.html#greeter-wallpaper"
+                >sharing wallpaper with greetd</a
+              >.
             </li>
             <li>
               Install <code>grim</code>, <code>slurp</code> and
               <code>wl-copy</code> for screenshot actions.
             </li>
             <li>
-              Weather starts as <code>UNSET</code> in every desktop so nothing
-              hits the network on startup; set a city in the UI or with
+              Weather starts as <code>UNSET</code>. These configs fetch a
+              forecast once you set a city in the UI or with
               <code>crabshell ipc weather set &lt;city&gt;</code>.
             </li>
           </ul>
@@ -107,7 +131,7 @@ $ crabshell run</code></pre>
             <tr>
               <td><a href="#rime">rime</a></td>
               <td>Frosted-glass floating top islands</td>
-              <td>GPU</td>
+              <td>CPU, GPU for the wallpaper picker</td>
               <td>
                 Dark/light variants, slanted wallpaper picker, inline math + CSS
                 colors
@@ -116,7 +140,7 @@ $ crabshell run</code></pre>
             <tr>
               <td><a href="#caelestia-ink">caelestia-ink</a></td>
               <td>Warm ink-on-paper frame and side bar</td>
-              <td>GPU</td>
+              <td>CPU and GPU by window</td>
               <td>
                 Concave drawer fillets, hot screen edges, stacked vertical clock
               </td>

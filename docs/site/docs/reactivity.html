@@ -30,8 +30,10 @@
       <article>
         <h1>Signals and effects</h1>
         <p class="lede">
-          State lives in signals. A closure that reads a signal runs again when
-          it changes, and only what that closure feeds repaints.
+          Keep a value that can change in a <a href="#signals">signal</a>, such
+          as the text of a search field. Use a <a href="#memos">memo</a> for
+          results derived from that text and an <a href="#effects">effect</a>
+          to reset the selection when the results change.
         </p>
         <h2 id="signals">Signals</h2>
         <pre><code class="rs">let count = cx.signal(0_u32);
@@ -53,7 +55,12 @@ count.update(|n| *n += 1);   // change it in place</code></pre>
           <code>signal.read_only()</code> makes one from your own.
         </p>
         <h2 id="bindings">Bindings</h2>
-        <p>Every widget property takes a value or a closure.</p>
+        <p>
+          Set a property such as text or style with a value or a closure. Supply
+          widgets to methods that build the tree, such as
+          <code>child</code>, and use closures as event handlers for methods
+          such as <code>on_click</code>.
+        </p>
         <pre><code class="rs">Text::new("volume")                              // set once
 Text::new(move || format!("{}%", volume.get()))  // a binding</code></pre>
         <p>
@@ -69,14 +76,16 @@ Text::new(move || format!("{}%", volume.get()))  // a binding</code></pre>
   }
 })</code></pre>
         <p>
-          Each property is its own binding. A changed color repaints one widget.
-          A changed size or text lays the window out again and repaints what
-          moved.
+          Each property is its own binding. A color change repaints the affected
+          area without running layout. A text or size change can run layout
+          again and repaint other widgets that moved.
         </p>
         <p>
           A property the widget itself writes, such as a
           <a href="widgets.html#textinput"><code>TextInput</code></a
-          >'s text, takes a <code>Signal</code> instead.
+          >'s text, takes a writable <code>Signal</code>. The field writes what
+          the user types to the signal. The results memo can read that same
+          signal.
         </p>
         <h2 id="memos">Memos</h2>
         <pre><code class="rs">let shown = cx.memo(move || {
@@ -198,7 +207,9 @@ cx.on_change(
         <p>
           Everything made with a <code>Cx</code> belongs to it: signals,
           effects, timers, running programs, windows. When the context goes, all
-          of it is freed.
+          of it is freed. Build a launcher in a
+          <a href="windows.html#lazy-windows">lazy window</a> to free its search
+          text, results memo and selection effect together when it closes.
         </p>
         <table>
           <thead>

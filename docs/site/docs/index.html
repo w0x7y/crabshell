@@ -33,6 +33,13 @@
           Crabshell is a Rust toolkit for writing a desktop shell on Wayland,
           from a first bar to launchers, notifications and a lock screen.
         </p>
+        <ul>
+          <li><a href="install.html">Install Crabshell and run a bar</a></li>
+          <li>
+            <a href="desktops.html">Start from a complete Hyprland desktop</a>
+          </li>
+          <li><a href="from-quickshell.html">Port a Quickshell config</a></li>
+        </ul>
         <h2 id="what-you-write">What you write</h2>
         <p>
           A config is a Cargo project in <code>~/.config/crabshell</code>. Its
@@ -77,8 +84,11 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
           <li>
             <strong>A property takes a value or a closure.</strong>
             <code>.height(30)</code> sets it once. A closure runs again when a
-            signal it read changes, and only that widget repaints. See
-            <a href="reactivity.html">Signals and effects</a>.
+            signal it read changes. A color change can repaint one widget. If
+            the widget changes size and moves its neighbors, they repaint too. A
+            widget that writes a value, such as a text field, takes a
+            <code>Signal</code>. See
+            <a href="reactivity.html#bindings">Bindings</a>.
           </li>
           <li>
             <strong>The desktop arrives as signals.</strong>
@@ -89,10 +99,11 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
         </ul>
         <h2 id="how-it-runs">How it runs</h2>
         <p>
-          The <code>crabshell</code> command builds your config with cargo,
-          starts it and watches your files. On a save it rebuilds and swaps the
-          shell, in about a second for a small edit. A build that fails leaves
-          the old shell running, and a shell that crashes is started again.
+          The config builds into a program called the shell.
+          <code>crabshell run</code> is its supervisor. It starts the shell and
+          builds a replacement when you save your config. If that build fails,
+          the old shell keeps running. If the running shell crashes, the
+          supervisor tries to restart it.
           <a href="cli.html">The crabshell command</a> has the details.
         </p>
         <p>
@@ -161,7 +172,7 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
               <td><a href="input.html">Pointer and keyboard</a></td>
             </tr>
             <tr>
-              <td>Open something from a key, on any compositor</td>
+              <td>Open something from a compositor keybind</td>
               <td><a href="input.html#keybinds">Keybinds</a></td>
             </tr>
             <tr>
@@ -196,8 +207,12 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
               <td><a href="system.html#saved-state">Saved state</a></td>
             </tr>
             <tr>
-              <td>Try another config, or screenshot one</td>
-              <td><a href="cli.html#use">The crabshell command</a></td>
+              <td>Switch your active config or restore a backup</td>
+              <td><a href="cli.html#use">Switching configs</a></td>
+            </tr>
+            <tr>
+              <td>Render a screenshot in a headless compositor</td>
+              <td><a href="cli.html#preview">Previewing a config</a></td>
             </tr>
             <tr>
               <td>Fix a build error, a panic or a blank screen</td>
@@ -221,14 +236,13 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
         </table>
         <h2 id="runs-on">What it runs on</h2>
         <p>
-          Crabshell needs a Wayland compositor with layer-shell, such as Sway,
-          Hyprland, niri or labwc. Its test suites run on Sway and labwc, and
-          Hyprland and niri are checked by hand. Some features need more from
-          the compositor, and
-          <a href="compositors.html#protocols">this table</a> says which. A
-          feature the compositor lacks logs one line and stays empty.
-          <a href="limits.html#compositors">Known limits</a> lists what each
-          compositor can't do.
+          Crabshell needs a Wayland compositor with layer-shell and xdg-shell,
+          such as Sway, Hyprland, niri or labwc. Its test suites run on Sway and
+          labwc. Hyprland and niri are checked by hand. See
+          <a href="compositors.html#protocols"
+            >startup requirements and optional protocols</a
+          >
+          for features such as capture and session lock.
         </p>
         <h2 id="versions">Versions</h2>
         <p>
