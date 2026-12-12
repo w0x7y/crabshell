@@ -30,16 +30,16 @@
       <article>
         <h1>What costs memory and CPU</h1>
         <p class="lede">
-          A still bar uses about 23 MiB and wakes once a minute for its clock.
-          Most features keep it there. The ones on this page don't, and each
-          says what it cost when measured and how to keep the cost down.
+          A CPU-rendered bar with workspaces, tray, volume and clock used 23.4
+          MiB on one 1080p output. Its clock woke it once a minute. Additional
+          windows, services and renderers change those numbers.
         </p>
         <h2 id="baseline">A still shell</h2>
         <p>
-          Measured on headless Sway, one 1920×1080 monitor at scale 1, release
-          builds, CPU renderer.
-          <a href="architecture.html#numbers">How it works</a> has the full
-          table.
+          The following 0.16 release builds used the CPU renderer on headless
+          Sway, one 1920×1080 output at scale 1, on 2026-12-06.
+          <a href="architecture.html#numbers">The benchmark table</a> also lists
+          first-frame and reload results.
         </p>
         <table>
           <thead>
@@ -70,27 +70,54 @@
         </p>
         <h2 id="gpu">The GPU renderer</h2>
         <p>
-          The <a href="drawing.html#gpu"><code>gpu</code> feature</a>'s device
-          holds its memory while any window drawn on the GPU is shown, even when
-          nothing moves. A shell used about 53 MiB on an AMD integrated GPU,
-          against about 20 MiB on the CPU. With NVIDIA's driver on an RTX 3080
-          Ti, a config with every window on the GPU held 183.5 MiB and woke 267
-          times a minute, from the driver's <code>[vkps] Update</code>
-          thread; the same config with only its
-          <a href="windows.html#wall-picker"><code>WallPicker</code></a> on the
-          GPU held 17 MiB and woke once a minute with the picker closed (a
-          2026-12-05 run). The picker open held 255 to 260 MiB; after it closed,
-          the shell held 84 to 95 MiB, against 13.4 MiB before the picker first
-          opened. The device opens on a thread of its own each time the picker
-          opens, and the picker draws on the CPU until it is ready. Its first
-          frame came 7 to 64 ms after it was asked for, 0.3 to 0.4 s the first
-          time, and <code>crabshell ipc</code> calls sent back to back took at
-          most 0.34 s in 15 of 16 opens on a busy machine, with one at 4.4 s
-          under a load average of 67. It pays off only for full-screen effects:
-          a 1080p <code>WallPicker</code> slide repaints the whole window in
-          about 28 ms on the CPU and 4.9 ms on the AMD GPU. Give the GPU only to
-          the window that drops frames, with
-          <code>.renderer(RenderBackend::Gpu)</code>.
+          The <a href="drawing.html#gpu"><code>gpu</code> feature</a> keeps a
+          GPU device open while a window drawn on the GPU is shown. A shell
+          using an AMD integrated GPU held about 53 MiB, compared with about 20
+          MiB on the CPU. On an RTX 3080 Ti with NVIDIA's driver, Rime with
+          every window on the GPU held 183.5 MiB and woke 267 times a minute.
+        </p>
+        <p>
+          With only the
+          <a href="windows.html#wall-picker">Rime wallpaper picker</a>
+          drawn on the GPU, the same machine recorded the following on
+          2026-12-05.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Picker state</th>
+              <th scope="col">Shell RSS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Closed before first open</th>
+              <td>13.4 MiB</td>
+            </tr>
+            <tr>
+              <th scope="row">Open</th>
+              <td>255 to 260 MiB</td>
+            </tr>
+            <tr>
+              <th scope="row">Closed after use</th>
+              <td>84 to 95 MiB</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          A separate closed-picker idle sample held 17 MiB and woke once a
+          minute for its clock. The device opens on a helper thread each time
+          the picker opens. The picker draws on the CPU until the device is
+          ready.
+        </p>
+        <p>
+          In 16 opens on a busy machine, the first frame came 7 to 64 ms after
+          the request, or 0.3 to 0.4 s the first time. Back-to-back IPC calls
+          took at most 0.34 s in 15 of those opens. The remaining one took 4.4 s
+          at a load average of 67. A 1080p picker slide took about 28 ms a frame
+          on the CPU and 4.9 ms on the AMD GPU. Apply
+          <code>.renderer(RenderBackend::Gpu)</code> to the window that needs
+          it.
         </p>
         <h2 id="shaders">Shaders</h2>
         <p>
@@ -183,13 +210,13 @@
         <h2 id="images">Images and thumbnails</h2>
         <p>
           A file over 32 MiB or 16384 pixels a side is refused and logged, and
-          the image keeps what it had. SVG images stop at 4 MiB. A PNG is halved
-          a row at a time as it decodes, down to about the size it is drawn at,
-          so an 8K PNG wallpaper (7680×4320) never sits whole in memory. A JPEG
-          or WebP is decoded whole first, at 3 bytes a pixel (4 for a WebP with
-          alpha), then halved: an 8K JPEG briefly takes 95 MiB on the decoding
-          thread, and one past 96 MiB is refused. A GIF keeps 8192 pixels a side
-          and 24 million pixels.
+          the image keeps what it had. SVG images stop at 4 MiB. Noninterlaced
+          PNGs shrink row by row as they decode. JPEG, WebP and interlaced PNG
+          decode the whole image before shrinking it and share a 96 MiB decoded
+          limit. An 8K JPEG briefly takes about 95 MiB on the decoding thread. A
+          GIF keeps its 8192-pixel side and 24-million-pixel limits. See
+          <a href="drawing.html#images">Images</a> for what the shell shows when
+          loading fails.
         </p>
         <p>
           Each picture is made at the size of its box, so a 200-pixel thumbnail
@@ -395,6 +422,16 @@
           a passing effect in a child context and dispose it afterwards.
         </p>
         <h2 id="measure">Measuring yours</h2>
+        <p>
+          <a href="cli.html#measure"><code>crabshell measure</code></a> reports
+          first-frame time, wakeups over a quiet interval and a sample of the
+          shell's resident memory. Match the workload, renderer and output when
+          comparing runs. The kernel can reclaim file-backed pages, so the late
+          RSS sample can be lower than the shell's usual resident size.
+        </p>
+        <p>
+          To measure a shell that is already running, use its executable name.
+        </p>
         <pre><code class="sh">$ ps -o rss= -p $(pgrep -n my-shell)
 $ perf stat -e 'syscalls:sys_exit_epoll_wait' -p $(pgrep -n my-shell) -- sleep 300</code></pre>
         <p>

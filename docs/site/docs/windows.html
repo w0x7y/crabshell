@@ -30,9 +30,39 @@
       <article>
         <h1>Windows</h1>
         <p class="lede">
-          Crabshell has three kinds of window. Panels belong to a monitor,
-          floating windows are ordinary application windows, and popups hang off
-          a widget.
+          Choose a window by where it should appear and what should close it.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Use</th>
+              <th>For</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><a href="#panels">Panel</a></td>
+              <td>A bar, dock or wallpaper attached to a monitor.</td>
+            </tr>
+            <tr>
+              <td><a href="#floating">Floating window</a></td>
+              <td>A dialog the compositor places and the user can move.</td>
+            </tr>
+            <tr>
+              <td><a href="#popups">Popup</a></td>
+              <td>A menu positioned next to a widget.</td>
+            </tr>
+            <tr>
+              <td><a href="#popovers">Popover</a></td>
+              <td>
+                A panel that opens on demand and animates out before it goes.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          See <a href="#show-hide">showing and hiding</a> to choose what stays
+          alive when a window closes.
         </p>
         <h2 id="panels">Panels</h2>
         <p>
@@ -46,8 +76,10 @@
   .style(BAR)
   .child(Row::new())</code></pre>
         <p>
-          Every method takes a value or a closure, unless the table says it
-          takes a signal.
+          Panel properties such as <code>height</code> take a value or a
+          closure. Methods that report changes, such as <code>focused</code>,
+          take a writable signal. <code>child</code> takes a widget and
+          <code>on_key</code> takes an event handler.
         </p>
         <table>
           <thead>
@@ -68,8 +100,10 @@
             <tr>
               <td><code>width(px)</code>, <code>height(px)</code></td>
               <td>
-                The size in logical pixels. 0, the default, lets the compositor
-                choose, as it does along an axis anchored on both sides.
+                The size in logical pixels. With a width of 0, anchor both left
+                and right or use <code>fit_content(true)</code>. With a height
+                of 0, anchor both top and bottom or fit the content. Crabshell
+                skips panels with an invalid size.
               </td>
             </tr>
             <tr>
@@ -321,7 +355,11 @@ PanelWindow::new(output)
 cx.per_output(move |_cx, output| {
   let name = output.name();
   let here = move || focused.get().as_deref() == Some(name.as_str());
-  PanelWindow::new(output).child(Text::new("focused").visible(here))
+  PanelWindow::new(output)
+    .width(160)
+    .height(32)
+    .visible(here)
+    .child(Text::new("focused"))
 });</code></pre>
         <h2 id="floating">Floating windows</h2>
         <p>
@@ -785,15 +823,14 @@ Region::rect(0, 0, 400, 300).subtract(Region::rect(100, 100, 200, 100))</code></
         <p>
           <code>blur(region)</code> asks the compositor to blur what is behind
           that part of the window. Give the window a translucent background.
+          This needs <code>ext-background-effect-v1</code>. Without it the
+          window shows unblurred.
         </p>
         <pre><code class="rs">PanelWindow::new(output)
+  .anchors(Edge::Top | Edge::Left | Edge::Right)
   .height(48)
   .blur(Some(Region::rect(0, 0, u32::MAX, 48)))
   .style(Style::new().background(Color::rgba(0x1e, 0x1e, 0x2e, 0xd8)))</code></pre>
-        <p>
-          It needs <code>ext-background-effect-v1</code>. Without it the window
-          shows unblurred.
-        </p>
         <p>
           Two more hints exist for Hyprland.
           <code>compositor_opacity(0.0..=1.0)</code> fades the whole window,
@@ -804,12 +841,16 @@ Region::rect(0, 0, 400, 300).subtract(Region::rect(100, 100, 200, 100))</code></
         <h2 id="inhibit-idle">Keeping the screen awake</h2>
         <p>
           <code>inhibit_idle(bool)</code> on a panel or a floating window keeps
-          the screen from blanking while it is true and the window shows. To
-          learn when the user is away, see
-          <a href="services.html#idle">idle time</a>.
+          the screen from blanking while it is true and the window shows. It
+          needs <code>zwp_idle_inhibit_manager_v1</code>. To learn when the user
+          is away, see <a href="services.html#idle">idle time</a>.
         </p>
         <pre><code class="rs">let awake = cx.signal(false);
-PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
+PanelWindow::new(output)
+  .width(160)
+  .height(32)
+  .inhibit_idle(move || awake.get())
+  .child(Button::new(Text::new("Keep awake")).on_click(move |_| awake.update(|v| *v = !*v)))</code></pre>
         <h2 id="renderer">Drawing on the GPU</h2>
         <p>
           <code>renderer(RenderBackend)</code> on a panel, floating window,
@@ -859,9 +900,25 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
                 animate out first
               </td>
               <td>
-                No surface; the window keeps its bindings and state. Right for
-                toasts and islands that come and go.
+                The surface goes after the exit. The window keeps its bindings
+                and state. Use it for toasts and islands that come and go.
               </td>
+            </tr>
+            <tr>
+              <td>
+                Build content with
+                <a href="reactivity.html#child-when"><code>child_when</code></a>
+              </td>
+              <td>
+                The window stays. The hidden subtree and everything its builder
+                owns are freed.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                Open a <a href="#popups"><code>PopupWindow</code></a>
+              </td>
+              <td>The popup goes on dismissal. The parent window stays.</td>
             </tr>
             <tr>
               <td>
@@ -895,8 +952,8 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
                 Open it with <a href="#popovers"><code>cx.popover</code></a>
               </td>
               <td>
-                As with a child context, plus the move in and out and the close
-                on Escape.
+                The panel and its context stay until the exit transition
+                finishes. Closing releases the keyboard and pointer right away.
               </td>
             </tr>
           </tbody>
@@ -909,6 +966,9 @@ PanelWindow::new(output).inhibit_idle(move || awake.get())</code></pre>
         <pre><code class="rs">let any = cx.memo(move || !popups.with(Vec::is_empty));
 let shown = cx.signal(false);
 PanelWindow::new(output)
+  .anchors(Edge::Top | Edge::Right)
+  .width(320)
+  .fit_content(true)
   .visible(move || any.get())
   .exit(Duration::from_millis(400))
   .shown(shown)
@@ -938,7 +998,11 @@ PanelWindow::new(output)
         <pre><code class="rs">cx.per_output(move |cx, output| {
   let here = output.clone();
   cx.lazy_window(move || osd.get(), move |_cx| {
-    PanelWindow::new(&here).anchors(Edge::Bottom).height(60).child(volume())
+    PanelWindow::new(&here)
+      .anchors(Edge::Bottom)
+      .width(240)
+      .height(60)
+      .child(volume())
   });
   bar(cx, output)
 });</code></pre>
@@ -1061,10 +1125,11 @@ PanelWindow::new(output)
         </p>
         <h2 id="popovers">Popovers</h2>
         <p>
-          <code>cx.popover</code> is the panel that drops out of a bar: it
-          exists only while its <code>open</code> signal is true, moves in and
-          out, takes the keyboard while open and closes on Escape.
-          <code>cx.ipc_toggle</code> lets the command line open and close it:
+          <code>cx.popover</code> builds a panel when its
+          <code>open</code> signal turns true. It takes the keyboard while open
+          and closes on Escape. When <code>open</code> turns false, the panel
+          and its context stay alive through the exit transition.
+          <code>cx.ipc_toggle</code> lets the command line open and close it.
         </p>
         <pre><code class="rs">let open = cx.signal(false);
 cx.ipc_toggle("dashboard", open); // crabshell ipc dashboard toggle
@@ -1089,10 +1154,9 @@ cx.per_output(move |cx, output| {
           while it grows from 90%. Both take 200 ms each way unless
           <code>enter</code>, <code>exit</code> or <code>transition</code> (both
           ways) give another <code>Transition</code>;
-          <code>Transition::new(0)</code> shows or hides it at once. While
-          closed there is no window, binding or timer at all, so build what the
-          popover shows inside <code>build</code> and it costs nothing until it
-          opens.
+          <code>Transition::new(0)</code> shows or hides it at once. Once the
+          exit finishes, Crabshell frees the contexts made by
+          <code>build</code>, including their bindings, timers and programs.
         </p>
         <pre><code class="rs">const DRAWER: Reveal = Reveal::slide(Edge::Left)
   .enter(Transition::new(300).easing(Easing::OutBack))
@@ -1102,7 +1166,7 @@ let query = cx.signal(String::new());
 let launcher = cx
   .popover(open, DRAWER, move |cx, output| launcher(cx, output, query))
   .on_close(move |_| query.set(String::new()));
-let moving = launcher.shown(); // true until it has moved out</code></pre>
+let shown = launcher.shown(); // true until it has moved out</code></pre>
         <p>
           <code>cx.popover</code> gives a <code>Popover</code>.
           <code>shown()</code> stays true while it is open or still moving out,
@@ -1111,12 +1175,11 @@ let moving = launcher.shown(); // true until it has moved out</code></pre>
           keyboard, the grab and every click by itself.
         </p>
         <p>
-          A click outside closes it on Hyprland, through
-          <code>hyprland-focus-grab-v1</code>. Other compositors don't offer a
-          grab to panels, so there Escape, the button and IPC close it. The
-          popover's own grab is enough, and the bar with the button needs none:
-          on Hyprland 0.57, giving the bar <code>.focus_grab(open)</code> too
-          closed the popover the instant it opened.
+          Click outside to close it on Hyprland, which offers
+          <code>hyprland-focus-grab-v1</code>. Escape, a button and IPC work
+          without that protocol. Keep the grab on the popover. On Hyprland 0.57,
+          a bar with <code>.focus_grab(open)</code> can close the popover as
+          soon as it opens.
         </p>
         <h3 id="popover-groups">One drawer at a time</h3>
         <p>
@@ -1215,13 +1278,13 @@ WallPicker::new(output, move || walls.get())
           open reads it from disk.
         </p>
         <p>
-          To animate it out as well as in, keep its window in a
-          <a href="reactivity.html#contexts">child context</a> while
-          <code>open || alive</code> is true, read through a
-          <code>cx.memo</code> so closing doesn't build it again. When
-          <code>open</code> turns false it blooms out, taking no keys and
-          letting clicks through, then writes <code>false</code> to
-          <code>alive</code>.
+          To free the window after it blooms out, build it with
+          <a href="#lazy-windows"><code>cx.lazy_window</code></a> while
+          <code>open || alive</code> is true. The picker writes
+          <code>false</code> to <code>alive</code> after the exit finishes.
+          During the exit it takes no keys and lets clicks through. See the
+          <a href="drawing.html#gpu">GPU picker example</a> for the complete
+          lifecycle.
         </p>
         <table>
           <thead>
@@ -1309,39 +1372,45 @@ WallPicker::new(output, move || walls.get())
           Static, GIF and video wallpapers together
         </h3>
         <p>
-          To mix static images, animated GIFs and video wallpapers from one
-          picker, route <code>on_apply</code> to <code>mpvpaper</code> for video
-          files and <code>swww</code> for images and GIFs. Pass a still
-          thumbnail image in <code>WallPicker</code>'s list for each video
-          entry, and use <code>cx.exec_detached</code> so neither daemon blocks
-          the shell:
+          Install <code>mpvpaper</code> for video and <code>swww</code> for
+          images and GIFs. Start <code>swww-daemon</code> before applying an
+          image or GIF. Give each video a still thumbnail in the picker and pass
+          its original file to the apply callback.
         </p>
-        <pre><code class="rs">fn apply_wallpaper(cx: &amp;Cx, output: &amp;str, path: &amp;std::path::Path) {
-  let is_video = path
-    .extension()
-    .and_then(|ext| ext.to_str())
-    .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "webm" | "mkv"));
-  let file = path.to_string_lossy().into_owned();
-  if is_video {
-    cx.exec_detached([
-      "sh",
-      "-c",
-      "pkill -x mpvpaper; exec mpvpaper -o '--loop --no-audio' \"$1\" \"$2\"",
-      "sh",
-      output,
-      &amp;file,
-    ]);
-  } else {
-    cx.exec_detached(["pkill", "-x", "mpvpaper"]);
-    cx.exec_detached([
-      "swww",
-      "img",
-      "-o",
-      output,
-      "--transition-type",
-      "grow",
-      &amp;file,
-    ]);
+        <p>
+          Create one apply function in the monitor's
+          <a href="#per-output"><code>per_output</code></a> context so it
+          outlives the picker. Call it from <code>on_apply</code> with the
+          selected source path.
+          <a href="system.html#process"><code>cx.process</code></a> replaces
+          only that monitor's managed process and stops it when the monitor goes
+          away. Keep <code>mpvpaper</code> in the foreground for that ownership
+          to work.
+        </p>
+        <pre><code class="rs">use std::path::PathBuf;
+use std::process::Command;
+
+fn wallpaper_applier(cx: &amp;Cx, output: &amp;Output) -&gt; impl Fn(PathBuf) + 'static {
+  let output = output.name();
+  let selected = cx.signal(PathBuf::new());
+  let wallpaper = cx.process(move || {
+    let file = selected.get_untracked();
+    let is_video = file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+      matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "webm" | "mkv")
+    });
+    if is_video {
+      let mut command = Command::new("mpvpaper");
+      command.args(["-o", "--loop --no-audio", &amp;output]).arg(file);
+      command
+    } else {
+      let mut command = Command::new("swww");
+      command.args(["img", "-o", &amp;output, "--transition-type", "grow"]).arg(file);
+      command
+    }
+  }).stopped();
+  move |file| {
+    selected.set(file);
+    wallpaper.restart();
   }
 }</code></pre>
         <p>

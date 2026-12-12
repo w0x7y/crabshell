@@ -32,13 +32,13 @@ For large lists (launchers with hundreds of apps, clipboard history, wallpaper g
 
 Do not keep hidden panels alive with background timers or polling.
 
-- **Dropdown / drawer / launcher panel:** use `cx.popover(open, Reveal::slide(Edge::Top), move |cx, output| ...)` + `cx.ipc_toggle("launcher", open)`. Nothing exists while `open` is false; timers and `cx.system_stats` created inside the closure stop automatically on close.
+- **Dropdown / drawer / launcher panel:** use `cx.popover(open, Reveal::slide(Edge::Top), move |cx, output| ...)` + `cx.ipc_toggle("launcher", open)`. The panel and its context stay alive through the exit transition. When it finishes, disposal stops timers and stats sampling created inside the builder. See [popovers](https://w0x7y.dev/crabshell/docs/windows.html#popovers).
 - **Mutually exclusive drawers (control center, calendar, launcher):** use `let [control, calendar, launcher] = cx.popover_group(["control", "calendar", "launcher"]);` so opening one closes the others and registers IPC toggles for all three.
 - **Conditional subtree inside an always-open panel:** use `.child_when(move || expanded.get(), |cx| ...)`.
 
 ## 4. `Process` polling -> native services (or scoped `cx.process`)
 
-Check [mapping.md](mapping.md) before porting any QML `Process` + `Timer`:
+Check [the API map](mapping.md) before porting a QML `Process` and `Timer`. The [programs guide](https://w0x7y.dev/crabshell/docs/system.html#process) shows how to start, stop and read a custom process.
 
 - `pactl` / `wpctl` -> `cx.audio()`
 - `playerctl` -> `cx.mpris()`

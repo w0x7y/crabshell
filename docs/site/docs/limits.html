@@ -44,10 +44,12 @@
             shows there.
           </li>
           <li>
-            A feature whose protocol the compositor lacks logs one line and
-            stays empty.
-            <a href="compositors.html#protocols">What each feature needs</a>
-            lists them.
+            A missing startup protocol makes the shell exit. A missing optional
+            protocol limits the feature that uses it. For example, a blur keeps
+            its unblurred background and a session lock remains unlocked. See
+            <a href="compositors.html#protocols"
+              >startup requirements and optional protocols</a
+            >.
           </li>
           <li>
             Some features are Hyprland's alone:
@@ -199,11 +201,10 @@
         <ul>
           <li>
             <a href="drawing.html#images">Images</a> over 32 MiB or 16384 pixels
-            a side are refused. A JPEG or WebP is decoded whole before it
-            shrinks, so one past 96 MiB decoded is refused too: a JPEG past
-            about 33.5 million pixels (96 MiB at 3 bytes a pixel). An 8K one
-            (7680×4320, 33.2 million pixels) is just under. A GIF keeps 8192
-            pixels a side and 24 million pixels.
+            a side are refused. JPEG, WebP and interlaced PNG decode the whole
+            image before shrinking it, with a 96 MiB decoded limit. An 8K JPEG
+            (7680×4320) at 3 bytes a pixel fits just under that cap. A GIF keeps
+            its 8192-pixel side and 24-million-pixel limits.
           </li>
           <li>
             <a href="drawing.html#icons">Icons</a> refuse SVGs with filters or
@@ -251,7 +252,8 @@
         <ul>
           <li>
             A config is a Rust crate, so you need a Rust toolchain. The first
-            build takes minutes, and each edit rebuilds in about a second.
+            build can take minutes. A one-line bar edit rebuilt in about a
+            second in the <a href="architecture.html#numbers">test run</a>.
           </li>
           <li>
             <a href="cli.html#preview"><code>crabshell preview</code></a> and
@@ -259,7 +261,8 @@
             <code>sway</code>, or <code>labwc</code> and <code>wlr-randr</code>,
             plus <code>dbus-daemon</code>, and preview <code>grim</code>, even
             on Hyprland or niri, since Hyprland can't run headless. Their shell
-            has no audio or system bus.
+            has no audio or system bus. The config still runs as your user and
+            can access your files and the network.
           </li>
         </ul>
         <div class="warn">
@@ -287,6 +290,12 @@
         </div>
         <h2 id="logins">Lock screens and logins</h2>
         <ul>
+          <li>
+            The lock uses the configured PAM authentication stack. If PAM
+            authenticates the password and then refuses the account check,
+            Crabshell logs the account refusal and reports authentication
+            success. See <a href="lock.html#pam">PAM setup</a>.
+          </li>
           <li>
             <a href="lock.html#pam">PAM</a> runs no <code>pam_setcred</code>, so
             Kerberos tickets aren't refreshed on unlock.

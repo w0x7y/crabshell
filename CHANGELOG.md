@@ -6,6 +6,12 @@ From 1.0.0 onward, Crabshell follows SemVer: `1.x` minor and patch releases stay
 
 ## 1.0.0
 
+### Upgrade from 0.x
+
+1. In your config's `Cargo.toml`, set the `crabshell` dependency to `"1.0"`. Keep any features you already enabled.
+2. Replace affected struct literals with builders such as `Style::new().padding(2, 8)`. In matches on the affected enums, keep the arms for values you handle and add a wildcard arm such as `_ => false` in a key handler.
+3. Run `crabshell check` on the config. Follow [the update guide](https://w0x7y.dev/crabshell/docs/install.html#update) to update and restart the supervisor.
+
 ### Breaking changes
 
 - Extensible public config, info, and service structs are now `#[non_exhaustive]`: `Style`, `Font`, `Transition`, `Spring`, `ImageFilters`, `IconPixels`, `CaptureFrame`, `TextMetrics`, `OutputInfo`, `Toplevel`, `WindowInfo`, `SystemStats`, `GpuStats`, `SystemInfo`, `DesktopEntry`, `HyprlandToplevel`, `HyprlandKeyboardLayouts`, `SavedConnection`, and `ActiveConnection`. Construct style and config structs with their builders (`Style::new()`, `Font::new()`, `Transition::new()`, `Spring::new()`, `ImageFilters::new()`, `IconPixels::new()`, `CaptureFrame::new()`) instead of struct literals. `Toplevel`, `HyprlandToplevel`, and `FloatingConfig` now derive `Default`.
@@ -16,6 +22,23 @@ From 1.0.0 onward, Crabshell follows SemVer: `1.x` minor and patch releases stay
 - External crate dependencies now use caret requirements (`"x.y.z"`) instead of exact `=x.y.z` pins, avoiding Cargo resolution conflicts in user configs and letting configs pick up upstream patch updates with `cargo update`.
 - `crabshell` now supports `--version`, `-V`, and `crabshell version`.
 - Added `SECURITY.md`, GitHub issue templates, `--features gpu` and base desktop checks in CI, and split release notes into `CHANGELOG.md` and per-crate settled rules into `docs/crates/`.
+
+## 0.16.3
+
+- At startup, the supervisor starts `last-good` while the config builds. It keeps that shell if the build matches it or fails.
+- Fixed a race during session bus activation that could leave the polkit or Bluetooth agent unregistered.
+- Published the [documentation site](https://w0x7y.dev/crabshell/docs/) and added the six base desktop configs.
+
+## 0.16.2
+
+- Removed unmounted widgets from the measurement and reveal lists so those lists do not grow after each unmount.
+
+## 0.16.1
+
+- Added `Calculation::parse` for inline calculations in launchers.
+- Added `cx.after_hidden` so a screenshot can wait until a drawer leaves the screen.
+- Added `ImageFilters` builders, tray icon filters, scoped Bluetooth discovery and wallpaper sharing through `IconSource`.
+- Preview and measure now leave the real greeter's wallpaper alone.
 
 ## 0.16
 

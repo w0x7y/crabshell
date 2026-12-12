@@ -33,6 +33,12 @@
           The parts of a shell that reach outside the process: programs, files,
           saved state, sockets and commands from a terminal.
         </p>
+        <ul>
+          <li><a href="#process">Run a program and read its output</a></li>
+          <li><a href="#saved-state">Save a setting across restarts</a></li>
+          <li><a href="#ipc">Call a handler from the command line</a></li>
+          <li><a href="#clipboard">Read the clipboard and its history</a></li>
+        </ul>
         <h2 id="process">Run a program and read what it prints</h2>
         <p>
           <code>cx.process</code> runs a program and keeps what it prints and
@@ -389,17 +395,24 @@ Text::new(move || weather.body().get().unwrap_or_default())</code></pre>
         </p>
         <pre><code class="rs">let art = cx.cover_art(move || playing.get().map(|p| p.art_url).unwrap_or_default());</code></pre>
         <h2 id="clipboard">The clipboard</h2>
+        <p>
+          Global clipboard monitoring requires <code>ext-data-control-v1</code>.
+          Without it, the shell receives clipboard offers only while it has
+          keyboard focus. The shell skips offers marked
+          <code>x-kde-passwordManagerHint</code>. Copies without that marker,
+          including passwords, can appear in history.
+        </p>
         <pre><code class="rs">let clipboard = cx.clipboard();
 let history = clipboard.history();
 Text::new(move || clipboard.text().get().unwrap_or_default())</code></pre>
         <p>
-          <code>text()</code> follows every copy, whatever window has the
-          keyboard, and <code>set_text(text)</code> copies.
-          <code>history()</code> keeps copies from its first call, newest first:
-          text, or an image as a file an <code>Image</code> can show, at most
-          100 entries and 32 MiB. <code>copy(id)</code> puts one back,
-          <code>remove(id)</code> and <code>clear_history()</code> forget. A
-          password manager's copy is never shown or kept.
+          <code>text()</code> follows clipboard text and
+          <code>set_text(text)</code> copies it. <code>history()</code> keeps
+          copies from its first call, newest first. It keeps text and images, up
+          to 100 entries and 32 MiB. An image entry is a file an
+          <code>Image</code> can show. <code>copy(id)</code> puts an entry back
+          on the clipboard. <code>remove(id)</code> and
+          <code>clear_history()</code> remove stored copies.
         </p>
         <p>
           Selecting text in a field or a selectable <code>Text</code> sets the

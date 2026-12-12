@@ -50,10 +50,11 @@
             when the daemon starts.
           </li>
           <li>
-            It wakes the shell only when something it shows changes, except
-            while it runs its own timer: a seconds clock ticks, an audio meter
-            or visualizer samples while shown, and stats, the network scanner
-            and the weather poll on their own periods.
+            Event-driven services wake the shell for updates from the daemon. A
+            seconds clock, an audio meter or visualizer, system stats, Wi-Fi
+            scans and weather fetches can also wake it on a schedule. See
+            <a href="performance.html#wakeups">Things that wake the shell</a>
+            for the intervals and how to stop them when a panel closes.
           </li>
         </ul>
         <p>
@@ -94,7 +95,8 @@ Text::new(move || clock.get().strftime("%a %d %b  %H:%M").to_string())</code></p
         <h2 id="audio">Audio</h2>
         <p>
           <code>cx.audio()</code> talks to PulseAudio, or to PipeWire through
-          pipewire-pulse.
+          pipewire-pulse. <code>default_sink()</code> starts at
+          <code>None</code> and fills in after the server reports a device.
         </p>
         <pre><code class="rs">let sink = cx.audio().default_sink();
 
@@ -250,7 +252,8 @@ for band in 0..24 {
         <h2 id="tray">Tray</h2>
         <p>
           The <code>Tray</code> widget shows one icon per tray item, in the
-          order they registered.
+          order they registered. It needs a D-Bus session bus and shows no icons
+          until an application registers one.
         </p>
         <pre><code class="rs">Tray::new()
   .icon_size(18)
@@ -323,8 +326,10 @@ for band in 0..24 {
         <h2 id="notifications">Notifications</h2>
         <p>
           <code>cx.notifications()</code> makes the shell the desktop's
-          notification server. If another daemon such as mako is running, the
-          shell waits for it to leave, so stop the other one first.
+          notification server on the D-Bus session bus. It shows no new
+          notifications while another daemon such as mako owns the notification
+          service name. Stop the other daemon when you want Crabshell to take
+          over.
         </p>
         <pre><code class="rs">let popups = cx.notifications().popups();
 
@@ -554,7 +559,8 @@ notifications.on_notification(move |notification| {
         <h2 id="mpris">Media players</h2>
         <p>
           <code>cx.mpris()</code> lists every program that plays media and
-          speaks MPRIS.
+          speaks MPRIS on the D-Bus session bus. The list stays empty until a
+          player registers.
         </p>
         <pre><code class="rs">let players = cx.mpris().players();
 let playing = cx.memo(move || {
@@ -609,7 +615,11 @@ Text::new(move || {
           >.
         </p>
         <h2 id="network">Network</h2>
-        <p><code>cx.network()</code> reads NetworkManager.</p>
+        <p>
+          <code>cx.network()</code> needs NetworkManager on the system D-Bus.
+          The device and Wi-Fi lists start empty and fill in as NetworkManager
+          reports them.
+        </p>
         <pre><code class="rs">let network = cx.network();
 let (devices, wifi) = (network.devices(), network.wifi_networks());
 
@@ -764,7 +774,10 @@ Text::new(move || {
           A request NetworkManager refuses is logged, and the password never is.
         </p>
         <h2 id="bluetooth">Bluetooth</h2>
-        <p><code>cx.bluetooth()</code> reads BlueZ.</p>
+        <p>
+          <code>cx.bluetooth()</code> needs BlueZ on the system D-Bus. The
+          adapter and device lists start empty.
+        </p>
         <table>
           <thead>
             <tr>
@@ -836,7 +849,8 @@ Text::new(move || {
         <h2 id="power">Battery and power</h2>
         <p>
           <code>cx.upower()</code> reads batteries and power supplies from
-          UPower.
+          UPower on the system D-Bus. The display device is <code>None</code>
+          until UPower reports it.
         </p>
         <pre><code class="rs">let battery = cx.upower().display_device();
 Text::new(move || match battery.get().filter(|b| b.present) {
@@ -897,9 +911,9 @@ Text::new(move || match battery.get().filter(|b| b.present) {
         <h2 id="idle">Idle time</h2>
         <p>
           <code>cx.idle_monitor(timeout)</code> is a
-          <code>ReadSignal&lt;bool&gt;</code> that turns true once no key,
-          pointer or touch input came for that long, and false at the next
-          input.
+          <code>ReadSignal&lt;bool&gt;</code> that turns true after that long
+          without key, pointer or touch input. It turns false on the next input.
+          It requires <code>ext-idle-notify-v1</code>.
         </p>
         <pre><code class="rs">let away = cx.idle_monitor(Duration::from_secs(300));
 cx.effect(move || {
@@ -942,8 +956,14 @@ Text::new(move || if mics.with(Vec::is_empty) { "" } else { "mic" }.to_owned())<
           <code>hibernate()</code> and <code>terminate_session()</code>, which
           logs out as <code>loginctl terminate-session</code> does, and
           <code>preparing_for_sleep()</code>, true while the machine goes to
-          sleep. A lock screen locks before suspend by holding the sleep until
-          its lock shows:
+          sleep.
+        </p>
+        <p>
+          A lock screen can ask logind to delay sleep until the compositor
+          confirms the lock. Logind can refuse the delay inhibitor and caps the
+          wait with <code>InhibitDelayMaxSec</code>, normally five seconds.
+          Verify that the lock is on screen after suspend and resume before
+          relying on this in your session.
         </p>
         <pre><code class="rs">let logind = cx.logind();
 let sleeping = logind.preparing_for_sleep();
@@ -1102,6 +1122,11 @@ Text::new(move || {
         <pre><code class="rs">let face = move || info.with(|info| info.face.clone().unwrap_or_default());
 Image::new(face).width(64).height(64).fit(Fit::Cover)</code></pre>
         <h2 id="weather">Weather</h2>
+        <p>
+          Fetching a forecast needs <code>curl</code> and network access. On
+          first use, <code>current</code> is empty until a forecast arrives. A
+          cached forecast can appear before a fresh fetch.
+        </p>
         <pre><code class="rs">let weather = cx.weather(Location::Place("Berlin".into()), Units::Metric);
 Row::new()
   .child(Icon::new(move || {

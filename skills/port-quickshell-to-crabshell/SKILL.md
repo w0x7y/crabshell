@@ -41,12 +41,17 @@ Decide these upfront with the user when non-obvious:
 
 ### 3. Scaffold and port incrementally
 
-1. Create the crate (or back up an existing config first with `crabshell use` or ask the user where to write it):
+1. Choose a fresh absolute XDG config directory for the port. Keep the directory the same for `init` and every `check`. This example uses the Sway template. Choose `hyprland`, `niri` or `minimal` for a different compositor.
+
    ```sh
-   crabshell init --template <sway|hyprland|niri|minimal>
+   port_config="$HOME/crabshell-port"
+   XDG_CONFIG_HOME="$port_config" crabshell init --template sway
+   XDG_CONFIG_HOME="$port_config" crabshell check
    ```
-   Use `--path <crabshell-repo>` only if the user wants to build against a local Crabshell checkout.
-2. Port in this order, running `crabshell check` after each unit until it compiles cleanly with zero errors:
+
+   Edit the crate at `"$port_config/crabshell"`. `init` requires a new destination. Add `--path` followed by a Crabshell checkout path to build against that checkout.
+
+2. Port in this order, running `XDG_CONFIG_HOME="$port_config" crabshell check` after each unit:
    1. Theme tokens and shared styles (`src/theme.rs`).
    2. Primary bar (`cx.per_output(...)` + `PanelWindow`).
    3. Popovers, drawers, and launcher (`cx.popover`, `cx.popover_group`, `cx.ipc_toggle`, `cx.lazy_window`).
@@ -61,14 +66,18 @@ Decide these upfront with the user when non-obvious:
 
 ### 4. Capture the "after" screenshots and measure idle cost
 
-1. Render screenshots of the ported shell with `crabshell preview`:
+1. Install the [headless preview requirements](https://w0x7y.dev/crabshell/docs/cli.html#preview) and choose an IPC handler the config exposes. Render screenshots by passing the port's directory to `crabshell preview`. For example, a config with `cx.ipc_toggle("launcher", open)` supports the following command.
+
    ```sh
-   crabshell preview <config-dir> --size 1920x1080 --output after-bar.png \
-     --ipc <target> <fn> ...
+   crabshell preview "$port_config/crabshell" --size 1920x1080 \
+     --output after-bar.png --ipc launcher open
    ```
-   Pass one `--ipc` per interactive panel/drawer/launcher you want captured (`after-bar-1.png`, `after-bar-2.png`, ...). Note that `preview` runs in a private headless Sway/labwc session without audio or system D-Bus, so live audio/network/Hyprland widgets show empty there. If the user needs a full live screenshot (e.g. on Hyprland with live audio/tray/blur), ask them to test with `crabshell run` and take a live screenshot.
+
+   Pass one `--ipc` per panel you want to capture. The command saves `after-bar.png` and then `after-bar-1.png` for the first call. Preview runs in a private headless Sway or labwc session without live audio or the system bus. Preview only trusted configs. They run with your user permissions and can write to your home directory.
+
 2. Inspect the saved PNGs against the before screenshot and fix visual mismatches (alignment, padding, font size, colors, spacing, clipping).
-3. Run `crabshell measure <config-dir>` (if Sway or labwc is installed) to verify first-frame latency, resident memory, and idle wakeups. Fix any unexpected wakeups caused by leftover timers or polls.
+3. Run `crabshell measure "$port_config/crabshell"` to check first-frame latency, resident memory and idle wakeups. Fix unexpected wakeups from timers or polls.
+4. Leave the active config alone by default. Activate the port only if the user requests it and the checks pass. Follow the [config switching procedure](https://w0x7y.dev/crabshell/docs/cli.html#use) with `crabshell use "$port_config/crabshell"` in the normal session environment. This backs up and replaces the active files and can reload a running shell. Get permission before testing in the live session or capturing a live screenshot. List any unverified features in the report.
 
 **Done when:** After screenshots match the user's layout/styling as closely as possible (or gaps are noted) and `crabshell measure` shows no stray idle wakeups.
 

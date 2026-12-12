@@ -6,7 +6,7 @@
     <title>The crabshell command | Crabshell docs</title>
     <meta
       name="description"
-      content="The crabshell CLI: init, run, check, ipc, use, preview, measure and setup, how a reload works, what happens on a crash, and the files and environment variables involved."
+      content="The crabshell CLI: init, run, check, ipc, use, cleanup, preview, measure and setup, how a reload works, what happens on a crash, and the files and environment variables involved."
     />
     <script>
       try {
@@ -108,6 +108,13 @@
             <tr>
               <td><code>crabshell use --list</code></td>
               <td>Lists the backups, oldest first.</td>
+            </tr>
+            <tr>
+              <td><code>crabshell cleanup [--prune]</code></td>
+              <td>
+                Shows backup sizes. With <code>--prune</code>, deletes all but
+                the newest backup.
+              </td>
             </tr>
             <tr>
               <td>
@@ -254,22 +261,12 @@
           screen. A config can ask for a reload itself with
           <code>cx.reload()</code>.
         </p>
-        <div class="note">
-          <p class="callout-title">Updates wait for you to edit Cargo.toml</p>
-          <ul>
-            <li>
-              <code>crabshell run</code> watches <code>Cargo.toml</code> and
-              <code>src/</code>, not <code>Cargo.lock</code>, so running
-              <code>cargo update</code> alone won't trigger a rebuild until you
-              edit <code>Cargo.toml</code> or reload.
-            </li>
-            <li>
-              Cargo never crosses major versions automatically, so a breaking
-              release never silently breaks your running shell. See
-              <a href="install.html#update">Update or remove it</a>.
-            </li>
-          </ul>
-        </div>
+        <p>
+          The watcher covers <code>Cargo.toml</code> and <code>src/</code>. If
+          only the lockfile changed, follow the
+          <a href="install.html#update-config">config update steps</a> to load
+          the new build.
+        </p>
         <h3 id="crash">On a crash</h3>
         <p>
           If the shell exits with any status but 0 or 2, or dies from a signal,
@@ -277,11 +274,13 @@
           crash doubles the wait, up to 30 s.
         </p>
         <p>
-          Three crashes within a minute of a new build make it give up on that
-          build, start the last build that worked and send a notification. That
-          build is the newest one that ran a full minute after saying
-          <code>ready</code>. A config whose every panel panics at startup
-          counts as a crash, since the shell then exits with 1. Your next save
+          If a new build crashes three times within a minute of its first start,
+          the supervisor falls back to the last known-good build and sends a
+          notification, if it has one to fall back to. It keeps the newest build
+          that ran for a full minute after saying
+          <code>ready</code>. Until it has a known-good build, it keeps
+          restarting the current one. If every startup panel panics and the
+          config makes no other window, the shell exits with 1. Your next save
           builds again.
         </p>
         <p>
@@ -300,94 +299,147 @@
           with status 0.
         </p>
         <h2 id="use">Switching configs</h2>
+        <div class="warn">
+          <p class="callout-title">
+            Switching replaces your active config files
+          </p>
+          <p>
+            Before replacing files, <code>crabshell use</code> backs up an
+            existing config under
+            <code>${XDG_STATE_HOME:-$HOME/.local/state}/crabshell/backups</code
+            >. If a switch fails to build, the new files stay in the config
+            directory. Use <code>crabshell use --restore</code> to put back the
+            newest backup, if one exists.
+          </p>
+        </div>
         <p>
-          <code>crabshell use</code> tries another config without losing yours.
-          It copies <code>~/.config/crabshell</code> to a backup, checks the
-          copy, then moves the other config's files in. A running
-          <code>crabshell run</code> rebuilds and swaps the shell as it does on
-          a save, and <code>use</code> waits for it and says how it went.
+          For example, from the directory where you cloned Crabshell, switch to
+          one of its <a href="desktops.html">base desktops</a>.
         </p>
-        <pre><code class="sh">$ crabshell use crabshell/desktops/rime
-crabshell: switched to /home/me/crabshell/desktops/rime; the config you had is in /home/me/.local/state/crabshell/backups/20261204-153012; waiting for `crabshell run` (process 4242) to build it and reload
-crabshell: switched to /home/me/crabshell/desktops/rime; the shell runs it now
-$ crabshell use --list
-/home/me/.local/state/crabshell/backups/20261204-153012
-$ crabshell use --restore</code></pre>
+        <pre><code class="sh">$ crabshell use crabshell/desktops/rime</code></pre>
+        <ul>
+          <li>
+            <strong>With a supervisor running.</strong>
+            <code>crabshell use</code> waits for the supervisor to build and
+            reload the replacement. Look for <code>the shell runs it now</code>
+            in the output, or a message that the build matches the running one.
+            A build failure leaves the old shell running and returns exit status
+            1. Read the build error, fix the replacement or restore the backup.
+          </li>
+          <li>
+            <strong>With no supervisor running.</strong>
+            <code>crabshell use</code> reports that it switched the files and
+            that the next <code>crabshell run</code> will build them. Run
+            <code>crabshell check</code> to catch build errors before you start
+            the shell.
+          </li>
+        </ul>
+        <h3 id="restore">Restore a config</h3>
+        <p>Show the backups from oldest to newest.</p>
+        <pre><code class="sh">$ crabshell use --list</code></pre>
+        <p>Restore the newest backup.</p>
+        <pre><code class="sh">$ crabshell use --restore</code></pre>
         <p>
-          This is also the fastest way to install or try any of the six
-          <a href="desktops.html">base desktops</a> under
-          <code>desktops/</code>.
+          To restore a particular backup, pass the directory printed by
+          <code>--list</code> to <code>crabshell use</code>. Restoring also
+          backs up the files being replaced. To switch back again, use the
+          backup from that restore.
         </p>
+        <h3 id="cleanup">Remove older backups</h3>
+        <p>
+          Run <code>crabshell cleanup</code> to see each backup's size in bytes.
+          It marks the backup that <code>crabshell use --restore</code> would
+          restore and leaves all files in place.
+        </p>
+        <p>
+          Copy any older backups you want to keep elsewhere first.
+          <code>crabshell cleanup --prune</code> permanently deletes every
+          completed backup except the newest. It refuses to prune if another
+          switch is in progress or the backup directory overlaps your active
+          config.
+        </p>
+        <h3 id="switch-files">What gets copied</h3>
         <p>
           <code>target/</code> and <code>.git/</code> stay where they are.
-          <code>use</code> copies only what the config builds from:
-          <code>Cargo.toml</code>, <code>Cargo.lock</code>,
-          <code>build.rs</code>, <code>src/</code> and <code>assets/</code>,
-          plus any other top-level file or directory that a
-          <code>path = "..."</code> or <code>build = "..."</code> in
-          <code>Cargo.toml</code>, or a plain string in an
-          <code>include_bytes!</code> or <code>include_str!</code> under
-          <code>src/</code>, points into. It names what it left out, such as a
-          showcase's videos and screenshots. Keep files the shell reads at run
-          time in <code>assets/</code>. A backup, put back by
-          <code>--restore</code> or by its path, comes back whole, files the
-          build doesn't use included. <code>use</code> refuses a directory that
-          isn't a config, meaning a <code>Cargo.toml</code> that depends on
-          <code>crabshell</code> and a <code>src/main.rs</code>, and waits for a
-          build <code>crabshell run</code> has already started before it
-          switches. A path dependency in the new config must be absolute or
-          inside it, since the files move. If the new config doesn't build, the
-          old shell keeps running and <code>use</code> prints cargo's error and
-          exits with 1. A <code>crabshell run</code> older than 0.16 can't tell
-          <code>use</code>
-          how a build went, so restart it after an upgrade.
+          <code>use</code> copies <code>Cargo.toml</code>,
+          <code>Cargo.lock</code>, <code>build.rs</code>, <code>src/</code> and
+          <code>assets/</code>, plus any top-level entry referenced by a
+          <code>path = "..."</code> or <code>build = "..."</code> in the
+          manifest or a plain string in <code>include_bytes!</code> or
+          <code>include_str!</code> under <code>src/</code>. It names what it
+          left out. Put runtime assets such as images in <code>assets/</code>.
+          Restoring copies all the files held in the backup.
         </p>
         <p>
-          <code>--restore</code> backs up what it replaces too, so running it
-          twice goes back. Backups are never deleted for you; remove old ones
-          with <code>rm -r</code>.
+          The new config needs a <code>Cargo.toml</code> that depends on
+          <code>crabshell</code> and a <code>src/main.rs</code>. Path
+          dependencies must be absolute or inside the config being moved. If the
+          supervisor is already building, <code>use</code> waits for it before
+          replacing the files. Restart the supervisor after upgrading from a
+          version older than 0.16 so it can report the build result.
         </p>
         <h2 id="preview">Previewing a config</h2>
         <p>
-          <code>crabshell preview</code> shows you a config without touching
-          your session. It builds the config, starts it in a headless Sway of
-          its own (labwc when Sway isn't installed) with a private session bus,
-          and saves a PNG of the screen once the shell says it is ready. Each
-          <code>--ipc</code> calls one of the shell's
-          <code>cx.ipc</code> functions and saves another screenshot, so panels
-          that open on a call can be seen too. It takes a target, a function and
-          any arguments after them, as <code>crabshell ipc</code> does, up to
-          the next option that starts with <code>--</code>.
+          <code>crabshell preview</code> runs a config in a private headless
+          Sway or labwc session and saves a screenshot. The shell gets a private
+          Wayland display and D-Bus session bus. Widgets that need the system
+          bus, your usual session services or audio may be empty.
+        </p>
+        <div class="warn">
+          <p class="callout-title">Use a config you trust</p>
+          <p>
+            Preview and measure build and run the config as your user. It can
+            still access your files, home directory and the network. Saved state
+            can still use
+            <code>~/.local/state/&lt;name&gt;/state.json</code>.
+          </p>
+        </div>
+        <p>
+          Install <code>sway</code>, or <code>labwc</code> and
+          <code>wlr-randr</code>, plus <code>grim</code> and
+          <code>dbus-daemon</code>. Those prerequisites apply on Hyprland and
+          niri too. With no config path, preview uses your active config. A
+          different config builds under
+          <code>~/.cache/crabshell/preview-target</code> by default. Ctrl-C ends
+          the private session.
+        </p>
+        <p>
+          Each <code>--ipc</code> calls a <code>cx.ipc</code> function and saves
+          another screenshot. Give it the target, function and any arguments, up
+          to the next option starting with <code>--</code>. Use the target and
+          function names from your own config.
         </p>
         <pre><code class="sh">$ crabshell preview ~/src/aether --size 2560x1440 --scale 1.5 \
-    --output aether.png --ipc panel open music --ipc launcher toggle
-saved aether.png
+    --output aether.png --ipc panel open music --ipc launcher toggle</code></pre>
+        <p>
+          The command saves the opening screenshot first and numbers the
+          screenshots from IPC calls.
+        </p>
+        <pre class="term"><code>saved aether.png
 panel open music:
 saved aether-1.png
 launcher toggle:
 saved aether-2.png</code></pre>
         <p>
-          <code>--size</code> is in pixels and defaults to
-          <code>1920x1080</code>, <code>--scale</code> defaults to 1, and
-          <code>--output</code> to <code>crabshell-preview.png</code>. It needs
-          <code>sway</code>, or <code>labwc</code> and <code>wlr-randr</code>,
-          plus <code>grim</code> and <code>dbus-daemon</code> installed, even on
-          Hyprland or niri: Hyprland can't run headless. labwc runs with an
-          empty config of its own, so nothing of yours starts in it. The
-          preview's shell gets no audio or system bus, so widgets for those show
-          nothing. A config other than yours builds in
-          <code>~/.cache/crabshell/preview-target</code>, so the first preview
-          of one builds the toolkit. Ctrl-C stops everything it started.
+          The output defaults to <code>crabshell-preview.png</code>.
+          <code>--size</code> defaults to <code>1920x1080</code> pixels and
+          <code>--scale</code> defaults to 1.
         </p>
         <h2 id="measure">Measuring a config</h2>
         <p>
           <code>crabshell measure</code> runs a config the way
           <code>preview</code> does, on one 1920×1080 output at scale 1, and
           reports the numbers Crabshell's own bar is held to: the time to the
-          first frame, the wakeups while nothing changes, and the memory in use.
+          first frame, the wakeups while nothing changes and the memory in use.
+          Like <a href="#preview">preview</a>, it needs Sway or labwc with
+          <code>wlr-randr</code>, plus <code>dbus-daemon</code>. Only preview
+          needs <code>grim</code> for screenshots. Use a config you trust.
         </p>
-        <pre><code class="sh">$ crabshell measure
-the shell is ready; counting its wakeups from a minute after its start, once it is quiet
+        <pre><code class="sh">$ crabshell measure</code></pre>
+        <p>Example output from a bar with a minute clock:</p>
+        <pre
+          class="term"
+        ><code>the shell is ready; counting its wakeups from a minute after its start, once it is quiet
 counting its wakeups for 60 s
 one 1920x1080 headless output at scale 1:
 first frame: 6.5 ms after the shell started
@@ -403,16 +455,15 @@ Crabshell's own bar draws its first frame within 100 ms, stays under 30 MiB and 
           session a service that finds no server, such as audio, tries again for
           that long, and then waits for the shell to rest for a second. A wakeup
           is any tenth of a second in which one of the shell's threads ran. A
-          clock showing minutes wakes once a minute, at the minute; any other
-          wakeup is a timer, poll or animation worth finding. It exits 0
-          whatever the numbers are.
+          clock showing minutes wakes at the minute boundary. Use
+          <a href="troubleshooting.html#asleep">the wakeup checks</a> to
+          investigate activity you did not expect. The command reports the
+          numbers without enforcing a threshold.
         </p>
         <p>
           The shell gets a private cache of its own, removed when measure ends,
-          even after an error or Ctrl-C, so caches start cold: the weather and
-          anything else a cache keeps are fetched again, and a refresh your
-          cache has due, such as the weather's every 30 minutes, can't land in
-          the count.
+          even after an error or Ctrl-C. Cached data such as weather is fetched
+          again for the test. The temporary cache does not isolate saved state.
         </p>
         <h2 id="logs">Logs</h2>
         <p>
@@ -437,11 +488,13 @@ Crabshell's own bar draws its first frame within 100 ms, stays under 30 MiB and 
           <a href="install.html#systemd">systemd user service</a>, both the
           supervisor and the shell log straight to the journal.
         </p>
-        <pre><code># Sway
-exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log
-
-# Systemd user service
-journalctl --user -u crabshell -f</code></pre>
+        <p>
+          In your Sway config, point the autostart line at a log directory that
+          already exists.
+        </p>
+        <pre><code>exec ~/.cargo/bin/crabshell run 2&gt;&gt; ~/.cache/crabshell/log</code></pre>
+        <p>For the systemd user service, follow its journal.</p>
+        <pre><code class="sh">$ journalctl --user -u crabshell -f</code></pre>
         <h2 id="files">Files and directories</h2>
         <table>
           <thead>
@@ -631,13 +684,19 @@ journalctl --user -u crabshell -f</code></pre>
           connection is lost.
         </p>
         <h2 id="cargo-toml">The template's Cargo.toml</h2>
+        <p>
+          Crabshell 1.0 generates this manifest. The dependency
+          <code>"1.0"</code> lets Cargo choose compatible
+          <code>1.x</code> releases when you
+          <a href="install.html#update-config">update the config</a>.
+        </p>
         <pre data-file="Cargo.toml"><code class="toml">[package]
 name = "my-shell"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-crabshell = "1.x"  # set to the current release version by crabshell init</code></pre>
+crabshell = "1.0"</code></pre>
         <p>
           It holds no profile. <code>run</code>, <code>check</code>,
           <code>preview</code> and <code>measure</code> build with cargo's dev

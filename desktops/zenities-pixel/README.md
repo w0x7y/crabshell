@@ -6,23 +6,19 @@ Stepped-motion pixel-art desktop shell for Hyprland, built on Crabshell.
 
 Zenities Pixel combines Departure Mono at crisp 2x scaling, custom 7 x 7 bitmap icons, six pixel-art wallpapers with a pixelate transition, and stepped 4-frame motion (`Easing::Steps(4)`). Every panel drops cleanly from the 45 px top bar: launcher with inline calculator, control center with Networks/Devices/Mixer drawers, system info, music player with block equalizer, calendar, dashboard with weather, clipboard history, notification center and popups, wallpaper picker, live Alt+Tab window switcher, OSD, PAM lock screen, and polkit and Bluetooth pairing dialogs.
 
-## Install and run
+## Try this desktop
 
-```sh
-git clone --depth 1 https://github.com/w0x7y/crabshell
-crabshell use crabshell/desktops/zenities-pixel
-crabshell run
-```
+For the sharpest pixels, use output scale 1 or 2. The screenshot tools and lock screen setup are listed beside those features below.
 
-Or copy `desktops/zenities-pixel` directly to `~/.config/crabshell` and run `crabshell run`. Return to your previous config with `crabshell use --restore`.
+Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) for `zenities-pixel`.
 
 ## What's included
 
 - **Renderer:** CPU only (no `gpu` feature).
 - **Bundled assets:** Six pixel-art wallpapers and `Departure Mono` live in `src/assets/`. Every UI icon is a 7 x 7 bitmap in `src/pixel.rs`; tray icons and album art run through Crabshell's CPU pixelate filter.
 - **Weather:** Starts as `UNSET` (zero network requests until configured). Set or clear a city inline in the dashboard or via `crabshell ipc weather set <city>`.
-- **Screenshots:** Control center `snapshot` and `region` actions wait for the panel to hide (`cx.after_hidden`), then capture with `grim` (and `slurp` for regions) into `~/Pictures/Screenshots` and copy with `wl-copy`.
-- **Lock screen & greeter:** Uses PAM service `crabshell` (`sudo crabshell setup lock`) and shares the active wallpaper via `cx.share_wallpaper` (`sudo crabshell setup greeter`).
+- **Screenshots:** Install `grim` for the control center's `snapshot` action and `slurp` for `region`. Install `wl-copy` to also copy the image. Both actions wait until the panel hides and save to `~/Pictures/Screenshots`.
+- **Lock screen and greeter:** [Set up PAM for the lock screen](https://w0x7y.dev/crabshell/docs/lock.html#pam) and test it before relying on it. [Set up greeter wallpaper sharing](https://w0x7y.dev/crabshell/docs/lock.html#greeter-wallpaper) if you use a greeter.
 - **State:** Persists wallpaper choice, Do Not Disturb, and weather location via `cx.saved_state`.
 
 ## IPC commands

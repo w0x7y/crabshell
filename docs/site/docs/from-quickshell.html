@@ -34,6 +34,33 @@
           Quickshell or Qt config into a Rust crate, either by hand using the
           tables below or with a coding agent using the repo's porting skill.
         </p>
+        <h2 id="by-hand">Port by hand</h2>
+        <ol>
+          <li>
+            Capture your current bar and panels so you can compare them later.
+          </li>
+          <li>
+            <a href="install.html#requirements"
+              >Install the build requirements</a
+            >
+            and start a small config in a separate config directory. Use the
+            template for your compositor in place of <code>sway</code> if
+            needed.
+            <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/crabshell-port" crabshell init --template sway</code></pre>
+          </li>
+          <li>
+            Edit <code>~/crabshell-port/crabshell/src/main.rs</code> and port
+            one component at a time with the
+            <a href="#mapping">mapping tables</a>. Check each component against
+            the same config root.
+            <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/crabshell-port" crabshell check</code></pre>
+          </li>
+          <li>
+            <a href="#verify">Preview and measure the port</a>, then
+            <a href="cli.html#use">switch your active config</a> when it is
+            ready.
+          </li>
+        </ol>
         <h2 id="with-an-agent">Port with an AI agent</h2>
         <p>
           Crabshell ships an agent skill at
@@ -73,17 +100,20 @@
           If your editor doesn't load skills, copy the prompt below and fill in
           your paths:
         </p>
-        <pre><code>Port my Quickshell config in ~/.config/quickshell to a Crabshell Rust crate in ~/.config/crabshell for [Sway/Hyprland/niri].
+        <pre><code>Port my Quickshell config in ~/.config/quickshell to a Crabshell Rust crate in ~/crabshell-port/crabshell for [Sway/Hyprland/niri].
+Use XDG_CONFIG_HOME=~/crabshell-port when creating and checking it.
+Leave my active config and live session alone unless I ask you to switch.
 Follow https://raw.githubusercontent.com/w0x7y/crabshell/main/skills/port-quickshell-to-crabshell/SKILL.md and its references/mapping.md and references/patterns.md.
 Ask me instead of guessing whenever anything is unclear or unsupported.
-Verify with `crabshell check`, `crabshell preview`, and `crabshell measure`, then give me a short before (Qt) vs after (Crabshell) screenshot report and list any missing features or blockers.</code></pre>
+Run `crabshell check` with that config root. Pass ~/crabshell-port/crabshell to both `crabshell preview` and `crabshell measure`. Compare before and after screenshots and list missing features or blockers.</code></pre>
         <h2 id="differences">What changes</h2>
         <ul>
           <li>
             <strong>Builders and <code>Copy</code> signals.</strong> There is no
             QML markup or JavaScript runtime. Widgets are Rust builder calls,
-            every property takes a value or a closure, and
-            <a href="reactivity.html">signals</a> are <code>Copy</code> handles.
+            properties take values or closures, and writable properties such as
+            text input take a <a href="reactivity.html"><code>Signal</code></a
+            >. Signal handles are <code>Copy</code>.
           </li>
           <li>
             <strong>Flexbox instead of anchors.</strong> Qt's
@@ -396,21 +426,25 @@ Row::new().gap(4).children_keyed(
 )</code></pre>
         <h2 id="verify">Check, preview and measure</h2>
         <p>
-          Keep a screenshot of your old Quickshell bar and panels before you
-          switch, then check the ported crate without touching your live
-          session:
+          From the manual port above, run <code>check</code> with the same
+          <code>XDG_CONFIG_HOME</code> and pass the port's directory to
+          <code>preview</code> and <code>measure</code>.
         </p>
-        <pre><code class="sh">$ crabshell check
-$ crabshell preview --size 1920x1080 --output after-bar.png --ipc dashboard toggle
-$ crabshell measure</code></pre>
         <p>
-          <code>crabshell preview</code> saves <code>after-bar.png</code> and
-          one extra PNG per <code>--ipc</code> call so you can compare before
-          and after side by side. Note that <code>preview</code> runs in a
-          private headless Sway or labwc session without audio or system D-Bus;
-          test live D-Bus or Hyprland blur with <code>crabshell run</code>.
-          <code>crabshell measure</code> catches stray timers or polling left
-          over from QML.
+          Preview and measure isolate the display and buses, and the config
+          still runs as your user with access to your files and the network. Use
+          them for configs you trust. See
+          <a href="cli.html#preview">the preview requirements and limits</a>.
+        </p>
+        <pre><code class="sh">$ XDG_CONFIG_HOME="$HOME/crabshell-port" crabshell check
+$ crabshell preview "$HOME/crabshell-port/crabshell" --size 1920x1080 --output after-bar.png
+$ crabshell measure "$HOME/crabshell-port/crabshell"</code></pre>
+        <p>
+          Compare <code>after-bar.png</code> with your original screenshot. To
+          capture a drawer, pass an <code>--ipc</code> call it supports. Each
+          call saves another PNG. Use the measure output to find unused timers
+          or polling, and test compositor-specific behavior and live services in
+          your own session before switching.
         </p>
         <p>
           When you switch your compositor binds, replace

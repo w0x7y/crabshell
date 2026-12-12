@@ -6,20 +6,14 @@ Frosted-glass floating islands desktop shell for Hyprland, built on Crabshell.
 
 Rime places compact floating islands along the top of every monitor (workspaces, active window, clock, media, tray, audio, battery) and opens translucent dropdown panels for the dashboard, control center, launcher (apps, inline calculator, CSS color preview, clipboard history), notification center, slanted wallpaper picker (`WallPicker`), Alt+Tab live window switcher, OSD, polkit/Bluetooth agents, and PAM lock screen.
 
-## Install and run
+## Try this desktop
 
-```sh
-git clone --depth 1 https://github.com/w0x7y/crabshell
-crabshell use crabshell/desktops/rime
-crabshell run
-```
+Install Maple Mono NF for the icon glyphs or change `FONT` in `src/theme.rs`. For backdrop blur and matching transitions, see the [Hyprland rules](#recommended-hyprland-rules). Crabshell draws Rime on the CPU except for its slanted wallpaper picker, which requests the optional GPU renderer. Hyprland draws the backdrop blur.
 
-Or copy `desktops/rime` directly to `~/.config/crabshell` and run `crabshell run`.
+Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) for `rime`.
 
 ## What it uses
 
-- **Renderer:** `crabshell` with `features = ["gpu"]` (used selectively for blur/glass panels and the slanted wallpaper picker).
-- **Font:** `Maple Mono NF` (Nerd Font with Material Design glyphs); install a Nerd Font or change `FONT` in `src/theme.rs`.
 - **Wallpapers:** The picker shows the preset's `assets/wallpapers/` collection and any images in `~/Pictures/Wallpapers`. Files ending in `-frost` appear in the light palette and switch automatically with their dark counterparts. Without a saved selection or a personal wallpaper for the active palette, Rime picks a bundled image.
 - **Weather:** Starts as `UNSET` (zero network calls until configured). Set a city from the dashboard or via `crabshell ipc weather set <city>`.
 - **Theme switch:** Toggling the theme in the control center switches `~/.local/state/rime/variant` between `rime` (dark) and `rime-frost` (light) live, or runs `~/.config/hypr/scripts/theme.sh toggle` if present.

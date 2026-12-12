@@ -56,26 +56,14 @@
           <code>Environment=CARGO=%h/.cargo/bin/cargo</code> in
           <code>crabshell.service</code>).
         </p>
-        <div class="note">
-          <p class="callout-title">
-            Updated crabshell-cli, still on the old version?
-          </p>
-          <ul>
-            <li>
-              Your config is its own Rust crate, so updating
-              <code>crabshell-cli</code> does not automatically upgrade the
-              <code>crabshell</code> library your shell builds against.
-            </li>
-            <li>
-              Edit the version in
-              <code>~/.config/crabshell/Cargo.toml</code> (or run
-              <code>cargo update</code> and reload, since
-              <code>Cargo.lock</code> isn't watched), then restart
-              <code>crabshell run</code> so the supervisor binary updates too.
-              See <a href="install.html#update">Update or remove it</a>.
-            </li>
-          </ul>
-        </div>
+        <p>
+          <strong>Updated the CLI and still seeing the old shell?</strong>
+          Use <code>crabshell --version</code> to check the CLI and look at the
+          <code>crabshell</code> entry in the config's <code>Cargo.lock</code>
+          for the library. Follow the
+          <a href="install.html#update">separate update steps</a> for the
+          supervisor and the config.
+        </p>
         <p>
           <strong>A method doesn't exist, or takes other arguments.</strong>
           Check the <code>crabshell</code> version in your
@@ -112,16 +100,23 @@ Row::new()
   .children_keyed(move || workspaces_on(&amp;for_items), |w| w.id, row)</code></pre>
         <h2 id="nothing-shows">Nothing shows</h2>
         <p>
-          <strong>The shell exits at once with status 2.</strong> It found no
-          compositor, or the compositor has no layer-shell. Check that
-          <code>WAYLAND_DISPLAY</code> is set where you ran it. GNOME's
-          compositor doesn't offer layer-shell.
+          <strong>The shell exits at once with status 2.</strong> The shell
+          reached no Wayland display, lost the connection or found a required
+          protocol missing. Check the shell's log for the connection error or
+          protocol name. In the session where you started it, inspect
+          <code>WAYLAND_DISPLAY</code> and <code>XDG_RUNTIME_DIR</code>. Compare
+          the reported protocol with
+          <a href="compositors.html#protocols">the requirements table</a>. The
+          supervisor treats shell status 2 as the session ending and exits with
+          status 0.
         </p>
         <p>
-          <strong>It runs, but there is no bar.</strong> Look for a panic from
-          <code>per_output</code> in the log, which leaves that monitor empty
-          until the next reload. Also check that the window has a size. A panel
-          anchored to one edge needs both a width and a height.
+          <strong>It runs, but there is no bar.</strong> Check the log for a
+          <code>per_output</code> panic or a rejected panel size. A panic leaves
+          that monitor empty until the next reload. A panel needs an explicit
+          size or both opposite anchors on each axis unless it uses
+          <a href="windows.html#panels">content sizing</a>. If the panel has a
+          visibility binding, check whether it evaluates to true.
         </p>
         <p>
           <strong>Two bars are stacked.</strong> Another bar is still running.
@@ -272,8 +267,9 @@ cx.effect(move || if is_open.get() { build() });</code></pre>
         <p>
           <strong>The shell went back to an older version.</strong> The new
           build crashed three times in a minute, so
-          <code>crabshell run</code> started the last build that worked. The
-          crash is in the log, and your next save tries again.
+          <code>crabshell run</code> started the last known-good build. If there
+          is no known-good build, the supervisor keeps retrying the current one.
+          Check the crash in the log before the next save.
         </p>
         <p>
           <strong>State resets on every save.</strong> Only
@@ -283,14 +279,16 @@ cx.effect(move || if is_open.get() { build() });</code></pre>
           <a href="system.html#json-file"><code>cx.json_file</code></a> values
           survive a reload.
         </p>
+        <h3 id="locked">The screen is locked and the shell is gone</h3>
         <p>
-          <strong>The screen is locked and the shell is gone.</strong> Start the
-          shell again. If your config
+          Sign in on the separate virtual terminal you tested during
+          <a href="lock.html#lock">lock setup</a>. Start the shell again in the
+          locked Wayland session. If your config
           <a href="lock.html#stay-locked">remembers that it was locked</a>, it
-          takes the lock back and can unlock. Otherwise switch to another
-          virtual terminal and start a lock program such as swaylock there, with
-          <code>WAYLAND_DISPLAY</code> set to the session's. It takes the lock
-          over, and you unlock with it.
+          can take the lock back and unlock. On a compositor that allows
+          replacing a crashed locker, you can also start a compatible recovery
+          locker with the locked session's <code>WAYLAND_DISPLAY</code> and
+          <code>XDG_RUNTIME_DIR</code> and unlock there.
         </p>
         <h2 id="asleep">Is my shell asleep?</h2>
         <p>

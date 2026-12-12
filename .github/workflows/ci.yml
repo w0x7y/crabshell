@@ -10,6 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Check docs links and search index
+        run: |
+          node docs/build-search.mjs
+          git diff --exit-code -- docs/site/search.js
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

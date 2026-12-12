@@ -91,6 +91,7 @@ Everything is indented with 2 spaces, the maintainer's editor settings. Format e
 - Rust: `cargo fmt --all`. `rustfmt.toml` sets `tab_spaces = 2`, and the 2024 edition sets the rest, import order included.
 - Python: `ruff format --config indent-width=2 baseline/`.
 - Markdown, YAML and the docs site's HTML, CSS and JavaScript: `prettier --tab-width 2 --write $(git ls-files '*.md' '*.yml' '*.html' '*.css' '*.js')`, which is what the maintainer's Neovim runs.
+- After editing a website page, run `node docs/build-search.mjs` from the repo root. It checks links between pages and updates `docs/site/search.js`. Commit the index with the page edits because Pages publishes the checked-in file.
 - TOML and QML have no formatter. Keep each file's existing indentation.
 
 ## Commits and pushes

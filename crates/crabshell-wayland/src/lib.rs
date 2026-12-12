@@ -38,7 +38,8 @@
 //! are `xdg_popup`s and the session lock uses `ext-session-lock-v1`. The
 //! design doc's
 //! [Wayland platform](https://github.com/w0x7y/crabshell/blob/main/docs/design.md#wayland-platform)
-//! section has the full rules.
+//! section has the full rules. The [protocol table](https://w0x7y.dev/crabshell/docs/compositors.html#protocols)
+//! lists which compositor capabilities each feature needs.
 //!
 //! [`Window`]: crabshell_ui::Window
 
