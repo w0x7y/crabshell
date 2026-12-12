@@ -92,10 +92,7 @@ pub(crate) fn warn_if_large(target: &Path) {
   if limit == 0 {
     return;
   }
-  let Ok(directory) = target.canonicalize() else {
-    return;
-  };
-  let bytes = allocated_bytes(&directory, &mut HashSet::new());
+  let bytes = allocated_bytes(target);
   if bytes > limit.saturating_mul(MIB) {
     log(&format!(
       "warning: build cache {} uses {} MiB, above the {limit} MiB limit ({SETTING})",
@@ -105,24 +102,30 @@ pub(crate) fn warn_if_large(target: &Path) {
   }
 }
 
-fn allocated_bytes(path: &Path, links: &mut HashSet<(u64, u64)>) -> u64 {
-  let Ok(data) = path.symlink_metadata() else {
-    return 0;
-  };
-  // Cargo gives one artifact multiple names, so count its blocks once.
-  if !data.is_dir() && data.nlink() > 1 && !links.insert((data.dev(), data.ino())) {
-    return 0;
+/// Follow a relocated target, but never follow symlinks inside it.
+fn allocated_bytes(target: &Path) -> u64 {
+  let mut blocks = target.metadata().map_or(0, |data| data.blocks());
+  let mut links = HashSet::new();
+  // Finish each directory before opening another, even for deeply nested build output.
+  let mut pending = vec![target.to_owned()];
+  while let Some(dir) = pending.pop() {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+      continue;
+    };
+    for entry in entries.flatten() {
+      let Ok(data) = entry.metadata() else {
+        continue;
+      };
+      if data.is_dir() {
+        pending.push(entry.path());
+      } else if data.nlink() > 1 && !links.insert((data.dev(), data.ino())) {
+        // Cargo gives one artifact multiple names.
+        continue;
+      }
+      blocks += data.blocks();
+    }
   }
-  let bytes = data.blocks() * 512;
-  if data.is_dir() {
-    bytes
-      + entries(path)
-        .iter()
-        .map(|entry| allocated_bytes(&entry.path(), links))
-        .sum::<u64>()
-  } else {
-    bytes
-  }
+  blocks * 512
 }
 
 /// The profile directory, such as `target/debug`, that the build's
@@ -329,7 +332,7 @@ fn remove(path: &Path) -> u64 {
   removed.map_or(0, |()| size)
 }
 
-fn size(path: &Path) -> u64 {
+pub(crate) fn size(path: &Path) -> u64 {
   let Ok(data) = path.symlink_metadata() else {
     return 0;
   };

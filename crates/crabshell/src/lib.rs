@@ -1,7 +1,8 @@
-//! Crabshell: Wayland bars and panels written in Rust.
+//! Build a Wayland desktop shell in Rust, including bars, launchers,
+//! notifications and lock screens.
 //!
 //! A shell is a program whose `main` calls [`run`] with a root closure.
-//! The closure usually builds a bar for every output with
+//! This example builds a bar for every output with
 //! [`per_output`](ShellExt::per_output):
 //!
 //! ```no_run
@@ -31,20 +32,20 @@
 //! ```
 //!
 //! Widgets, styles and layout come from `crabshell-ui`, signals and effects
-//! from `crabshell-reactive`, the clock, Sway's workspaces and audio from
-//! `crabshell-services`, drawing from `crabshell-render` and the Wayland
-//! platform from `crabshell-wayland`; the [`prelude`] has what a bar uses,
-//! including [`ServicesExt`](crabshell_services::ServicesExt) for
-//! `cx.clock(Precision::Minute)`, `cx.sway()`, `cx.audio()` and
-//! `cx.tray()`, and the [`Tray`](crabshell_services::Tray) widget.
-//! `examples/bar.rs` is the v0.1 milestone's bar, with each output's
-//! workspaces, the tray, the volume and the clock.
+//! from `crabshell-reactive`, services from `crabshell-services` and
+//! drawing and display support from `crabshell-render` and
+//! `crabshell-wayland`. The [`prelude`] brings the config API into
+//! scope. See the [examples](https://w0x7y.dev/crabshell/docs/examples.html)
+//! for full configs, including the v0.1 bar with workspaces, tray, volume
+//! and clock on each output.
 //!
 //! # How it works
 //!
 //! [`run`] gives the root closure a context that carries the shell's
-//! services, and each service starts the first time a config asks for it,
-//! so a bar with no volume never connects to the audio server.
+//! services. Services start on first use, so a config that never asks for
+//! audio opens no audio connection. Timers and samplers such as
+//! [`cx.system_stats()`](crabshell_services::ServicesExt::system_stats)
+//! live with the context that asked for them.
 //! `per_output` runs its closure under a child owner per output, disposed
 //! when the output goes or the compositor closes one of its windows. See
 //! [`run`] for exit codes and logging.
@@ -105,7 +106,7 @@ pub use shell::{
 pub use switcher::WindowSwitcher;
 pub use wallpaper::Wallpaper;
 
-/// What a bar uses, in one `use crabshell::prelude::*`.
+/// The config API, in one `use crabshell::prelude::*`.
 pub mod prelude {
   pub use crate::Wallpaper;
   pub use crate::{

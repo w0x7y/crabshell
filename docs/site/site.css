@@ -429,6 +429,9 @@ body.docs .toc {
   color: var(--ink-2);
   text-decoration: none;
 }
+.toc .subsection a {
+  padding-inline-start: 22px;
+}
 .toc a:hover {
   color: var(--ink);
 }

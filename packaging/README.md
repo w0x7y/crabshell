@@ -1,13 +1,32 @@
-# Packaging & release checklist
+# Packaging and release checklist
 
 This directory holds downstream package definitions for `crabshell-cli`.
 
-## Prebuilt GitHub Releases
+For user setup, see [install and run](https://w0x7y.dev/crabshell/docs/install.html) and the [preview requirements](https://w0x7y.dev/crabshell/docs/cli.html#preview), including labwc with `wlr-randr` as an alternative to Sway.
 
-`.github/workflows/release.yml` builds `crabshell` for `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, writes `SHA256SUMS`, and attaches the tarballs to the GitHub Release whenever a `v*` tag is pushed (or when triggered manually via **Actions -> release -> Run workflow** with an existing tag such as `v<version>`).
+## Prebuilt GitHub releases
 
-> [!NOTE]
-> `crabshell-cli` itself has no native C dependencies, so the prebuilt binary runs on any modern glibc Linux. Users still need `cargo`, `pkg-config`, `fontconfig`, `libpulse`, `libxkbcommon`, and `libpam` development files to compile their shell config on first `crabshell run`.
+The [release workflow](../.github/workflows/release.yml) builds and uploads the CLI tarballs and `SHA256SUMS` when you push a matching `v<version>` tag. To rebuild an existing tag, use **Actions**, **release**, then **Run workflow**.
+
+| Linux target                | Minimum glibc for the v1.0.0 binary |
+| --------------------------- | ----------------------------------- |
+| `x86_64-unknown-linux-gnu`  | 2.34                                |
+| `aarch64-unknown-linux-gnu` | 2.39                                |
+
+These floors are the highest required glibc symbol versions reported by `readelf --version-info` for the [v1.0.0 archives](https://github.com/w0x7y/crabshell/releases/tag/v1.0.0), after verifying them against `SHA256SUMS`. Check both binaries again when the build runners or toolchains change. A prebuilt CLI still needs the Rust toolchain and [system libraries](https://w0x7y.dev/crabshell/docs/install.html#requirements) to compile a config.
+
+## Crates.io and desktop lockfiles
+
+The archive workflow publishes GitHub releases. Publish the Cargo packages separately, in this order so each exact sibling dependency exists when Cargo verifies the next package:
+
+1. `crabshell-reactive`
+2. `crabshell-ui`
+3. `crabshell-render`
+4. `crabshell-wayland`
+5. `crabshell-services`
+6. Wait for those releases to resolve, then publish `crabshell` and `crabshell-cli`.
+
+Once the new `crabshell` version resolves from crates.io, update the dependency in each `desktops/*/Cargo.toml` and run `cargo update --manifest-path desktops/<name>/Cargo.toml` to refresh each preset's lockfile. Keep both files in sync.
 
 ## Arch Linux (AUR)
 
@@ -27,10 +46,6 @@ git push
 ```
 
 Keep `packaging/aur/crabshell-cli/PKGBUILD` and `.SRCINFO` in sync with each tagged release.
-
-## Base desktops
-
-On each release, bump the `crabshell` version in every `desktops/*/Cargo.toml` and refresh their `Cargo.lock` files (`cargo update --manifest-path desktops/<name>/Cargo.toml`) once the new `crabshell` version is published on crates.io.
 
 ## Nix flake
 

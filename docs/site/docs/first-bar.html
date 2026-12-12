@@ -30,15 +30,20 @@
       <article>
         <h1>Your first bar</h1>
         <p class="lede">
-          <code>crabshell init</code> writes a bar with workspaces, a tray, the
-          volume and a clock, and an Alt+Tab window switcher. This page builds
-          that file a piece at a time.
+          Build a bar for Sway one change at a time. Start with a label, then
+          add a clock, workspaces, volume and a tray.
         </p>
         <p>
-          Keep <code>crabshell run</code> running while you follow along. Each
-          save swaps the bar.
+          Follow <a href="install.html#install">the Sway install steps</a>
+          to create the config. Open
+          <code>~/.config/crabshell/src/main.rs</code>, or the file under
+          <code>$XDG_CONFIG_HOME/crabshell</code> if you set an absolute config
+          directory. Back up that file if it contains changes you want to keep.
+          Keep <code>crabshell run</code> running while you work. A save
+          rebuilds the config and swaps the bar if the build succeeds.
         </p>
         <h2 id="smallest">The smallest shell</h2>
+        <p>Replace <code>src/main.rs</code> with this file and save it.</p>
         <pre data-file="src/main.rs"><code class="rs">use crabshell::prelude::*;
 
 fn main() {
@@ -72,31 +77,36 @@ fn bar(_cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
           </li>
         </ul>
         <p>
-          The text is black on a transparent window, since nothing has a style
-          yet.
+          Look for <code>hello</code> at the top of each monitor. The text is
+          black on a transparent panel until you add the style below.
         </p>
         <h2 id="style">A style is a constant</h2>
+        <p>
+          Add <code>BAR</code> after the import and before
+          <code>fn main()</code>.
+        </p>
         <pre><code class="rs">const BAR: Style = Style::new()
   .background(Color::rgb(0x1e, 0x1e, 0x2e))
   .color(Color::rgb(0xcd, 0xd6, 0xf4))
   .font(Font::new("Inter", 13.0));</code></pre>
         <p>
-          Add <code>.style(BAR)</code> to the window. Every
-          <code>Style</code> method is a <code>const fn</code>, so a theme is a
-          list of constants, and one style can start from another.
+          In <code>bar</code>, insert <code>.style(BAR)</code> between
+          <code>.height(30)</code> and <code>.child(...)</code>. Save and check
+          for light text on a dark bar. Every <code>Style</code> method is a
+          <code>const fn</code>, so you can build one style constant from
+          another.
         </p>
-        <pre><code class="rs">const WS: Style = Style::new().padding(2, 8).radius(4.0);
-const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));</code></pre>
         <p>
           <code>Text</code> takes its <code>color</code>, <code>font</code> and
           the other inherited fields from the nearest widget above it that sets
           them. Nothing else is inherited.
           <a href="styles.html">Styles</a> lists every field.
         </p>
-        <h2 id="clock">A row, and a clock</h2>
+        <h2 id="clock">A row and a clock</h2>
         <p>
           A window holds one child. For several things side by side, make that
-          child a <code>Row</code>.
+          child a <code>Row</code>. Replace the whole <code>bar</code> function
+          with this version.
         </p>
         <pre><code class="rs">fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
   let clock = cx.clock(Precision::Minute);
@@ -122,7 +132,8 @@ const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));</code></p
           time and changes once a minute. The closure given to
           <code>Text::new</code> reads it, which subscribes the closure. When
           the minute changes, the closure runs again and that one text repaints.
-          Between minutes the shell is asleep.
+          After saving, check for the output name on the left and the time on
+          the right.
         </p>
         <p>
           This is the rule to remember. A plain value sets a property once, and
@@ -134,12 +145,21 @@ const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));</code></p
           sitting under the bar.
         </p>
         <h2 id="workspaces">Workspaces</h2>
+        <p>Add these workspace styles just below <code>BAR</code>.</p>
+        <pre><code class="rs">const WS: Style = Style::new().padding(2, 8).radius(4.0);
+const WS_FOCUSED: Style = WS.background(Color::rgb(0x45, 0x47, 0x5a));</code></pre>
+        <p>
+          Inside <code>bar</code>, add these two lines after
+          <code>let clock</code>.
+        </p>
         <pre><code class="rs">let workspaces = cx.sway().workspaces();
 let output_name = output.name();</code></pre>
         <p>
           <code>workspaces()</code> is a signal holding a
           <code>Vec&lt;Workspace&gt;</code>. A list that changes needs
-          <code>children_keyed</code>, which takes three closures.
+          <code>children_keyed</code>, which takes three closures. Replace the
+          <code>Text::new(output.name())</code> inside the first
+          <code>.child(...)</code> with this row.
         </p>
         <pre><code class="rs">Row::new().gap(4).children_keyed(
   // The items. This runs again when the workspaces change.
@@ -171,8 +191,20 @@ let output_name = output.name();</code></pre>
           closures. <code>output_name</code> is a <code>String</code>, so it is
           made before the closure that takes it.
         </p>
+        <p>
+          Save and check that the left side shows workspaces for this monitor.
+          Click one to switch to it and check that the highlight follows.
+        </p>
         <h2 id="volume">The volume</h2>
+        <p>
+          Add <code>sink</code> after the other <code>let</code> lines in
+          <code>bar</code>.
+        </p>
         <pre><code class="rs">let sink = cx.audio().default_sink();</code></pre>
+        <p>
+          Wrap this button in a new <code>.child(...)</code> between
+          <code>Spacer</code> and the clock.
+        </p>
         <pre><code class="rs">Button::new(Text::new(move || match sink.get() {
   Some(s) if s.muted =&gt; "muted".to_string(),
   Some(s) =&gt; format!("vol {}%", s.volume_percent),
@@ -182,23 +214,30 @@ let output_name = output.name();</code></pre>
 .on_scroll(|cx, steps| cx.audio().change_volume(steps * 5))</code></pre>
         <p>
           <code>default_sink()</code> holds an <code>Option&lt;Sink&gt;</code>,
-          which is <code>None</code> while no audio server answers. Every
-          service works this way. Something that isn't running gives
-          <code>None</code> or an empty list, never a panic.
-          <code>on_scroll</code> gets whole wheel steps, positive for up.
+          which is <code>None</code> while no audio server answers.
+          <code>on_scroll</code> gets whole wheel steps, positive for up. Save
+          and check that the volume appears before the clock. Click to mute it
+          or scroll to adjust it. If you see <code>no audio</code>, check that
+          PulseAudio or pipewire-pulse is running.
         </p>
         <h2 id="tray">The tray</h2>
+        <p>Insert the tray after the spacer and before the volume button.</p>
         <pre><code class="rs">.child(Tray::new().icon_size(18))</code></pre>
         <p>
-          <code>Tray</code> is a finished widget with one icon per tray item.
+          Save and look for icons from any programs that publish to the tray. If
+          none do, the tray is empty.
         </p>
-        <h2 id="whole-file">The whole file</h2>
+        <h2 id="whole-file">Optional Alt+Tab switcher</h2>
         <p>
-          This is what <code>crabshell init</code> writes, with an Alt+Tab
-          <a href="compositors.html#window-switcher">window switcher</a> beside
-          the bar; <code>init</code> prints the Sway binds it needs. Its
-          <code>Cargo.toml</code> is on
-          <a href="cli.html#cargo-toml">the command's page</a>.
+          The bar is complete. To add a
+          <a href="compositors.html#window-switcher">window switcher</a>,
+          replace <code>src/main.rs</code> with the full Sway config below. It
+          matches
+          <a
+            href="https://github.com/w0x7y/crabshell/blob/main/crates/crabshell-cli/template/sway.rs"
+            >the Sway template</a
+          >. For the manifest, see
+          <a href="cli.html#cargo-toml">the template's Cargo.toml</a>.
         </p>
         <pre data-file="src/main.rs"><code class="rs">use crabshell::prelude::*;
 
@@ -212,11 +251,6 @@ const TILE: Style = WS.width(160.0);
 const TILE_PICKED: Style = WS_FOCUSED.width(160.0);
 
 fn main() {
-  // A key that works anywhere is bound in the compositor's config to
-  // `crabshell ipc &lt;target&gt; &lt;function&gt;`, which calls a `cx.ipc` handler.
-  // The window switcher wants these in ~/.config/sway/config:
-  //   bindsym Mod1+Tab exec crabshell ipc switcher next
-  //   bindsym Mod1+Shift+Tab exec crabshell ipc switcher prev
   crabshell::run(|cx| {
     cx.per_output(bar);
     switcher(cx);
@@ -299,6 +333,17 @@ fn bar(cx: &amp;Cx, output: &amp;Output) -&gt; PanelWindow {
         })),
     )
 }</code></pre>
+        <p>
+          Then add the following bindings to <code>~/.config/sway/config</code>.
+          If Sway cannot find <code>crabshell</code> on its <code>PATH</code>,
+          use the executable's full path. Replace any conflicting binds.
+        </p>
+        <pre><code>bindsym Mod1+Tab exec crabshell ipc switcher next
+bindsym Mod1+Shift+Tab exec crabshell ipc switcher prev</code></pre>
+        <p>
+          Reload your Sway config. Press Alt+Tab to show recent windows, keep
+          Alt held to cycle and release it to focus the selected window.
+        </p>
         <h2 id="split">Split it up</h2>
         <p>
           A widget is a value, so a function can return one. As the file grows,

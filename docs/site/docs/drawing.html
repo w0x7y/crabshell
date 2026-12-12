@@ -30,11 +30,17 @@
       <article>
         <h1>Drawing and images</h1>
         <p class="lede">
-          Styles cover boxes and text. For paths, pictures, video and shaders
-          there are five widgets: <code>Canvas</code>, <code>Icon</code>,
-          <code>Image</code>, <code>Video</code> and <code>ShaderEffect</code>,
-          and <a href="#wallpaper"><code>Wallpaper</code></a> covers a monitor
-          with a picture.
+          Show an <a href="#icons">icon</a>, display an
+          <a href="#images">image</a> or draw a <a href="#graph">graph</a>. Use
+          <a href="styles.html#transforms">style transforms</a> to move what is
+          already on screen.
+        </p>
+        <p>
+          For backgrounds, use <a href="#wallpaper">Wallpaper</a> or
+          <a href="#video">Video</a>. For image-heavy views, see
+          <a href="#thumbnails">thumbnails</a> and
+          <a href="#preload">preloading</a>. For file caps, see
+          <a href="limits.html#drawing">image and drawing limits</a>.
         </p>
         <h2 id="canvas">Canvas</h2>
         <p>
@@ -374,13 +380,15 @@ Icon::new(IconSource::pixels(VOLUME, INK)).size(14).tint(move || Some(accent.get
           rewritten in place is read again.
         </p>
         <p>
-          The limits are 32 MiB per file and 16384 pixels a side. A large
-          picture is halved as it decodes, down to about the size it is drawn
-          at, so an 8K wallpaper (7680×4320) shows. A JPEG or WebP is decoded
-          whole before that, within 96 MiB: a JPEG takes 3 bytes a pixel, so one
-          past about 33 million pixels is refused. A GIF keeps 8192 pixels a
-          side and 24 million pixels. A file that can't be loaded is logged
-          once, and the image keeps what it had.
+          PNG, JPEG and WebP files can be up to 32 MiB and 16384 pixels on
+          either side. The decoder shrinks large pictures for display. It can
+          read a non-interlaced PNG a row at a time. It decodes a JPEG, WebP or
+          interlaced PNG whole first, with a 96 MiB limit. For example, an 8K
+          interlaced PNG at 7680×4320 with four bytes per pixel needs about 127
+          MiB before shrinking, so Crabshell refuses it. Exporting it without
+          interlacing allows row-by-row decoding. A GIF can be up to 8192 pixels
+          a side and 24 million pixels. Crabshell logs a load failure once and
+          keeps the previous image.
         </p>
         <p>
           Files past 64 KiB, pictures drawn larger than 256 by 256 pixels and
@@ -850,16 +858,36 @@ Image::new(move || picture.get())
         <pre
           data-file="Cargo.toml"
         ><code class="toml">crabshell = { version = "...", features = ["gpu"] } # keep your current version</code></pre>
-        <pre><code class="rs">WallPicker::new(output, images)
-  .open(move || open.get())
-  .window(cx)
-  .renderer(RenderBackend::Gpu)</code></pre>
         <p>
-          The GPU device opens when the first window drawn on the GPU is drawn
-          and closes once no shown window is, so a picker costs the GPU's memory
-          and wakeups only while it is open. The device opens on a thread of its
-          own. Meanwhile the window draws on the CPU, so it shows at once, and
-          it repaints whole on the GPU once the device is ready.
+          Build a <a href="windows.html#wall-picker">wallpaper picker</a> in a
+          lazy window. Its <code>open</code> property starts the exit animation,
+          and <code>shown(alive)</code> tells the lazy window when it can go.
+          Set up the picker in the output's context, with
+          <code>images</code> holding its list of paths.
+        </p>
+        <pre><code class="rs">let alive = cx.signal(false);
+let output = output.clone();
+cx.lazy_window(
+  move || open.get() || alive.get(),
+  move |cx| {
+    WallPicker::new(&amp;output, move || images.get())
+      .open(move || open.get())
+      .shown(alive)
+      .on_close(move |_| open.set(false))
+      .window(cx)
+      .renderer(RenderBackend::Gpu)
+  },
+);</code></pre>
+        <p>
+          The GPU device opens on its own thread when a window first needs it.
+          The window draws on the CPU while it waits, then repaints on the GPU.
+          If the picker is the only GPU window, the device closes once the
+          picker finishes its exit animation and the lazy window goes away.
+          <a
+            href="https://github.com/w0x7y/crabshell/blob/main/desktops/rime/src/panels/picker.rs"
+            >Rime's picker</a
+          >
+          uses this pattern.
           <code>cx.set_renderer(RenderBackend::Gpu)</code> moves every window
           without a renderer of its own to the GPU. Without the
           <code>gpu</code> feature, or without a compatible GPU adapter,

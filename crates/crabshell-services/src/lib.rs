@@ -1,13 +1,13 @@
-//! The services a Crabshell bar reads: the clock, Sway's and Hyprland's
-//! workspaces, audio, the tray, power, notifications, the installed
-//! applications, PAM, greetd, a polkit agent and HTTP GET.
+//! Connect a Crabshell config to desktop services, including the
+//! compositor, audio, notifications, power, authentication and files.
 //!
 //! The shell calls [`provide`] once, with its root context and event loop.
 //! After that, any context hands out services through [`ServicesExt`],
-//! such as `cx.clock(Precision::Minute)`. Each service starts the first
-//! time a config asks for it and is shared by every caller, so two outputs
-//! never mean two connections. Its signals belong to the root context's
-//! owner: bars on every output share them, and they go when the shell does.
+//! such as `cx.clock(Precision::Minute)`. Shared services start on first
+//! use and can serve windows on several outputs through one connection.
+//! Caller-scoped work, such as a process or system stats sampler, stops
+//! when its context goes. See the
+//! [desktop services guide](https://w0x7y.dev/crabshell/docs/services.html).
 //!
 //! Asked for on a context the shell didn't set up, as in a ui test, a
 //! service logs once and hands out a value that never changes.

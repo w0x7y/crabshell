@@ -30,11 +30,26 @@
       <article>
         <h1>Widgets</h1>
         <p class="lede">
-          Each widget is a value you build with method calls and hand to a
-          parent with <code>child</code>. Unless a table says otherwise, a
-          method takes a value or a closure.
+          Build widgets with method calls and use <code>child</code> to attach
+          them to a parent. Properties such as <code>style</code> and
+          <code>visible</code> accept values or
+          <a href="reactivity.html#bindings">binding closures</a>.
+        </p>
+        <p>
+          Use a <a href="#listview">ListView</a> for scrolling rows, a
+          <a href="#gridview">GridView</a> for equal-size tiles, a
+          <a href="#swipeview">SwipeView</a> for pages, a
+          <a href="#pathview">PathView</a> for items laid out along a curve or a
+          <a href="#tableview">TableView</a> for rows with named columns.
         </p>
         <h2 id="common">What every widget takes</h2>
+        <p>
+          A method that gives you an updated value takes a writable signal, such
+          as <code>geometry</code> below or the text passed to
+          <a href="#textinput"><code>TextInput::new</code></a
+          >. Construction methods such as <code>child</code> take the widget to
+          add. Event methods such as <code>on_click</code> take a handler.
+        </p>
         <table>
           <thead>
             <tr>
@@ -969,8 +984,12 @@ Slider::new(volume)
         </table>
         <h2 id="listview">ListView</h2>
         <p>
-          <code>ListView::new(items, key, view)</code> is a scrolling list that
-          builds only the rows in view. It takes the same three closures as
+          <a
+            href="https://docs.rs/crabshell-ui/latest/crabshell_ui/struct.ListView.html"
+            ><code>ListView</code></a
+          >
+          is a scrolling list that builds only the rows in view. It takes the
+          same three closures as
           <a href="reactivity.html#lists"><code>children_keyed</code></a
           >.
         </p>

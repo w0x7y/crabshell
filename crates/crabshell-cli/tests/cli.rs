@@ -214,11 +214,21 @@ fn cache_warning_uses_the_configured_limit_and_keeps_the_files() {
   std::fs::create_dir_all(home.config()).expect("a config");
   std::fs::write(home.config().join("Cargo.toml"), "[package]\n").expect("a manifest");
   let target = home.0.join("cache/crabshell/target");
-  std::fs::create_dir_all(&target).expect("the build cache");
-  let artifact = target.join("artifact");
-  let cached = vec![0x5a; 3 << 20];
+  let nested = target.join("out/".repeat(64));
+  std::fs::create_dir_all(&nested).expect("nested build output");
+  std::fs::File::create(target.join("sparse"))
+    .expect("a sparse file")
+    .set_len(16 << 20)
+    .expect("a large file with no allocated data");
+  let artifact = nested.join("artifact");
+  // Repeated bytes take very little space on a compressed filesystem.
+  let mut cached = vec![0; 3 << 20];
+  std::fs::File::open("/dev/urandom")
+    .expect("random data")
+    .read_exact(&mut cached)
+    .expect("incompressible bytes");
   std::fs::write(&artifact, &cached).expect("an artifact");
-  let alias = target.join("hardlink");
+  let alias = nested.join("hardlink");
   std::fs::hard_link(&artifact, &alias).expect("Cargo's second name for the artifact");
   let outside = home.0.join("outside");
   std::fs::write(&outside, &cached).expect("a file outside the cache");
@@ -1877,6 +1887,143 @@ impl Home {
 fn read(path: impl AsRef<Path>) -> String {
   std::fs::read_to_string(path.as_ref())
     .unwrap_or_else(|error| panic!("{:?}: {error}", path.as_ref()))
+}
+
+#[test]
+fn cleanup_ignores_names_a_switch_cannot_make() {
+  let home = Home::new("cleanup-names");
+  let backups = home.0.join(".local/state/crabshell/backups");
+  let valid = backups.join("20240229-235959");
+  std::fs::create_dir_all(&valid).expect("leap day");
+  for name in [
+    "99999999-999999",
+    "20250229-000000",
+    "20240431-000000",
+    "20241201-240000",
+    "20241201-006000",
+    "20241201-000060",
+    "20240229-235959-0",
+    "20240229-235959-1",
+    "20240229-235959-02",
+  ] {
+    std::fs::create_dir(backups.join(name)).expect("unrelated directory");
+  }
+  let prune = home.run(&["cleanup", "--prune"]);
+  assert!(prune.status.success(), "{}", text(&prune.stderr));
+  assert_eq!(
+    text(&prune.stdout),
+    format!("0 bytes\t{} (kept)\n", valid.display())
+  );
+  assert_eq!(std::fs::read_dir(backups).expect("backups").count(), 10);
+}
+
+#[test]
+fn cleanup_refuses_to_delete_the_live_config_before_removing_any_backup() {
+  let home = Home::new("cleanup-live");
+  let backups = home.0.join(".local/state/crabshell/backups");
+  let oldest = backups.join("20241201-100000");
+  let live = backups.join("20241201-110000/config");
+  for dir in [&oldest, &live, &backups.join("20241201-120000")] {
+    std::fs::create_dir_all(dir).expect("backup");
+  }
+  std::fs::create_dir_all(home.config().parent().expect("config home")).expect("config home");
+  std::os::unix::fs::symlink(&live, home.config()).expect("live config");
+  let prune = home.run(&["cleanup", "--prune"]);
+  assert_eq!(prune.status.code(), Some(1), "{}", text(&prune.stderr));
+  assert!(oldest.is_dir() && home.config().is_dir());
+}
+
+#[test]
+fn first_switch_refuses_a_backup_store_inside_the_config() {
+  let home = Home::new("use-shared-home");
+  let source = home.0.join("source");
+  fake_source(&source, "fn main() {}");
+  let first = home.run_with(
+    &["use", source.to_str().expect("UTF-8")],
+    home.0.join(".local/state").to_str().expect("UTF-8"),
+  );
+  assert_eq!(first.status.code(), Some(1));
+  assert!(
+    text(&first.stderr).contains("overlaps the active config"),
+    "{}",
+    text(&first.stderr)
+  );
+}
+
+#[test]
+fn first_switch_creates_the_backup_directory_for_locking() {
+  let home = Home::new("use-first");
+  let source = home.0.join("source");
+  fake_source(&source, "fn main() {}");
+  let first = home.run(&["use", source.to_str().expect("UTF-8")]);
+  assert!(first.status.success(), "{}", text(&first.stderr));
+  assert!(home.0.join(".local/state/crabshell/backups").is_dir());
+  assert!(home.backups().is_empty());
+}
+
+#[test]
+fn cleanup_reports_sizes_and_prunes_only_older_backups() {
+  let home = Home::new("cleanup");
+  let empty = home.run(&["cleanup", "--prune"]);
+  assert!(empty.status.success(), "{}", text(&empty.stderr));
+  assert!(text(&empty.stderr).contains("no backups"));
+
+  let backups = home.0.join(".local/state/crabshell/backups");
+  let old = backups.join("20261204-153012");
+  let second = backups.join("20261204-153012-9");
+  let latest = backups.join("20261204-153012-10");
+  let partial = backups.join("20261204-153013.partial");
+  let unrelated = backups.join("notes");
+  for dir in [&old, &second, &latest, &partial, &unrelated] {
+    std::fs::create_dir_all(dir.join("src")).expect("backup directory");
+  }
+  std::fs::write(old.join("src/main.rs"), "old").expect("old config");
+  std::fs::write(latest.join("src/main.rs"), "latest").expect("latest config");
+  let outside = home.0.join("outside");
+  std::fs::create_dir(&outside).expect("outside directory");
+  std::fs::write(outside.join("keep"), "outside").expect("outside file");
+  std::os::unix::fs::symlink(&outside, old.join("link")).expect("link in backup");
+  let linked = backups.join("20261204-153014");
+  std::os::unix::fs::symlink(&outside, &linked).expect("link beside backups");
+
+  let preview = home.run(&["cleanup"]);
+  assert!(preview.status.success(), "{}", text(&preview.stderr));
+  let old_size = 3 + old.join("link").symlink_metadata().expect("link").len();
+  assert_eq!(
+    text(&preview.stdout),
+    format!(
+      "{old_size} bytes\t{}\n0 bytes\t{}\n6 bytes\t{} (kept)\n",
+      old.display(),
+      second.display(),
+      latest.display()
+    )
+  );
+  assert!(
+    old.exists() && second.exists(),
+    "preview keeps every backup"
+  );
+
+  let lock = std::fs::File::open(&backups).expect("the backup directory");
+  rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
+    .expect("a switch in progress");
+  let busy = home.run(&["cleanup", "--prune"]);
+  assert_eq!(busy.status.code(), Some(1), "{}", text(&busy.stderr));
+  assert!(
+    old.exists() && second.exists(),
+    "a busy backup store is left alone"
+  );
+  drop(lock);
+
+  for _ in 0..2 {
+    let prune = home.run(&["cleanup", "--prune"]);
+    assert!(prune.status.success(), "{}", text(&prune.stderr));
+    assert!(!old.exists() && !second.exists(), "older backups removed");
+    assert!(latest.is_dir() && partial.is_dir() && unrelated.is_dir());
+    assert!(linked.is_symlink() && outside.join("keep").is_file());
+  }
+  let restore = home.run(&["use", "--restore"]);
+  assert!(restore.status.success(), "{}", text(&restore.stderr));
+  assert_eq!(read(home.config().join("src/main.rs")), "latest");
 }
 
 #[test]
