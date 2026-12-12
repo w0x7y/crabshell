@@ -99,6 +99,21 @@ widget properties take values or closures, with a `Signal` for properties the wi
 ~ gradients, shadows, masks, canvas, image filters, custom wgsl shaders, spring and keyframe animations, wallpaper crossfades and live json themes\
 ~ ~20 MiB cpu renderer by default, plus an opt-in gpu backend (`--features gpu`) per window
 
+### reclaim build space
+
+cargo keeps builds, test binaries and incremental compiler data in `target/` by default. each worktree can have its own copy. run `du -sh target` from the repo root to check its size. if you configured a different target directory, check that path instead.
+
+stop any builds using the directory. run `cargo clean --dry-run --verbose` to preview the files, then [`cargo clean`](https://doc.rust-lang.org/cargo/commands/cargo-clean.html) to remove them or `cargo clean --release` for release builds only. cleaning a shared target directory affects every checkout that uses it. cargo rebuilds what it needs next time.
+
+to get a weekly warning without deleting anything, run this from the repo root in a scheduled job. it prints the size and path at 20 GiB or more. if you set the path in cargo's config file, set `dir` to that path here too.
+
+```sh
+dir=${CARGO_TARGET_DIR:-target}
+if [ -d "$dir" ]; then
+  du -sh --threshold=20G -- "$dir" >&2
+fi
+```
+
 ### more
 
 ~ [docs](https://w0x7y.dev/crabshell/docs/) - full guides and api reference\
