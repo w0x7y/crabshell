@@ -71,6 +71,63 @@ pub(crate) fn tidy(target: &Path, kind: Kind, used: &[PathBuf]) {
   }
 }
 
+/// Reports how much space the target uses after a build or check.
+pub(crate) fn warn_if_large(target: &Path) {
+  const MIB: u64 = 1 << 20;
+  const DEFAULT_LIMIT: u64 = 10 * 1024;
+  const SETTING: &str = "CRABSHELL_CACHE_WARN_MIB";
+
+  let limit = match std::env::var_os(SETTING) {
+    None => DEFAULT_LIMIT,
+    Some(value) => match value.to_str().and_then(|text| text.parse::<u64>().ok()) {
+      Some(limit) => limit,
+      None => {
+        log(&format!(
+          "warning: {SETTING} takes a whole number in MiB, using {DEFAULT_LIMIT}"
+        ));
+        DEFAULT_LIMIT
+      }
+    },
+  };
+  if limit == 0 {
+    return;
+  }
+  let bytes = allocated_bytes(target);
+  if bytes > limit.saturating_mul(MIB) {
+    log(&format!(
+      "warning: build cache {} uses {} MiB, above the {limit} MiB limit ({SETTING})",
+      target.display(),
+      bytes.div_ceil(MIB)
+    ));
+  }
+}
+
+/// Follow a relocated target, but never follow symlinks inside it.
+fn allocated_bytes(target: &Path) -> u64 {
+  let mut blocks = target.metadata().map_or(0, |data| data.blocks());
+  let mut links = HashSet::new();
+  // Finish each directory before opening another, even for deeply nested build output.
+  let mut pending = vec![target.to_owned()];
+  while let Some(dir) = pending.pop() {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+      continue;
+    };
+    for entry in entries.flatten() {
+      let Ok(data) = entry.metadata() else {
+        continue;
+      };
+      if data.is_dir() {
+        pending.push(entry.path());
+      } else if data.nlink() > 1 && !links.insert((data.dev(), data.ino())) {
+        // Cargo gives one artifact multiple names.
+        continue;
+      }
+      blocks += data.blocks();
+    }
+  }
+  blocks * 512
+}
+
 /// The profile directory, such as `target/debug`, that the build's
 /// `deps` or `build` directory is in.
 fn profile_dir(target: &Path, used: &[PathBuf]) -> Option<PathBuf> {

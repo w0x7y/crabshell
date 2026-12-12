@@ -209,6 +209,72 @@ fn check_builds_dependencies_optimized_without_a_profile_in_the_config() {
 }
 
 #[test]
+fn cache_warning_uses_the_configured_limit_and_keeps_the_files() {
+  let home = Home::new("cache-warning");
+  std::fs::create_dir_all(home.config()).expect("a config");
+  std::fs::write(home.config().join("Cargo.toml"), "[package]\n").expect("a manifest");
+  let target = home.0.join("cache/crabshell/target");
+  let nested = target.join("out/".repeat(64));
+  std::fs::create_dir_all(&nested).expect("nested build output");
+  std::fs::File::create(target.join("sparse"))
+    .expect("a sparse file")
+    .set_len(16 << 20)
+    .expect("a large file with no allocated data");
+  let artifact = nested.join("artifact");
+  // Repeated bytes take very little space on a compressed filesystem.
+  let mut cached = vec![0; 3 << 20];
+  std::fs::File::open("/dev/urandom")
+    .expect("random data")
+    .read_exact(&mut cached)
+    .expect("incompressible bytes");
+  std::fs::write(&artifact, &cached).expect("an artifact");
+  let alias = nested.join("hardlink");
+  std::fs::hard_link(&artifact, &alias).expect("Cargo's second name for the artifact");
+  let outside = home.0.join("outside");
+  std::fs::write(&outside, &cached).expect("a file outside the cache");
+  let link = target.join("symlink");
+  std::os::unix::fs::symlink(&outside, &link).expect("a symlink out of the cache");
+
+  let cargo = home.0.join("cargo");
+  write_program(
+    &cargo,
+    "#!/bin/sh\nwhile [ \"$1\" = --config ]; do shift 2; done\n[ \"$1\" = check ] && exit 0\nexit 42\n",
+  );
+  let config = home.0.join("config");
+  let run = |command, limit| {
+    home
+      .command(&[command], config.to_str().expect("UTF-8"))
+      .env("CARGO", &cargo)
+      .env("CRABSHELL_CACHE_WARN_MIB", limit)
+      .output()
+      .expect("crabshell runs")
+  };
+  for (limit, warn) in [("4", false), ("2", true), ("0", false)] {
+    let done = run("check", limit);
+    let log = text(&done.stderr);
+    assert!(done.status.success(), "{log}");
+    assert_eq!(
+      log.contains("warning: build cache"),
+      warn,
+      "limit {limit}: {log}"
+    );
+    if warn {
+      assert!(log.contains(target.to_str().expect("UTF-8")), "{log}");
+      assert!(log.contains("2 MiB"), "{log}");
+    }
+  }
+  let relocated = home.0.join("relocated");
+  std::fs::rename(&target, &relocated).expect("move the cache");
+  std::os::unix::fs::symlink(&relocated, &target).expect("link to the cache's new location");
+  let failed = run("run", "2");
+  let log = text(&failed.stderr);
+  assert_eq!(failed.status.code(), Some(1), "{log}");
+  assert!(log.contains("warning: build cache"), "{log}");
+  assert_eq!(std::fs::read(artifact).expect("artifact kept"), cached);
+  assert!(alias.is_file() && link.is_symlink() && outside.is_file());
+}
+
+#[test]
 fn a_bad_command_line_shows_the_usage() {
   let home = Home::new("usage");
   for line in [

@@ -18,6 +18,7 @@ Rules settled while building `crabshell-cli` (Phase 5, step 2):
 - The template in `crates/crabshell-cli/template/` is "Writing a config"'s two blocks word for word, and a test compares them, so the doc and the template can't drift apart.
 - The template line `--path` replaces is built from the CLI's own major and minor version, which the library shares, so a release bump that misses the template fails a test.
 - `crabshell check` runs `cargo check` on the config from the config's own directory, so another project's `.cargo/config.toml` or `rust-toolchain.toml` doesn't apply, with the cache's target directory. Cargo's messages pass straight through to stderr, and it exits with cargo's status. `CARGO`, when set, names the cargo to run.
+- After Cargo finishes, the CLI warns on stderr if the target directory it used occupies more than 10 GiB on disk. `CRABSHELL_CACHE_WARN_MIB` sets the threshold in whole MiB. Zero skips the scan. It counts hard links once, skips symlink targets inside the cache and never changes what gets deleted.
 - A bad command line, including an argument that isn't UTF-8, prints the usage and exits with 2. A command that fails explains why and exits with 1. A `--path` that isn't UTF-8 is refused, and control characters in it are escaped in the TOML.
 
 Rules settled while building `crabshell run` (Phase 5, step 3):

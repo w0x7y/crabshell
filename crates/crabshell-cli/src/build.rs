@@ -103,15 +103,16 @@ pub(crate) fn finish(
   let report = read(&String::from_utf8_lossy(stdout));
   // Not `eprint!`, which panics when stderr is closed.
   let _ = std::io::Write::write_all(&mut std::io::stderr(), report.rendered.as_bytes());
+  if status.success() && report.built.is_ok() {
+    tidy::tidy(target, tidy::Kind::Build, &report.used);
+  }
+  tidy::warn_if_large(target);
   if !status.success() {
     return Err(
       report
         .first_error
         .unwrap_or_else(|| String::from("cargo failed; its message is above")),
     );
-  }
-  if report.built.is_ok() {
-    tidy::tidy(target, tidy::Kind::Build, &report.used);
   }
   report.built
 }
