@@ -307,13 +307,14 @@ Two processes run. The `crabshell` CLI, installed once per machine, is the super
 
 Started without the supervisor on glibc, `crabshell::run` first starts the program again, with `GLIBC_TUNABLES` fixing malloc's `mmap` threshold at 131072 unless it sets one already, as the supervisor does; otherwise a freed wallpaper's memory stays in use. So code in `main` before `run` runs twice: keep `main` to the `run` call. In secure mode, as a setuid program, or when it can't start again, it logs why and runs on as it is. The logged time to the first frame counts from the first start, so the restart is included.
 
-The CLI has eight commands; v0.1 had the first three:
+The CLI has nine commands. The first three shipped in v0.1.
 
 - `crabshell init [--template NAME] [--path DIR]` copies a starter config into `~/.config/crabshell/` (`sway`, `hyprland`, `niri` or `minimal`; default `sway`). It refuses if the directory already exists.
 - `crabshell run` builds the config, starts the shell, watches for edits and supervises.
 - `crabshell check` runs `cargo check` and prints errors, for editors and scripts.
 - `crabshell ipc [<target> <function> [args...]]` calls a running shell's `cx.ipc` handlers, or lists them (Phase 10).
 - `crabshell use <dir>` backs up the config and puts the config crate at `<dir>` in its place, and the running `crabshell run` reloads it (0.14). `--restore` puts the newest backup back, and `--list` lists the backups.
+- `crabshell cleanup` lists backup sizes and marks the newest backup. Add `--prune` to delete older backups.
 - `crabshell preview [<dir>] [--output PATH] [--size WxH] [--scale S] [--ipc TARGET FUNCTION]...` builds a config, runs it in a private headless Sway, or labwc without Sway, and saves screenshots of it (0.14).
 - `crabshell measure [<dir>] [--seconds N]` builds a config, runs it the same way and reports its first frame, its wakeups while idle and its memory (0.16).
 - `sudo crabshell setup lock` writes `/etc/pam.d/crabshell` for the lock screen's PAM, and `sudo crabshell setup greeter [--group NAME]` makes `/var/cache/crabshell-greeter` for the wallpaper the greeter shows (0.16).

@@ -275,7 +275,7 @@ fn remove(path: &Path) -> u64 {
   removed.map_or(0, |()| size)
 }
 
-fn size(path: &Path) -> u64 {
+pub(crate) fn size(path: &Path) -> u64 {
   let Ok(data) = path.symlink_metadata() else {
     return 0;
   };

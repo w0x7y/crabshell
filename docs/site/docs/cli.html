@@ -6,7 +6,7 @@
     <title>The crabshell command | Crabshell docs</title>
     <meta
       name="description"
-      content="The crabshell CLI: init, run, check, ipc, use, preview, measure and setup, how a reload works, what happens on a crash, and the files and environment variables involved."
+      content="The crabshell CLI: init, run, check, ipc, use, cleanup, preview, measure and setup, how a reload works, what happens on a crash, and the files and environment variables involved."
     />
     <script>
       try {
@@ -108,6 +108,13 @@
             <tr>
               <td><code>crabshell use --list</code></td>
               <td>Lists the backups, oldest first.</td>
+            </tr>
+            <tr>
+              <td><code>crabshell cleanup [--prune]</code></td>
+              <td>
+                Shows backup sizes. With <code>--prune</code>, deletes all but
+                the newest backup.
+              </td>
             </tr>
             <tr>
               <td>
@@ -336,8 +343,20 @@
           To restore a particular backup, pass the directory printed by
           <code>--list</code> to <code>crabshell use</code>. Restoring also
           backs up the files being replaced. To switch back again, use the
-          backup from that restore. Delete old backups yourself when you no
-          longer need them.
+          backup from that restore.
+        </p>
+        <h3 id="cleanup">Remove older backups</h3>
+        <p>
+          Run <code>crabshell cleanup</code> to see each backup's size in bytes.
+          It marks the backup that <code>crabshell use --restore</code> would
+          restore and leaves all files in place.
+        </p>
+        <p>
+          Copy any older backups you want to keep elsewhere first.
+          <code>crabshell cleanup --prune</code> permanently deletes every
+          completed backup except the newest. It refuses to prune if another
+          switch is in progress or the backup directory overlaps your active
+          config.
         </p>
         <h3 id="switch-files">What gets copied</h3>
         <p>
