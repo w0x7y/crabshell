@@ -348,20 +348,39 @@ fn golden_difference(golden: &Image, shot: &Image) -> Option<String> {
       shot.width, shot.height, golden.width, golden.height
     ));
   }
-  let differing = shot
+  let mut differing = 0_usize;
+  let mut max_diff = 0_u8;
+  let mut first = None;
+  for (i, (shot_px, golden_px)) in shot
     .rgba
     .as_chunks::<4>()
     .0
     .iter()
     .zip(golden.rgba.as_chunks::<4>().0)
-    .filter(|(shot, golden)| {
-      shot
-        .iter()
-        .zip(golden.iter())
-        .any(|(a, b)| a.abs_diff(*b) > 2)
-    })
-    .count();
-  (differing > 0).then(|| format!("{differing} pixels differ by more than 2/255"))
+    .enumerate()
+  {
+    let diff = shot_px
+      .iter()
+      .zip(golden_px.iter())
+      .map(|(a, b)| a.abs_diff(*b))
+      .max()
+      .unwrap_or(0);
+    if diff > 2 {
+      differing += 1;
+      max_diff = max_diff.max(diff);
+      if first.is_none() {
+        let x = i as u32 % shot.width;
+        let y = i as u32 / shot.width;
+        first = Some((x, y, *shot_px, *golden_px));
+      }
+    }
+  }
+  (differing > 0).then(|| {
+    let (x, y, got, want) = first.expect("at least one differing pixel");
+    format!(
+      "{differing} pixels differ by more than 2/255 (max {max_diff}/255, first at ({x},{y}) got {got:?} want {want:?})"
+    )
+  })
 }
 
 #[test]

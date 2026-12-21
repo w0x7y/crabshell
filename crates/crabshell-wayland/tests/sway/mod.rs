@@ -418,7 +418,10 @@ pub struct VirtualPointer {
   started: Instant,
 }
 
-pub struct Helper;
+#[derive(Default)]
+pub struct Helper {
+  configured: Option<(i32, i32)>,
+}
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Helper {
   fn event(
@@ -448,7 +451,7 @@ impl VirtualPointer {
       .expect("sway offers zwlr_virtual_pointer_manager_v1");
     let pointer = manager.create_virtual_pointer(None, &queue.handle(), ());
     queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
     VirtualPointer {
       queue,
@@ -472,7 +475,7 @@ impl VirtualPointer {
   fn roundtrip(&mut self) {
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
@@ -560,7 +563,7 @@ impl VirtualPointer {
     self.pointer.destroy();
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
@@ -640,7 +643,7 @@ impl VirtualKeyboard {
     const XKB_V1: u32 = 1;
     keyboard.keymap(XKB_V1, file.as_fd(), keymap.len() as u32);
     queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
     VirtualKeyboard {
       queue,
@@ -664,7 +667,7 @@ impl VirtualKeyboard {
     self.keyboard.destroy();
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
@@ -679,7 +682,7 @@ impl VirtualKeyboard {
     self.keyboard.modifiers(0, 0, 0, 0);
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
@@ -705,7 +708,7 @@ impl VirtualKeyboard {
     }
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
@@ -720,7 +723,7 @@ impl VirtualKeyboard {
     self.keyboard.key(self.time, key, state);
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 }
@@ -914,11 +917,13 @@ impl AppWindow {
     // Before it maps, when compositors read it.
     toplevel.set_parent(parent);
     surface.commit();
-    // The first configure, which the helper acks.
+    // The first configure, which the helper acks and records.
+    let mut helper = Helper::default();
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut helper)
       .expect("the helper's roundtrip");
+    let (width, height) = helper.configured.unwrap_or((SIDE, SIDE));
     let file = File::options()
       .read(true)
       .write(true)
@@ -927,15 +932,25 @@ impl AppWindow {
       .open(self.dir.join(format!("{app_id}-{title}.pixels")))
       .expect("create the window's pixels");
     // Opaque blue, ARGB8888 little-endian: B, G, R, A.
-    let pixels = [0xc8, 0x6b, 0x2e, 0xff].repeat(SIDE.unsigned_abs().pow(2) as usize);
+    let pixels = [0xc8, 0x6b, 0x2e, 0xff].repeat((width * height) as usize);
     (&file).write_all(&pixels).expect("the window's pixels");
-    let pool = self.shm.create_pool(file.as_fd(), SIDE * SIDE * 4, &qh, ());
-    let buffer = pool.create_buffer(0, SIDE, SIDE, SIDE * 4, wl_shm::Format::Argb8888, &qh, ());
+    let pool = self
+      .shm
+      .create_pool(file.as_fd(), width * height * 4, &qh, ());
+    let buffer = pool.create_buffer(
+      0,
+      width,
+      height,
+      width * 4,
+      wl_shm::Format::Argb8888,
+      &qh,
+      (),
+    );
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut helper)
       .expect("the helper's roundtrip");
     toplevel
   }
@@ -945,7 +960,7 @@ impl AppWindow {
     first.set_title(title.to_owned());
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 
@@ -962,7 +977,7 @@ impl AppWindow {
     }
     self
       .queue
-      .roundtrip(&mut Helper)
+      .roundtrip(&mut Helper::default())
       .expect("the helper's roundtrip");
   }
 }
@@ -1002,4 +1017,20 @@ delegate_noop!(Helper: wl_shm_pool::WlShmPool);
 delegate_noop!(Helper: ignore wl_shm::WlShm);
 delegate_noop!(Helper: ignore wl_buffer::WlBuffer);
 delegate_noop!(Helper: ignore wl_surface::WlSurface);
-delegate_noop!(Helper: ignore xdg_toplevel::XdgToplevel);
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Helper {
+  fn event(
+    state: &mut Helper,
+    _: &xdg_toplevel::XdgToplevel,
+    event: xdg_toplevel::Event,
+    _: &(),
+    _: &Connection,
+    _: &QueueHandle<Helper>,
+  ) {
+    if let xdg_toplevel::Event::Configure { width, height, .. } = event
+      && width > 0
+      && height > 0
+    {
+      state.configured = Some((width, height));
+    }
+  }
+}
