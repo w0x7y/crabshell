@@ -1098,3 +1098,65 @@ fn seeked_wins_over_an_older_position_read() {
   shell.run_until(Instant::now() + Duration::from_millis(100));
   assert_eq!(players.get_untracked()[0].position, Duration::from_secs(55));
 }
+
+#[test]
+fn unread_mpris_properties_are_not_retained_and_oversized_trackid_is_skipped() {
+  let bus = PrivateBus::start();
+  let mut shell = Harness::new(online(&bus));
+  let vlc = FakeService::start(&mut shell, &bus, VLC);
+  vlc.add(
+    PATH,
+    ROOT,
+    &[
+      ("Identity", Variant::from("VLC")),
+      ("CanQuit", Variant::from(true)),
+      ("UnusedBlob", Variant::from("z".repeat(8192))),
+    ],
+  );
+  let long_track = ObjectPath::try_from(format!("/{}", "t".repeat(4096))).expect("a path");
+  let track = HashMap::from([
+    ("mpris:trackid", Variant::from(long_track)),
+    ("xesam:title", Variant::from("Song")),
+    ("xesam:asText", Variant::from("lyrics ".repeat(2000))),
+  ]);
+  vlc.add(
+    PATH,
+    PLAYER,
+    &[
+      ("PlaybackStatus", Variant::from("Paused")),
+      ("Metadata", Variant::from(track)),
+      ("MinimumRate", Variant::from(0.5)),
+      ("UnusedPlayerBlob", Variant::from("y".repeat(8192))),
+    ],
+  );
+  vlc.own(&mut shell);
+  let mpris = shell.cx.mpris();
+  let players = mpris.players();
+  wait_for(&mut shell, "the player", || {
+    !players.get_untracked().is_empty()
+  });
+  assert_eq!(players.get_untracked()[0].title, "Song");
+
+  // Oversized mpris:trackid (> 4 KiB) is not kept for SetPosition.
+  let logs = capture_logs(|| mpris.set_position(VLC, Duration::from_secs(1)));
+  assert!(logs.contains("names no track"), "{logs}");
+
+  // Invalidating or changing only unread properties does not trigger a re-read.
+  let get_all_before = vlc
+    .calls
+    .borrow()
+    .iter()
+    .filter(|c| c.starts_with("GetAll "))
+    .count();
+  let changed = HashMap::from([("UnusedPlayerBlob".to_owned(), Variant::from("more"))]);
+  let body = (PLAYER, changed, vec!["MinimumRate".to_owned()]);
+  vlc.emit(&mut shell, PATH, PROPERTIES, "PropertiesChanged", body);
+  shell.run_until(Instant::now() + Duration::from_millis(100));
+  let get_all_after = vlc
+    .calls
+    .borrow()
+    .iter()
+    .filter(|c| c.starts_with("GetAll "))
+    .count();
+  assert_eq!(get_all_after, get_all_before);
+}
