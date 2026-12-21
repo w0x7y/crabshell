@@ -585,6 +585,33 @@ fn svg_data_uris_are_capped() {
     crate::icons::svg_tree(many.as_bytes()).is_err(),
     "too many embedded data URI images must be refused"
   );
+
+  // Cumulative embedded raster pixel budget is checked before decoding the
+  // overflowing embed: five valid 2048x2048 PNGs (20,971,520 px) followed by
+  // a truncated 2048x2048 PNG header (+4,194,304 > 24,000,000 px) must fail
+  // on the pixel budget before attempting to decode the truncated body.
+  let tile_png = encode_png(2048, 2048);
+  let tile_b64 = base64(&tile_png);
+  // Keep PNG signature, IHDR, and the start of IDAT so `read_info` succeeds
+  // while decoding the truncated body would fail.
+  let truncated_b64 = base64(&tile_png[..45]);
+  let mut over_budget =
+    String::from("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'>");
+  for _ in 0..5 {
+    over_budget.push_str(&format!(
+      "<image width='4' height='4' href='data:image/png;base64,{tile_b64}'/>"
+    ));
+  }
+  over_budget.push_str(&format!(
+    "<image width='4' height='4' href='data:image/png;base64,{truncated_b64}'/>"
+  ));
+  over_budget.push_str("</svg>");
+  let error = crate::icons::svg_tree(over_budget.as_bytes())
+    .expect_err("cumulative raster pixels past MAX_PIXELS must be refused");
+  assert!(
+    error.contains("exceed") && error.contains("pixels"),
+    "expected pixel-budget refusal before decode, got: {error}"
+  );
 }
 
 #[test]

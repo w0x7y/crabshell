@@ -299,6 +299,8 @@ pub(crate) fn shadow_passes(cast: &ShadowCast) -> Option<Vec<ShadowPass>> {
     .iter()
     .all(|n| n.is_finite())
     || cast.sigma < 0.0
+    || cast.offset.0.abs() > 1e9
+    || cast.offset.1.abs() > 1e9
   {
     return None;
   }

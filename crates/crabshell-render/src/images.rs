@@ -596,6 +596,44 @@ fn webp(data: &[u8], halvings: impl Fn(u32, u32) -> u32) -> Result<Pixmap, Strin
   shrink.finish()
 }
 
+/// Reads an embedded raster image's header dimensions without decoding pixels.
+pub(crate) fn raster_size(format: Format, data: &[u8]) -> Result<(u32, u32), String> {
+  match format {
+    Format::Png => {
+      let limits = png::Limits {
+        bytes: MAX_DECODED as usize,
+      };
+      let reader = png::Decoder::new_with_limits(Cursor::new(data), limits)
+        .read_info()
+        .map_err(|error| error.to_string())?;
+      Ok((reader.info().width, reader.info().height))
+    }
+    Format::Jpeg => {
+      let options = DecoderOptions::default()
+        .set_max_width(MAX_SIDE as usize)
+        .set_max_height(MAX_SIDE as usize);
+      let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+      decoder
+        .decode_headers()
+        .map_err(|error| error.to_string())?;
+      let info = decoder.info().ok_or("a JPEG without a size")?;
+      Ok((u32::from(info.width), u32::from(info.height)))
+    }
+    Format::Gif => {
+      let decoder = gif::DecodeOptions::new()
+        .read_info(Cursor::new(data))
+        .map_err(|error| error.to_string())?;
+      Ok((u32::from(decoder.width()), u32::from(decoder.height())))
+    }
+    Format::Webp => {
+      let decoder =
+        image_webp::WebPDecoder::new(Cursor::new(data)).map_err(|error| error.to_string())?;
+      Ok(decoder.dimensions())
+    }
+    Format::Svg => Err(String::from("expected a raster image")),
+  }
+}
+
 /// Decodes embedded raster `data` under the image caps, without halving.
 pub(crate) fn decode_raster(format: Format, data: &[u8]) -> Result<Pixmap, String> {
   match format {

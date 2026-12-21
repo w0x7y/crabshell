@@ -1984,6 +1984,9 @@ fn resolve_svg_data(
   pixels: &AtomicU64,
   refused: &OnceLock<String>,
 ) -> Option<usvg::ImageKind> {
+  if refused.get().is_some() {
+    return None;
+  }
   let format = match mime {
     "image/png" => Format::Png,
     "image/jpg" | "image/jpeg" => Format::Jpeg,
@@ -2028,14 +2031,18 @@ fn resolve_svg_data(
       .ok()
       .map(usvg::ImageKind::SVG);
   }
-  let pixmap = match crate::images::decode_raster(format, &data) {
-    Ok(pixmap) => pixmap,
+  let (width, height) = match crate::images::raster_size(format, &data) {
+    Ok(size) => size,
     Err(error) => {
       let _ = refused.set(format!("embedded SVG data image refused: {error}"));
       return None;
     }
   };
-  let area = u64::from(pixmap.width()) * u64::from(pixmap.height());
+  if let Err(error) = crate::images::check(width, height) {
+    let _ = refused.set(format!("embedded SVG data image refused: {error}"));
+    return None;
+  }
+  let area = u64::from(width) * u64::from(height);
   let total = pixels
     .fetch_add(area, Ordering::Relaxed)
     .saturating_add(area);
@@ -2044,6 +2051,10 @@ fn resolve_svg_data(
       "embedded SVG data images exceed {} pixels",
       crate::images::MAX_PIXELS
     ));
+    return None;
+  }
+  if let Err(error) = crate::images::decode_raster(format, &data) {
+    let _ = refused.set(format!("embedded SVG data image refused: {error}"));
     return None;
   }
   Some(match format {

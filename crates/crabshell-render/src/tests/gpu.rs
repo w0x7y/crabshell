@@ -1589,6 +1589,14 @@ fn gpu_shadow_passes_reject_non_finite_and_clamp_radius() {
       offset: (0.0, f32::INFINITY),
       ..base
     },
+    ShadowCast {
+      offset: (1e20, 0.0),
+      ..base
+    },
+    ShadowCast {
+      offset: (0.0, -1e20),
+      ..base
+    },
   ] {
     assert!(
       shadow_passes(&bad).is_none(),
