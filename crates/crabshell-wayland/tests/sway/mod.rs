@@ -923,35 +923,47 @@ impl AppWindow {
       .queue
       .roundtrip(&mut helper)
       .expect("the helper's roundtrip");
+    let attach = |queue: &mut EventQueue<Helper>, helper: &mut Helper, width: i32, height: i32| {
+      let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(
+          self
+            .dir
+            .join(format!("{app_id}-{title}-{width}x{height}.pixels")),
+        )
+        .expect("create the window's pixels");
+      // Opaque blue, ARGB8888 little-endian: B, G, R, A.
+      let pixels = [0xc8, 0x6b, 0x2e, 0xff].repeat((width * height) as usize);
+      (&file).write_all(&pixels).expect("the window's pixels");
+      let pool = self
+        .shm
+        .create_pool(file.as_fd(), width * height * 4, &qh, ());
+      let buffer = pool.create_buffer(
+        0,
+        width,
+        height,
+        width * 4,
+        wl_shm::Format::Argb8888,
+        &qh,
+        (),
+      );
+      surface.attach(Some(&buffer), 0, 0);
+      surface.commit();
+      helper.configured = None;
+      queue.roundtrip(helper).expect("the helper's roundtrip");
+    };
     let (width, height) = helper.configured.unwrap_or((SIDE, SIDE));
-    let file = File::options()
-      .read(true)
-      .write(true)
-      .create(true)
-      .truncate(true)
-      .open(self.dir.join(format!("{app_id}-{title}.pixels")))
-      .expect("create the window's pixels");
-    // Opaque blue, ARGB8888 little-endian: B, G, R, A.
-    let pixels = [0xc8, 0x6b, 0x2e, 0xff].repeat((width * height) as usize);
-    (&file).write_all(&pixels).expect("the window's pixels");
-    let pool = self
-      .shm
-      .create_pool(file.as_fd(), width * height * 4, &qh, ());
-    let buffer = pool.create_buffer(
-      0,
-      width,
-      height,
-      width * 4,
-      wl_shm::Format::Argb8888,
-      &qh,
-      (),
-    );
-    surface.attach(Some(&buffer), 0, 0);
-    surface.commit();
-    self
-      .queue
-      .roundtrip(&mut helper)
-      .expect("the helper's roundtrip");
+    attach(&mut self.queue, &mut helper, width, height);
+    // Sway tiles the window once mapped and sends its container size in a
+    // second configure; commit a matching buffer so the tiled area is filled.
+    if let Some((next_w, next_h)) = helper.configured
+      && (next_w, next_h) != (width, height)
+    {
+      attach(&mut self.queue, &mut helper, next_w, next_h);
+    }
     toplevel
   }
 

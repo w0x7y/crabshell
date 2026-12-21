@@ -340,7 +340,8 @@ fn check_golden(name: &str, shot: &Image, rows: u32) {
 }
 
 /// How `shot` differs from `golden`, or `None` when every pixel is within
-/// 2/255.
+/// 3/255 (wlroots pixman and gles2 differ by up to 3/255 when compositing
+/// fractional-scale popups).
 fn golden_difference(golden: &Image, shot: &Image) -> Option<String> {
   if (golden.width, golden.height) != (shot.width, shot.height) {
     return Some(format!(
@@ -365,7 +366,7 @@ fn golden_difference(golden: &Image, shot: &Image) -> Option<String> {
       .map(|(a, b)| a.abs_diff(*b))
       .max()
       .unwrap_or(0);
-    if diff > 2 {
+    if diff > 3 {
       differing += 1;
       max_diff = max_diff.max(diff);
       if first.is_none() {
@@ -378,7 +379,7 @@ fn golden_difference(golden: &Image, shot: &Image) -> Option<String> {
   (differing > 0).then(|| {
     let (x, y, got, want) = first.expect("at least one differing pixel");
     format!(
-      "{differing} pixels differ by more than 2/255 (max {max_diff}/255, first at ({x},{y}) got {got:?} want {want:?})"
+      "{differing} pixels differ by more than 3/255 (max {max_diff}/255, first at ({x},{y}) got {got:?} want {want:?})"
     )
   })
 }
