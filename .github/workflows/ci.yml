@@ -147,9 +147,13 @@ jobs:
             libpulse libxkbcommon pam ffmpeg \
             sway labwc grim wl-clipboard \
             pipewire pipewire-pulse vulkan-swrast
-          # Arch's sway binary carries cap_sys_nice, which Docker rejects with EPERM on exec.
-          cp /usr/bin/sway /usr/bin/sway.nocaps
-          mv /usr/bin/sway.nocaps /usr/bin/sway
+          # Arch's sway/labwc/pipewire binaries can carry cap_sys_nice, which Docker rejects with EPERM on exec.
+          for bin in /usr/bin/sway /usr/bin/labwc /usr/bin/pipewire; do
+            if [ -f "$bin" ] && [ ! -L "$bin" ]; then
+              cp "$bin" "$bin.nocaps"
+              mv "$bin.nocaps" "$bin"
+            fi
+          done
           sway --version
           labwc --version
           useradd -m tester
