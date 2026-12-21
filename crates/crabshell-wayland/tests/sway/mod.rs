@@ -969,12 +969,29 @@ impl AppWindow {
       helper.configured = None;
       queue.roundtrip(helper).expect("the helper's roundtrip");
     };
-    attach(&mut self.queue, &mut helper, SIDE, SIDE);
-    if fill
-      && let Some((next_w, next_h)) = helper.configured
-      && (next_w, next_h) != (SIDE, SIDE)
-    {
-      attach(&mut self.queue, &mut helper, next_w, next_h);
+    let (init_w, init_h) = if fill {
+      helper.configured.unwrap_or((SIDE, SIDE))
+    } else {
+      (SIDE, SIDE)
+    };
+    attach(&mut self.queue, &mut helper, init_w, init_h);
+    if fill {
+      if (init_w, init_h) == (SIDE, SIDE) {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while helper.configured.is_none_or(|size| size == (SIDE, SIDE)) && Instant::now() < deadline
+        {
+          std::thread::sleep(Duration::from_millis(10));
+          self
+            .queue
+            .roundtrip(&mut helper)
+            .expect("the helper's roundtrip");
+        }
+      }
+      if let Some((next_w, next_h)) = helper.configured
+        && (next_w, next_h) != (init_w, init_h)
+      {
+        attach(&mut self.queue, &mut helper, next_w, next_h);
+      }
     }
     toplevel
   }

@@ -9,17 +9,17 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Check docs links and search index
         run: |
           node docs/build-search.mjs
           git diff --exit-code -- docs/site/search.js
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # dbus-daemon and /usr/share/zoneinfo are for the clock's tests
       - name: Install fontconfig, fonts, dbus and tzdata
         run: |
@@ -82,7 +82,7 @@ jobs:
           done
       # A golden that doesn't match leaves the picture it drew here
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: golden-failures
           path: target/golden-failures
@@ -91,11 +91,11 @@ jobs:
   gpu:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Install build deps and Lavapipe software Vulkan
         run: |
           sudo apt-get update
@@ -121,7 +121,7 @@ jobs:
           feature-group: all-features
           version: "0.52.0"
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gpu-golden-failures
           path: target/golden-failures
@@ -161,9 +161,9 @@ jobs:
           labwc --version
           useradd -m tester
           mkdir -p /opt/cargo /opt/rustup
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: v0-arch-headless
       - uses: ./.github/actions/setup-fonts
@@ -188,13 +188,13 @@ jobs:
       - name: Run RSS, first-frame, idle-wakeup and switch-latency budget gates
         run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup CRABSHELL_MEASURE=1 cargo test -p crabshell --test headless measure_the_counter_bar -- --ignored --nocapture
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: headless-measurements
           path: target/tmp/headless/measurements.txt
           if-no-files-found: ignore
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: headless-golden-failures
           path: |

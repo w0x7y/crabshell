@@ -218,7 +218,7 @@ fn measure_the_counter_bar() {
   std::fs::create_dir_all(&dir).expect("create the output directory");
   std::fs::write(dir.join("measurements.txt"), report).expect("write the measurements");
 
-  let violations = budget_violations(&counter_measured, &bar_measured, switch_median);
+  let violations = budget_violations(&counter_measured, &bar_measured, slowest);
   assert!(
     violations.is_empty(),
     "measurement budget exceeded:\n{}",
@@ -227,9 +227,9 @@ fn measure_the_counter_bar() {
 }
 
 /// Documented v0.1 budgets (AGENTS.md Rules 1 & 2, docs/design.md).
-const MAX_IDLE_RSS_KIB: u64 = 30 * 1024;
+const MAX_IDLE_RSS_KIB: u64 = 30_000_000 / 1024;
 const MAX_FIRST_FRAME_MS: f64 = 100.0;
-const MAX_SWITCH_MEDIAN_MS: f64 = 16.0;
+const MAX_SWITCH_MS: f64 = 16.0;
 
 struct Measured {
   first_frame_ms: f64,
@@ -260,12 +260,12 @@ impl std::fmt::Display for Measured {
 /// Returns every v0.1 budget violation for `counter` and `bar`.
 /// `bar`'s idle wakeups follow `an_idle_bar_wakes_only_on_the_minute`: only
 /// near the minute boundary (`< 1.0` s or `> 59.9` s past the minute).
-fn budget_violations(counter: &Measured, bar: &Measured, switch_median_ms: f64) -> Vec<String> {
+fn budget_violations(counter: &Measured, bar: &Measured, switch_slowest_ms: f64) -> Vec<String> {
   let mut violations = Vec::new();
   for (name, m) in [("counter", counter), ("bar", bar)] {
     if m.rss_kib > MAX_IDLE_RSS_KIB {
       violations.push(format!(
-        "{name} idle RSS {} KiB ({:.1} MiB) exceeds {} KiB (30.0 MiB)",
+        "{name} idle RSS {} KiB ({:.1} MiB) exceeds {} KiB (30 MB)",
         m.rss_kib,
         m.rss_kib as f64 / 1024.0,
         MAX_IDLE_RSS_KIB,
@@ -296,9 +296,9 @@ fn budget_violations(counter: &Measured, bar: &Measured, switch_median_ms: f64) 
       bar.seen,
     ));
   }
-  if switch_median_ms.is_nan() || switch_median_ms > MAX_SWITCH_MEDIAN_MS {
+  if switch_slowest_ms.is_nan() || switch_slowest_ms > MAX_SWITCH_MS {
     violations.push(format!(
-      "bar workspace switch median {switch_median_ms:.1} ms exceeds {MAX_SWITCH_MEDIAN_MS:.1} ms",
+      "bar slowest workspace switch {switch_slowest_ms:.1} ms exceeds {MAX_SWITCH_MS:.1} ms",
     ));
   }
   violations
@@ -405,14 +405,14 @@ fn measured_display_keeps_report_format() {
 fn budget_violations_catches_each_exceeded_limit() {
   let ok_counter = || Measured {
     first_frame_ms: 100.0,
-    rss_kib: 30 * 1024,
+    rss_kib: MAX_IDLE_RSS_KIB,
     quiet: 30,
     idle: 0,
     seen: Vec::new(),
   };
   let ok_bar = || Measured {
     first_frame_ms: 100.0,
-    rss_kib: 30 * 1024,
+    rss_kib: MAX_IDLE_RSS_KIB,
     quiet: 60,
     idle: 2,
     seen: vec![59.95, 0.05],
@@ -420,7 +420,7 @@ fn budget_violations_catches_each_exceeded_limit() {
   assert!(budget_violations(&ok_counter(), &ok_bar(), 16.0).is_empty());
 
   let mut bad = ok_counter();
-  bad.rss_kib = 30 * 1024 + 1;
+  bad.rss_kib = MAX_IDLE_RSS_KIB + 1;
   assert_eq!(budget_violations(&bad, &ok_bar(), 16.0).len(), 1);
 
   let mut bad = ok_counter();
@@ -433,7 +433,7 @@ fn budget_violations_catches_each_exceeded_limit() {
   assert_eq!(budget_violations(&bad, &ok_bar(), 16.0).len(), 1);
 
   let mut bad = ok_bar();
-  bad.rss_kib = 30 * 1024 + 1;
+  bad.rss_kib = MAX_IDLE_RSS_KIB + 1;
   assert_eq!(budget_violations(&ok_counter(), &bad, 16.0).len(), 1);
 
   let mut bad = ok_bar();

@@ -303,6 +303,10 @@ fn check_fonts(shell: &mut Shell, id: WindowId) {
 /// is set. On a mismatch the screenshot is saved under the target
 /// directory.
 fn check_golden(name: &str, shot: &Image, rows: u32) {
+  check_golden_within(name, shot, rows, 2);
+}
+
+fn check_golden_within(name: &str, shot: &Image, rows: u32, tolerance: u8) {
   assert!(
     shot.height >= rows,
     "{name}: the screenshot is shorter than the bar"
@@ -326,7 +330,7 @@ fn check_golden(name: &str, shot: &Image, rows: u32) {
       path.display()
     )
   });
-  let failure = golden_difference(&Image::decode(&bytes), &top);
+  let failure = golden_difference_within(&Image::decode(&bytes), &top, tolerance);
   if let Some(failure) = failure {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("headless");
     std::fs::create_dir_all(&dir).expect("create the failure directory");
@@ -340,9 +344,14 @@ fn check_golden(name: &str, shot: &Image, rows: u32) {
 }
 
 /// How `shot` differs from `golden`, or `None` when every pixel is within
-/// 3/255 (wlroots pixman and gles2 differ by up to 3/255 when compositing
-/// fractional-scale popups).
+/// 2/255.
 fn golden_difference(golden: &Image, shot: &Image) -> Option<String> {
+  golden_difference_within(golden, shot, 2)
+}
+
+/// How `shot` differs from `golden`, or `None` when every pixel is within
+/// `tolerance`/255.
+fn golden_difference_within(golden: &Image, shot: &Image, tolerance: u8) -> Option<String> {
   if (golden.width, golden.height) != (shot.width, shot.height) {
     return Some(format!(
       "size {}x{}, golden {}x{}",
@@ -366,7 +375,7 @@ fn golden_difference(golden: &Image, shot: &Image) -> Option<String> {
       .map(|(a, b)| a.abs_diff(*b))
       .max()
       .unwrap_or(0);
-    if diff > 3 {
+    if diff > tolerance {
       differing += 1;
       max_diff = max_diff.max(diff);
       if first.is_none() {
@@ -379,7 +388,7 @@ fn golden_difference(golden: &Image, shot: &Image) -> Option<String> {
   (differing > 0).then(|| {
     let (x, y, got, want) = first.expect("at least one differing pixel");
     format!(
-      "{differing} pixels differ by more than 3/255 (max {max_diff}/255, first at ({x},{y}) got {got:?} want {want:?})"
+      "{differing} pixels differ by more than {tolerance}/255 (max {max_diff}/255, first at ({x},{y}) got {got:?} want {want:?})"
     )
   })
 }
