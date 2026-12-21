@@ -128,34 +128,50 @@ jobs:
           if-no-files-found: ignore
 
   headless:
-    # Ubuntu 26.04 ships Sway 1.11 / wlroots 0.19 (ext-workspace-v1,
-    # ext-image-copy-capture-v1, xdg_popup.reposition); 24.04 only has Sway 1.9.
-    runs-on: ubuntu-26.04
+    # Headless tests target Sway 1.12 / wlroots 0.20 (ext-workspace-v1,
+    # ext-image-copy-capture-v1, xdg_popup.reposition); Ubuntu 24.04/26.04 ship
+    # older Sway releases.
+    runs-on: ubuntu-latest
     timeout-minutes: 25
+    container:
+      image: archlinux:base-devel
+    env:
+      CARGO_HOME: /opt/cargo
+      RUSTUP_HOME: /opt/rustup
     steps:
+      - name: Install build deps, Sway 1.12, labwc, PipeWire and Lavapipe
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git curl unzip zstd ca-certificates rustup pkgconf procps-ng tzdata \
+            fontconfig noto-fonts-emoji hicolor-icon-theme dbus glib2 \
+            libpulse libxkbcommon pam ffmpeg \
+            sway labwc grim wl-clipboard \
+            pipewire pipewire-pulse vulkan-swrast
+          sway --version
+          labwc --version
+          useradd -m tester
+          mkdir -p /opt/cargo /opt/rustup
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install build deps, headless Sway, labwc, PipeWire and Lavapipe
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji \
-            dbus tzdata libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg \
-            sway labwc grim wl-clipboard \
-            pipewire pipewire-pulse pipewire-bin pulseaudio-utils \
-            libglib2.0-bin mesa-vulkan-drivers
+        with:
+          prefix-key: v0-arch-headless
       - uses: ./.github/actions/setup-fonts
+        env:
+          HOME: /home/tester
+      - name: Hand workspace and toolchain ownership to non-root test user
+        # Sway refuses to run as root.
+        run: chown -R tester:tester "$GITHUB_WORKSPACE" /opt/cargo /opt/rustup /home/tester
       - name: Run crabshell-wayland headless tests
-        run: env -u SWAYSOCK cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=4
+        run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=4
       - name: Run crabshell-services Sway headless tests
-        run: env -u SWAYSOCK cargo test -p crabshell-services --lib sway::tests::headless -- --ignored --test-threads=1
+        run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup cargo test -p crabshell-services --lib sway::tests::headless -- --ignored --test-threads=1
       - name: Run crabshell headless tests
-        run: env -u SWAYSOCK cargo test -p crabshell --test headless -- --ignored --test-threads=4
+        run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup cargo test -p crabshell --test headless -- --ignored --test-threads=4
       - name: Run crabshell GPU headless test on Lavapipe
-        run: env -u SWAYSOCK cargo test -p crabshell --test headless --features gpu the_gpu_renderer_draws_a_bar_matches_cpu_pixels_and_sleeps_when_idle -- --ignored
+        run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup cargo test -p crabshell --test headless --features gpu the_gpu_renderer_draws_a_bar_matches_cpu_pixels_and_sleeps_when_idle -- --ignored
       - name: Run RSS, first-frame, idle-wakeup and switch-latency budget gates
-        run: env -u SWAYSOCK CRABSHELL_MEASURE=1 cargo test -p crabshell --test headless measure_the_counter_bar -- --ignored --nocapture
+        run: runuser -u tester -- env -u SWAYSOCK HOME=/home/tester CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup CRABSHELL_MEASURE=1 cargo test -p crabshell --test headless measure_the_counter_bar -- --ignored --nocapture
       - if: always()
         uses: actions/upload-artifact@v4
         with:
