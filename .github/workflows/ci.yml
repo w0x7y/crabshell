@@ -27,46 +27,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji dbus tzdata
       - name: Install libpulse for audio, libxkbcommon for the keyboard, libpam for passwords and ffmpeg for Video tests
         run: sudo apt-get install -y --no-install-recommends libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg
-      # Ubuntu builds DejaVu itself, with other underline metrics than the
-      # official 2.37 release the goldens were drawn with, so that replaces it
-      - name: Install the DejaVu release the goldens were drawn with
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSLO https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.zip
-          echo "7576310b219e04159d35ff61dd4a4ec4cdba4f35c00e002a136f00e96a908b0a  dejavu-fonts-ttf-2.37.zip" | sha256sum -c
-          unzip -q dejavu-fonts-ttf-2.37.zip
-          sudo cp dejavu-fonts-ttf-2.37/ttf/DejaVuSans*.ttf /usr/share/fonts/truetype/dejavu/
-      # Ubuntu's Noto Sans is older than the one the goldens were drawn with and
-      # it has no Znamenny, so both come from the notofonts commit Gentoo packages
-      - name: Install the Noto fonts the goldens were drawn with
-        run: |
-          mkdir -p ~/.local/share/fonts ~/.config/fontconfig
-          cd ~/.local/share/fonts
-          base=https://raw.githubusercontent.com/notofonts/notofonts.github.io/025970232f4f8ff349310d9785431e87d20ed27c/fonts
-          curl -fsSLO "$base/NotoSans/hinted/ttf/NotoSans-Regular.ttf"
-          curl -fsSLO "$base/NotoSans/hinted/ttf/NotoSans-Bold.ttf"
-          curl -fsSLO "$base/NotoSans/hinted/ttf/NotoSans-Italic.ttf"
-          curl -fsSLO "$base/NotoSans/hinted/ttf/NotoSans-BoldItalic.ttf"
-          curl -fsSLO "$base/NotoZnamennyMusicalNotation/hinted/ttf/NotoZnamennyMusicalNotation-Regular.ttf"
-          sha256sum -c <<'EOF'
-          478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823  NotoSans-Regular.ttf
-          1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913  NotoSans-Bold.ttf
-          467e3f89eeca4108bb8710a2b9e0cf2281ac56d5b0609211a83776d0505eecb5  NotoSans-Italic.ttf
-          1b602a9d6353be42c91df097a4857b69fa2696f26703d7a33b54a15d87c2622c  NotoSans-BoldItalic.ttf
-          b6ed2a11d2a653e14137a35e4c6fdaf5093434ac12964791ee195270828e7508  NotoZnamennyMusicalNotation-Regular.ttf
-          EOF
-          cat > ~/.config/fontconfig/fonts.conf <<'EOF'
-          <?xml version="1.0"?>
-          <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-          <fontconfig>
-            <alias>
-              <family>sans-serif</family>
-              <prefer><family>Noto Sans</family></prefer>
-            </alias>
-          </fontconfig>
-          EOF
-          fc-cache -f
-          fc-match sans-serif
+      - uses: ./.github/actions/setup-fonts
       - name: Check dependency licenses and advisories against deny.toml
         run: |
           cargo install --locked cargo-deny@0.20.2
@@ -87,6 +48,15 @@ jobs:
           baseline-rev: ${{ steps.stable.outputs.tag }}
           release-type: minor
           exclude: crabshell-cli
+          feature-group: default-features
+          version: "0.52.0"
+      - name: Check GPU public APIs against the latest stable release
+        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
+        with:
+          baseline-rev: ${{ steps.stable.outputs.tag }}
+          release-type: minor
+          exclude: crabshell-cli
+          feature-group: all-features
           version: "0.52.0"
       - name: Compile the standalone migration examples
         run: |
@@ -124,4 +94,68 @@ jobs:
         with:
           name: golden-failures
           path: target/golden-failures
+          if-no-files-found: ignore
+
+  gpu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install build deps and Lavapipe software Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji \
+            dbus tzdata libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg \
+            mesa-vulkan-drivers
+      - uses: ./.github/actions/setup-fonts
+      - name: Run GPU tests on Lavapipe
+        run: cargo test -p crabshell-render -p crabshell-wayland -p crabshell --features gpu -- --test-threads=1
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpu-golden-failures
+          path: target/golden-failures
+          if-no-files-found: ignore
+
+  headless:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install build deps, headless Sway, labwc, PipeWire and Lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji \
+            dbus tzdata libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg \
+            sway labwc grim wl-clipboard \
+            pipewire pipewire-pulse pipewire-bin pulseaudio-utils \
+            libglib2.0-bin mesa-vulkan-drivers
+      - uses: ./.github/actions/setup-fonts
+      - name: Run crabshell-wayland headless tests
+        run: env -u SWAYSOCK cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=4
+      - name: Run crabshell-services Sway headless tests
+        run: env -u SWAYSOCK cargo test -p crabshell-services --lib sway::tests::headless -- --ignored --test-threads=1
+      - name: Run crabshell headless tests
+        run: env -u SWAYSOCK cargo test -p crabshell --test headless -- --ignored --test-threads=4
+      - name: Run crabshell GPU headless test on Lavapipe
+        run: env -u SWAYSOCK cargo test -p crabshell --test headless --features gpu the_gpu_renderer_draws_a_bar_matches_cpu_pixels_and_sleeps_when_idle -- --ignored
+      - name: Run RSS, first-frame, idle-wakeup and switch-latency budget gates
+        run: env -u SWAYSOCK CRABSHELL_MEASURE=1 cargo test -p crabshell --test headless measure_the_counter_bar -- --ignored --nocapture
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: headless-measurements
+          path: target/tmp/headless/measurements.txt
+          if-no-files-found: ignore
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: headless-golden-failures
+          path: |
+            target/golden-failures
+            target/tmp/headless/*.png
           if-no-files-found: ignore
