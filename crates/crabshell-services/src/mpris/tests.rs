@@ -1142,21 +1142,22 @@ fn unread_mpris_properties_are_not_retained_and_oversized_trackid_is_skipped() {
   assert!(logs.contains("names no track"), "{logs}");
 
   // Invalidating or changing only unread properties does not trigger a re-read.
-  let get_all_before = vlc
-    .calls
-    .borrow()
-    .iter()
-    .filter(|c| c.starts_with("GetAll "))
-    .count();
+  vlc.hold();
   let changed = HashMap::from([("UnusedPlayerBlob".to_owned(), Variant::from("more"))]);
   let body = (PLAYER, changed, vec!["MinimumRate".to_owned()]);
   vlc.emit(&mut shell, PATH, PROPERTIES, "PropertiesChanged", body);
   shell.run_until(Instant::now() + Duration::from_millis(100));
-  let get_all_after = vlc
-    .calls
-    .borrow()
-    .iter()
-    .filter(|c| c.starts_with("GetAll "))
-    .count();
-  assert_eq!(get_all_after, get_all_before);
+  assert_eq!(vlc.held(), 0, "unread properties must not trigger GetAll");
+
+  // Invalidating a read property does trigger a re-read.
+  let body = (
+    PLAYER,
+    HashMap::<String, OwnedVariant>::new(),
+    vec!["PlaybackStatus".to_owned()],
+  );
+  vlc.emit(&mut shell, PATH, PROPERTIES, "PropertiesChanged", body);
+  wait_for(&mut shell, "GetAll held for read property", || {
+    vlc.held() >= 1
+  });
+  vlc.release(&mut shell);
 }

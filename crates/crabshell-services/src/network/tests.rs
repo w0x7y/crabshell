@@ -2064,15 +2064,16 @@ fn unread_network_properties_are_not_retained() {
       ("Driver", Variant::from("iwlwifi")),
     ],
   );
-  nm.add(
-    HOME,
-    ACCESS_POINT,
-    &[
-      ("Ssid", Variant::from(b"Home".to_vec())),
-      ("Strength", Variant::from(75u8)),
-      ("LastSeen", Variant::from(12345i32)),
-    ],
-  );
+  let extra_keys: Vec<String> = (0..500).map(|n| format!("Unused{n}")).collect();
+  let mut ap_props: Vec<(&str, Variant<'_>)> = vec![
+    ("Ssid", Variant::from(b"Home".to_vec())),
+    ("Strength", Variant::from(75u8)),
+    ("LastSeen", Variant::from(12345i32)),
+  ];
+  for key in &extra_keys {
+    ap_props.push((key.as_str(), Variant::from(1u8)));
+  }
+  nm.add(HOME, ACCESS_POINT, &ap_props);
   let net = shell.cx.network();
   let devices = net.devices();
   wait_for(&mut shell, "the device", || {
@@ -2106,4 +2107,9 @@ fn unread_network_properties_are_not_retained() {
   assert!(!dev.contains_key("Driver"));
   let ap = objects[HOME].access_point.as_ref().expect("ap");
   assert!(!ap.contains_key("LastSeen"));
+  assert!(
+    ap.capacity() <= 16,
+    "backing map should shrink after filtering, got capacity {}",
+    ap.capacity()
+  );
 }

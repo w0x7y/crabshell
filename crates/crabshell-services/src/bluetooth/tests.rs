@@ -1203,14 +1203,15 @@ fn unread_bluetooth_properties_are_not_retained() {
       ("TxPower", Variant::from(4i16)),
     ],
   );
-  bluez.add(
-    HEADSET,
-    BATTERY,
-    &[
-      ("Percentage", Variant::from(80u8)),
-      ("UnusedBattery", Variant::from("blob")),
-    ],
-  );
+  let extra_keys: Vec<String> = (0..500).map(|n| format!("Unused{n}")).collect();
+  let mut battery_props: Vec<(&str, Variant<'_>)> = vec![
+    ("Percentage", Variant::from(80u8)),
+    ("UnusedBattery", Variant::from("blob")),
+  ];
+  for key in &extra_keys {
+    battery_props.push((key.as_str(), Variant::from(1u8)));
+  }
+  bluez.add(HEADSET, BATTERY, &battery_props);
   let bt = shell.cx.bluetooth();
   let devices = bt.devices();
   wait_for(&mut shell, "the device", || {
@@ -1247,4 +1248,9 @@ fn unread_bluetooth_properties_are_not_retained() {
   assert!(!device.contains_key("TxPower"));
   let battery = objects[HEADSET].battery.as_ref().expect("battery");
   assert!(!battery.contains_key("UnusedBattery"));
+  assert!(
+    battery.capacity() <= 16,
+    "backing map should shrink after filtering, got capacity {}",
+    battery.capacity()
+  );
 }

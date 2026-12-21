@@ -463,6 +463,7 @@ fn add(objects: &mut BTreeMap<String, Object>, path: String, interfaces: HashMap
   for (interface, mut props) in interfaces {
     if let Some(slot) = object.slot(&interface) {
       props.retain(|name, _| read(&interface, name));
+      props.shrink_to_fit();
       *slot = Some(props);
     }
   }
