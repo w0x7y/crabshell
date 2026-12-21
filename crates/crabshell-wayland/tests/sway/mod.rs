@@ -873,6 +873,18 @@ pub struct AppWindow {
 #[allow(dead_code, reason = "crabshell's tests don't use it")]
 impl AppWindow {
   pub fn new(sway: &Sway, app_id: &str, title: &str) -> AppWindow {
+    Self::open(sway, app_id, title, false)
+  }
+
+  /// Like [`new`](Self::new), but resizes its buffer to the tiled container
+  /// size Sway configures after mapping so upstream Sway fills the whole
+  /// output behind translucent overlays instead of leaving 100x100 in the
+  /// corner.
+  pub fn new_filled(sway: &Sway, app_id: &str, title: &str) -> AppWindow {
+    Self::open(sway, app_id, title, true)
+  }
+
+  fn open(sway: &Sway, app_id: &str, title: &str, fill: bool) -> AppWindow {
     let connection = sway.connection();
     let (globals, queue) =
       registry_queue_init::<Helper>(&connection).expect("the helper's registry");
@@ -893,7 +905,7 @@ impl AppWindow {
       wm,
       dir: sway.runtime_dir().to_owned(),
     };
-    window.toplevel = Some(window.show(app_id, title, None));
+    window.toplevel = Some(window.show(app_id, title, None, fill));
     window
   }
 
@@ -904,6 +916,7 @@ impl AppWindow {
     app_id: &str,
     title: &str,
     parent: Option<&xdg_toplevel::XdgToplevel>,
+    fill: bool,
   ) -> xdg_toplevel::XdgToplevel {
     const SIDE: i32 = 100;
     let qh = self.queue.handle();
@@ -951,16 +964,15 @@ impl AppWindow {
         (),
       );
       surface.attach(Some(&buffer), 0, 0);
+      surface.damage_buffer(0, 0, width, height);
       surface.commit();
       helper.configured = None;
       queue.roundtrip(helper).expect("the helper's roundtrip");
     };
-    let (width, height) = helper.configured.unwrap_or((SIDE, SIDE));
-    attach(&mut self.queue, &mut helper, width, height);
-    // Sway tiles the window once mapped and sends its container size in a
-    // second configure; commit a matching buffer so the tiled area is filled.
-    if let Some((next_w, next_h)) = helper.configured
-      && (next_w, next_h) != (width, height)
+    attach(&mut self.queue, &mut helper, SIDE, SIDE);
+    if fill
+      && let Some((next_w, next_h)) = helper.configured
+      && (next_w, next_h) != (SIDE, SIDE)
     {
       attach(&mut self.queue, &mut helper, next_w, next_h);
     }
@@ -979,7 +991,7 @@ impl AppWindow {
   /// Opens a child window titled `title`, a dialog of the first.
   pub fn open_child(&mut self, title: &str) {
     let first = self.toplevel.clone();
-    self.child = Some(self.show("child", title, first.as_ref()));
+    self.child = Some(self.show("child", title, first.as_ref(), false));
   }
 
   /// Closes the first window, leaving its child open.
