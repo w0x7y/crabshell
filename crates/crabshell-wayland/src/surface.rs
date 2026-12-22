@@ -616,11 +616,14 @@ impl Surface {
       hold.active = false;
     }
     // Not `self.wl_surface()`: `frames` is borrowed from `self`.
-    let surface = match &self.role {
+    let surface = match &mut self.role {
       Role::Layer(layer) => layer.wl_surface(),
       Role::Popup(popup) => popup.popup.wl_surface(),
       Role::Toplevel(window) => window.wl_surface(),
-      Role::Lock(lock) => &lock.wl_surface,
+      Role::Lock(lock) => {
+        lock.ack();
+        &lock.wl_surface
+      }
     };
     surface.attach(Some(&slot.buffer.buffer), 0, 0);
     slot.buffer.read.0.store(true, Ordering::Relaxed);

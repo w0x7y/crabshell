@@ -96,7 +96,9 @@ impl Platform {
             .as_ref()
             .is_some_and(|old| (old.width, old.height) != (config.width, config.height));
           // The compositor left the size to the window: take the new one.
+          // Before the first configure, which reads it, nothing may draw.
           if resized
+            && surface.frames.pacing.configured()
             && let Some((width, height)) =
               surface.configure(unfitted(surface.given, &config), &asked(&config))
           {
