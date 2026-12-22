@@ -2262,6 +2262,45 @@ fn use_backs_up_the_config_and_puts_the_new_one_in_its_place() {
   assert_eq!(read(backups[1].join("src/main.rs")), "fn main() {}");
 }
 
+/// `src` moves last, and a read-only one can't move, so everything else is
+/// already swapped when it fails.
+#[test]
+fn use_puts_the_old_config_back_when_the_swap_fails() {
+  use std::os::unix::fs::PermissionsExt;
+  let home = Home::new("use-rollback");
+  let config = home.config();
+  std::fs::create_dir_all(config.join("src")).expect("a config");
+  std::fs::write(config.join("Cargo.toml"), "[package]\n").expect("written");
+  std::fs::write(config.join("src/main.rs"), "// mine").expect("written");
+  std::fs::write(config.join("notes.txt"), "notes").expect("written");
+  let mode = |mode| {
+    std::fs::set_permissions(config.join("src"), std::fs::Permissions::from_mode(mode))
+      .expect("its mode");
+  };
+  mode(0o555);
+  let source = home.0.join("showcase");
+  fake_source(&source, "fn main() {}");
+  let done = home.run(&["use", source.to_str().expect("UTF-8")]);
+  mode(0o755);
+  let said = text(&done.stderr);
+  assert_eq!(done.status.code(), Some(1), "{said}");
+  assert!(said.contains("the config you had is in"), "{said}");
+  assert_eq!(read(config.join("Cargo.toml")), "[package]\n");
+  assert_eq!(read(config.join("src/main.rs")), "// mine");
+  assert_eq!(read(config.join("notes.txt")), "notes");
+  let mut left: Vec<_> = std::fs::read_dir(&config)
+    .expect("the config")
+    .flatten()
+    .map(|entry| entry.file_name())
+    .collect();
+  left.sort();
+  assert_eq!(
+    left,
+    ["Cargo.toml", "notes.txt", "src"],
+    "nothing left over"
+  );
+}
+
 #[test]
 fn use_puts_a_backup_named_by_its_path_back_whole() {
   let home = Home::new("use-backup-path");

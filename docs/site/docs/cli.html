@@ -310,9 +310,10 @@
             Before replacing files, <code>crabshell use</code> backs up an
             existing config under
             <code>${XDG_STATE_HOME:-$HOME/.local/state}/crabshell/backups</code
-            >. If a switch fails to build, the new files stay in the config
-            directory. Use <code>crabshell use --restore</code> to put back the
-            newest backup, if one exists.
+            >. If moving the files fails partway, your old config goes back. If
+            a switch fails to build, the new files stay in the config directory.
+            Use <code>crabshell use --restore</code> to put back the newest
+            backup, if one exists.
           </p>
         </div>
         <p>

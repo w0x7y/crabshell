@@ -618,6 +618,41 @@ fn backups_are_named_for_the_utc_time() {
 }
 
 #[test]
+fn a_backup_is_compared_entry_by_entry() {
+  use super::switch::same_tree;
+  let home = Root::new("same-tree");
+  let make = |name: &str, big: &[u8]| {
+    let dir = home.0.join(name);
+    std::fs::create_dir_all(dir.join("src")).expect("a tree");
+    std::fs::write(dir.join("src/main.rs"), "fn main() {}").expect("written");
+    std::fs::write(dir.join("wall.png"), big).expect("written");
+    std::os::unix::fs::symlink("wall.png", dir.join("link")).expect("linked");
+    dir
+  };
+  // More than one read's worth, so the end is compared too.
+  let big = vec![7_u8; 200_000];
+  let mut last_byte = big.clone();
+  *last_byte.last_mut().expect("bytes") = 8;
+  let original = make("original", &big);
+  std::fs::create_dir(original.join("target")).expect("build output");
+  let same = |copy: &Path| same_tree(&original, copy, true).expect("compared");
+  assert!(same(&make("equal", &big)), "target is skipped");
+  assert!(!same(&make("last-byte", &last_byte)));
+  assert!(!same(&make("shorter", &big[..150_000])));
+  let missing = make("missing", &big);
+  std::fs::remove_file(missing.join("src/main.rs")).expect("removed");
+  assert!(!same(&missing));
+  let relinked = make("relinked", &big);
+  std::fs::remove_file(relinked.join("link")).expect("removed");
+  std::os::unix::fs::symlink("src", relinked.join("link")).expect("linked");
+  assert!(!same(&relinked));
+  let unlinked = make("unlinked", &big);
+  std::fs::remove_file(unlinked.join("link")).expect("removed");
+  std::fs::write(unlinked.join("link"), &big).expect("written");
+  assert!(!same(&unlinked), "a file isn't the link to its twin");
+}
+
+#[test]
 fn a_config_is_a_manifest_that_depends_on_crabshell() {
   use super::switch::depends_on_crabshell;
   for manifest in [
