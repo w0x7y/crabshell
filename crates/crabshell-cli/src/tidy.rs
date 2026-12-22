@@ -57,8 +57,8 @@ struct Keep {
 /// nothing until a build has said what it uses, so a check never takes
 /// the program `crabshell run` runs.
 pub(crate) fn tidy(target: &Path, kind: Kind, used: &[PathBuf]) {
-  if let Some((profile, lock)) = lock(target, used) {
-    tidy_locked(&profile, &lock, kind, used);
+  if let Some((profile, _lock)) = lock(target, used) {
+    tidy_locked(&profile, kind, used);
   }
 }
 
@@ -70,8 +70,8 @@ pub(crate) fn tidy_behind(target: &Path, used: Vec<PathBuf>) {
   let locked = lock(target, &used);
   let target = target.to_owned();
   let spawned = std::thread::Builder::new().spawn(move || {
-    if let Some((profile, lock)) = locked {
-      tidy_locked(&profile, &lock, Kind::Build, &used);
+    if let Some((profile, _lock)) = locked {
+      tidy_locked(&profile, Kind::Build, &used);
     }
     warn_if_large(&target);
   });
@@ -106,7 +106,8 @@ fn lock(target: &Path, used: &[PathBuf]) -> Option<(PathBuf, File)> {
   }
 }
 
-fn tidy_locked(profile: &Path, _lock: &File, kind: Kind, used: &[PathBuf]) {
+/// Tidies `profile`, whose [`lock`] the caller holds.
+fn tidy_locked(profile: &Path, kind: Kind, used: &[PathBuf]) {
   match tidy_profile(profile, kind, used) {
     Ok(0) => {}
     Ok(freed) => log(&format!(

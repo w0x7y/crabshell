@@ -694,6 +694,31 @@ fn a_backup_is_compared_entry_by_entry() {
 }
 
 #[test]
+fn a_rollback_puts_back_all_it_can() {
+  use super::switch::put_back;
+  use std::os::unix::fs::PermissionsExt;
+  let home = Root::new("put-back");
+  let dir = |name: &str| {
+    let dir = home.0.join(name);
+    std::fs::create_dir_all(&dir).expect("a directory");
+    dir
+  };
+  let (config, staged, parked) = (dir("config"), dir("staged"), dir("parked"));
+  // First by name, and read-only, so it can't move.
+  let stuck = dir("parked/assets");
+  let mode = |mode| {
+    std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(mode)).expect("its mode");
+  };
+  std::fs::write(parked.join("notes.txt"), "mine").expect("written");
+  mode(0o555);
+  let done = put_back(&config, &staged, &parked, &[]);
+  mode(0o755);
+  assert!(done.is_err(), "assets stayed");
+  assert!(config.join("notes.txt").is_file(), "the rest is back");
+  assert!(stuck.is_dir(), "and nothing is removed");
+}
+
+#[test]
 fn a_config_is_a_manifest_that_depends_on_crabshell() {
   use super::switch::depends_on_crabshell;
   for manifest in [

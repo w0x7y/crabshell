@@ -579,16 +579,12 @@ fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
 }
 
 /// Makes `config` hold what `source` holds, but for [`KEPT`] entries and,
-/// with `only`, top entries it doesn't name. The
-/// new config is copied in beside the old first, then each entry is
-/// renamed into place, `src` and `Cargo.toml` last: the supervisor builds
-/// 300 ms after its last change to them, by when the rest has arrived.
-/// When a rename fails, the old entries go back.
-pub(crate) fn put_in_place(
-  source: &Path,
-  config: &Path,
-  only: Option<&[OsString]>,
-) -> std::io::Result<()> {
+/// with `only`, top entries it doesn't name. The new config is copied in
+/// beside the old first, then each entry is renamed into place, `src` and
+/// `Cargo.toml` last: the supervisor builds 300 ms after its last change to
+/// them, by when the rest has arrived. When a rename fails, the old entries
+/// go back.
+fn put_in_place(source: &Path, config: &Path, only: Option<&[OsString]>) -> std::io::Result<()> {
   std::fs::create_dir_all(config)?;
   let (staged, parked) = (config.join(STAGED), config.join(PARKED));
   // Left by a switch that was stopped halfway.
@@ -638,20 +634,23 @@ fn swap(
   Ok(())
 }
 
-/// Undoes a [`swap`] that stopped partway. `parked` is removed only once
-/// empty, so an entry that can't go back is never lost.
-fn put_back(
+/// Undoes a [`swap`] that stopped partway: every entry that can go back
+/// does, and the first that can't is the error. Those stay in `parked` until
+/// the next switch, and in the backup.
+pub(crate) fn put_back(
   config: &Path,
   staged: &Path,
   parked: &Path,
   placed: &[OsString],
 ) -> std::io::Result<()> {
+  let mut result = Ok(());
   for name in placed {
-    std::fs::rename(config.join(name), staged.join(name))?;
+    result = result.and(std::fs::rename(config.join(name), staged.join(name)));
   }
   for name in sorted_names(parked)? {
-    std::fs::rename(parked.join(&name), config.join(&name))?;
+    result = result.and(std::fs::rename(parked.join(&name), config.join(&name)));
   }
+  result?;
   std::fs::remove_dir(parked)?;
   std::fs::remove_dir_all(staged)
 }
