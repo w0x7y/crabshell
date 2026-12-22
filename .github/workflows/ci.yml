@@ -31,7 +31,7 @@ env:
   OPTIMIZE_RENDER: profile.dev.package.crabshell-render.opt-level=1
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -43,6 +43,26 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev
+      - name: Check dependency licenses and advisories against deny.toml
+        run: |
+          cargo install --locked cargo-deny@0.20.2
+          cargo deny check licenses advisories
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy -p crabshell-render -p crabshell-wayland -p crabshell --all-targets --features gpu -- -D warnings
+
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # dbus-daemon and /usr/share/zoneinfo are for the clock's tests,
       # and ffmpeg for Video's.
       - uses: ./.github/actions/apt-install
@@ -51,13 +71,6 @@ jobs:
             pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji
             dbus tzdata libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg
       - uses: ./.github/actions/setup-fonts
-      - name: Check dependency licenses and advisories against deny.toml
-        run: |
-          cargo install --locked cargo-deny@0.20.2
-          cargo deny check licenses advisories
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo clippy -p crabshell-render -p crabshell-wayland -p crabshell --all-targets --features gpu -- -D warnings
       # Most of the services' and CLI's tests wait on timers and programs, so
       # more run at once than there are CPUs.
       - run: cargo test --workspace --config "$OPTIMIZE_RENDER" -- --test-threads=12
@@ -192,28 +205,34 @@ jobs:
             run: |
               cargo test -p crabshell-wayland --test headless -- --ignored --test-threads=4
               cargo test -p crabshell-services --lib sway::tests::headless -- --ignored --test-threads=1
-          # The shell's suite in two halves: bar's tests, and all but bar's.
-          # The examples are built first, so tests side by side don't wait on
-          # Cargo's locks and miss their startup times.
+              cargo test -p crabshell --test headless --features gpu the_gpu_renderer_draws_a_bar_matches_cpu_pixels_and_sleeps_when_idle -- --ignored
+          # The shell's suite in two halves: the second skips exactly what the
+          # first runs. Each builds the examples it starts first, so tests side
+          # by side don't wait on Cargo's locks and miss their startup times.
           - suite: shell-bar
             cache: shell
             run: |
-              cargo build -p crabshell --examples
-              cargo build -p crabshell --release --examples
-              cargo test -p crabshell --test headless -- --ignored --test-threads=2 bar::
+              cargo build -p crabshell --example counter --example bar
+              cargo build -p crabshell --release --example bar --example control --example motion
+              cargo test -p crabshell --test headless --no-run
+              # These two sleep for a minute each, so they run beside the others.
+              cargo test -p crabshell --test headless -- --ignored --test-threads=2 bar::an_idle_ &
+              idle=$!
+              cargo test -p crabshell --test headless -- --ignored --test-threads=2 --skip bar::an_idle_ bar:: motion_control:: || others=$?
+              wait "$idle"
+              exit "${others:-0}"
           - suite: shell-rest
             cache: shell
             run: |
-              cargo build -p crabshell --examples
-              cargo build -p crabshell --release --examples
-              cargo test -p crabshell --test headless -- --ignored --test-threads=2 --skip bar::
+              cargo build -p crabshell --example counter --example greeter --example hyprland
+              cargo build -p crabshell --release --example desktop --example overview --example notes --example dashboard
+              cargo test -p crabshell --test headless -- --ignored --test-threads=2 --skip bar:: --skip motion_control::
           # RSS, first frame, idle wakeups and switch latency, with nothing beside them.
           - suite: budgets
             cache: budgets
             run: |
               cargo build -p crabshell --release --example counter --example bar
               CRABSHELL_MEASURE=1 cargo test -p crabshell --test headless measure_the_counter_bar -- --ignored --nocapture
-              cargo test -p crabshell --test headless --features gpu the_gpu_renderer_draws_a_bar_matches_cpu_pixels_and_sleeps_when_idle -- --ignored
     container:
       image: archlinux:base-devel
       # --init reaps reparented child processes (lifecycle tests); --shm-size

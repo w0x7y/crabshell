@@ -11,7 +11,7 @@ runs:
   steps:
     # Only the download is cut short and retried: stopping dpkg halfway
     # would leave broken packages. A retry resumes what it has, from the
-    # next mirror in the runner's list.
+    # next mirror in the runner's list. A working one takes 2 to 25 seconds.
     - name: Download, then install
       shell: bash
       env:
@@ -19,13 +19,13 @@ runs:
       run: |
         read -ra packages <<< "$PACKAGES"
         download() {
-          sudo timeout -k 10 60 apt-get update &&
-            sudo timeout -k 10 120 apt-get install -y --no-install-recommends --download-only "${packages[@]}"
+          sudo timeout -k 5 30 apt-get update &&
+            sudo timeout -k 5 45 apt-get install -y --no-install-recommends --download-only "${packages[@]}"
         }
-        for attempt in 1 2 3; do
+        for attempt in 1 2 3 4; do
           download && break
           echo "::warning::apt download attempt $attempt failed or stalled"
-          [ "$attempt" -lt 3 ] || exit 1
+          [ "$attempt" -lt 4 ] || exit 1
           [ ! -f /etc/apt/apt-mirrors.txt ] || sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt
         done
         sudo apt-get install -y --no-install-recommends "${packages[@]}"
