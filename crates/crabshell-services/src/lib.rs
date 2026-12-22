@@ -49,6 +49,7 @@ mod system_info;
 #[cfg(test)]
 mod testing;
 mod tray;
+mod unix;
 mod video;
 mod watch;
 mod weather;

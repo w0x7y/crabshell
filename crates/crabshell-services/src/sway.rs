@@ -7,7 +7,7 @@ mod tests;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt::Display;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::panic::{self, AssertUnwindSafe, Location};
@@ -26,6 +26,7 @@ use serde::de::IgnoredAny;
 use crate::Shared;
 use crate::hyprland::{MAX_LIST, cut};
 use crate::lines::panic_message;
+use crate::unix::{Outbox, open};
 
 /// How long the service waits before each reconnect.
 pub(crate) const RETRY: Duration = Duration::from_secs(2);
@@ -419,13 +420,10 @@ struct Connection {
   stream: UnixStream,
   /// The loop source that waits for something to read.
   reader: RegistrationToken,
-  /// The loop source that waits for room to write, while the socket
-  /// holds back part of `outbox`.
-  writer: Option<RegistrationToken>,
   /// Bytes read that don't make a whole message yet.
   inbox: Vec<u8>,
   /// Bytes not written yet.
-  outbox: Vec<u8>,
+  outbox: Outbox,
   /// One entry per `GET_WORKSPACES` sent and not yet answered, in order:
   /// when the event behind it arrived, or `None` for the first.
   fetches: VecDeque<Option<Instant>>,
@@ -569,8 +567,9 @@ impl Service {
     if self.shared.config.sway.is_none() {
       tracing::info!("SWAYSOCK is unset, so the bar shows no workspaces");
     } else {
-      // A failed first connect isn't retried: SWAYSOCK is stale, or
-      // another compositor runs, and retries would wake the shell.
+      // A failed first connect isn't retried unless Sway is only busy:
+      // SWAYSOCK is stale, or another compositor runs, and retries would
+      // wake the shell.
       self.connect(true);
     }
     workspaces.read_only()
@@ -717,8 +716,7 @@ impl Service {
     else {
       return false;
     };
-    let opened = UnixStream::connect(&socket.path).and_then(|stream| {
-      stream.set_nonblocking(true)?;
+    let opened = open(&socket.path).and_then(|stream| {
       let fd = stream.as_fd().try_clone_to_owned()?;
       Ok((stream, fd))
     });
@@ -729,7 +727,12 @@ impl Service {
     let (stream, fd) = match opened {
       Ok(opened) => opened,
       Err(error) => {
-        if log && !state.outage_logged {
+        if log && !state.outage_logged && error.kind() == ErrorKind::WouldBlock {
+          // Sway is there, only busy, unlike with a stale SWAYSOCK.
+          tracing::warn!(%error, "can't connect to Sway yet; trying again");
+          state.outage_logged = true;
+          self.retry_later();
+        } else if log && !state.outage_logged {
           let path = socket.path.display();
           tracing::warn!(
               %path,
@@ -751,9 +754,8 @@ impl Service {
     let mut connection = Connection {
       stream,
       reader,
-      writer: None,
       inbox: Vec::new(),
-      outbox: Vec::new(),
+      outbox: Outbox::default(),
       fetches: VecDeque::from([None]),
       subscribed: Vec::new(),
       stale: false,
@@ -857,33 +859,21 @@ impl Service {
     else {
       return;
     };
-    while !connection.outbox.is_empty() {
-      match connection.stream.write(&connection.outbox) {
-        Ok(written) => {
-          connection.outbox.drain(..written);
-        }
-        Err(error) if error.kind() == ErrorKind::Interrupted => {}
-        Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-        Err(error) => return self.disconnect(state, &error),
-      }
+    if let Err(error) = connection.outbox.write_to(&mut connection.stream) {
+      return self.disconnect(state, &error);
     }
     if connection.outbox.len() > ipc::MAX_PAYLOAD {
       // Each event queues a fetch, so a Sway that never reads would
       // grow the outbox and `fetches` without end.
       return self.disconnect(state, &"Sway reads nothing the bar sends");
     }
-    if connection.outbox.is_empty() {
-      if let Some(writer) = connection.writer.take() {
-        event_loop.remove(writer);
-      }
-    } else if connection.writer.is_none() {
-      let fd = match connection.stream.as_fd().try_clone_to_owned() {
-        Ok(fd) => fd,
-        Err(error) => return self.disconnect(state, &error),
-      };
-      let service = Rc::clone(self);
-      let write = Box::new(move || service.flush());
-      connection.writer = event_loop.insert_fd(fd, Interest::WRITE, write);
+    let service = Rc::clone(self);
+    let ready = move || service.flush();
+    let watched = connection
+      .outbox
+      .watch(&connection.stream, &*event_loop, ready);
+    if let Err(error) = watched {
+      self.disconnect(state, &error);
     }
   }
 
@@ -936,11 +926,9 @@ impl Service {
 
   fn drop_connection(&self, state: &mut State) {
     let connection = state.connection.take();
-    if let (Some(connection), Some(event_loop)) = (connection, self.shared.event_loop()) {
+    if let (Some(mut connection), Some(event_loop)) = (connection, self.shared.event_loop()) {
       event_loop.remove(connection.reader);
-      if let Some(writer) = connection.writer {
-        event_loop.remove(writer);
-      }
+      connection.outbox.unwatch(&*event_loop);
     }
   }
 }
@@ -972,7 +960,7 @@ impl Connection {
 
   /// Queues a request, whose reply Sway then owes.
   fn request(&mut self, kind: u32, payload: &[u8]) {
-    ipc::encode(kind, payload, &mut self.outbox);
+    ipc::encode(kind, payload, self.outbox.buffer());
     self.awaiting += 1;
   }
 }

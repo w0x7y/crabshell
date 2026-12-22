@@ -19,6 +19,7 @@ use crabshell_ui::Cx;
 
 use super::ipc::{self, GET_WORKSPACES, RUN_COMMAND, SUBSCRIBE, WORKSPACE_EVENT};
 use super::{Service, Socket, Sway, Workspace};
+use crate::testing::{listen_with_room_for_one, without_waiting};
 use crate::{Config, ServicesExt};
 
 /// The reconnect delay in these tests.
@@ -600,6 +601,29 @@ fn a_dead_socket_is_logged_once_and_never_retried() {
     shell.run_for(RETRY * 2);
     assert!(fake.try_accept().is_none(), "no retry");
     assert_eq!(workspaces.get_untracked(), []);
+  });
+  assert_eq!(logs.matches("can't connect to Sway").count(), 1, "{logs}");
+}
+
+#[test]
+fn a_busy_sway_never_holds_up_the_shell_and_is_tried_again() {
+  let logs = capture_logs(|| {
+    let mut fake = FakeSway::new();
+    fake.close();
+    fake.listener = Some(listen_with_room_for_one(&fake.socket().path));
+    let other = UnixStream::connect(fake.socket().path).expect("another program");
+    let mut shell = Harness::new(Some(fake.socket()));
+    let workspaces = without_waiting(|| shell.cx.sway().workspaces());
+    without_waiting(|| shell.run_for(RETRY * 2 + RETRY / 2));
+    drop((fake.accept(), other));
+    shell.run_for(RETRY);
+    let mut peer = fake.accept();
+    let (list, expected) = one();
+    peer.greet(&list);
+    shell.turn();
+    assert_eq!(workspaces.get_untracked(), expected);
+    // The retries end once it is connected.
+    assert_eq!(shell.run_for(RETRY * 3), 1);
   });
   assert_eq!(logs.matches("can't connect to Sway").count(), 1, "{logs}");
 }
