@@ -15,6 +15,7 @@ mod tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
+use std::future::pending;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -985,22 +986,7 @@ async fn run(service: Rc<Service>, address: zbus::Address, alone: bool) {
   }
   // Beside the messages, since zbus stops reading at 64 unread ones and
   // polkit's reply may be behind them.
-  let mut registering = alone.then(|| Box::pin(register(&service, &connection)));
-  if !alone {
-    // polkit takes one agent per session, which the old shell of a
-    // reload holds until it exits.
-    let (weak, connection) = (Rc::downgrade(&service), connection.clone());
-    service.shared.when_alone(move || {
-      if let Some(service) = weak.upgrade() {
-        let shared = Rc::clone(&service.shared);
-        shared.spawn(async move {
-          if !register(&service, &connection).await {
-            register_again(&service, connection);
-          }
-        });
-      }
-    });
-  }
+  let mut registering = Some(Box::pin(register(&service, &connection, alone)));
   loop {
     let next = messages.next_beside(&mut registering).await;
     if !service.alive() {
@@ -1031,7 +1017,7 @@ async fn run(service: Rc<Service>, address: zbus::Address, alone: bool) {
           service.publish();
           if !owner.is_empty() && service.shared.alone.get() {
             tracing::info!("polkit started again; registering the agent with it");
-            registering = Some(Box::pin(register(&service, &connection)));
+            registering = Some(Box::pin(register(&service, &connection, true)));
           }
         }
       }
@@ -1048,32 +1034,29 @@ async fn run(service: Rc<Service>, address: zbus::Address, alone: bool) {
 /// registers once more.
 const RETRY_AFTER: Duration = Duration::from_millis(500);
 
-/// Registers the agent once more [`RETRY_AFTER`] from now, since polkit
-/// may refuse it while it hasn't yet seen the old shell of a reload go.
-fn register_again(service: &Rc<Service>, connection: Connection) {
-  let Some(event_loop) = service.shared.event_loop() else {
-    return;
-  };
-  tracing::info!("trying the polkit agent once more, as the old shell may just have gone");
-  let (weak, mut connection) = (Rc::downgrade(service), Some(connection));
-  let tick = Box::new(move || {
-    if let (Some(service), Some(connection)) = (weak.upgrade(), connection.take())
-      && service.authority().is_none()
-    {
-      let shared = Rc::clone(&service.shared);
-      shared.spawn(async move {
-        register(&service, &connection).await;
-      });
+/// Registers the agent once the shell runs alone, since polkit takes one
+/// agent per session, which the old shell of a reload holds until it exits.
+/// Unless the shell was `alone` when it asked, a refusal is tried once more
+/// after [`RETRY_AFTER`]: polkit may not have seen the old shell go yet.
+async fn register(service: &Rc<Service>, connection: &Connection, alone: bool) {
+  if !alone {
+    service.shared.alone().await;
+    if try_register(service, connection).await {
+      return;
     }
-    TimeoutAction::Drop
-  });
-  event_loop.insert_timer(Instant::now() + RETRY_AFTER, tick);
+    tracing::info!("trying the polkit agent once more, as the old shell may just have gone");
+    let wait = service
+      .shared
+      .timeout(RETRY_AFTER, pending::<zbus::Result<()>>());
+    let _ = wait.await;
+  }
+  try_register(service, connection).await;
 }
 
 /// Registers the agent with the polkit on `connection`, which takes its
 /// calls only from the unique name that answered. A refusal is logged.
 /// Returns whether polkit took it.
-async fn register(service: &Rc<Service>, connection: &Connection) -> bool {
+async fn try_register(service: &Rc<Service>, connection: &Connection) -> bool {
   let session = std::env::var("XDG_SESSION_ID")
     .ok()
     .filter(|id| !id.is_empty());
