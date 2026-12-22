@@ -152,8 +152,8 @@ struct Supervisor {
   /// An edit or `cx.reload()` arrived while `building` ran; `true` if the
   /// shell asked for a reload.
   pending_rebuild: Option<bool>,
-  /// `crabshell use` clients that asked `report-build` while
-  /// `building` ran, held until it ends.
+  /// `crabshell use` clients that asked `report-build` while a build ran or
+  /// was due, held until none is left.
   waiting_to_report: Vec<UnixStream>,
   /// The running shell's end of the control socket, once it connects.
   control: Option<UnixStream>,
@@ -637,10 +637,23 @@ impl Supervisor {
     if let Some(asked) = self.pending_rebuild.take() {
       self.rebuild(asked);
     }
-    if self.building.is_none() {
-      for stream in std::mem::take(&mut self.waiting_to_report) {
-        self.agree_to_report(stream);
-      }
+    self.answer_waiting();
+  }
+
+  /// Whether a build runs, or an edit waits to be built.
+  fn busy(&mut self) -> bool {
+    // Reads an edit saved a moment ago, which the loop hasn't seen.
+    self.files_changed();
+    self.building.is_some() || self.debounce_timer.is_some()
+  }
+
+  /// Answers the `crabshell use` clients that waited, once no build is left.
+  fn answer_waiting(&mut self) {
+    if self.waiting_to_report.is_empty() || self.busy() {
+      return;
+    }
+    for stream in std::mem::take(&mut self.waiting_to_report) {
+      self.agree_to_report(stream);
     }
   }
 
@@ -1164,6 +1177,7 @@ impl Supervisor {
       .insert_source(Timer::from_duration(DEBOUNCE), |_, _, supervisor| {
         supervisor.debounce_timer = None;
         supervisor.rebuild(false);
+        supervisor.answer_waiting();
         TimeoutAction::Drop
       })
       .map_err(|error| {
@@ -1442,10 +1456,10 @@ impl Supervisor {
 
   /// `crabshell use` asked, on `stream`, for the next build's outcome. It
   /// is told at once that it will hear, as an older supervisor never says,
-  /// or once the build that runs now ends.
+  /// or once the build that runs now, or that an edit is due, ends.
   fn wants_report(&mut self, stream: std::io::Result<UnixStream>) {
     match stream {
-      Ok(stream) if self.building.is_some() => {
+      Ok(stream) if self.busy() => {
         self.waiting_to_report.push(stream);
       }
       Ok(stream) => self.agree_to_report(stream),

@@ -2563,6 +2563,46 @@ fn a_crash_and_a_stop_during_a_rebuild_dont_wait_for_it() {
   assert_eq!(log.matches(built).count(), 1, "stopped mid-build: {log}");
 }
 
+/// An edit saved just before `crabshell use` asks is built first, so its
+/// outcome isn't taken for the switch's.
+#[test]
+fn a_report_asked_right_after_an_edit_is_for_the_build_after_it() {
+  let home = Home::new("report-after-edit");
+  home.fake_config("stay");
+  let supervised = home.supervise();
+  home.wait_for_starts(1, Duration::from_secs(60));
+  // The first build is cached once the shell is up; an edit before would
+  // keep it out.
+  let cached = || {
+    let bins = std::fs::read_dir(home.0.join("cache/crabshell/bins"));
+    bins.is_ok_and(|bins| {
+      bins
+        .flatten()
+        .any(|bin| !bin.file_name().to_string_lossy().starts_with('.'))
+    })
+  };
+  let deadline = Instant::now() + Duration::from_secs(20);
+  while !cached() {
+    assert!(Instant::now() < deadline, "{}", supervised.log());
+    std::thread::sleep(Duration::from_millis(20));
+  }
+  home.edit(|code| code + "fn broken() {\n");
+  let waiting = ask_for_the_build(&home, &supervised);
+  let log = supervised.log();
+  assert!(log.contains("the running shell stays"), "{log}");
+  home.edit(|code| code.replace("fn broken() {\n", "// fixed\n"));
+  assert_eq!(outcome(waiting), "reloaded\n");
+  // Back to the first build, which the binary cache has: no cargo runs.
+  home.edit(|code| code.replace("// fixed\n", ""));
+  let waiting = ask_for_the_build(&home, &supervised);
+  let log = supervised.log();
+  assert!(log.contains("(from cache)"), "{log}");
+  drop(waiting);
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
 /// A lockfile edited mid-build is taken for cargo's own write, so what was
 /// built before it must not be cached for it.
 #[test]
