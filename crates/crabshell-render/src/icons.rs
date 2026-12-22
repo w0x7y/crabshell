@@ -50,6 +50,11 @@ const MAX_SVG_DATA_DEPTH: usize = 4;
 /// Maximum embedded `data:` images resolved in one SVG.
 const MAX_SVG_DATA_IMAGES: usize = 32;
 
+/// What every number in an SVG's shapes must stay below. usvg cuts an arc
+/// into more curves the larger its radius, so one past this could take
+/// gigabytes.
+const MAX_SVG_NUMBER: f64 = 1e9;
+
 /// The largest PNG file read, in bytes.
 const MAX_PNG_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -1967,7 +1972,8 @@ pub(crate) fn svg_tree(data: &[u8]) -> Result<usvg::Tree, String> {
     },
     ..usvg::Options::default()
   };
-  let tree = usvg::Tree::from_data(data, &options).map_err(|error| error.to_string())?;
+  let tree =
+    usvg::Tree::from_xmltree(&svg_xml(data)?, &options).map_err(|error| error.to_string())?;
   // A filter can take hours to render at a tiny size, and icons don't
   // need them. This covers masks, patterns and embedded SVG images too.
   if !tree.filters().is_empty() {
@@ -1977,6 +1983,63 @@ pub(crate) fn svg_tree(data: &[u8]) -> Result<usvg::Tree, String> {
     return Err(reason.clone());
   }
   Ok(tree)
+}
+
+/// The XML of the SVG `data`, read as `usvg::Tree::from_data` does, refused
+/// if a shape's number is [`MAX_SVG_NUMBER`] or more.
+// shortcut: a radius in `em` can still pass it through nested font sizes;
+// drop this once kurbo or usvg caps the curves of an arc.
+fn svg_xml(data: &[u8]) -> Result<usvg::roxmltree::Document<'_>, String> {
+  let text = std::str::from_utf8(data).map_err(|error| error.to_string())?;
+  let options = usvg::roxmltree::ParsingOptions {
+    allow_dtd: true,
+    ..Default::default()
+  };
+  let xml = usvg::roxmltree::Document::parse_with_options(text, options)
+    .map_err(|error| error.to_string())?;
+  let shape = |name| {
+    matches!(
+      name,
+      "d" | "r" | "rx" | "ry" | "width" | "height" | "viewBox"
+    )
+  };
+  let huge = xml
+    .descendants()
+    .flat_map(|node| node.attributes())
+    .any(|attribute| shape(attribute.name()) && holds_huge_number(attribute.value()));
+  match huge {
+    true => Err(format!("the SVG has a number of {MAX_SVG_NUMBER} or more")),
+    false => Ok(xml),
+  }
+}
+
+/// Whether one of the numbers in `text`, such as path data, is
+/// [`MAX_SVG_NUMBER`] or more, whatever its sign.
+fn holds_huge_number(mut text: &str) -> bool {
+  let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+  while let Some(start) = text.find(|c: char| c.is_ascii_digit() || c == '.') {
+    text = &text[start..];
+    let mut end = digits(text);
+    if text[end..].starts_with('.') {
+      end += 1 + digits(&text[end + 1..]);
+    }
+    if text[end..].starts_with(['e', 'E']) {
+      let sign = usize::from(text[end + 1..].starts_with(['+', '-']));
+      let power = digits(&text[end + 1 + sign..]);
+      // `2em` is a length, not a power.
+      if power > 0 {
+        end += 1 + sign + power;
+      }
+    }
+    if text[..end]
+      .parse::<f64>()
+      .is_ok_and(|number| number >= MAX_SVG_NUMBER)
+    {
+      return true;
+    }
+    text = &text[end..];
+  }
+  false
 }
 
 /// Resolves an embedded SVG `data:` URI under size, pixel, count, and nesting
@@ -2033,6 +2096,7 @@ fn resolve_svg_data(
       ));
       return None;
     }
+    svg_xml(&data).ok()?;
     return usvg::Tree::from_data_nested(&data, opts)
       .ok()
       .map(usvg::ImageKind::SVG);
