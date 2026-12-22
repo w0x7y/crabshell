@@ -5,12 +5,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use crabshell_reactive::{Signal, untrack};
 
-use crate::animation::{self, Transition};
+use crate::animation::{self, Busy, Transition};
 use crate::tree::{Change, ImageNode, NodeId, NodeKind, Tree, borrow, replace};
 use crate::widgets::{
   Fit, IconProps, IconSource, ImageFilters, ImageProps, dither_levels, filter_value,
@@ -34,6 +35,9 @@ thread_local! {
   /// Images whose transition's new source the renderer is decoding, with
   /// that source, until the picture comes in.
   static DECODING: RefCell<Vec<(u64, IconSource)>> = const { RefCell::new(Vec::new()) };
+  /// Image transitions taken off the animation clock while their new
+  /// picture decodes, resumed once it arrives or fails.
+  static PARKED: RefCell<Vec<ParkedTransition>> = const { RefCell::new(Vec::new()) };
   /// The images with a `status` signal: their id, the signal and the
   /// source they show.
   static WATCHED: RefCell<Vec<(u64, Signal<ImageStatus>, IconSource)>> =
@@ -193,18 +197,39 @@ pub fn dropped_images() -> Vec<u64> {
   DROPPED.with(|dropped| std::mem::take(&mut *dropped.borrow_mut()))
 }
 
+/// An image transition parked off the animation clock while its new
+/// picture decodes, resumed once the picture comes in or fails.
+struct ParkedTransition {
+  image_id: u64,
+  tree: Weak<RefCell<Tree>>,
+  node: NodeId,
+  generation: u64,
+  transition: Transition,
+  label: Rc<str>,
+  busy: Option<Busy>,
+}
+
 /// Tells image `id`'s transition that the renderer can't load its new
 /// `source`, so at its next tick it ends at once, leaving the old picture
 /// shown and its box still. The reverse of [`dropped_images`]: a renderer
 /// calls it while drawing. A report for an image with no transition
 /// running, or one to another source, changes nothing.
 pub fn image_source_failed(id: u64, source: &IconSource) {
+  let was_decoding = DECODING.with(|decoding| {
+    let mut decoding = decoding.borrow_mut();
+    let before = decoding.len();
+    decoding.retain(|(at, path)| !(*at == id && path == source));
+    decoding.len() != before
+  });
   FAILED.with(|failed| {
     let mut failed = failed.borrow_mut();
     if failed.len() < MAX_DROPPED && !failed.iter().any(|(at, path)| *at == id && path == source) {
       failed.push((id, source.clone()));
     }
   });
+  if was_decoding {
+    wake_parked(id);
+  }
 }
 
 /// Tells image `id`'s transition that the renderer is still decoding its
@@ -234,15 +259,77 @@ fn source_decoding(id: u64, source: Option<&IconSource>) -> bool {
   })
 }
 
-/// Forgets what the renderer said it decodes for image `id`.
+/// Parks `parked` off the animation clock, replacing any older parked
+/// transition for the same image.
+fn park_transition(parked: ParkedTransition) {
+  let replaced = PARKED.with(|list| {
+    let mut list = list.borrow_mut();
+    let (gone, mut kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *list)
+      .into_iter()
+      .partition(|entry| entry.image_id == parked.image_id);
+    kept.push(parked);
+    *list = kept;
+    gone
+  });
+  drop(replaced);
+}
+
+/// Drops any parked transition for image `id` without resuming it.
+fn drop_parked(id: u64) {
+  let gone = PARKED
+    .try_with(|list| {
+      let mut list = list.borrow_mut();
+      if !list.iter().any(|entry| entry.image_id == id) {
+        return Vec::new();
+      }
+      let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *list)
+        .into_iter()
+        .partition(|entry| entry.image_id == id);
+      *list = kept;
+      gone
+    })
+    .unwrap_or_default();
+  drop(gone);
+}
+
+/// Moves any parked transition for image `id` back onto the animation
+/// clock, starting fresh at its next tick.
+fn wake_parked(id: u64) {
+  let woken = PARKED
+    .try_with(|list| {
+      let mut list = list.borrow_mut();
+      if !list.iter().any(|entry| entry.image_id == id) {
+        return Vec::new();
+      }
+      let (woken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *list)
+        .into_iter()
+        .partition(|entry| entry.image_id == id);
+      *list = kept;
+      woken
+    })
+    .unwrap_or_default();
+  for parked in woken {
+    run_image_transition(parked, None);
+  }
+}
+
+/// Forgets what the renderer said it decodes for image `id` and resumes
+/// any transition waiting on it.
 fn decoded(id: u64) {
   let _ = DECODING.try_with(|decoding| decoding.borrow_mut().retain(|(at, _)| *at != id));
+  wake_parked(id);
 }
 
 /// How many decoding reports are held, for tests.
 #[cfg(test)]
 pub(crate) fn decoding_reports() -> usize {
   DECODING.with(|decoding| decoding.borrow().len())
+}
+
+/// How many image transitions are parked waiting for decode, for tests.
+#[cfg(test)]
+pub(crate) fn parked_transitions() -> usize {
+  PARKED.with(|list| list.borrow().len())
 }
 
 /// How many reports wait for a transition's tick, for tests.
@@ -276,7 +363,8 @@ impl Drop for ImageNode {
     });
     // A report about it would wait for a tick that never comes.
     let _ = FAILED.try_with(|failed| failed.borrow_mut().retain(|(id, _)| *id != self.id));
-    decoded(self.id);
+    let _ = DECODING.try_with(|decoding| decoding.borrow_mut().retain(|(at, _)| *at != self.id));
+    drop_parked(self.id);
     let _ = WATCHED.try_with(|watched| watched.borrow_mut().retain(|(id, ..)| *id != self.id));
     let _ = PRELOADING.try_with(|preloading| preloading.borrow_mut().remove(&self.id));
   }
@@ -439,6 +527,12 @@ impl Tree {
         if image.source.as_ref() == Some(&value) {
           return Change::None;
         }
+        drop_parked(image.id);
+        let _ = DECODING.try_with(|decoding| {
+          decoding
+            .borrow_mut()
+            .retain(|(at, path)| !(*at == image.id && path != &value));
+        });
         watch_source(image.id, &value);
         let old = image.source.replace(value);
         ask_to_preload(image);
@@ -461,12 +555,12 @@ impl Tree {
             t: 0.0,
             generation: image.transitions,
           });
-          started = Some((image.transitions, transition));
+          started = Some((image.id, image.transitions, transition));
         }
         Change::Paint
       });
-      if let Some((generation, transition)) = started {
-        tree.start_image_transition(id, generation, transition);
+      if let Some((image_id, generation, transition)) = started {
+        tree.start_image_transition(id, image_id, generation, transition);
       }
     });
     // A preload image's new size is a new picture to load.
@@ -569,64 +663,29 @@ impl Tree {
   /// Moves image `id`'s transition number `generation` with the animation
   /// clock, repainting its box each tick, until it ends, when the old
   /// picture is let go, or another replaces it.
-  fn start_image_transition(&self, id: NodeId, generation: u64, transition: Transition) {
-    let tree = self.this.clone();
-    let mut started = animation::start_time();
-    let label = self.node(id).map_or_else(
+  fn start_image_transition(
+    &self,
+    node: NodeId,
+    image_id: u64,
+    generation: u64,
+    transition: Transition,
+  ) {
+    let label = self.node(node).map_or_else(
       || Rc::from("an image transition"),
       |node| format!("{}.transition", node.path).into(),
     );
-    let busy = self.node(id).and_then(|node| node.cx.busy());
-    animation::start(
-      label,
-      busy,
-      Box::new(move |now| {
-        let Some(tree) = tree.upgrade() else {
-          return false;
-        };
-        let Ok(mut tree) = tree.try_borrow_mut() else {
-          return true;
-        };
-        // While its new picture is decoded, the clock waits at the start.
-        let held = tree.node(id).is_some_and(|node| {
-          matches!(&node.kind, NodeKind::Image(image)
-            if image.leaving.as_ref().is_some_and(|leaving| leaving.generation == generation)
-              && source_decoding(image.id, image.source.as_ref()))
-        });
-        if held {
-          started = None;
-          return true;
-        }
-        let begun = *started.get_or_insert(now);
-        let waiting = transition.waiting(begun, now);
-        let (t, mut ended) = transition.progress(begun, now);
-        let mut mine = false;
-        tree.update_image(id, |image| {
-          let failed = source_failed(image.id, image.source.as_ref());
-          let Some(leaving) = image
-            .leaving
-            .as_mut()
-            .filter(|leaving| leaving.generation == generation)
-          else {
-            return Change::None;
-          };
-          mine = true;
-          ended |= failed;
-          if ended {
-            image.leaving = None;
-          } else if waiting {
-            // Nothing on screen changes until the delay is over.
-            return Change::None;
-          } else {
-            leaving.t = t;
-          }
-          Change::Paint
-        });
-        if mine && !ended {
-          animation::rest(transition.rest_until(begun, now), now, None, None);
-        }
-        mine && !ended
-      }),
+    let busy = self.node(node).and_then(|node| node.cx.busy());
+    run_image_transition(
+      ParkedTransition {
+        image_id,
+        tree: self.this.clone(),
+        node,
+        generation,
+        transition,
+        label,
+        busy,
+      },
+      animation::start_time(),
     );
   }
 
@@ -667,4 +726,88 @@ impl Window {
     tree.invalidate(node, Change::Paint);
     true
   }
+}
+
+/// Puts `parked` on the animation clock, counting from `started`. If its
+/// source is still decoding on a tick, it parks off the clock instead of
+/// spinning every frame until `repaint_image` or `image_source_failed`
+/// resumes it.
+fn run_image_transition(parked: ParkedTransition, mut started: Option<Instant>) {
+  let ParkedTransition {
+    image_id,
+    tree,
+    node: id,
+    generation,
+    transition,
+    label,
+    busy,
+  } = parked;
+  let step_label = Rc::clone(&label);
+  animation::start(
+    label,
+    busy,
+    Box::new(move |now| {
+      let Some(tree_rc) = tree.upgrade() else {
+        return false;
+      };
+      let Ok(mut tree) = tree_rc.try_borrow_mut() else {
+        return true;
+      };
+      // While its new picture is decoded, park off the animation clock so
+      // nothing spins at 60-144 Hz until decode finishes or fails.
+      let held = tree.node(id).and_then(|node| match &node.kind {
+        NodeKind::Image(image)
+          if image
+            .leaving
+            .as_ref()
+            .is_some_and(|leaving| leaving.generation == generation)
+            && source_decoding(image.id, image.source.as_ref()) =>
+        {
+          Some(node.cx.busy())
+        }
+        _ => None,
+      });
+      if let Some(busy) = held {
+        park_transition(ParkedTransition {
+          image_id,
+          tree: Rc::downgrade(&tree_rc),
+          node: id,
+          generation,
+          transition,
+          label: Rc::clone(&step_label),
+          busy,
+        });
+        return false;
+      }
+      let begun = *started.get_or_insert(now);
+      let waiting = transition.waiting(begun, now);
+      let (t, mut ended) = transition.progress(begun, now);
+      let mut mine = false;
+      tree.update_image(id, |image| {
+        let failed = source_failed(image.id, image.source.as_ref());
+        let Some(leaving) = image
+          .leaving
+          .as_mut()
+          .filter(|leaving| leaving.generation == generation)
+        else {
+          return Change::None;
+        };
+        mine = true;
+        ended |= failed;
+        if ended {
+          image.leaving = None;
+        } else if waiting {
+          // Nothing on screen changes until the delay is over.
+          return Change::None;
+        } else {
+          leaving.t = t;
+        }
+        Change::Paint
+      });
+      if mine && !ended {
+        animation::rest(transition.rest_until(begun, now), now, None, None);
+      }
+      mine && !ended
+    }),
+  );
 }
