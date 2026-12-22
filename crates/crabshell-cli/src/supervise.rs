@@ -391,7 +391,7 @@ impl Supervisor {
       Binary::LastGood => self.last_good.clone(),
     };
     let now = Instant::now();
-    self.policy.started(now);
+    self.policy.started();
     self.told_alone = false;
     // A child inherits the blocked signals signalfd needs, so they are
     // unblocked while it starts; one arriving just then ends the
@@ -690,18 +690,23 @@ impl Supervisor {
     if self.shell_binary != Binary::Build {
       return;
     }
-    self.cache_running_build(true);
     let Some((child, _)) = &self.shell else {
       return;
     };
     // The program that ran, which a newer build at the same path may
     // have replaced on disk.
     let ran = PathBuf::from(format!("/proc/{}/exe", child.id()));
+    // After a reload that failed, the newest build isn't the one that ran,
+    // so its key would name the wrong program.
+    let newest = self.build.as_deref().and_then(file_stamp) == file_stamp(&ran);
+    if newest {
+      self.cache_running_build(true);
+    }
     match keep(
       &ran,
       &self.last_good,
       self.build_name(),
-      self.build_key.as_deref(),
+      self.build_key.as_deref().filter(|_| newest),
     ) {
       Ok(()) => log(&format!(
         "the shell ran {} s after it said ready, so its build is kept as {}",
@@ -910,10 +915,13 @@ impl Supervisor {
       return;
     }
     let was = self.policy.binary;
-    match self
-      .policy
-      .exited(Instant::now(), exit, self.last_good.is_file())
-    {
+    // A build kept as last-good has nothing to fall back to but itself.
+    let has_last_good = self.last_good.is_file()
+      && !self
+        .build
+        .as_deref()
+        .is_some_and(|build| matches_last_good(build, self.build_key.as_deref(), &self.last_good));
+    match self.policy.exited(exit, has_last_good) {
       Next::Stop => {
         log(&format!("{how}; stopping"));
         self.result = Some(Ok(()));
@@ -929,7 +937,7 @@ impl Supervisor {
             &self.handle,
             &self.scheduler,
             "Your Crabshell config keeps crashing",
-            "It crashed three times in its first minute, so the last config that worked runs instead.",
+            "It crashed three times without running for a minute, so the last config that worked runs instead.",
           );
         } else {
           log(&format!(

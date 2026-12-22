@@ -828,6 +828,16 @@ fn a_shell_that_runs_60_s_is_kept_as_last_good() {
     std::fs::read(&last_good).expect("kept"),
     std::fs::read(&program).expect("built"),
   );
+  // Kept, it restarts as itself: last-good is the same program.
+  for start in 1..=3 {
+    let pid = home.starts()[start - 1].1;
+    let killed = Command::new("kill")
+      .args(["-KILL", &pid.to_string()])
+      .status();
+    assert!(killed.expect("kill runs").success());
+    let starts = home.wait_for_starts(start + 1, Duration::from_secs(20));
+    assert_eq!(starts[start].0, "build", "{starts:?}");
+  }
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
@@ -859,6 +869,35 @@ fn a_shell_is_kept_as_last_good_60_s_after_ready_not_after_its_start() {
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
   assert!(log.contains("the shell is ready"), "{log}");
+}
+
+/// The old shell turns healthy after a reload that failed: `last-good` is
+/// that shell and isn't taken for the newest build, which falls back to it.
+#[test]
+#[ignore = "waits 60 s"]
+fn an_old_shell_kept_after_a_failed_reload_is_a_fallback_for_the_new_build() {
+  let home = Home::new("run-healthy-old");
+  home.fake_config("stay");
+  let supervised = home.supervise();
+  let first = home.wait_for_starts(1, Duration::from_secs(60))[0].1;
+  let crash = "fn main() {\n  std::process::exit(3);";
+  home.edit(|code| code.replacen("fn main() {", crash, 1));
+  wait_in_log(
+    &supervised,
+    "so the old shell stays",
+    Duration::from_secs(60),
+  );
+  wait_in_log(&supervised, "its build is kept as", Duration::from_secs(90));
+  assert!(!home.0.join("cache/crabshell/last-good.key").exists());
+  let killed = Command::new("kill")
+    .args(["-KILL", &first.to_string()])
+    .status();
+  assert!(killed.expect("kill runs").success());
+  let starts = home.wait_for_starts(2, Duration::from_secs(20));
+  assert_eq!(starts.last().expect("a start").0, "last-good", "{starts:?}");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
 }
 
 /// Crashes for over a minute, so a timer left from an earlier start would

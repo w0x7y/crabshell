@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `crabshell run` now falls back to the last known-good build after three crashes in a row, however long each start took to crash. Crashes more than a minute after the new build's first start didn't count before. A build that has run healthy for 60 s starts its count again.
 - Fixed four races in `crabshell-wayland`: a lock surface acks a resize only with the frame drawn at that size, locking again right after an unlock no longer turns `locked` false, a `FloatingWindow` resized before its first configure no longer ends the Wayland connection, and when an output is announced again under the same name, new panels and output captures pick the newest and hidden panels survive the old one's removal.
 - Gated `Video`, `cx.system_stats`, and `cx.gpu_stats` on `cx.on_screen()` in `crabshell-services` so off-screen `per_output` panels stop `ffmpeg`, timers, the stats worker, and `nvidia-smi`; drained `ffmpeg` stderr continuously (keeping up to 4 KiB for error logs) so noisy streams cannot deadlock the decoder; reaped self-exiting `nvidia-smi` via pidfd and stopped it in `stop_programs`.
 - Stopped idle animation clock wakeups in `crabshell-ui`: `animating()` now ignores disposed or sleeping `children_keyed` exit watches, image transitions park off the clock while decoding and clear `DECODING` on `image_source_failed`, `FloatingWindow` tracks a real platform-driven `shown` signal for `cx.on_screen()`, and `Cx::follow`/`Player::stop` cancel replaced or stopped steps immediately through `cancel_play`.

@@ -276,10 +276,10 @@
           crash doubles the wait, up to 30 s.
         </p>
         <p>
-          If a new build crashes three times within a minute of its first start,
-          the supervisor falls back to the last known-good build and sends a
-          notification, if it has one to fall back to. It keeps the newest build
-          that ran for a full minute after saying
+          If a new build crashes three times without running for a full minute
+          in between, the supervisor falls back to the last known-good build and
+          sends a notification, if it has one to fall back to. It keeps the
+          newest build that ran for a full minute after saying
           <code>ready</code>. Until it has a known-good build, it keeps
           restarting the current one. If every startup panel panics and the
           config makes no other window, the shell exits with 1. Your next save

@@ -127,23 +127,21 @@ fn a_status_reads_as_an_exit() {
 
 #[test]
 fn a_clean_exit_or_a_lost_compositor_stops() {
-  let start = Instant::now();
   for exit in [Exit::Clean, Exit::NoCompositor] {
     let mut policy = Policy::new(Binary::Build);
-    policy.started(start);
-    assert_eq!(policy.exited(start + secs(1), exit, true), Next::Stop);
+    policy.started();
+    assert_eq!(policy.exited(exit, true), Next::Stop);
   }
 }
 
 #[test]
 fn crashes_wait_longer_each_time_up_to_30_s_and_health_resets_the_wait() {
-  let start = Instant::now();
   // On last-good, so the build's fallback never steps in.
   let mut policy = Policy::new(Binary::LastGood);
   let mut waits = Vec::new();
-  for crash in 0..7 {
-    policy.started(start + secs(crash * 100));
-    match policy.exited(start + secs(crash * 100 + 1), Exit::Crashed, true) {
+  for _ in 0..7 {
+    policy.started();
+    match policy.exited(Exit::Crashed, true) {
       Next::Restart { after, binary } => {
         assert_eq!(binary, Binary::LastGood);
         waits.push(after.as_secs());
@@ -154,74 +152,66 @@ fn crashes_wait_longer_each_time_up_to_30_s_and_health_resets_the_wait() {
   assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30]);
   policy.healthy();
   assert_eq!(
-    policy.exited(start + secs(900), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(1, Binary::LastGood)
   );
 }
 
 #[test]
 fn three_quick_crashes_of_a_new_build_fall_back_to_last_good() {
-  let start = Instant::now();
   let mut policy = Policy::new(Binary::Build);
-  policy.started(start);
+  policy.started();
   assert_eq!(
-    policy.exited(start + secs(1), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(1, Binary::Build)
   );
-  policy.started(start + secs(2));
+  policy.started();
   assert_eq!(
-    policy.exited(start + secs(3), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(2, Binary::Build)
   );
-  policy.started(start + secs(5));
+  policy.started();
   assert_eq!(
-    policy.exited(start + secs(6), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(1, Binary::LastGood)
   );
   assert_eq!(policy.binary, Binary::LastGood);
   // last-good crashing gets the same waits, and stays last-good.
-  policy.started(start + secs(7));
+  policy.started();
   assert_eq!(
-    policy.exited(start + secs(8), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(1, Binary::LastGood)
   );
 }
 
 #[test]
-fn without_last_good_or_after_60_s_the_build_keeps_restarting() {
-  let start = Instant::now();
+fn without_last_good_the_build_keeps_restarting() {
   let mut policy = Policy::new(Binary::Build);
-  for crash in 0..4 {
-    policy.started(start + secs(crash * 2));
-    let next = policy.exited(start + secs(crash * 2 + 1), Exit::Crashed, false);
-    assert!(
-      matches!(
-        next,
-        Next::Restart {
-          binary: Binary::Build,
-          ..
-        }
-      ),
-      "{next:?}"
+  for wait in [1, 2, 4, 8] {
+    policy.started();
+    assert_eq!(
+      policy.exited(Exit::Crashed, false),
+      restart(wait, Binary::Build)
     );
   }
+}
 
+#[test]
+fn only_a_healthy_run_forgets_a_builds_crashes() {
   let mut policy = Policy::new(Binary::Build);
-  policy.started(start);
-  for crash in 0..4 {
-    // Each crash comes more than 60 s after the build first started.
-    let next = policy.exited(start + secs(61 + crash), Exit::Crashed, true);
-    assert!(
-      matches!(
-        next,
-        Next::Restart {
-          binary: Binary::Build,
-          ..
-        }
-      ),
-      "{next:?}"
-    );
-  }
+  policy.exited(Exit::Crashed, true);
+  policy.exited(Exit::Crashed, true);
+  policy.healthy();
+  assert_eq!(
+    policy.exited(Exit::Crashed, true),
+    restart(1, Binary::Build)
+  );
+  // However long each start ran, two more without a healthy one fall back.
+  policy.exited(Exit::Crashed, true);
+  assert_eq!(
+    policy.exited(Exit::Crashed, true),
+    restart(1, Binary::LastGood)
+  );
 }
 
 #[test]
@@ -284,30 +274,29 @@ fn the_first_error_is_kept_for_the_notification() {
 fn a_shell_is_healthy_60_s_after_it_says_ready_once_per_start() {
   let start = Instant::now();
   let mut policy = Policy::new(Binary::Build);
-  policy.started(start);
+  policy.started();
   // Counted from `ready`, not from the start: a shell that never says it
   // is never due.
   assert_eq!(policy.ready(start + secs(5)), Some(start + secs(65)));
   assert_eq!(policy.ready(start + secs(6)), None, "said already");
-  policy.exited(start + secs(7), Exit::Crashed, true);
-  policy.started(start + secs(8));
+  policy.exited(Exit::Crashed, true);
+  policy.started();
   assert_eq!(policy.ready(start + secs(9)), Some(start + secs(69)));
 }
 
 #[test]
 fn a_new_build_starts_over() {
-  let start = Instant::now();
   let mut policy = Policy::new(Binary::Build);
-  for crash in 0..3 {
-    policy.started(start + secs(crash * 4));
-    policy.exited(start + secs(crash * 4 + 1), Exit::Crashed, true);
+  for _ in 0..3 {
+    policy.started();
+    policy.exited(Exit::Crashed, true);
   }
   assert_eq!(policy.binary, Binary::LastGood);
   policy.new_build();
   assert_eq!(policy.binary, Binary::Build);
-  policy.started(start + secs(100));
+  policy.started();
   assert_eq!(
-    policy.exited(start + secs(101), Exit::Crashed, true),
+    policy.exited(Exit::Crashed, true),
     restart(1, Binary::Build),
     "no crashes counted from before"
   );
