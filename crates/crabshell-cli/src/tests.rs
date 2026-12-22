@@ -9,7 +9,7 @@ use super::notify::escape;
 use super::policy::{Binary, Exit, Next, Policy};
 use super::session::Compositor;
 use super::tidy::{Kind, forget_unused, hashed, tidy};
-use super::watch::relevant;
+use super::watch::{Watcher, relevant};
 use super::{TEMPLATE_DEP, TEMPLATE_MANIFEST, Task, Template, parse, toml_string};
 
 fn args(line: &str) -> Vec<String> {
@@ -319,6 +319,74 @@ fn editors_scratch_files_dont_count_as_edits() {
   for name in [".main.rs.swp", "main.rs~", "4913", "#main.rs#", ".#main.rs"] {
     assert!(!relevant(OsStr::new(name)), "{name}");
   }
+}
+
+#[test]
+fn the_watcher_sees_every_file_a_build_reads() {
+  let home = Root::new("watch-inputs");
+  let config = home.0.join("config");
+  let write = |file: &str| {
+    let path = config.join(file);
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+    std::fs::write(path, "x").expect("written");
+  };
+  write("src/main.rs");
+  write("Cargo.lock");
+  // A link's target is watched too, as dotfile managers link configs.
+  write("../dotfiles/Cargo.toml");
+  std::os::unix::fs::symlink("../dotfiles/Cargo.toml", config.join("Cargo.toml")).expect("linked");
+  let mut watcher = Watcher::new(&config).expect("inotify");
+  assert!(!watcher.changed(false), "nothing yet");
+  for file in [
+    "../dotfiles/Cargo.toml",
+    "build.rs",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+    // Directories that weren't there when it started.
+    "assets/logo.png",
+    "assets/fonts/a.ttf",
+    ".cargo/config.toml",
+    "src/bar.rs",
+  ] {
+    write(file);
+    assert!(watcher.changed(false), "{file}");
+    write(file);
+    assert!(watcher.changed(false), "{file} again");
+  }
+  write("notes.txt");
+  write("target/debug/shell");
+  write("src/.bar.rs.swp");
+  assert!(!watcher.changed(false), "not the build's");
+}
+
+#[test]
+fn the_watcher_tells_cargos_lockfile_writes_from_edits() {
+  let home = Root::new("watch-lock");
+  let config = home.0.join("config");
+  std::fs::create_dir_all(config.join("src")).expect("a config");
+  let mut watcher = Watcher::new(&config).expect("inotify");
+  let lock = config.join("Cargo.lock");
+  std::fs::write(&lock, "cargo's").expect("written");
+  assert!(!watcher.changed(true), "read while cargo runs");
+  std::fs::write(&lock, "cargo's again").expect("written");
+  watcher.built();
+  assert!(!watcher.changed(false), "read once it ended");
+  std::fs::write(&lock, "cargo update's").expect("written");
+  assert!(watcher.changed(false), "an edit");
+}
+
+#[test]
+fn the_watcher_stops_16_levels_down() {
+  let home = Root::new("watch-deep");
+  let config = home.0.join("config");
+  // `src` is the first level.
+  let edge = config.join("src").join(["d"; 15].join("/"));
+  std::fs::create_dir_all(edge.join("deeper")).expect("directories");
+  let mut watcher = Watcher::new(&config).expect("inotify");
+  std::fs::write(edge.join("deeper/a.rs"), "").expect("written");
+  assert!(!watcher.changed(false), "past the cap");
+  std::fs::write(edge.join("a.rs"), "").expect("written");
+  assert!(watcher.changed(false), "at the cap");
 }
 
 /// What the shell's tests read, in crates/crabshell/src/tests/ipc.rs.

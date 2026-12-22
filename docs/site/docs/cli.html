@@ -203,8 +203,10 @@
         <h2 id="run">What run does</h2>
         <ol>
           <li>
-            It watches <code>Cargo.toml</code> and everything under
-            <code>src/</code>.
+            It watches the files a build reads: <code>Cargo.toml</code>,
+            <code>Cargo.lock</code>, <code>build.rs</code>,
+            <code>rust-toolchain.toml</code>, and everything under
+            <code>src/</code>, <code>assets/</code> and <code>.cargo/</code>.
           </li>
           <li>
             If <code>last-good</code> already exists, it starts it right away
@@ -264,10 +266,9 @@
           <code>cx.reload()</code>.
         </p>
         <p>
-          The watcher covers <code>Cargo.toml</code> and <code>src/</code>. If
-          only the lockfile changed, follow the
-          <a href="install.html#update-config">config update steps</a> to load
-          the new build.
+          Other files in the config directory don't start a build. If you run
+          <code>cargo update</code> while a build is running, save a source file
+          once it ends to pick up the new lockfile.
         </p>
         <h3 id="crash">On a crash</h3>
         <p>

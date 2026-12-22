@@ -243,7 +243,7 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     .map_err(|error| format!("can't listen on {}: {error}", socket.display()))?;
 
   // Before the first build, so an edit saved while it runs is seen.
-  let watcher = Watcher::new(config);
+  let mut watcher = Watcher::new(config);
 
   // After the socket, so a session problem shows before a long build.
   let last_good = target.with_file_name("last-good");
@@ -262,6 +262,9 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
       Err(problem) => return Err(format!("the config didn't build: {problem}")),
     }
   };
+  if let Ok(watcher) = &mut watcher {
+    watcher.built();
+  }
 
   let mut event_loop: EventLoop<'static, Supervisor> =
     EventLoop::try_new().map_err(|error| format!("can't make the event loop: {error}"))?;
@@ -601,6 +604,9 @@ impl Supervisor {
       drain_pipe(&mut pipe, &mut running.stdout);
     }
     let status = running.child.wait();
+    if let Some(watcher) = &mut self.watcher {
+      watcher.built();
+    }
     log(&format!(
       "the build took {:.1} s",
       running.started.elapsed().as_secs_f64()
@@ -1148,7 +1154,7 @@ impl Supervisor {
     let Some(watcher) = self.watcher.as_mut() else {
       return;
     };
-    if !watcher.changed() {
+    if !watcher.changed(self.initial_build.is_some()) {
       return;
     }
     if let Some(timer) = self.debounce_timer.take() {
@@ -1199,7 +1205,11 @@ impl Supervisor {
     // normal live edits stay out of `bins/` until `healthy` or the next `use`
     // so editing one theme never evicts other switched themes.
     let store_cache = !self.asking.is_empty();
-    match timed_build(&self.config, &self.target, store_cache) {
+    let result = timed_build(&self.config, &self.target, store_cache);
+    if let Some(watcher) = &mut self.watcher {
+      watcher.built();
+    }
+    match result {
       Err(problem) => {
         self.last_build_failed = true;
         log(&format!(
