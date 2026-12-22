@@ -1,32 +1,54 @@
 name: ci
 
+# Nothing the Rust jobs build or test reads these. docs/design.md isn't here:
+# a CLI test compares the config template with it. docs.yml checks every push.
 on:
   push:
     branches: [main]
+    paths-ignore: &docs
+      - "*.md"
+      - "LICENSE-*"
+      - .gitignore
+      - .github/ISSUE_TEMPLATE/**
+      - docs/build-search.mjs
+      - docs/crates/**
+      - docs/site/**
   pull_request:
+    paths-ignore: *docs
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops its older run. Runs on main all finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # Panics still name their file and line, and test builds take a third less.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # The drawing tests are the only ones held up by the CPU.
+  OPTIMIZE_RENDER: profile.dev.package.crabshell-render.opt-level=1
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - name: Check docs links and search index
-        run: |
-          node docs/build-search.mjs
-          git diff --exit-code -- docs/site/search.js
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # dbus-daemon and /usr/share/zoneinfo are for the clock's tests
-      - name: Install fontconfig, fonts, dbus and tzdata
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji dbus tzdata
-      - name: Install libpulse for audio, libxkbcommon for the keyboard, libpam for passwords and ffmpeg for Video tests
-        run: sudo apt-get install -y --no-install-recommends libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg
+      # dbus-daemon and /usr/share/zoneinfo are for the clock's tests,
+      # and ffmpeg for Video's.
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji
+            dbus tzdata libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg
       - uses: ./.github/actions/setup-fonts
       - name: Check dependency licenses and advisories against deny.toml
         run: |
@@ -35,7 +57,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p crabshell-render -p crabshell-wayland -p crabshell --all-targets --features gpu -- -D warnings
-      - run: cargo test --workspace
+      # Most of the services' and CLI's tests wait on timers and programs, so
+      # more run at once than there are CPUs.
+      - run: cargo test --workspace --config "$OPTIMIZE_RENDER" -- --test-threads=12
       - name: Find the latest stable release
         id: stable
         run: |
@@ -90,22 +114,22 @@ jobs:
 
   gpu:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Install build deps and Lavapipe software Vulkan
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji \
-            dbus tzdata libpulse-dev libxkbcommon-dev libpam0g-dev ffmpeg \
-            mesa-vulkan-drivers
+      # mesa-vulkan-drivers has Lavapipe, a Vulkan device on the CPU.
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            pkg-config libfontconfig1-dev fonts-dejavu-core fonts-noto-color-emoji
+            dbus tzdata libpulse-dev libxkbcommon-dev libpam0g-dev mesa-vulkan-drivers
       - uses: ./.github/actions/setup-fonts
       - name: Run GPU tests on Lavapipe
-        run: cargo test -p crabshell-render -p crabshell-wayland -p crabshell --features gpu -- --test-threads=1
+        run: cargo test -p crabshell-render -p crabshell-wayland -p crabshell --features gpu --config "$OPTIMIZE_RENDER" -- --test-threads=1
       - name: Find the latest stable release
         id: stable
         run: |
