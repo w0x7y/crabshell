@@ -127,7 +127,10 @@ fn build_with_cargo(config: &Path, target: &Path, store_as: Option<&str>) -> Res
     .stderr(Stdio::inherit())
     .output()
     .map_err(|error| format!("can't run cargo ({error}); is Rust installed?"))?;
-  finish(config, target, output.status, &output.stdout, store_as)
+  let (built, used) = finish(config, target, output.status, &output.stdout, store_as);
+  tidy::tidy(target, tidy::Kind::Build, &used);
+  tidy::warn_if_large(target);
+  built
 }
 
 /// Starts `cargo build` for `config` into `target` with its JSON messages
@@ -143,41 +146,35 @@ pub(crate) fn spawn(config: &Path, target: &Path) -> Result<std::process::Child,
 }
 
 /// Interprets a finished `cargo build` from its `status` and JSON `stdout`,
-/// prints any compiler diagnostics, tidies `target` on success, and stores
+/// prints any compiler diagnostics, and stores
 /// the built binary in the content-hashed cache when `store_as` gives the
 /// key its files had before the build and its `.d` dep-info verifies every
-/// input is hashed.
+/// input is hashed. Also returns the files a good build used, for the caller to
+/// tidy `target` with.
 pub(crate) fn finish(
   config: &Path,
   target: &Path,
   status: std::process::ExitStatus,
   stdout: &[u8],
   store_as: Option<&str>,
-) -> Result<Built, String> {
+) -> (Result<Built, String>, Vec<PathBuf>) {
   let report = read(&String::from_utf8_lossy(stdout));
   // Not `eprint!`, which panics when stderr is closed.
   let _ = std::io::Write::write_all(&mut std::io::stderr(), report.rendered.as_bytes());
   if !status.success() {
-    tidy::warn_if_large(target);
-    return Err(
-      report
-        .first_error
-        .unwrap_or_else(|| String::from("cargo failed; its message is above")),
-    );
+    let problem = report
+      .first_error
+      .unwrap_or_else(|| String::from("cargo failed; its message is above"));
+    return (Err(problem), Vec::new());
   }
   let mut built = match report.built {
     Ok(built) => built,
-    Err(error) => {
-      tidy::warn_if_large(target);
-      return Err(error);
-    }
+    Err(error) => return (Err(error), Vec::new()),
   };
-  tidy::tidy(target, tidy::Kind::Build, &report.used);
   if store_as.is_some() {
     built.key = cache::store(config, target, &built.program, &built.dep_files, store_as);
   }
-  tidy::warn_if_large(target);
-  Ok(built)
+  (Ok(built), report.used)
 }
 
 /// Builds the config in `dir` for `preview` or `measure`: the user's own

@@ -57,10 +57,57 @@ struct Keep {
 /// nothing until a build has said what it uses, so a check never takes
 /// the program `crabshell run` runs.
 pub(crate) fn tidy(target: &Path, kind: Kind, used: &[PathBuf]) {
-  let Some(profile) = profile_dir(target, used) else {
-    return;
+  if let Some((profile, lock)) = lock(target, used) {
+    tidy_locked(&profile, &lock, kind, used);
+  }
+}
+
+/// Runs [`tidy`] for a build and [`warn_if_large`] on a thread of their own,
+/// so the reload doesn't wait for gigabytes to be removed and counted. The
+/// lock is taken first: a build started meanwhile waits for it, rather than
+/// have its new files removed.
+pub(crate) fn tidy_behind(target: &Path, used: Vec<PathBuf>) {
+  let locked = lock(target, &used);
+  let target = target.to_owned();
+  let spawned = std::thread::Builder::new().spawn(move || {
+    if let Some((profile, lock)) = locked {
+      tidy_locked(&profile, &lock, Kind::Build, &used);
+    }
+    warn_if_large(&target);
+  });
+  if let Err(error) = spawned {
+    log(&format!("can't tidy the build cache: {error}"));
+  }
+}
+
+/// The profile directory `used` is in and cargo's own lock on it. `None`
+/// while another build or check holds that.
+fn lock(target: &Path, used: &[PathBuf]) -> Option<(PathBuf, File)> {
+  let profile = profile_dir(target, used)?;
+  let locked = || -> std::io::Result<Option<File>> {
+    let lock = File::options()
+      .read(true)
+      .write(true)
+      .create(true)
+      .truncate(false)
+      .open(profile.join(".cargo-lock"))?;
+    match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+      Ok(()) => Ok(Some(lock)),
+      Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+      Err(error) => Err(error.into()),
+    }
   };
-  match tidy_profile(&profile, kind, used) {
+  match locked() {
+    Ok(lock) => lock.map(|lock| (profile, lock)),
+    Err(error) => {
+      log(&format!("can't tidy {}: {error}", profile.display()));
+      None
+    }
+  }
+}
+
+fn tidy_locked(profile: &Path, _lock: &File, kind: Kind, used: &[PathBuf]) {
+  match tidy_profile(profile, kind, used) {
     Ok(0) => {}
     Ok(freed) => log(&format!(
       "removed {} MiB of builds nothing uses from {}",
@@ -143,18 +190,6 @@ fn profile_dir(target: &Path, used: &[PathBuf]) -> Option<PathBuf> {
 }
 
 fn tidy_profile(profile: &Path, kind: Kind, used: &[PathBuf]) -> std::io::Result<u64> {
-  // Cargo's own lock: held, another build or check is using the cache.
-  let lock = File::options()
-    .read(true)
-    .write(true)
-    .create(true)
-    .truncate(false)
-    .open(profile.join(".cargo-lock"))?;
-  match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
-    Ok(()) => {}
-    Err(rustix::io::Errno::WOULDBLOCK) => return Ok(0),
-    Err(error) => return Err(error.into()),
-  }
   let mine = keep_from(profile, used);
   if mine.hashes.is_empty() {
     return Ok(0);

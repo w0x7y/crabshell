@@ -30,7 +30,7 @@ use crate::build::{self, Built};
 use crate::cache;
 use crate::policy::{Binary, Exit, HEALTHY_AFTER, Next, Policy};
 use crate::watch::Watcher;
-use crate::{log, notify};
+use crate::{log, notify, tidy};
 
 /// The variable that names the control socket for the shell.
 const CONTROL: &str = "CRABSHELL_CONTROL";
@@ -615,7 +615,7 @@ impl Supervisor {
     // editing one theme never evicts other switched themes.
     let store = !self.asking.is_empty() || self.build.is_none();
     let key = running.key.filter(|_| store);
-    let result = match status {
+    let (result, used) = match status {
       Ok(status) => build::finish(
         &self.config,
         &self.target,
@@ -623,8 +623,12 @@ impl Supervisor {
         &running.stdout,
         key.as_deref(),
       ),
-      Err(error) => Err(format!("can't read how cargo ended: {error}")),
+      Err(error) => (
+        Err(format!("can't read how cargo ended: {error}")),
+        Vec::new(),
+      ),
     };
+    tidy::tidy_behind(&self.target, used);
     self.built(result, running.asked);
     if let Some(asked) = self.pending_rebuild.take() {
       self.rebuild(asked);

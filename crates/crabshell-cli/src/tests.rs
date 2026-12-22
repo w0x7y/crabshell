@@ -8,7 +8,7 @@ use super::ipc::{self, Ask};
 use super::notify::escape;
 use super::policy::{Binary, Exit, Next, Policy};
 use super::session::Compositor;
-use super::tidy::{Kind, forget_unused, hashed, tidy};
+use super::tidy::{Kind, forget_unused, hashed, tidy, tidy_behind};
 use super::watch::{Watcher, relevant};
 use super::{TEMPLATE_DEP, TEMPLATE_MANIFEST, Task, Template, parse, toml_string};
 
@@ -1142,6 +1142,18 @@ fn a_cache_another_cargo_holds_is_left_alone() {
   assert!(cache.has(&format!("deps/libserde-{OLD}.rlib")));
   drop(lock);
   tidy(&cache.0, Kind::Build, &used);
+  assert!(!cache.has(&format!("deps/libserde-{OLD}.rlib")));
+}
+
+#[test]
+fn a_build_started_after_tidying_behind_a_reload_waits_for_it() {
+  let cache = Cache::new("behind");
+  cache.make(&[&format!("deps/libserde-{OLD}.rlib"), ".cargo-lock"]);
+  let used = cache.used(&[&format!("deps/libserde-{NEW}.rlib")]);
+  tidy_behind(&cache.0, used);
+  // As the next cargo does.
+  let lock = std::fs::File::open(cache.profile().join(".cargo-lock")).expect("the lock");
+  rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).expect("locked");
   assert!(!cache.has(&format!("deps/libserde-{OLD}.rlib")));
 }
 
