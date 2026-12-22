@@ -59,6 +59,9 @@ mod clipboard;
 mod colors;
 mod control;
 mod desktop;
+#[cfg(any(test, fuzzing))]
+#[doc(hidden)]
+pub mod fuzz;
 mod greeter;
 mod hidden;
 mod icon_theme;
