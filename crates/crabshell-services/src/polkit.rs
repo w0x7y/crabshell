@@ -15,9 +15,7 @@ mod tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::future::poll_fn;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Once};
@@ -28,13 +26,12 @@ use calloop::timer::TimeoutAction;
 use calloop::{Interest, RegistrationToken};
 use crabshell_reactive::{ReadSignal, Signal};
 use crabshell_ui::Cx;
-use zbus::export::futures_core::Stream;
 use zbus::message::{Flags, Type as Kind};
-use zbus::{Connection, Message, MessageStream, OwnedVariant, Variant};
+use zbus::{Connection, Message, OwnedVariant, Variant};
 
 use self::helper::{Helper, Line, Secret};
 use crate::Shared;
-use crate::dbus::{CALL_TIMEOUT, bus_call, owner_changed, owner_rule, set_changed};
+use crate::dbus::{CALL_TIMEOUT, Messages, bus_call, owner_changed, owner_rule, set_changed};
 
 const AUTHORITY: &str = "org.freedesktop.PolicyKit1";
 const AUTHORITY_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
@@ -979,16 +976,17 @@ async fn run(service: Rc<Service>, address: zbus::Address, alone: bool) {
     }
   };
   // Made before polkit can call, so no call is missed.
-  let mut messages = MessageStream::from(&connection);
+  let mut messages = Messages::new(&service.shared, &connection);
   if let Err(error) = bus_call(&connection, "AddMatch", &owner_rule(AUTHORITY)).await {
     return tracing::warn!(%error, "can't follow polkit on the system bus, so no requests arrive");
   }
   if let Some(state) = service.state.borrow_mut().as_mut() {
     state.connection = Some(connection.clone());
   }
-  if alone {
-    register(&service, &connection).await;
-  } else {
+  // Beside the messages, since zbus stops reading at 64 unread ones and
+  // polkit's reply may be behind them.
+  let mut registering = alone.then(|| Box::pin(register(&service, &connection)));
+  if !alone {
     // polkit takes one agent per session, which the old shell of a
     // reload holds until it exits.
     let (weak, connection) = (Rc::downgrade(&service), connection.clone());
@@ -1004,7 +1002,7 @@ async fn run(service: Rc<Service>, address: zbus::Address, alone: bool) {
     });
   }
   loop {
-    let next = poll_fn(|cx| Pin::new(&mut messages).poll_next(cx)).await;
+    let next = messages.next_beside(&mut registering).await;
     if !service.alive() {
       return;
     }
@@ -1017,6 +1015,11 @@ async fn run(service: Rc<Service>, address: zbus::Address, alone: bool) {
         if let Some((name, owner)) = owner_changed(&message)
           && name == AUTHORITY
         {
+          if registering.is_some() {
+            // The reply says whether this owner is the one that took it.
+            messages.hold(message);
+            continue;
+          }
           // Ignore the activation signal for the daemon that already took
           // our registration; a second call would be refused and leave
           // `authority` empty.
@@ -1028,7 +1031,7 @@ async fn run(service: Rc<Service>, address: zbus::Address, alone: bool) {
           service.publish();
           if !owner.is_empty() && service.shared.alone.get() {
             tracing::info!("polkit started again; registering the agent with it");
-            register(&service, &connection).await;
+            registering = Some(Box::pin(register(&service, &connection)));
           }
         }
       }
