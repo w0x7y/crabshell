@@ -1113,7 +1113,7 @@ fn a_program_that_stops_reading_never_blocks_the_shell_and_later_gets_the_rest()
 }
 
 #[test]
-fn a_program_reading_into_a_regular_file_gets_everything() {
+fn a_program_reading_into_a_regular_file_gets_everything_and_a_full_disk_is_logged() {
   let text = long_text();
   let (fake, mut event_loop, cx) = dragged_out(&text);
   let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -1126,21 +1126,30 @@ fn a_program_reading_into_a_regular_file_gets_everything() {
   let written = std::fs::read(&path).expect("the file");
   let _ = std::fs::remove_file(&path);
   assert!(written == text.as_bytes());
+
+  // Every write to `/dev/full` fails, as on a full disk.
+  let full = std::fs::File::options().write(true).open("/dev/full");
+  let full = full.expect("/dev/full");
+  let logs = capture_logs(|| {
+    fake.run(move |state| state.read_started_into("UTF8_STRING", full));
+    run_for(&mut event_loop, Duration::from_millis(100));
+  });
+  assert!(logs.contains("No space left on device"), "{logs}");
   cx.owner().dispose();
 }
 
 #[test]
-fn past_16_unfinished_reads_the_oldest_is_dropped_and_finished_ones_dont_count() {
+fn past_64_unfinished_reads_the_oldest_is_dropped_and_finished_ones_dont_count() {
   let text = long_text();
   let (fake, mut event_loop, cx) = dragged_out(&text);
   let oldest = ask_started(&fake, "UTF8_STRING");
   let second = ask_started(&fake, "UTF8_STRING");
-  for _ in 0..16 {
+  for _ in 0..64 {
     let read = read_started(&fake, &mut event_loop, "UTF8_STRING");
     assert_eq!(read.len(), text.len());
   }
   let logs = capture_logs(|| {
-    let _stuck: Vec<_> = (0..15).map(|_| ask_started(&fake, "UTF8_STRING")).collect();
+    let _stuck: Vec<_> = (0..63).map(|_| ask_started(&fake, "UTF8_STRING")).collect();
     run_for(&mut event_loop, Duration::from_millis(100));
     let cut = read_all(&mut event_loop, oldest);
     assert!(cut.len() < text.len(), "the oldest was let go");

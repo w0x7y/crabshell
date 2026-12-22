@@ -55,8 +55,9 @@ const MAX_PASTE: usize = 1024 * 1024;
 const CHUNK: usize = 64 * 1024;
 
 /// The most reads by other programs kept waiting; past that the oldest
-/// is dropped, so programs that never finish can't pile up copies.
-const MAX_SENDS: usize = 16;
+/// is dropped, so programs that never finish can't pile up open files and
+/// old copies. Clipboard managers read every type at once, so it is high.
+const MAX_SENDS: usize = 64;
 
 /// The bytes this shell offers as the clipboard's, with the source
 /// offering them. Dropping it withdraws the offer.
@@ -327,6 +328,7 @@ impl Platform {
   /// the rest as the loop says there is room.
   pub(crate) fn send(&mut self, pipe: OwnedFd, bytes: Rc<[u8]>) {
     // Another program made it, and a blocking one would stop the shell.
+    // A program that passes its own terminal finds that non-blocking too.
     if let Err(error) = rustix::io::ioctl_fionbio(&pipe, true) {
       tracing::warn!(%error, "couldn't write to a clipboard reader");
       return;
@@ -340,8 +342,14 @@ impl Platform {
           Ok(count) => written += count,
           Err(error) if error.kind() == ErrorKind::Interrupted => {}
           Err(error) if error.kind() == ErrorKind::WouldBlock => return false,
-          // The reader went away, as `wl-paste | head` does.
-          Err(_) => return true,
+          Err(error) => {
+            // A reader may go away, as `wl-paste | head` does; a full disk
+            // cuts a file short.
+            if error.kind() != ErrorKind::BrokenPipe {
+              tracing::warn!(%error, "a clipboard reader didn't get everything");
+            }
+            return true;
+          }
         }
       }
       true
