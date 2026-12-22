@@ -170,6 +170,7 @@ jobs:
           if-no-files-found: ignore
 
   headless:
+    name: headless (${{ matrix.suite }})
     # Headless tests target Sway 1.12 / wlroots 0.20 (ext-workspace-v1,
     # ext-image-copy-capture-v1, xdg_popup.reposition); Ubuntu 24.04/26.04 ship
     # older Sway releases.
