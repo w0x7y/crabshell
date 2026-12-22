@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A rebuild no longer blocks `crabshell run`: while Cargo runs it restarts a shell that crashed, answers session locks and stops at once on Ctrl-C or SIGTERM. An edit or a `crabshell use` during a build waits for it to end. A binary built from files that were edited meanwhile is no longer stored in the binary cache under the edited files' key.
 - `crabshell use` compares its backup with the config a piece at a time instead of reading both into memory, and puts the old config back when moving the new one into place fails partway.
 - `crabshell run` now also rebuilds when `assets/`, `build.rs`, `Cargo.lock`, `.cargo/` or `rust-toolchain*` changes, not only `src/` and `Cargo.toml`. A `Cargo.lock` that the build itself writes doesn't count, and directories are watched up to 16 levels deep.
 - `crabshell run` now falls back to the last known-good build after three crashes in a row, however long each start took to crash. Crashes more than a minute after the new build's first start didn't count before. A build that has run healthy for 60 s starts its count again.

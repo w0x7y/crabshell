@@ -1400,8 +1400,13 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
   std::fs::write(&bin, "#!/bin/sh\necho ok\n").expect("bin");
   std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
 
+  let before = cache::lookup(&config, &target).expect_err("not built yet");
+  assert!(before.is_some(), "cacheable");
   // Missing `.d` file refuses to store.
-  assert_eq!(cache::store(&config, &target, &bin, &[], false), None);
+  assert_eq!(
+    cache::store(&config, &target, &bin, &[], before.as_deref()),
+    None
+  );
 
   // `.d` listing any unhashed file outside the config refuses to store.
   std::fs::write(
@@ -1414,7 +1419,10 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
     ),
   )
   .expect("bad dep");
-  assert_eq!(cache::store(&config, &target, &bin, &[], false), None);
+  assert_eq!(
+    cache::store(&config, &target, &bin, &[], before.as_deref()),
+    None
+  );
 
   // `.d` listing only hashed files (including non-ASCII assets) stores with mode 0o500.
   std::fs::write(
@@ -1427,8 +1435,13 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
     ),
   )
   .expect("good dep");
-  assert_eq!(cache::lookup(&config, &target), None);
-  let key = cache::store(&config, &target, &bin, &[], false).expect("stored");
+  // Built from files edited meanwhile, the program isn't theirs.
+  assert_eq!(
+    cache::store(&config, &target, &bin, &[], Some("an earlier key")),
+    None
+  );
+  assert_eq!(cache::lookup(&config, &target), Err(before.clone()));
+  let key = cache::store(&config, &target, &bin, &[], before.as_deref()).expect("stored");
   let hit = cache::lookup(&config, &target).expect("hit");
   assert_eq!(hit.key, key);
   assert_eq!(
@@ -1449,7 +1462,7 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
   std::fs::File::open(config.join("src/main.rs"))
     .and_then(|f| f.set_modified(future))
     .expect("bump mtime");
-  assert_eq!(cache::store(&config, &target, &bin, &[], true), None);
+  assert_eq!(cache::store(&config, &target, &bin, &[], None), None);
 
   // Orphaned dead-PID `.tmp-*` dir is removed and prune keeps the 2 newest entries.
   let stale_tmp = bins.join(".tmp-99999999-0");

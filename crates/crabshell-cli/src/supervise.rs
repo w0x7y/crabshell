@@ -97,11 +97,15 @@ struct Old {
   exit_when_unlocked: bool,
 }
 
-/// The first `cargo build`, running on the loop while `last-good` is
-/// already up so login doesn't wait for Cargo.
-struct InitialBuild {
+/// A `cargo build` running on the loop while a shell is up, so a crash, a
+/// lock or a signal meanwhile is handled at once.
+struct RunningBuild {
   child: Child,
   started: Instant,
+  /// The shell asked for the reload, through `cx.reload()`.
+  asked: bool,
+  /// The binary cache's key for the files as they were when it started.
+  key: Option<String>,
   stdout: Vec<u8>,
   pipe: Option<ChildStdout>,
   stdout_token: Option<RegistrationToken>,
@@ -141,13 +145,13 @@ struct Supervisor {
   shell: Option<(Child, Instant)>,
   /// Which binary `shell` is running.
   shell_binary: Binary,
-  /// The first build running while `last-good` is already up.
-  initial_build: Option<InitialBuild>,
-  /// An edit or `cx.reload()` arrived while `initial_build` was running;
-  /// `true` if the shell asked for a reload.
+  /// The build that runs now, if one does.
+  building: Option<RunningBuild>,
+  /// An edit or `cx.reload()` arrived while `building` ran; `true` if the
+  /// shell asked for a reload.
   pending_rebuild: Option<bool>,
   /// `crabshell use` clients that asked `report-build` while
-  /// `initial_build` was running, held until it ends.
+  /// `building` ran, held until it ends.
   waiting_to_report: Vec<UnixStream>,
   /// The running shell's end of the control socket, once it connects.
   control: Option<UnixStream>,
@@ -196,7 +200,7 @@ impl Drop for Supervisor {
   /// `run` is ending with the shell still up, as after a loop error: the
   /// shell goes too, rather than run on unsupervised.
   fn drop(&mut self) {
-    if let Some(mut build) = self.initial_build.take() {
+    if let Some(mut build) = self.building.take() {
       let _ = build.child.kill();
       let _ = build.child.wait();
     }
@@ -252,7 +256,10 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     log("last-good exists; starting it while the config builds");
     (None, None, Vec::new(), Binary::LastGood)
   } else {
-    match timed_build(config, target, true) {
+    let started = Instant::now();
+    let built = build::build(config, target, true);
+    log_build(started, built.as_ref().is_ok_and(|built| built.cached));
+    match built {
       Ok(built) => (
         Some(built.program),
         built.key,
@@ -330,6 +337,7 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     })
     .ok();
 
+  let build_uncached = build.is_some() && build_key.is_none();
   let mut supervisor = Supervisor {
     handle,
     scheduler,
@@ -337,7 +345,7 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     build,
     build_key,
     build_deps,
-    build_uncached: false,
+    build_uncached,
     last_build_failed: false,
     config: config.to_owned(),
     target: target.to_owned(),
@@ -347,7 +355,7 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     watcher,
     shell: None,
     shell_binary: binary,
-    initial_build: None,
+    building: None,
     pending_rebuild: None,
     waiting_to_report: Vec::new(),
     control: None,
@@ -371,7 +379,12 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
   };
   supervisor.start();
   if has_last_good {
-    supervisor.start_initial_build();
+    supervisor.build_now(false);
+  } else {
+    // A first build that wrote `Cargo.lock` had no key to store it under.
+    // An edit made meanwhile is seen first, and keeps it out.
+    supervisor.files_changed();
+    supervisor.cache_running_build(true);
   }
   loop {
     if let Some(result) = supervisor.result.take() {
@@ -469,29 +482,31 @@ impl Supervisor {
     self.shell_binary = self.policy.binary;
   }
 
-  /// Starts the first `cargo build` on the loop while `last-good` is
-  /// already running, or reuses a cached binary immediately when one matches.
-  fn start_initial_build(&mut self) {
+  /// Builds the config, for a shell that asked for the reload with
+  /// `asked`: from the binary cache at once when it matches, or with cargo
+  /// on the loop, which goes on in [`build_exited`](Self::build_exited).
+  fn build_now(&mut self, asked: bool) {
     let started = Instant::now();
-    if let Some(hit) = cache::lookup(&self.config, &self.target) {
-      log(&format!(
-        "the build took {:.1} s (from cache)",
-        started.elapsed().as_secs_f64()
-      ));
-      let same = matches_last_good(&hit.program, Some(&hit.key), &self.last_good);
-      self.build = Some(hit.program);
-      self.build_key = Some(hit.key);
-      self.build_deps.clear();
-      self.build_uncached = false;
-      if same {
-        log("the build matches last-good; the running shell stays");
-      } else {
-        self.policy.new_build();
-        self.reload();
+    let key = match cache::lookup(&self.config, &self.target) {
+      Ok(hit) => {
+        log_build(started, true);
+        return self.built(Ok(hit.into()), asked);
       }
-      self.flush_waiting_reports();
-      return;
+      Err(key) => key,
+    };
+    match self.spawn_build(started, asked, key) {
+      Ok(running) => self.building = Some(running),
+      Err(problem) => self.built(Err(problem), asked),
     }
+  }
+
+  /// Starts `cargo build` and watches its output and its exit.
+  fn spawn_build(
+    &mut self,
+    started: Instant,
+    asked: bool,
+    key: Option<String>,
+  ) -> Result<RunningBuild, String> {
     if let Err(error) = self.signals.as_source_mut().remove_signals(&STOP_SIGNALS) {
       log(&format!("can't unblock signals for cargo: {error}"));
     }
@@ -499,21 +514,7 @@ impl Supervisor {
     if let Err(error) = self.signals.as_source_mut().add_signals(&STOP_SIGNALS) {
       log(&format!("can't watch for signals again: {error}"));
     }
-    let mut child = match spawned {
-      Ok(child) => child,
-      Err(problem) => {
-        log(&format!(
-          "the config didn't build: {problem}; last-good stays"
-        ));
-        notify::send(
-          &self.handle,
-          &self.scheduler,
-          DIDNT_BUILD,
-          &format!("{problem}; the last config that worked runs instead"),
-        );
-        return;
-      }
-    };
+    let mut child = spawned?;
     let pipe = child.stdout.take().expect("spawn piped cargo stdout");
     let watched = rustix::io::ioctl_fionbio(&pipe, true)
       .map_err(|error| error.to_string())
@@ -528,7 +529,7 @@ impl Supervisor {
           .handle
           .insert_source(
             Generic::new(stdout_fd, Interest::READ, Mode::Level),
-            |_, _, supervisor| Ok(supervisor.read_initial_build_stdout()),
+            |_, _, supervisor| Ok(supervisor.read_build_stdout()),
           )
           .map_err(|error| error.error.to_string())?;
         let pidfd = rustix::process::pidfd_open(Pid::from_child(&child), PidfdFlags::empty())
@@ -539,7 +540,7 @@ impl Supervisor {
               .insert_source(
                 Generic::new(pidfd, Interest::READ, Mode::Level),
                 |_, _, supervisor| {
-                  supervisor.initial_build_exited();
+                  supervisor.build_exited();
                   Ok(PostAction::Remove)
                 },
               )
@@ -554,29 +555,27 @@ impl Supervisor {
         }
       });
     match watched {
-      Ok(stdout_token) => {
-        self.initial_build = Some(InitialBuild {
-          child,
-          started,
-          stdout: Vec::new(),
-          pipe: Some(pipe),
-          stdout_token: Some(stdout_token),
-        });
-      }
+      Ok(stdout_token) => Ok(RunningBuild {
+        child,
+        started,
+        asked,
+        key,
+        stdout: Vec::new(),
+        pipe: Some(pipe),
+        stdout_token: Some(stdout_token),
+      }),
       Err(error) => {
         let _ = child.kill();
         let _ = child.wait();
-        log(&format!(
-          "can't watch the first build ({error}); last-good stays"
-        ));
+        Err(format!("can't watch cargo: {error}"))
       }
     }
   }
 
-  /// Drains cargo's JSON messages as they arrive from the background
-  /// first build.
-  fn read_initial_build_stdout(&mut self) -> PostAction {
-    let Some(running) = self.initial_build.as_mut() else {
+  /// Drains cargo's JSON messages as they arrive from the running
+  /// build.
+  fn read_build_stdout(&mut self) -> PostAction {
+    let Some(running) = self.building.as_mut() else {
       return PostAction::Remove;
     };
     let Some(pipe) = running.pipe.as_mut() else {
@@ -591,10 +590,10 @@ impl Supervisor {
     PostAction::Continue
   }
 
-  /// The background first build ended: stays on `last-good` if it already
-  /// matches or if the build failed, otherwise swaps to the new build.
-  fn initial_build_exited(&mut self) {
-    let Some(mut running) = self.initial_build.take() else {
+  /// The running build ended: what it made is used, then whatever was
+  /// edited meanwhile is built.
+  fn build_exited(&mut self) {
+    let Some(mut running) = self.building.take() else {
       return;
     };
     if let Some(token) = running.stdout_token.take() {
@@ -607,60 +606,43 @@ impl Supervisor {
     if let Some(watcher) = &mut self.watcher {
       watcher.built();
     }
-    log(&format!(
-      "the build took {:.1} s",
-      running.started.elapsed().as_secs_f64()
-    ));
+    log_build(running.started, false);
     if self.stopping {
       return;
     }
+    // Only the first build and one for `crabshell use` go into `bins/` at
+    // once; a live edit's stays out until `healthy` or the next `use`, so
+    // editing one theme never evicts other switched themes.
+    let store = !self.asking.is_empty() || self.build.is_none();
+    let key = running.key.filter(|_| store);
     let result = match status {
-      Ok(status) => build::finish(&self.config, &self.target, status, &running.stdout, true),
+      Ok(status) => build::finish(
+        &self.config,
+        &self.target,
+        status,
+        &running.stdout,
+        key.as_deref(),
+      ),
       Err(error) => Err(format!("can't read how cargo ended: {error}")),
     };
+    self.built(result, running.asked);
     if let Some(asked) = self.pending_rebuild.take() {
       self.rebuild(asked);
-      self.flush_waiting_reports();
-      return;
     }
-    match result {
-      Err(problem) => {
-        log(&format!(
-          "the config didn't build: {problem}; last-good stays"
-        ));
-        notify::send(
-          &self.handle,
-          &self.scheduler,
-          DIDNT_BUILD,
-          &format!("{problem}; the last config that worked runs instead"),
-        );
-      }
-      Ok(built) if matches_last_good(&built.program, built.key.as_deref(), &self.last_good) => {
-        self.build = Some(built.program);
-        self.build_key = built.key;
-        self.build_deps = built.dep_files;
-        self.build_uncached = false;
-        log("the build matches last-good; the running shell stays");
-      }
-      Ok(built) => {
-        self.build = Some(built.program);
-        self.build_key = built.key;
-        self.build_deps = built.dep_files;
-        self.build_uncached = false;
-        self.policy.new_build();
-        self.reload();
+    if self.building.is_none() {
+      for stream in std::mem::take(&mut self.waiting_to_report) {
+        self.agree_to_report(stream);
       }
     }
-    self.flush_waiting_reports();
   }
 
-  /// Answers `crabshell use` clients that connected while the first build
-  /// was running, so they can switch files and hear the next build.
-  fn flush_waiting_reports(&mut self) {
-    for mut stream in self.waiting_to_report.drain(..) {
-      if stream.write_all(b"waiting\n").is_ok() {
-        self.asking.push(stream);
-      }
+  /// Tells `stream`, a `crabshell use`, that it will hear the next build's
+  /// outcome. It switches the files then, so an uncached running build is
+  /// saved into `bins/` first, and switching back later hits the cache.
+  fn agree_to_report(&mut self, mut stream: UnixStream) {
+    self.cache_running_build(false);
+    if stream.write_all(b"waiting\n").is_ok() {
+      self.asking.push(stream);
     }
   }
 
@@ -670,6 +652,8 @@ impl Supervisor {
   fn cache_running_build(&mut self, prune_now: bool) {
     if !self.build_uncached
       || self.last_build_failed
+      // Cargo may be writing the program right now.
+      || self.building.is_some()
       || self.debounce_timer.is_some()
       || self.shell_binary != Binary::Build
     {
@@ -679,7 +663,7 @@ impl Supervisor {
       return;
     };
     self.build_uncached = false;
-    if let Some(key) = cache::store(&self.config, &self.target, program, &self.build_deps, true) {
+    if let Some(key) = cache::store(&self.config, &self.target, program, &self.build_deps, None) {
       self.build_key = Some(key);
       if prune_now {
         cache::prune(&cache::bins_dir(&self.target), cache::max_entries());
@@ -1154,7 +1138,7 @@ impl Supervisor {
     let Some(watcher) = self.watcher.as_mut() else {
       return;
     };
-    if !watcher.changed(self.initial_build.is_some()) {
+    if !watcher.changed(self.building.is_some()) {
       return;
     }
     if let Some(timer) = self.debounce_timer.take() {
@@ -1184,14 +1168,12 @@ impl Supervisor {
   }
 
   /// Builds the edited config, or with `asked`, the config the shell asked
-  /// to reload. A failed build leaves the shell running and says why in a
-  /// notification; a new program replaces the shell, and so does the
-  /// same one when asked.
+  /// to reload, once the build that runs now has ended.
   fn rebuild(&mut self, asked: bool) {
     if self.stopping {
       return;
     }
-    if self.initial_build.is_some() {
+    if self.building.is_some() {
       self.pending_rebuild = Some(self.pending_rebuild.unwrap_or(false) || asked);
       return;
     }
@@ -1200,23 +1182,30 @@ impl Supervisor {
     } else {
       "the config changed; building it"
     });
+    self.build_now(asked);
+  }
+
+  /// A build ended as `result`. A failed one leaves the shell running and
+  /// says why in a notification; a new program replaces the shell, and so
+  /// does the same one when `asked`.
+  fn built(&mut self, result: Result<Built, String>, asked: bool) {
     let last_failed = std::mem::replace(&mut self.last_build_failed, false);
-    // Only write a newly built binary to `bins/` on `crabshell use` switches;
-    // normal live edits stay out of `bins/` until `healthy` or the next `use`
-    // so editing one theme never evicts other switched themes.
-    let store_cache = !self.asking.is_empty();
-    let result = timed_build(&self.config, &self.target, store_cache);
-    if let Some(watcher) = &mut self.watcher {
-      watcher.built();
-    }
     match result {
       Err(problem) => {
         self.last_build_failed = true;
-        log(&format!(
-          "the config didn't build: {problem}; the running shell stays"
-        ));
         report(&mut self.asking, &format!("failed\n{problem}\n"));
-        notify::send(&self.handle, &self.scheduler, DIDNT_BUILD, &problem);
+        let (stays, body) = if self.build.is_some() {
+          ("the running shell", problem.clone())
+        } else {
+          (
+            "last-good",
+            format!("{problem}; the last config that worked runs instead"),
+          )
+        };
+        log(&format!(
+          "the config didn't build: {problem}; {stays} stays"
+        ));
+        notify::send(&self.handle, &self.scheduler, DIDNT_BUILD, &body);
       }
       Ok(built)
         if (!last_failed
@@ -1231,7 +1220,7 @@ impl Supervisor {
         if from_last_good {
           self.build = Some(built.program);
           self.build_deps = built.dep_files;
-          self.build_uncached = !store_cache && !built.cached;
+          self.build_uncached = !built.cached && built.key.is_none();
         }
         if built.key.is_some() {
           self.build_key = built.key;
@@ -1244,16 +1233,20 @@ impl Supervisor {
           }
           self.reload();
         } else {
-          log("nothing in the build changed; the shell keeps running");
+          log(if from_last_good {
+            "the build matches last-good; the running shell stays"
+          } else {
+            "nothing in the build changed; the shell keeps running"
+          });
           report(&mut self.asking, "unchanged\n");
         }
       }
       Ok(built) => {
         self.starting_for.append(&mut self.asking);
+        self.build_uncached = !built.cached && built.key.is_none();
         self.build = Some(built.program);
         self.build_key = built.key;
         self.build_deps = built.dep_files;
-        self.build_uncached = !store_cache && !built.cached;
         self.policy.new_build();
         self.reload();
       }
@@ -1432,20 +1425,13 @@ impl Supervisor {
 
   /// `crabshell use` asked, on `stream`, for the next build's outcome. It
   /// is told at once that it will hear, as an older supervisor never says,
-  /// or once the background first build finishes. Before replying, any
-  /// uncached running build is saved into `bins/` while its files are still
-  /// on disk, so switching back later hits the cache.
+  /// or once the build that runs now ends.
   fn wants_report(&mut self, stream: std::io::Result<UnixStream>) {
     match stream {
-      Ok(stream) if self.initial_build.is_some() => {
+      Ok(stream) if self.building.is_some() => {
         self.waiting_to_report.push(stream);
       }
-      Ok(mut stream) => {
-        self.cache_running_build(false);
-        if stream.write_all(b"waiting\n").is_ok() {
-          self.asking.push(stream);
-        }
-      }
+      Ok(stream) => self.agree_to_report(stream),
       Err(error) => log(&format!("can't answer `crabshell use`: {error}")),
     }
   }
@@ -1453,7 +1439,7 @@ impl Supervisor {
   /// SIGINT or SIGTERM: ends the shells, then `run`.
   fn stop(&mut self) {
     self.stopping = true;
-    if let Some(build) = &self.initial_build {
+    if let Some(build) = &self.building {
       let _ =
         rustix::process::kill_process(Pid::from_child(&build.child), rustix::process::Signal::TERM);
     }
@@ -1698,20 +1684,13 @@ fn drain_pipe(pipe: &mut ChildStdout, out: &mut Vec<u8>) -> bool {
   }
 }
 
-/// Builds the config, and logs how long it took.
-fn timed_build(config: &Path, target: &Path, store_cache: bool) -> Result<Built, String> {
-  let started = Instant::now();
-  let built = build::build(config, target, store_cache);
-  let suffix = if built.as_ref().is_ok_and(|b| b.cached) {
-    " (from cache)"
-  } else {
-    ""
-  };
+/// Logs how long a build took.
+fn log_build(started: Instant, cached: bool) {
   log(&format!(
-    "the build took {:.1} s{suffix}",
-    started.elapsed().as_secs_f64()
+    "the build took {:.1} s{}",
+    started.elapsed().as_secs_f64(),
+    if cached { " (from cache)" } else { "" }
   ));
-  built
 }
 
 /// glibc tunables for the shell: fix the `mmap` threshold so large decoded

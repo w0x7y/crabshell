@@ -2519,6 +2519,71 @@ fn an_edit_during_the_background_first_build_rebuilds() {
   );
 }
 
+/// A running fake whose builds take 4 s more from now on, and one started
+/// by an edit.
+fn during_a_slow_rebuild(home: &Home) -> (common::Supervised, u32) {
+  home.fake_config("stay");
+  std::fs::write(
+    home.config().join("build.rs"),
+    "fn main() {\n  println!(\"cargo::rerun-if-changed=src/main.rs\");\n  \
+     if std::path::Path::new(\"slow-build\").exists() {\n    \
+     std::thread::sleep(std::time::Duration::from_secs(4));\n  }\n}\n",
+  )
+  .expect("a build script");
+  let supervised = home.supervise();
+  let first = home.wait_for_starts(1, Duration::from_secs(60))[0].1;
+  std::fs::write(home.config().join("slow-build"), "").expect("written");
+  home.edit(|code| code + "// one\n");
+  wait_in_log(
+    &supervised,
+    "the config changed; building it",
+    Duration::from_secs(10),
+  );
+  (supervised, first)
+}
+
+/// The supervisor stays awake to its shell and to signals while cargo runs.
+#[test]
+fn a_crash_and_a_stop_during_a_rebuild_dont_wait_for_it() {
+  let home = Home::new("crash-while-rebuilding");
+  let (supervised, first) = during_a_slow_rebuild(&home);
+  let killed = Command::new("kill")
+    .args(["-KILL", &first.to_string()])
+    .status();
+  assert!(killed.expect("kill runs").success());
+  let starts = home.wait_for_starts(2, Duration::from_secs(60));
+  assert_eq!(starts.len(), 2, "{starts:?}");
+  let built = "the build took";
+  assert_eq!(supervised.log().matches(built).count(), 1, "still building");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(2));
+  assert_eq!(code, Some(0), "{log}");
+  assert_eq!(log.matches(built).count(), 1, "stopped mid-build: {log}");
+}
+
+/// An edit saved, and a `crabshell use` that asks, while a rebuild runs both
+/// wait for it: the edit is built next, and the ask answered after that.
+#[test]
+fn an_edit_and_a_report_during_a_rebuild_wait_for_it() {
+  let home = Home::new("edit-while-rebuilding");
+  let (supervised, _) = during_a_slow_rebuild(&home);
+  home.edit(|code| code + "// two\n");
+  let waiting = ask_for_the_build(&home, &supervised);
+  let log = supervised.log();
+  assert_eq!(
+    log.matches("the config changed; building it").count(),
+    2,
+    "{log}"
+  );
+  assert_eq!(log.matches("the build took").count(), 3, "{log}");
+  std::fs::remove_file(home.config().join("slow-build")).expect("fast again");
+  home.edit(|code| code.replacen("fn main() {", "fn main() {\n  // three", 1));
+  assert_eq!(outcome(waiting), "reloaded\n");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
 /// `crabshell use` connecting while the background first build runs waits
 /// for it before switching files.
 #[test]
