@@ -80,11 +80,22 @@ pub(crate) fn tidy_behind(target: &Path, used: Vec<PathBuf>) {
   }
 }
 
+/// Cargo's lock on a profile directory. Unlocked by name: closing the file
+/// isn't enough while a program another thread is starting has a copy of it,
+/// which lasts until its exec.
+pub(crate) struct Lock(pub(crate) File);
+
+impl Drop for Lock {
+  fn drop(&mut self) {
+    let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
+  }
+}
+
 /// The profile directory `used` is in and cargo's own lock on it. `None`
 /// while another build or check holds that.
-fn lock(target: &Path, used: &[PathBuf]) -> Option<(PathBuf, File)> {
+pub(crate) fn lock(target: &Path, used: &[PathBuf]) -> Option<(PathBuf, Lock)> {
   let profile = profile_dir(target, used)?;
-  let locked = || -> std::io::Result<Option<File>> {
+  let locked = || -> std::io::Result<Option<Lock>> {
     let lock = File::options()
       .read(true)
       .write(true)
@@ -92,7 +103,7 @@ fn lock(target: &Path, used: &[PathBuf]) -> Option<(PathBuf, File)> {
       .truncate(false)
       .open(profile.join(".cargo-lock"))?;
     match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
-      Ok(()) => Ok(Some(lock)),
+      Ok(()) => Ok(Some(Lock(lock))),
       Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
       Err(error) => Err(error.into()),
     }

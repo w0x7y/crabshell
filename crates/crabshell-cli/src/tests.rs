@@ -345,6 +345,20 @@ fn editors_scratch_files_dont_count_as_edits() {
   }
 }
 
+/// Whether `watcher` sees a change within 5 s. A program another test is
+/// starting may hold a file just written open until its exec, and the event
+/// comes only once it is closed.
+fn sees_change(watcher: &mut Watcher) -> bool {
+  let deadline = Instant::now() + secs(5);
+  while Instant::now() < deadline {
+    if watcher.changed(false) {
+      return true;
+    }
+    std::thread::sleep(Duration::from_millis(2));
+  }
+  false
+}
+
 #[test]
 fn the_watcher_sees_every_file_a_build_reads() {
   let home = Root::new("watch-inputs");
@@ -373,9 +387,9 @@ fn the_watcher_sees_every_file_a_build_reads() {
     "src/bar.rs",
   ] {
     write(file);
-    assert!(watcher.changed(false), "{file}");
+    assert!(sees_change(&mut watcher), "{file}");
     write(file);
-    assert!(watcher.changed(false), "{file} again");
+    assert!(sees_change(&mut watcher), "{file} again");
   }
   // Replaced by a rename, as `sed -i` does, then written in place.
   write("../dotfiles/draft");
@@ -384,16 +398,16 @@ fn the_watcher_sees_every_file_a_build_reads() {
     home.0.join("dotfiles/Cargo.toml"),
   )
   .expect("replaced");
-  assert!(watcher.changed(false), "a link's target replaced");
+  assert!(sees_change(&mut watcher), "a link's target replaced");
   write("../dotfiles/Cargo.toml");
-  assert!(watcher.changed(false), "and written again");
+  assert!(sees_change(&mut watcher), "and written again");
   // Gone for a moment, and back by the end of the build that started.
   std::fs::remove_file(home.0.join("dotfiles/Cargo.toml")).expect("removed");
-  assert!(watcher.changed(false), "a link's target removed");
+  assert!(sees_change(&mut watcher), "a link's target removed");
   write("../dotfiles/Cargo.toml");
   watcher.built();
   write("../dotfiles/Cargo.toml");
-  assert!(watcher.changed(false), "watched again");
+  assert!(sees_change(&mut watcher), "watched again");
   write("notes.txt");
   write("target/debug/shell");
   write("src/.bar.rs.swp");
@@ -413,7 +427,7 @@ fn the_watcher_tells_cargos_lockfile_writes_from_edits() {
   watcher.built();
   assert!(!watcher.changed(false), "read once it ended");
   std::fs::write(&lock, "cargo update's").expect("written");
-  assert!(watcher.changed(false), "an edit");
+  assert!(sees_change(&mut watcher), "an edit");
 }
 
 #[test]
@@ -1206,9 +1220,23 @@ fn a_cache_another_cargo_holds_is_left_alone() {
   let used = cache.used(&[&format!("deps/libserde-{NEW}.rlib")]);
   tidy(&cache.0, Kind::Build, &used);
   assert!(cache.has(&format!("deps/libserde-{OLD}.rlib")));
-  drop(lock);
+  // Not just closed: see `tidy::Lock`.
+  rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock).expect("unlocked");
   tidy(&cache.0, Kind::Build, &used);
   assert!(!cache.has(&format!("deps/libserde-{OLD}.rlib")));
+}
+
+#[test]
+fn a_copy_of_the_tidy_lock_in_a_starting_program_doesnt_hold_it() {
+  let cache = Cache::new("lock-copy");
+  cache.make(&[&format!("deps/libserde-{NEW}.rlib")]);
+  let used = cache.used(&[&format!("deps/libserde-{NEW}.rlib")]);
+  let (_, lock) = super::tidy::lock(&cache.0, &used).expect("free");
+  // What a fork gets: another descriptor of the same open file.
+  let _copy = lock.0.try_clone().expect("a copy");
+  assert!(super::tidy::lock(&cache.0, &used).is_none(), "held");
+  drop(lock);
+  assert!(super::tidy::lock(&cache.0, &used).is_some(), "released");
 }
 
 #[test]
