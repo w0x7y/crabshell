@@ -25,6 +25,8 @@ mod dbus;
 mod desktop_entries;
 mod file;
 mod folder;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 mod greetd;
 mod http;
 mod hyprland;
@@ -828,6 +830,26 @@ impl Shared {
     } else {
       self.until_alone.borrow_mut().push(Box::new(start));
     }
+  }
+
+  /// Waits until the shell runs alone.
+  async fn alone(&self) {
+    let waker: Rc<Cell<Option<Waker>>> = Rc::default();
+    let woken = Rc::clone(&waker);
+    self.when_alone(move || {
+      if let Some(waker) = woken.take() {
+        waker.wake();
+      }
+    });
+    poll_fn(|cx| {
+      waker.set(Some(cx.waker().clone()));
+      if self.alone.get() {
+        Poll::Ready(())
+      } else {
+        Poll::Pending
+      }
+    })
+    .await;
   }
 
   /// The event loop, while it is still there.
