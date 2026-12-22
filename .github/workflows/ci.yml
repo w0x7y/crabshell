@@ -39,7 +39,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
+      # Only main's caches can be reused by every branch, and GitHub keeps 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # dbus-daemon and /usr/share/zoneinfo are for the clock's tests,
       # and ffmpeg for Video's.
       - uses: ./.github/actions/apt-install
@@ -76,6 +79,8 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/apt-install
         with:
           packages: pkg-config libfontconfig1-dev libpulse-dev libxkbcommon-dev libpam0g-dev
@@ -144,6 +149,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # mesa-vulkan-drivers has Lavapipe, a Vulkan device on the CPU.
       - uses: ./.github/actions/apt-install
         with:
@@ -239,6 +246,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           prefix-key: v0-arch-headless
           key: ${{ matrix.cache }}
       - uses: ./.github/actions/setup-fonts
