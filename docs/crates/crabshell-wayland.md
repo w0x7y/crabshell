@@ -25,7 +25,7 @@ Rules settled while building `crabshell-wayland` (Phase 2, step 3):
 - A configure side of 0 takes the requested size for that side. If both are 0, the configure is ignored and logged.
 - Each window has its own `SlotPool` with up to three buffers, and reuses the free buffer drawn most recently.
 - A failed draw or attach resets the window's damage history and asks for a redraw, so the next frame repaints whole.
-- <a id="output-lifecycle"></a>Windows are dropped by the output object they were shown on, then `Event::OutputRemoved` is sent. A window whose output isn't announced yet waits, and logs that once. While two outputs share a name, as when one is announced again before the old one's removal, a new panel or output capture takes the newest.
+- <a id="output-lifecycle"></a>Windows are dropped by the output object they were shown on, then `Event::OutputRemoved` is sent. A window whose output isn't announced yet waits, and logs that once. While two outputs share a name, as when one is announced again before the old one's removal, a new panel or output capture takes the newest, and a panel without a surface stays when the old one goes.
 - `Event::WindowClosed` is sent after the compositor's `closed`. A panic in the `on_event` listener is logged, and the listener is kept.
 - After a layout, the cursor shape is sent again for any pointer over that window if it changed. Without `wp_cursor_shape_v1`, the cursor is never set.
 - Buttons other than left, right and middle were ignored until Phase 15, and so was horizontal scroll. A whole scroll notch counts as 120. Since Phase 15 one scroll frame becomes one `Wheel`, and its `stop` drops a partial scroll step.

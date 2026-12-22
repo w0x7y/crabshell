@@ -98,9 +98,9 @@ impl Platform {
           // The compositor left the size to the window: take the new one.
           // Before the first configure, which reads it, nothing may draw.
           if resized
-            && surface.frames.pacing.configured()
+            && let Some(given) = surface.given
             && let Some((width, height)) =
-              surface.configure(unfitted(surface.given, &config), &asked(&config))
+              surface.configure(unfitted(given, &config), &asked(&config))
           {
             entry
               .window
@@ -289,7 +289,7 @@ impl WindowHandler for Platform {
     let Some(surface) = entry.surface.as_mut() else {
       return;
     };
-    surface.given = given;
+    surface.given = Some(given);
     match surface.configure(unfitted(given, &config), &asked(&config)) {
       Some((width, height)) => entry
         .window

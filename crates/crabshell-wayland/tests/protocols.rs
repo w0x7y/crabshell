@@ -2827,6 +2827,31 @@ fn a_floating_window_resized_before_its_first_configure_attaches_no_buffer() {
 }
 
 #[test]
+fn a_floating_window_recovers_from_a_first_configure_it_cant_draw() {
+  let (fake, mut event_loop) = connect(Globals::default());
+  let has = |line: &str| fake.log().iter().any(|logged| logged == line);
+  let cx = Cx::new(Runtime::current().new_owner());
+  let width = cx.signal(20_000_u32);
+  let floating = crabshell_ui::FloatingWindow::new().width(move || width.get());
+  event_loop
+    .platform()
+    .add_window(Window::floating(&cx, floating));
+  wait(&mut event_loop, "the toplevel", |_| has("toplevel created"));
+  fake.run(|state| state.configure_toplevels());
+  let ticket = event_loop.platform().sync();
+  wait(&mut event_loop, "the configure", |event_loop| {
+    event_loop.platform().synced(ticket)
+  });
+
+  // The compositor has its answer and sends no other configure.
+  width.set(320);
+  wait(&mut event_loop, "the resized window", |_| {
+    has("toplevel buffer")
+  });
+  cx.owner().dispose();
+}
+
+#[test]
 fn a_panel_and_a_capture_take_the_newest_output_of_a_name() {
   let (fake, mut event_loop) = connect(Globals {
     capture_toplevels: true,
@@ -2846,6 +2871,8 @@ fn a_panel_and_a_capture_take_the_newest_output_of_a_name() {
     event_loop.platform().outputs().count() == 2
   });
   let new = event_loop.platform().add_window(panel());
+  let hidden = PanelWindow::new(&Output::new("FAKE-1")).visible(false);
+  let hidden = event_loop.platform().add_window(Window::new(&cx, hidden));
   let _capture = cx.capture(crabshell_ui::CaptureSource::Output("FAKE-1".into()));
   frames(&mut event_loop, new, 1);
   wait(&mut event_loop, "the capture", |_| {
@@ -2862,5 +2889,6 @@ fn a_panel_and_a_capture_take_the_newest_output_of_a_name() {
   });
   assert!(event_loop.platform().window_info(old).is_none());
   assert!(event_loop.platform().window_info(new).is_some());
+  assert!(event_loop.platform().window_info(hidden).is_some());
   cx.owner().dispose();
 }

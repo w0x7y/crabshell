@@ -227,12 +227,10 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   handle.create_global::<State, WlShm, ()>(1, ());
   handle.create_global::<State, XdgWmBase, ()>(1, ());
   handle.create_global::<State, ZwlrLayerShellV1, ()>(4, ());
-  let first_output =
-    handle.create_global::<State, WlOutput, (i32, bool, &'static str)>(4, (scale, false, "FAKE-1"));
+  let first_output = handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, false));
   state.output_globals.push(first_output);
   if state.globals.late_output {
-    let late = handle
-      .create_global::<State, WlOutput, (i32, bool, &'static str)>(4, (scale, true, "FAKE-2"));
+    let late = handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, true));
     state.output_globals.push(late);
   }
   if state.globals.session_lock {
@@ -523,8 +521,7 @@ impl State {
   pub fn reannounce_output(&mut self) {
     let scale = self.globals.scale.max(1);
     let handle = self.display.as_ref().expect("display handle");
-    let id = handle
-      .create_global::<State, WlOutput, (i32, bool, &'static str)>(4, (scale, false, "FAKE-1"));
+    let id = handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, false));
     self.output_globals.push(id);
   }
 
@@ -796,14 +793,14 @@ impl Dispatch<WlShmPool, ()> for State {
   }
 }
 
-/// An output's scale, whether it is described a turn later, and its name.
-impl GlobalDispatch<WlOutput, (i32, bool, &'static str)> for State {
+/// An output's scale, and whether it is `FAKE-2`, described a turn later.
+impl GlobalDispatch<WlOutput, (i32, bool)> for State {
   fn bind(
     state: &mut State,
     _: &DisplayHandle,
     _: &Client,
     resource: New<WlOutput>,
-    &(scale, late, name): &(i32, bool, &'static str),
+    &(scale, late): &(i32, bool),
     init: &mut DataInit<'_, State>,
   ) {
     let index = state.next_output_id;
@@ -812,7 +809,7 @@ impl GlobalDispatch<WlOutput, (i32, bool, &'static str)> for State {
     if late {
       state.late.push(output);
     } else {
-      describe(&output, scale, name);
+      describe(&output, scale, "FAKE-1");
       state.outputs.push(output);
     }
   }
