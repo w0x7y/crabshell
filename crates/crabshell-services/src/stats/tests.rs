@@ -1121,6 +1121,48 @@ fn system_stats_pausing_mid_read_keeps_sampler_for_resume_and_stops_worker() {
 }
 
 #[test]
+fn rapid_hide_and_show_mid_read_drops_stale_sample_and_resamples_at_once() {
+  let dir = TempDir::new();
+  let mut shell = Harness::new(slow(&dir, Duration::from_millis(200)));
+  let (scope, _window, shown) = panel_scope(&shell.cx);
+  // Long period so only the immediate resample after the in-flight read can
+  // deliver the updated reading within the wait.
+  let stats = scope.system_stats(Duration::from_secs(60));
+  let seen: Rc<RefCell<Vec<u64>>> = Rc::default();
+  let seen_in = Rc::clone(&seen);
+  scope.effect(move || {
+    let mem = stats.get().memory_total;
+    if mem != 0 {
+      seen_in.borrow_mut().push(mem);
+    }
+  });
+  Runtime::current().flush();
+
+  // Start read #1 (2 kB), then rapidly hide and show before it returns.
+  shown.set(true);
+  Runtime::current().flush();
+  run(&mut shell, 40);
+  assert_eq!(requests(&shell), 1);
+
+  shown.set(false);
+  Runtime::current().flush();
+  write(&dir.path().join("proc"), "meminfo", "MemTotal: 6 kB\n");
+  shown.set(true);
+  Runtime::current().flush();
+
+  shell.wait_until("fresh post-resume sample arrived", || {
+    stats.get_untracked().memory_total == 6144
+  });
+  Runtime::current().flush();
+  assert_eq!(
+    *seen.borrow(),
+    [6144],
+    "pre-hide 2 kB read must not be published after hide/show"
+  );
+  assert_eq!(requests(&shell), 2);
+}
+
+#[test]
 fn gpu_stats_pauses_nvidia_smi_while_off_screen_and_resumes_when_shown() {
   let dir = TempDir::new();
   nvidia_card(&dir);
@@ -1221,7 +1263,7 @@ fn nvidia_smi_is_reaped_when_it_exits_on_its_own() {
 }
 
 #[test]
-fn stop_programs_stops_and_reaps_nvidia_smi() {
+fn stop_programs_stops_nvidia_smi() {
   let dir = TempDir::new();
   nvidia_card(&dir);
   let line = "00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, 7, 1234, 12288, 45";
@@ -1239,12 +1281,14 @@ fn stop_programs_stops_and_reaps_nvidia_smi() {
     .parse()
     .unwrap();
   assert!(Path::new(&format!("/proc/{pid}")).exists());
+  // `stop_programs` sends SIGTERM to the process group and schedules async
+  // pidfd reaping (during actual shell exit the loop ends right after SIGTERM).
   crate::stop_programs(&shell.cx);
   let deadline = Instant::now() + Duration::from_secs(5);
   while Path::new(&format!("/proc/{pid}")).exists() {
     assert!(
       Instant::now() < deadline,
-      "stop_programs did not kill and reap nvidia-smi"
+      "stop_programs did not stop nvidia-smi"
     );
     run(&mut shell, 20);
   }
