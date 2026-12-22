@@ -51,7 +51,8 @@ pub(crate) fn send(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Bytes on their way to a non-blocking socket or pipe. Each is zeroed
-/// once written or dropped, since some are passwords.
+/// once written or dropped, since some are passwords. Only a buffer that
+/// had to grow leaves a copy, so a password goes through [`Outbox::push`].
 #[derive(Default)]
 pub(crate) struct Outbox {
   bytes: Vec<u8>,

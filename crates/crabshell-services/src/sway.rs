@@ -570,7 +570,7 @@ impl Service {
       // A failed first connect isn't retried unless Sway is only busy:
       // SWAYSOCK is stale, or another compositor runs, and retries would
       // wake the shell.
-      self.connect(true);
+      self.connect();
     }
     workspaces.read_only()
   }
@@ -696,13 +696,22 @@ impl Service {
   }
 
   /// Connects again for only the events still wanted, since Sway has no
-  /// way to unsubscribe. The lists stay until the new ones arrive.
+  /// way to unsubscribe. The lists stay until the new ones arrive. While
+  /// Sway is too busy to take the new connection, the old one stays and
+  /// its next message tries again.
   fn resubscribe(self: &Rc<Self>) {
+    let Some(socket) = &self.shared.config.sway else {
+      return;
+    };
+    let opened = open(&socket.path);
+    if matches!(&opened, Err(error) if error.kind() == ErrorKind::WouldBlock) {
+      return;
+    }
     if let Some(state) = self.state.borrow_mut().as_mut() {
       self.drop_connection(state);
     }
     // `disconnect` says why if this fails.
-    if !self.connect(false)
+    if !self.connect_over(opened, false)
       && let Some(state) = self.state.borrow_mut().as_mut()
     {
       self.disconnect(state, &"Sway took no new connection");
@@ -710,13 +719,20 @@ impl Service {
   }
 
   /// Connects and asks for the list and its changes. `false` if Sway
-  /// isn't there, logged when `log` unless a drop already was.
-  fn connect(self: &Rc<Self>, log: bool) -> bool {
+  /// isn't there, logged unless a drop already was.
+  fn connect(self: &Rc<Self>) -> bool {
+    let socket = self.shared.config.sway.as_ref();
+    socket.is_some_and(|socket| self.connect_over(open(&socket.path), true))
+  }
+
+  /// [`connect`](Self::connect) over what `open` gave, silent about an
+  /// error unless `log`.
+  fn connect_over(self: &Rc<Self>, opened: std::io::Result<UnixStream>, log: bool) -> bool {
     let (Some(socket), Some(event_loop)) = (&self.shared.config.sway, self.shared.event_loop())
     else {
       return false;
     };
-    let opened = open(&socket.path).and_then(|stream| {
+    let opened = opened.and_then(|stream| {
       let fd = stream.as_fd().try_clone_to_owned()?;
       Ok((stream, fd))
     });
@@ -786,7 +802,7 @@ impl Service {
     event_loop.insert_timer(
       Instant::now() + retry,
       Box::new(move || {
-        if !service.alive() || service.connect(true) {
+        if !service.alive() || service.connect() {
           TimeoutAction::Drop
         } else {
           TimeoutAction::ToDuration(retry)

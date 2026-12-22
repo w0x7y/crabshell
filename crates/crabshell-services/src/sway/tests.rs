@@ -18,7 +18,7 @@ use crabshell_reactive::Runtime;
 use crabshell_ui::Cx;
 
 use super::ipc::{self, GET_WORKSPACES, RUN_COMMAND, SUBSCRIBE, WORKSPACE_EVENT};
-use super::{Service, Socket, Sway, Workspace};
+use super::{Service, Socket, Sway, SwayEventKind, Workspace};
 use crate::testing::{listen_with_room_for_one, without_waiting};
 use crate::{Config, ServicesExt};
 
@@ -626,6 +626,36 @@ fn a_busy_sway_never_holds_up_the_shell_and_is_tried_again() {
     assert_eq!(shell.run_for(RETRY * 3), 1);
   });
   assert_eq!(logs.matches("can't connect to Sway").count(), 1, "{logs}");
+}
+
+#[test]
+fn a_busy_sway_keeps_the_old_connection_until_it_takes_a_new_one() {
+  let mut fake = FakeSway::new();
+  fake.close();
+  fake.listener = Some(listen_with_room_for_one(&fake.socket().path));
+  let (mut shell, mut peer) = Harness::connect(&fake);
+  let workspaces = shell.cx.sway().workspaces();
+  let child = shell.cx.child();
+  child.sway().on_event(&[SwayEventKind::Mode], |_| {});
+  assert_eq!(peer.read(), (SUBSCRIBE, r#"["mode"]"#.to_owned()));
+  peer.send(SUBSCRIBE, r#"{"success":true}"#);
+  shell.turn();
+  child.owner().dispose();
+
+  // An event nothing wants now asks for a new connection.
+  let mode = SwayEventKind::Mode.wire().0;
+  let other = UnixStream::connect(fake.socket().path).expect("another program");
+  peer.send(mode, "{}");
+  without_waiting(|| shell.turn());
+  assert_eq!(workspaces.get_untracked(), one().1);
+  peer.read_nothing();
+
+  drop((fake.accept(), other));
+  peer.send(mode, "{}");
+  shell.turn();
+  peer.read_end();
+  fake.accept().read_opening();
+  assert_eq!(workspaces.get_untracked(), one().1);
 }
 
 #[test]
