@@ -59,12 +59,13 @@ impl Watcher {
       lock: None,
     };
     watcher.built();
-    watcher.watch_inputs();
     Ok(watcher)
   }
 
-  /// A build ended: `Cargo.lock` is as it left it, which isn't an edit.
+  /// A build ended: `Cargo.lock` is as it left it, which isn't an edit. An
+  /// input whose link had no target for a moment is watched again.
   pub(crate) fn built(&mut self) {
+    self.watch_inputs();
     self.lock = file_stamp(&self.config.join("Cargo.lock"));
   }
 
@@ -81,6 +82,7 @@ impl Watcher {
   pub(crate) fn changed(&mut self, building: bool) -> bool {
     let mut buffer = [0_u8; 4096];
     let mut changed = false;
+    let lock = self.config.join("Cargo.lock");
     let mut rescan = false;
     let mut new_dirs = Vec::new();
     let mut gone = Vec::new();
@@ -104,7 +106,14 @@ impl Watcher {
           continue;
         }
         if event.mask.contains(EventMask::IGNORED) {
-          self.dirs.remove(&event.wd);
+          // The file behind a link was replaced, as `git checkout` does: the
+          // watch went with the old one.
+          if let Some(path) = self.dirs.remove(&event.wd)
+            && path.symlink_metadata().is_ok()
+          {
+            changed |= path != lock || (!building && file_stamp(&lock) != self.lock);
+            new_dirs.push(path);
+          }
           continue;
         }
         let name = event.name.unwrap_or_default();
@@ -122,7 +131,6 @@ impl Watcher {
         } else {
           continue;
         };
-        let lock = self.config.join("Cargo.lock");
         changed |= if path == lock {
           !building && file_stamp(&lock) != self.lock
         } else {

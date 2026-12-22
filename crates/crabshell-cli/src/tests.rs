@@ -355,6 +355,23 @@ fn the_watcher_sees_every_file_a_build_reads() {
     write(file);
     assert!(watcher.changed(false), "{file} again");
   }
+  // Replaced by a rename, as `sed -i` does, then written in place.
+  write("../dotfiles/draft");
+  std::fs::rename(
+    home.0.join("dotfiles/draft"),
+    home.0.join("dotfiles/Cargo.toml"),
+  )
+  .expect("replaced");
+  assert!(watcher.changed(false), "a link's target replaced");
+  write("../dotfiles/Cargo.toml");
+  assert!(watcher.changed(false), "and written again");
+  // Gone for a moment, and back by the end of the build that started.
+  std::fs::remove_file(home.0.join("dotfiles/Cargo.toml")).expect("removed");
+  assert!(watcher.changed(false), "a link's target removed");
+  write("../dotfiles/Cargo.toml");
+  watcher.built();
+  write("../dotfiles/Cargo.toml");
+  assert!(watcher.changed(false), "watched again");
   write("notes.txt");
   write("target/debug/shell");
   write("src/.bar.rs.swp");
