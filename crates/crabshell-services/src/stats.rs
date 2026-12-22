@@ -22,9 +22,9 @@ use std::time::{Duration, Instant};
 
 use calloop::timer::TimeoutAction;
 use calloop::{Interest, RegistrationToken};
-use crabshell_reactive::{ReadSignal, Signal};
+use crabshell_reactive::{ReadSignal, Signal, untrack};
 use crabshell_ui::Cx;
-use rustix::process::{Pid, Signal as Kill, kill_process_group};
+use rustix::process::{Pid, PidfdFlags, Signal as Kill, kill_process_group, pidfd_open};
 
 use crate::Shared;
 use crate::file::{FileError, FileErrorKind, open_file, set};
@@ -168,8 +168,12 @@ pub(crate) struct Service {
 
 struct Live {
   stats: Target,
+  period: Duration,
+  active: bool,
   /// `None` while the worker reads with it.
   sampler: Option<Sampler>,
+  /// In the event loop only while `active`.
+  timer: Option<RegistrationToken>,
 }
 
 /// Where a sampler's reads go.
@@ -216,27 +220,50 @@ impl Service {
   /// Hands sampler `id` to the worker, starting it if none runs. A
   /// sampler still reading is skipped, not queued.
   fn request(self: &Rc<Self>, id: u64) -> bool {
-    let taken = self
-      .live
-      .borrow_mut()
-      .get_mut(&id)
-      .and_then(|live| live.sampler.take());
-    let Some(sampler) = taken else {
-      return true;
+    let mut sampler = {
+      let mut live_map = self.live.borrow_mut();
+      let Some(live) = live_map.get_mut(&id).filter(|live| live.active) else {
+        return false;
+      };
+      let Some(sampler) = live.sampler.take() else {
+        return true;
+      };
+      sampler
     };
+    if sampler.gpus {
+      sampler.nvidia = self
+        .nvidia
+        .borrow()
+        .as_ref()
+        .map(|nvidia| Arc::clone(&nvidia.smi));
+    }
     #[cfg(test)]
     self.requests.set(self.requests.get() + 1);
     if self.worker.borrow().is_none() {
       let Some(worker) = self.start() else {
+        if let Some(live) = self.live.borrow_mut().get_mut(&id) {
+          live.sampler = Some(sampler);
+        }
         return false;
       };
       self.worker.replace(Some(worker));
     }
-    self
-      .worker
-      .borrow()
-      .as_ref()
-      .is_some_and(|worker| worker.requests.send((id, sampler)).is_ok())
+    let worker = self.worker.borrow();
+    let Some(worker) = worker.as_ref() else {
+      if let Some(live) = self.live.borrow_mut().get_mut(&id) {
+        live.sampler = Some(sampler);
+      }
+      return false;
+    };
+    match worker.requests.send((id, sampler)) {
+      Ok(()) => true,
+      Err(err) => {
+        if let Some(live) = self.live.borrow_mut().get_mut(&id) {
+          live.sampler = Some(err.0.1);
+        }
+        false
+      }
+    }
   }
 
   /// The worker, answering on a channel in the loop. `None`, logged, if
@@ -277,14 +304,22 @@ impl Service {
     }
   }
 
-  fn answered(&self, id: u64, sampler: Sampler, sample: Sample) {
+  fn answered(&self, id: u64, mut sampler: Sampler, sample: Sample) {
     let target = {
       let mut live = self.live.borrow_mut();
       let Some(live) = live.get_mut(&id) else {
         return;
       };
+      let active = live.active;
+      if !active {
+        sampler.nvidia = None;
+      }
       live.sampler = Some(sampler);
-      live.stats
+      active.then_some(live.stats)
+    };
+    let Some(target) = target else {
+      self.maybe_stop_resources();
+      return;
     };
     match (target, sample) {
       (Target::System(signal), Sample::System(stats)) => set(signal, stats),
@@ -304,6 +339,7 @@ impl Service {
     if !config.proc.join("driver/nvidia/gpus").is_dir() {
       return None;
     }
+    let event_loop = self.shared.event_loop()?;
     let mut command = Command::new(&config.nvidia_smi);
     command.args([
       NVIDIA_QUERY,
@@ -334,6 +370,7 @@ impl Service {
         return None;
       }
     };
+    let pidfd = pidfd_open(Pid::from_child(&child), PidfdFlags::NONBLOCK);
     let weak = Rc::downgrade(self);
     let first = out.as_fd().try_clone_to_owned().ok().and_then(|fd| {
       let ready = Box::new(move || {
@@ -341,10 +378,16 @@ impl Service {
           service.first_nvidia_line();
         }
       });
-      self
-        .shared
-        .event_loop()?
-        .insert_fd(fd, Interest::READ, ready)
+      event_loop.insert_fd(fd, Interest::READ, ready)
+    });
+    let weak = Rc::downgrade(self);
+    let exit = pidfd.ok().and_then(|fd| {
+      let ended = Box::new(move || {
+        if let Some(service) = weak.upgrade() {
+          service.nvidia_exited();
+        }
+      });
+      event_loop.insert_fd(fd, Interest::READ, ended)
     });
     let smi = Arc::new(Mutex::new(NvidiaSmi {
       out,
@@ -352,12 +395,41 @@ impl Service {
       gpus: HashMap::new(),
     }));
     let nvidia = Nvidia {
-      child,
+      child: Some(child),
       smi: Arc::clone(&smi),
       first,
+      exit,
     };
     self.nvidia.replace(Some(nvidia));
     Some(smi)
+  }
+
+  /// Reaps `nvidia-smi` as soon as it exits on its own so it never stays a
+  /// zombie while GPU stats live.
+  fn nvidia_exited(&self) {
+    let tokens = {
+      let mut slot = self.nvidia.borrow_mut();
+      let Some(nvidia) = slot.as_mut() else {
+        return;
+      };
+      match nvidia.child.as_mut().map(Child::try_wait) {
+        Some(Ok(Some(status))) => {
+          tracing::debug!(%status, "nvidia-smi ended");
+          nvidia.child = None;
+        }
+        Some(Ok(None)) | None => return,
+        Some(Err(error)) => {
+          tracing::warn!(%error, "couldn't reap nvidia-smi");
+          nvidia.child = None;
+        }
+      }
+      [nvidia.exit.take(), nvidia.first.take()]
+    };
+    if let Some(event_loop) = self.shared.event_loop() {
+      for token in tokens.into_iter().flatten() {
+        event_loop.remove(token);
+      }
+    }
   }
 
   /// Samples the GPUs as soon as `nvidia-smi` prints its first line, not a
@@ -375,7 +447,7 @@ impl Service {
       .live
       .borrow()
       .iter()
-      .filter(|(_, live)| matches!(live.stats, Target::Gpus(_)))
+      .filter(|(_, live)| live.active && matches!(live.stats, Target::Gpus(_)))
       .map(|(id, _)| *id)
       .collect();
     for id in gpus {
@@ -383,14 +455,110 @@ impl Service {
     }
   }
 
-  /// Ends `nvidia-smi`, and its process group, once no GPU stats live.
+  /// Ends `nvidia-smi`, and its process group, once no active GPU stats live.
   fn stop_nvidia(&self) {
-    if let Some(Nvidia { child, first, .. }) = self.nvidia.take() {
-      if let (Some(first), Some(event_loop)) = (first, self.shared.event_loop()) {
-        event_loop.remove(first);
+    if let Some(Nvidia {
+      child, first, exit, ..
+    }) = self.nvidia.take()
+    {
+      if let Some(event_loop) = self.shared.event_loop() {
+        for token in [first, exit].into_iter().flatten() {
+          event_loop.remove(token);
+        }
       }
-      let _ = kill_process_group(Pid::from_child(&child), Kill::TERM);
-      spawn::reap(&self.shared, child, String::from("nvidia-smi"));
+      if let Some(child) = child {
+        let _ = kill_process_group(Pid::from_child(&child), Kill::TERM);
+        spawn::reap(&self.shared, child, String::from("nvidia-smi"));
+      }
+    }
+  }
+
+  /// Pauses or resumes sampler `id` as its scope moves off or onto the screen.
+  fn set_active(self: &Rc<Self>, id: u64, active: bool) {
+    let (period, is_gpu, old_timer) = {
+      let mut live_map = self.live.borrow_mut();
+      let Some(live) = live_map.get_mut(&id) else {
+        return;
+      };
+      if live.active == active {
+        return;
+      }
+      live.active = active;
+      let old_timer = if !active {
+        if let Some(sampler) = live.sampler.as_mut() {
+          sampler.nvidia = None;
+        }
+        live.timer.take()
+      } else {
+        None
+      };
+      (
+        live.period,
+        matches!(live.stats, Target::Gpus(_)),
+        old_timer,
+      )
+    };
+
+    if active {
+      if is_gpu {
+        let _ = self.nvidia(period);
+      }
+      if !self.request(id) {
+        if let Some(live) = self.live.borrow_mut().get_mut(&id) {
+          live.active = false;
+        }
+        self.maybe_stop_resources();
+        return;
+      }
+      let Some(event_loop) = self.shared.event_loop() else {
+        return;
+      };
+      let weak = Rc::downgrade(self);
+      let tick = Box::new(move || {
+        let Some(service) = weak.upgrade() else {
+          return TimeoutAction::Drop;
+        };
+        if service.request(id) {
+          TimeoutAction::ToDuration(period)
+        } else {
+          TimeoutAction::Drop
+        }
+      });
+      let timer = event_loop.insert_timer(Instant::now() + period, tick);
+      if let Some(live) = self.live.borrow_mut().get_mut(&id)
+        && live.active
+      {
+        live.timer = timer;
+      } else if let Some(timer) = timer {
+        event_loop.remove(timer);
+      }
+    } else {
+      if let (Some(timer), Some(event_loop)) = (old_timer, self.shared.event_loop()) {
+        event_loop.remove(timer);
+      }
+      self.maybe_stop_resources();
+    }
+  }
+
+  /// Stops `nvidia-smi` when no GPU sampler is active, and stops the worker
+  /// thread once no sampler is active or waiting on an in-flight read.
+  fn maybe_stop_resources(&self) {
+    let (any_active_gpu, stop_worker) = {
+      let live = self.live.borrow();
+      let any_active_gpu = live
+        .values()
+        .any(|live| live.active && matches!(live.stats, Target::Gpus(_)));
+      let stop_worker = live.is_empty()
+        || live
+          .values()
+          .all(|live| !live.active && live.sampler.is_some());
+      (any_active_gpu, stop_worker)
+    };
+    if !any_active_gpu {
+      self.stop_nvidia();
+    }
+    if stop_worker {
+      self.stop();
     }
   }
 
@@ -409,6 +577,15 @@ impl Service {
   }
 }
 
+/// Stops `nvidia-smi`, called before the shell exits since
+/// `std::process::exit` skips the drops that would stop it.
+pub(crate) fn stop_all(cx: &Cx) {
+  let Some(service) = cx.service::<Service>() else {
+    return;
+  };
+  service.stop_nvidia();
+}
+
 /// `cx.system_stats(period)`.
 pub(crate) fn system_stats(cx: &Cx, period: Duration) -> ReadSignal<SystemStats> {
   let stats = cx.signal(SystemStats::default());
@@ -423,7 +600,8 @@ pub(crate) fn gpu_stats(cx: &Cx, period: Duration) -> ReadSignal<Vec<GpuStats>> 
   gpus.read_only()
 }
 
-/// Samples for `target` at once and every `period` while `cx` lives.
+/// Samples for `target` at once and every `period` while `cx` lives and is on
+/// the screen.
 fn sample_every(cx: &Cx, period: Duration, target: Target) {
   let Some(service) = cx.service::<Service>() else {
     static LOGGED: Once = Once::new();
@@ -432,18 +610,15 @@ fn sample_every(cx: &Cx, period: Duration, target: Target) {
     });
     return;
   };
-  let Some(event_loop) = service.shared.event_loop() else {
+  if service.shared.event_loop().is_none() {
     return;
-  };
+  }
   let id = service.next.get();
   service.next.set(id + 1);
   let config = &service.shared.config;
   let period = period.clamp(MIN_PERIOD, MAX_PERIOD);
   let mut sampler = Sampler::new(&config.proc, &config.sys, &config.root);
   sampler.gpus = matches!(target, Target::Gpus(_));
-  if sampler.gpus {
-    sampler.nvidia = service.nvidia(period);
-  }
   #[cfg(test)]
   {
     sampler.delay = config.stats_delay;
@@ -451,26 +626,26 @@ fn sample_every(cx: &Cx, period: Duration, target: Target) {
   }
   let live = Live {
     stats: target,
+    period,
+    active: false,
     sampler: Some(sampler),
+    timer: None,
   };
   service.live.borrow_mut().insert(id, live);
-  if !service.request(id) {
-    service.live.borrow_mut().remove(&id);
-    return;
-  }
-  let weak = Rc::downgrade(&service);
-  let tick = Box::new(move || {
-    let Some(service) = weak.upgrade() else {
-      return TimeoutAction::Drop;
-    };
-    if service.request(id) {
-      TimeoutAction::ToDuration(period)
-    } else {
-      TimeoutAction::Drop
-    }
+  cx.owner().signal(Unschedule {
+    service: Rc::clone(&service),
+    id,
   });
-  let timer = event_loop.insert_timer(Instant::now() + period, tick);
-  cx.owner().signal(Unschedule { service, id, timer });
+  let on_screen = cx.on_screen();
+  let weak = Rc::downgrade(&service);
+  let follow = move || {
+    let on = on_screen.get();
+    if let Some(service) = weak.upgrade() {
+      service.set_active(id, on);
+    }
+  };
+  untrack(follow.clone());
+  cx.effect(follow);
 }
 
 /// Reads a sample. A bug in the reading gives an empty one, logged once,
@@ -488,33 +663,25 @@ fn sample_caught(sampler: &mut Sampler) -> Sample {
   })
 }
 
-/// Takes a call's timer out of the loop when its context goes, and the
-/// worker with the last one.
+/// Takes a call's timer out of the loop when its context goes, and stops
+/// `nvidia-smi` or the worker with the last active one.
 struct Unschedule {
   service: Rc<Service>,
   id: u64,
-  timer: Option<RegistrationToken>,
 }
 
 impl Drop for Unschedule {
   fn drop(&mut self) {
-    if let (Some(timer), Some(event_loop)) = (self.timer, self.service.shared.event_loop()) {
+    let timer = self
+      .service
+      .live
+      .borrow_mut()
+      .remove(&self.id)
+      .and_then(|live| live.timer);
+    if let (Some(timer), Some(event_loop)) = (timer, self.service.shared.event_loop()) {
       event_loop.remove(timer);
     }
-    let (empty, gpus) = {
-      let mut live = self.service.live.borrow_mut();
-      live.remove(&self.id);
-      let gpus = live
-        .values()
-        .any(|live| matches!(live.stats, Target::Gpus(_)));
-      (live.is_empty(), gpus)
-    };
-    if !gpus {
-      self.service.stop_nvidia();
-    }
-    if empty {
-      self.service.stop();
-    }
+    self.service.maybe_stop_resources();
   }
 }
 
@@ -1262,10 +1429,12 @@ const MAX_NVIDIA_PENDING: usize = 64 * 1024;
 
 /// The shell's one `nvidia-smi`, which `-lms` keeps printing.
 struct Nvidia {
-  child: Child,
+  child: Option<Child>,
   smi: Arc<Mutex<NvidiaSmi>>,
   /// Watches for its first line until it comes.
   first: Option<RegistrationToken>,
+  /// Watches for its exit so it is reaped at once if it dies on its own.
+  exit: Option<RegistrationToken>,
 }
 
 /// `nvidia-smi`'s output, which GPU samplers read on the stats' thread.
