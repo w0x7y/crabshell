@@ -49,6 +49,7 @@ mod system_info;
 #[cfg(test)]
 mod testing;
 mod tray;
+mod unix;
 mod video;
 mod watch;
 mod weather;
@@ -306,8 +307,9 @@ pub trait ServicesExt {
   ///
   /// The lists are empty while Sway isn't there. When `SWAYSOCK` is unset
   /// or the first connect fails, they stay empty and the service never
-  /// wakes the shell. When a working connection closes, they are empty
-  /// until a reconnect, tried every 2 s, works. While connected, it wakes
+  /// wakes the shell. When a working connection closes, or Sway is too busy
+  /// to take the first one, they are empty until a reconnect, tried every
+  /// 2 s, works. While connected, it wakes
   /// the shell only for a workspace event, an output event once a config
   /// asked for the outputs, and the kinds of event a handler asked for.
   fn sway(&self) -> Sway;
@@ -826,6 +828,26 @@ impl Shared {
     } else {
       self.until_alone.borrow_mut().push(Box::new(start));
     }
+  }
+
+  /// Waits until the shell runs alone.
+  async fn alone(&self) {
+    let waker: Rc<Cell<Option<Waker>>> = Rc::default();
+    let woken = Rc::clone(&waker);
+    self.when_alone(move || {
+      if let Some(waker) = woken.take() {
+        waker.wake();
+      }
+    });
+    poll_fn(|cx| {
+      waker.set(Some(cx.waker().clone()));
+      if self.alone.get() {
+        Poll::Ready(())
+      } else {
+        Poll::Pending
+      }
+    })
+    .await;
   }
 
   /// The event loop, while it is still there.
