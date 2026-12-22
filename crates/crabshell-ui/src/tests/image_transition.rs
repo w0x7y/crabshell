@@ -452,3 +452,36 @@ fn a_failed_source_clears_decoding_and_ends_a_parked_transition() {
   assert_eq!(window.take_damage(), vec![rect], "repainted once");
   assert!(!animating());
 }
+
+#[test]
+fn a_replaced_or_dropped_delayed_transition_clears_its_timer_immediately() {
+  let mut h = Harness::new();
+  let source = h.cx.signal(path("a.png"));
+  let image =
+    Image::new(move || source.get()).transition(ImageTransition::crossfade(LINEAR.delay(200)));
+  let window = h.window(h.panel().child(Row::new().child(image)), 100.0, 64.0);
+  source.set(path("b.png"));
+  h.frame(&window);
+  let start = Instant::now();
+  assert!(!advance_animations(start), "parks in ASLEEP during delay");
+  assert!(crate::next_timer().is_some(), "delay timer armed");
+
+  // Going back to the old source cancels the sleeping delay immediately.
+  source.set(path("a.png"));
+  h.frame(&window);
+  assert!(!animating());
+  assert_eq!(crate::next_timer(), None, "stale delay timer cleared");
+
+  // Dropping the window while a delayed transition sleeps clears it too.
+  source.set(path("c.png"));
+  h.frame(&window);
+  assert!(!advance_animations(start + Duration::from_millis(10)));
+  assert!(crate::next_timer().is_some());
+  drop(window);
+  assert!(!animating());
+  assert_eq!(
+    crate::next_timer(),
+    None,
+    "dropped image clears delay timer"
+  );
+}

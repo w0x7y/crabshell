@@ -1058,8 +1058,8 @@ pub(crate) fn start(label: Rc<str>, busy: Option<Busy>, step: Tick) {
 }
 
 /// Starts `step` with an optional `(generation, id)` tag so [`cancel_play`]
-/// can remove it from the clock immediately.
-fn start_tagged(
+/// or [`sweep_cancelled`] can remove it from the clock immediately.
+pub(crate) fn start_tagged(
   label: Rc<str>,
   busy: Option<Busy>,
   play: Option<(Rc<Cell<u64>>, u64)>,
@@ -1068,20 +1068,26 @@ fn start_tagged(
   RUNNING.with(|running| running.borrow_mut().push((label, busy, play, step)));
 }
 
-/// Bumps `generation` and immediately drops any running or sleeping steps
-/// tagged with it, so pausing or stopping an animation leaves `animating()`
-/// false right away with no extra frame wakeup.
-fn cancel_play(generation: &Rc<Cell<u64>>) -> u64 {
-  let next = generation.get().wrapping_add(1);
-  generation.set(next);
-  let dropped: Vec<Running> = RUNNING.with(|running| {
-    let mut running = running.borrow_mut();
-    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *running)
-      .into_iter()
-      .partition(|(_, _, play, _)| play.as_ref().is_some_and(|(cell, id)| cell.get() != *id));
-    *running = kept;
-    gone
-  });
+/// Immediately drops any running or sleeping steps whose play tag no longer
+/// matches, so pausing, replacing, or stopping an animation leaves
+/// `animating()` and `next_timer()` quiet right away with no extra wakeup.
+pub(crate) fn sweep_cancelled() {
+  let dropped: Vec<Running> = RUNNING
+    .try_with(|running| {
+      let mut running = running.borrow_mut();
+      if !running
+        .iter()
+        .any(|(_, _, play, _)| play.as_ref().is_some_and(|(cell, id)| cell.get() != *id))
+      {
+        return Vec::new();
+      }
+      let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *running)
+        .into_iter()
+        .partition(|(_, _, play, _)| play.as_ref().is_some_and(|(cell, id)| cell.get() != *id));
+      *running = kept;
+      gone
+    })
+    .unwrap_or_default();
   for (label, busy, _, step) in dropped {
     drop(busy);
     drop_isolated(&label, step);
@@ -1089,8 +1095,17 @@ fn cancel_play(generation: &Rc<Cell<u64>>) -> u64 {
   sweep_asleep();
   sweep_watches();
   if !is_animating() {
-    LAST_TICK.with(|last| last.set(None));
+    let _ = LAST_TICK.try_with(|last| last.set(None));
   }
+}
+
+/// Bumps `generation` and immediately drops any running or sleeping steps
+/// tagged with it, so pausing or stopping an animation leaves `animating()`
+/// false right away with no extra frame wakeup.
+fn cancel_play(generation: &Rc<Cell<u64>>) -> u64 {
+  let next = generation.get().wrapping_add(1);
+  generation.set(next);
+  sweep_cancelled();
   next
 }
 
@@ -1148,17 +1163,22 @@ pub(crate) fn rest(
 /// Frees the sleeping steps whose owner is gone or whose play was
 /// replaced, dropping them with the table released.
 fn sweep_asleep() {
-  if !ASLEEP.with(|asleep| asleep.borrow().iter().any(|sleeper| sleeper.nap.stale())) {
+  let stale = ASLEEP
+    .try_with(|asleep| asleep.borrow().iter().any(|sleeper| sleeper.nap.stale()))
+    .unwrap_or(false);
+  if !stale {
     return;
   }
-  let gone = ASLEEP.with(|asleep| {
-    let mut asleep = asleep.borrow_mut();
-    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *asleep)
-      .into_iter()
-      .partition(|sleeper| sleeper.nap.stale());
-    *asleep = kept;
-    gone
-  });
+  let gone = ASLEEP
+    .try_with(|asleep| {
+      let mut asleep = asleep.borrow_mut();
+      let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *asleep)
+        .into_iter()
+        .partition(|sleeper| sleeper.nap.stale());
+      *asleep = kept;
+      gone
+    })
+    .unwrap_or_default();
   for Sleeper {
     running: (label, busy, _, step),
     ..
@@ -1172,22 +1192,27 @@ fn sweep_asleep() {
 /// Drops watches whose exit owner has already been disposed, releasing the
 /// table borrow before dropping them.
 fn sweep_watches() {
-  if !WATCHES.with(|watches| {
-    watches
-      .borrow()
-      .iter()
-      .any(|watch| watch.owner.is_disposed())
-  }) {
+  let disposed = WATCHES
+    .try_with(|watches| {
+      watches
+        .borrow()
+        .iter()
+        .any(|watch| watch.owner.is_disposed())
+    })
+    .unwrap_or(false);
+  if !disposed {
     return;
   }
-  let gone: Vec<Watch> = WATCHES.with(|watches| {
-    let mut watches = watches.borrow_mut();
-    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *watches)
-      .into_iter()
-      .partition(|watch| watch.owner.is_disposed());
-    *watches = kept;
-    gone
-  });
+  let gone: Vec<Watch> = WATCHES
+    .try_with(|watches| {
+      let mut watches = watches.borrow_mut();
+      let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *watches)
+        .into_iter()
+        .partition(|watch| watch.owner.is_disposed());
+      *watches = kept;
+      gone
+    })
+    .unwrap_or_default();
   drop(gone);
 }
 
@@ -1264,18 +1289,22 @@ fn judge_watches() {
 /// parked animation (`running > 0`) stays quiet until that animation wakes
 /// or finishes.
 fn is_animating() -> bool {
-  RUNNING.with(|running| !running.borrow().is_empty())
-    || WATCHES.with(|watches| {
-      watches
-        .borrow()
-        .iter()
-        .any(|watch| !watch.owner.is_disposed() && watch.activity.running.get() == 0)
-    })
+  RUNNING
+    .try_with(|running| !running.borrow().is_empty())
+    .unwrap_or(false)
+    || WATCHES
+      .try_with(|watches| {
+        watches
+          .borrow()
+          .iter()
+          .any(|watch| !watch.owner.is_disposed() && watch.activity.running.get() == 0)
+      })
+      .unwrap_or(false)
 }
 
 /// Restores `LAST_TICK` to `started` when a replacement animation starts
 /// immediately after `cancel_play` emptied the clock in the same turn.
-fn preserve_last_tick(started: Option<Instant>) {
+pub(crate) fn preserve_last_tick(started: Option<Instant>) {
   if let Some(tick) = started {
     LAST_TICK.with(|last| {
       if last.get().is_none() {

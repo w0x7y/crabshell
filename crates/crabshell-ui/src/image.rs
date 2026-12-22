@@ -9,7 +9,7 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use crabshell_reactive::{Signal, untrack};
+use crabshell_reactive::{Owner, Signal, untrack};
 
 use crate::animation::{self, Busy, Transition};
 use crate::tree::{Change, ImageNode, NodeId, NodeKind, Tree, borrow, replace};
@@ -203,6 +203,8 @@ struct ParkedTransition {
   image_id: u64,
   tree: Weak<RefCell<Tree>>,
   node: NodeId,
+  owner: Owner,
+  play: Rc<Cell<u64>>,
   generation: u64,
   transition: Transition,
   label: Rc<str>,
@@ -259,56 +261,35 @@ fn source_decoding(id: u64, source: Option<&IconSource>) -> bool {
   })
 }
 
+/// Removes and returns the parked transition for image `id`, if any.
+fn take_parked(id: u64) -> Option<ParkedTransition> {
+  PARKED
+    .try_with(|list| {
+      let mut list = list.borrow_mut();
+      let index = list.iter().position(|entry| entry.image_id == id)?;
+      Some(list.swap_remove(index))
+    })
+    .ok()
+    .flatten()
+}
+
 /// Parks `parked` off the animation clock, replacing any older parked
 /// transition for the same image.
 fn park_transition(parked: ParkedTransition) {
-  let replaced = PARKED.with(|list| {
-    let mut list = list.borrow_mut();
-    let (gone, mut kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *list)
-      .into_iter()
-      .partition(|entry| entry.image_id == parked.image_id);
-    kept.push(parked);
-    *list = kept;
-    gone
-  });
+  let replaced = take_parked(parked.image_id);
+  PARKED.with(|list| list.borrow_mut().push(parked));
   drop(replaced);
 }
 
 /// Drops any parked transition for image `id` without resuming it.
 fn drop_parked(id: u64) {
-  let gone = PARKED
-    .try_with(|list| {
-      let mut list = list.borrow_mut();
-      if !list.iter().any(|entry| entry.image_id == id) {
-        return Vec::new();
-      }
-      let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *list)
-        .into_iter()
-        .partition(|entry| entry.image_id == id);
-      *list = kept;
-      gone
-    })
-    .unwrap_or_default();
-  drop(gone);
+  drop(take_parked(id));
 }
 
 /// Moves any parked transition for image `id` back onto the animation
 /// clock, starting fresh at its next tick.
 fn wake_parked(id: u64) {
-  let woken = PARKED
-    .try_with(|list| {
-      let mut list = list.borrow_mut();
-      if !list.iter().any(|entry| entry.image_id == id) {
-        return Vec::new();
-      }
-      let (woken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *list)
-        .into_iter()
-        .partition(|entry| entry.image_id == id);
-      *list = kept;
-      woken
-    })
-    .unwrap_or_default();
-  for parked in woken {
+  if let Some(parked) = take_parked(id) {
     run_image_transition(parked, None);
   }
 }
@@ -365,6 +346,10 @@ impl Drop for ImageNode {
     let _ = FAILED.try_with(|failed| failed.borrow_mut().retain(|(id, _)| *id != self.id));
     let _ = DECODING.try_with(|decoding| decoding.borrow_mut().retain(|(at, _)| *at != self.id));
     drop_parked(self.id);
+    if let Some(play) = self.play.take() {
+      play.set(play.get().wrapping_add(1));
+      animation::sweep_cancelled();
+    }
     let _ = WATCHED.try_with(|watched| watched.borrow_mut().retain(|(id, ..)| *id != self.id));
     let _ = PRELOADING.try_with(|preloading| preloading.borrow_mut().remove(&self.id));
   }
@@ -383,7 +368,7 @@ impl ImageNode {
       playing: true,
       transition: ImageTransition::None,
       leaving: None,
-      transitions: 0,
+      play: None,
       preload: false,
     }
   }
@@ -517,6 +502,8 @@ impl Tree {
       watch(image.id, signal);
     }
     self.bind(id, props.source, "image", |tree, id, value| {
+      let started_at = animation::start_time();
+      let mut cancelled = false;
       let mut started = None;
       // A new picture of the same size only needs a repaint.
       tree.update(id, |node| {
@@ -533,6 +520,10 @@ impl Tree {
             .borrow_mut()
             .retain(|(at, path)| !(*at == image.id && path != &value));
         });
+        if let Some(play) = &image.play {
+          play.set(play.get().wrapping_add(1));
+          cancelled = true;
+        }
         watch_source(image.id, &value);
         let old = image.source.replace(value);
         ask_to_preload(image);
@@ -549,18 +540,23 @@ impl Tree {
         // what it shows needs no transition.
         let old = old.filter(|old| image.source.as_ref() != Some(old));
         if let (Some(old), Some(transition), true) = (old, transition, drawn) {
-          image.transitions += 1;
+          let play = Rc::clone(image.play.get_or_insert_with(|| Rc::new(Cell::new(0))));
+          let generation = play.get();
           image.leaving = Some(Leaving {
             source: old,
             t: 0.0,
-            generation: image.transitions,
+            generation,
           });
-          started = Some((image.id, image.transitions, transition));
+          started = Some((image.id, play, generation, transition));
         }
         Change::Paint
       });
-      if let Some((image_id, generation, transition)) = started {
-        tree.start_image_transition(id, image_id, generation, transition);
+      if cancelled {
+        animation::sweep_cancelled();
+      }
+      if let Some((image_id, play, generation, transition)) = started {
+        animation::preserve_last_tick(started_at);
+        tree.start_image_transition(id, image_id, play, generation, transition, started_at);
       }
     });
     // A preload image's new size is a new picture to load.
@@ -667,25 +663,30 @@ impl Tree {
     &self,
     node: NodeId,
     image_id: u64,
+    play: Rc<Cell<u64>>,
     generation: u64,
     transition: Transition,
+    started: Option<Instant>,
   ) {
-    let label = self.node(node).map_or_else(
-      || Rc::from("an image transition"),
-      |node| format!("{}.transition", node.path).into(),
-    );
-    let busy = self.node(node).and_then(|node| node.cx.busy());
+    let Some(image_node) = self.node(node) else {
+      return;
+    };
+    let label: Rc<str> = format!("{}.transition", image_node.path).into();
+    let owner = image_node.cx.owner();
+    let busy = image_node.cx.busy();
     run_image_transition(
       ParkedTransition {
         image_id,
         tree: self.this.clone(),
         node,
+        owner,
+        play,
         generation,
         transition,
         label,
         busy,
       },
-      animation::start_time(),
+      started,
     );
   }
 
@@ -737,16 +738,23 @@ fn run_image_transition(parked: ParkedTransition, mut started: Option<Instant>) 
     image_id,
     tree,
     node: id,
+    owner,
+    play,
     generation,
     transition,
     label,
     busy,
   } = parked;
   let step_label = Rc::clone(&label);
-  animation::start(
+  let tag = (Rc::clone(&play), generation);
+  animation::start_tagged(
     label,
     busy,
+    Some(tag),
     Box::new(move |now| {
+      if play.get() != generation || owner.is_disposed() {
+        return false;
+      }
       let Some(tree_rc) = tree.upgrade() else {
         return false;
       };
@@ -772,6 +780,8 @@ fn run_image_transition(parked: ParkedTransition, mut started: Option<Instant>) 
           image_id,
           tree: Rc::downgrade(&tree_rc),
           node: id,
+          owner,
+          play: Rc::clone(&play),
           generation,
           transition,
           label: Rc::clone(&step_label),
@@ -784,7 +794,6 @@ fn run_image_transition(parked: ParkedTransition, mut started: Option<Instant>) 
       let (t, mut ended) = transition.progress(begun, now);
       let mut mine = false;
       tree.update_image(id, |image| {
-        let failed = source_failed(image.id, image.source.as_ref());
         let Some(leaving) = image
           .leaving
           .as_mut()
@@ -792,6 +801,7 @@ fn run_image_transition(parked: ParkedTransition, mut started: Option<Instant>) 
         else {
           return Change::None;
         };
+        let failed = source_failed(image.id, image.source.as_ref());
         mine = true;
         ended |= failed;
         if ended {
@@ -805,7 +815,12 @@ fn run_image_transition(parked: ParkedTransition, mut started: Option<Instant>) 
         Change::Paint
       });
       if mine && !ended {
-        animation::rest(transition.rest_until(begun, now), now, None, None);
+        animation::rest(
+          transition.rest_until(begun, now),
+          now,
+          Some(owner),
+          Some((Rc::clone(&play), generation)),
+        );
       }
       mine && !ended
     }),
