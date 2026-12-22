@@ -80,18 +80,15 @@ pub(crate) fn send(mut stream: &UnixStream, line: &str) {
 
 /// Reads commands from `stream` on the loop and hands each to
 /// `on_command`. Anything else is logged and skipped. When the supervisor
-/// hangs up or the socket errors, reports [`Command::Alone`] so a shell
-/// started beside an old one doesn't stay waiting forever. Returns `false`
-/// if the socket couldn't be registered on the loop.
+/// hangs up or the connected socket errors, reports [`Command::Alone`] so
+/// a shell started beside an old one doesn't stay waiting forever.
 pub(crate) fn listen<D: 'static>(
   handle: &LoopHandle<'static, D>,
   stream: UnixStream,
   mut on_command: impl FnMut(Command) + 'static,
-) -> bool {
+) {
   if let Err(error) = stream.set_nonblocking(true) {
-    tracing::warn!(%error, "can't listen to the supervisor; the shell runs on alone");
-    on_command(Command::Alone);
-    return false;
+    return tracing::warn!(%error, "can't listen to the supervisor");
   }
   let mut line = Vec::new();
   let source = Generic::new(stream, Interest::READ, Mode::Level);
@@ -136,11 +133,6 @@ pub(crate) fn listen<D: 'static>(
     }
   });
   if let Err(error) = inserted {
-    tracing::warn!(
-      error = %error.error,
-      "can't listen to the supervisor; the shell runs on alone"
-    );
-    return false;
+    tracing::warn!(error = %error.error, "can't listen to the supervisor");
   }
-  true
 }

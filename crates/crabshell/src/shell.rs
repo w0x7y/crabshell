@@ -140,8 +140,6 @@ pub fn run(root: impl FnOnce(&Cx)) -> ! {
   shell.started = started;
   if let Some(stream) = control::connect() {
     shell.follow_supervisor(stream, file);
-  } else if beside && let Some(service) = shell.cx.service::<Service>() {
-    service.go_alone(&shell.cx);
   }
   shell.follow_signals();
   shell.accessibility = true;
@@ -486,7 +484,7 @@ impl Shell {
         tracing::error!(path = %file.display(), %error, "can't save the cx.session_state values");
       }
     };
-    let listening = control::listen(&self.event_loop.handle(), stream, move |command| {
+    control::listen(&self.event_loop.handle(), stream, move |command| {
       match command {
         control::Command::Handoff => {
           if cx
@@ -535,9 +533,6 @@ impl Shell {
       }
       exit_process(0);
     });
-    if !listening && let Some(service) = self.cx.service::<Service>() {
-      service.go_alone(&self.cx);
-    }
   }
 
   /// On SIGTERM or SIGINT, stops the programs the config started and

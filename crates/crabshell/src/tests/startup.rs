@@ -260,6 +260,44 @@ fn a_shell_beside_the_old_one_goes_alone_when_the_supervisor_hangs_up() {
   );
 }
 
+#[test]
+fn a_beside_shell_without_a_supervisor_connection_leaves_the_old_ipc_socket_intact() {
+  use std::os::unix::fs::MetadataExt;
+  use std::os::unix::net::UnixListener;
+
+  let dir = std::env::temp_dir().join(format!("crabshell-beside-ipc-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
+  std::fs::create_dir_all(&dir).expect("dir");
+  let socket = dir.join("ipc-wayland-0.sock");
+  let _old = UnixListener::bind(&socket).expect("old shell socket");
+  let before = std::fs::symlink_metadata(&socket).expect("socket").ino();
+
+  let (_fake, stream) = Fake::start(Globals::default());
+  let connection = Connection::from_socket(stream).expect("a connection");
+  let event_loop = EventLoop::with_connection(connection).expect("the platform starts");
+  let mut shell = Shell::build(
+    event_loop,
+    serde_json::Map::new(),
+    None,
+    Some(socket.clone()),
+    true,
+    None,
+    |cx| {
+      cx.ipc("bar", "ping", |_| Ok(String::from("pong")));
+      cx.per_output(|_: &Cx, _: &Output| Vec::new());
+    },
+  )
+  .expect("root runs");
+  judge(&mut shell);
+  drop(shell);
+
+  let after = std::fs::symlink_metadata(&socket)
+    .expect("old socket still exists")
+    .ino();
+  assert_eq!(after, before, "the old shell's IPC socket is untouched");
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `cx.saved_state` through a shell: a value set in root reaches the state
 /// file through the loop and the writer thread, and the next shell reads it.
 #[test]

@@ -409,9 +409,30 @@ pub(crate) fn state_file() -> Option<PathBuf> {
 /// missing gives none; one that isn't a regular file, is over
 /// [`MAX_SESSION`] or doesn't parse is logged.
 pub(crate) fn load(path: &Path) -> Map<String, Value> {
-  let meta = match std::fs::symlink_metadata(path) {
+  use rustix::fs::{Mode, OFlags};
+
+  // Nonblocking and no-follow so a symlink or FIFO can't be followed or
+  // block startup before we inspect the opened descriptor.
+  let flags =
+    OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::NOCTTY | OFlags::CLOEXEC;
+  let file = match rustix::fs::open(path, flags, Mode::empty()) {
+    Ok(fd) => std::fs::File::from(fd),
+    Err(rustix::io::Errno::NOENT) => return Map::new(),
+    Err(rustix::io::Errno::LOOP) => {
+      tracing::warn!(
+        path = %path.display(),
+        "can't read the saved values: it isn't a regular file"
+      );
+      return Map::new();
+    }
+    Err(error) => {
+      let error = std::io::Error::from(error);
+      tracing::warn!(path = %path.display(), %error, "can't read the saved values");
+      return Map::new();
+    }
+  };
+  let meta = match file.metadata() {
     Ok(meta) => meta,
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Map::new(),
     Err(error) => {
       tracing::warn!(path = %path.display(), %error, "can't read the saved values");
       return Map::new();
@@ -424,29 +445,7 @@ pub(crate) fn load(path: &Path) -> Map<String, Value> {
     );
     return Map::new();
   }
-  let file = match std::fs::File::open(path) {
-    Ok(file) => file,
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Map::new(),
-    Err(error) => {
-      tracing::warn!(path = %path.display(), %error, "can't read the saved values");
-      return Map::new();
-    }
-  };
-  let opened_meta = match file.metadata() {
-    Ok(meta) => meta,
-    Err(error) => {
-      tracing::warn!(path = %path.display(), %error, "can't read the saved values");
-      return Map::new();
-    }
-  };
-  if !opened_meta.is_file() {
-    tracing::warn!(
-      path = %path.display(),
-      "can't read the saved values: it isn't a regular file"
-    );
-    return Map::new();
-  }
-  if opened_meta.len() > MAX_SESSION {
+  if meta.len() > MAX_SESSION {
     let _ = std::fs::remove_file(path);
     tracing::warn!(
       path = %path.display(),

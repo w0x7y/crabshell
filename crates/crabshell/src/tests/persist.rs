@@ -202,6 +202,19 @@ fn load_skips_oversized_and_non_regular_session_files() {
   assert!(logs.contains("regular file"), "{logs}");
   assert!(target.exists(), "target left alone");
 
+  // A FIFO in place of state.json is skipped without blocking.
+  let fifo = dir.join("fifo.json");
+  rustix::fs::mknodat(
+    rustix::fs::CWD,
+    &fifo,
+    rustix::fs::FileType::Fifo,
+    rustix::fs::Mode::from_raw_mode(0o600),
+    0,
+  )
+  .expect("a fifo");
+  let logs = capture_logs(|| assert_eq!(persist::load(&fifo), Map::new()));
+  assert!(logs.contains("regular file"), "{logs}");
+
   // A regular file past the cap is skipped, logged, and removed.
   let big = dir.join("big.json");
   let payload = format!(r#"{{"pad":"{}"}}"#, "x".repeat(16 * 1024 * 1024));

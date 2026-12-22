@@ -294,40 +294,46 @@ fn create_partial(partial: &Path) -> io::Result<File> {
 fn write(folder: &Path, copy: &Planned) -> io::Result<()> {
   let pid = std::process::id();
   let partial = folder.join(format!(".{}.{pid}", copy.name));
-  let source = match &copy.source {
-    Source::File {
-      from,
-      len,
-      modified,
-    } => Some((File::open(from)?, *len, *modified)),
-    Source::Bytes(_) => None,
-  };
-  let mut to = create_partial(&partial)?;
+  let mut created = false;
   let written = (|| {
-    match (&copy.source, source) {
-      (_, Some((from, len, modified))) => {
+    let to = match &copy.source {
+      Source::File {
+        from,
+        len,
+        modified,
+      } => {
+        let from = File::open(from)?;
+        let mut to = create_partial(&partial)?;
+        created = true;
         let copied = io::copy(&mut io::Read::take(from, MAX_BYTES + 1), &mut to)?;
-        if copied != len {
+        if copied != *len {
           return Err(io::Error::other("the picture changed while it was copied"));
         }
         // The folder is set-group-ID, so the file is the greeter group's;
         // set_permissions ensures 0640 even under a restrictive umask.
         to.set_permissions(Permissions::from_mode(0o640))?;
         // So the next start sees it is there already.
-        to.set_modified(modified)?;
+        to.set_modified(*modified)?;
+        to
       }
-      (Source::Bytes(bytes), None) => {
+      Source::Bytes(bytes) => {
+        let mut to = create_partial(&partial)?;
+        created = true;
         io::Write::write_all(&mut to, bytes)?;
+        // The folder is set-group-ID, so the file is the greeter group's;
+        // set_permissions ensures 0640 even under a restrictive umask.
         to.set_permissions(Permissions::from_mode(0o640))?;
+        to
       }
-      (Source::File { .. }, None) => unreachable!("Source::File always opens a source file"),
-    }
+    };
     to.sync_all()?;
     drop(to);
     fs::rename(&partial, folder.join(&copy.name))
   })();
   if written.is_err() {
-    let _ = fs::remove_file(&partial);
+    if created {
+      let _ = fs::remove_file(&partial);
+    }
     return written;
   }
   let link = folder.join(format!(".{LINK}.{pid}"));
