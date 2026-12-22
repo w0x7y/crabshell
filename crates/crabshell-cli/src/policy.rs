@@ -71,6 +71,9 @@ pub(crate) struct Policy {
   pub(crate) binary: Binary,
   /// The newest build's crashes since it started or was last healthy.
   crashes: usize,
+  /// The running shell started since the newest build came. An older one,
+  /// which a reload hasn't replaced or left running, crashes on its own.
+  counted: bool,
   delay: Duration,
   /// The running shell said `ready`.
   said_ready: bool,
@@ -82,6 +85,7 @@ impl Policy {
     Policy {
       binary,
       crashes: 0,
+      counted: false,
       delay: FIRST_DELAY,
       said_ready: false,
     }
@@ -96,6 +100,7 @@ impl Policy {
   /// A shell is starting now.
   pub(crate) fn started(&mut self) {
     self.said_ready = false;
+    self.counted = true;
   }
 
   /// The shell said `ready` at `now`. Returns when it counts as healthy,
@@ -123,7 +128,7 @@ impl Policy {
     }
     let after = self.delay;
     self.delay = (self.delay * 2).min(MAX_DELAY);
-    if self.binary == Binary::Build {
+    if self.binary == Binary::Build && self.counted {
       self.crashes += 1;
       if self.crashes >= CRASHES_BEFORE_FALLBACK && has_last_good {
         self.binary = Binary::LastGood;

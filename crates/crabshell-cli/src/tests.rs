@@ -199,6 +199,7 @@ fn without_last_good_the_build_keeps_restarting() {
 #[test]
 fn only_a_healthy_run_forgets_a_builds_crashes() {
   let mut policy = Policy::new(Binary::Build);
+  policy.started();
   policy.exited(Exit::Crashed, true);
   policy.exited(Exit::Crashed, true);
   policy.healthy();
@@ -301,6 +302,27 @@ fn a_new_build_starts_over() {
     policy.exited(Exit::Crashed, true),
     restart(1, Binary::Build),
     "no crashes counted from before"
+  );
+}
+
+#[test]
+fn an_older_shells_crash_isnt_the_new_builds() {
+  let mut policy = Policy::new(Binary::Build);
+  policy.started();
+  policy.new_build();
+  // The shell from before the build runs on, then crashes.
+  policy.exited(Exit::Crashed, true);
+  for wait in [2, 4] {
+    policy.started();
+    assert_eq!(
+      policy.exited(Exit::Crashed, true),
+      restart(wait, Binary::Build)
+    );
+  }
+  policy.started();
+  assert_eq!(
+    policy.exited(Exit::Crashed, true),
+    restart(1, Binary::LastGood)
   );
 }
 

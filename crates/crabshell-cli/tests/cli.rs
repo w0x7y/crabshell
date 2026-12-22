@@ -898,6 +898,8 @@ fn an_old_shell_kept_after_a_failed_reload_is_a_fallback_for_the_new_build() {
   supervised.signal("-TERM");
   let (code, log) = supervised.wait(Duration::from_secs(5));
   assert_eq!(code, Some(0), "{log}");
+  // The old shell's crash, then two of the new build's three.
+  assert_eq!(log.matches("starting it again in").count(), 3, "{log}");
 }
 
 /// Crashes for over a minute, so a timer left from an earlier start would

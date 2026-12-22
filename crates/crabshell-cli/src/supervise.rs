@@ -882,9 +882,6 @@ impl Supervisor {
       DIDNT_START,
       &format!("{how} before it was ready; the shell before it runs on"),
     );
-    // Its next crash starts the newest build afresh, whose crashes then
-    // count toward last-good.
-    self.policy.new_build();
     if std::mem::take(&mut self.reload_again) {
       self.reload();
     }
@@ -909,6 +906,9 @@ impl Supervisor {
     if let Some(due) = old.healthy_due {
       self.time_healthy(due);
     }
+    // Its next crash starts the newest build afresh, whose crashes then
+    // count toward last-good.
+    self.policy.new_build();
     true
   }
 
