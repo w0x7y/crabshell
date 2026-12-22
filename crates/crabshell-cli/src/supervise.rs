@@ -126,6 +126,8 @@ struct Supervisor {
   build: Option<PathBuf>,
   /// Content hash of the running build, when stored or hit in `bins/`.
   build_key: Option<String>,
+  /// The key of the files cargo started from, for the newest build.
+  built_from: Option<String>,
   /// Extra dep-info `.d` files for the running build (for deferred caching).
   build_deps: Vec<PathBuf>,
   /// The running build came from a live-edit Cargo build and hasn't been
@@ -252,9 +254,9 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
   // After the socket, so a session problem shows before a long build.
   let last_good = target.with_file_name("last-good");
   let has_last_good = last_good.is_file();
-  let (build, build_key, build_deps, binary) = if has_last_good {
+  let (build, build_key, built_from, build_deps, binary) = if has_last_good {
     log("last-good exists; starting it while the config builds");
-    (None, None, Vec::new(), Binary::LastGood)
+    (None, None, None, Vec::new(), Binary::LastGood)
   } else {
     let started = Instant::now();
     let built = build::build(config, target, true);
@@ -263,6 +265,7 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
       Ok(built) => (
         Some(built.program),
         built.key,
+        built.built_from,
         built.dep_files,
         Binary::Build,
       ),
@@ -344,6 +347,7 @@ pub(crate) fn run(config: &Path, target: &Path) -> Result<(), String> {
     signals,
     build,
     build_key,
+    built_from,
     build_deps,
     build_uncached,
     last_build_failed: false,
@@ -614,14 +618,14 @@ impl Supervisor {
     // once; a live edit's stays out until `healthy` or the next `use`, so
     // editing one theme never evicts other switched themes.
     let store = !self.asking.is_empty() || self.build.is_none();
-    let key = running.key.filter(|_| store);
     let (result, used) = match status {
       Ok(status) => build::finish(
         &self.config,
         &self.target,
         status,
         &running.stdout,
-        key.as_deref(),
+        running.key,
+        store,
       ),
       Err(error) => (
         Err(format!("can't read how cargo ended: {error}")),
@@ -667,7 +671,14 @@ impl Supervisor {
       return;
     };
     self.build_uncached = false;
-    if let Some(key) = cache::store(&self.config, &self.target, program, &self.build_deps, None) {
+    if let Some(key) = cache::store(
+      &self.config,
+      &self.target,
+      program,
+      &self.build_deps,
+      self.built_from.as_deref(),
+      true,
+    ) {
       self.build_key = Some(key);
       if prune_now {
         cache::prune(&cache::bins_dir(&self.target), cache::max_entries());
@@ -1221,6 +1232,7 @@ impl Supervisor {
             && matches_last_good(&built.program, built.key.as_deref(), &self.last_good)) =>
       {
         let from_last_good = self.build.is_none();
+        self.built_from = built.built_from;
         if from_last_good {
           self.build = Some(built.program);
           self.build_deps = built.dep_files;
@@ -1250,6 +1262,7 @@ impl Supervisor {
         self.build_uncached = !built.cached && built.key.is_none();
         self.build = Some(built.program);
         self.build_key = built.key;
+        self.built_from = built.built_from;
         self.build_deps = built.dep_files;
         self.policy.new_build();
         self.reload();

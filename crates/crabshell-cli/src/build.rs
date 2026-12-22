@@ -70,6 +70,9 @@ pub(crate) struct Built {
   pub(crate) cached: bool,
   /// Content hash of the config's build inputs, when stored or hit in `bins/`.
   pub(crate) key: Option<String>,
+  /// The cache's key for the files cargo started from, which a later store
+  /// checks: they may have been edited while it ran.
+  pub(crate) built_from: Option<String>,
   /// Extra dep-info `.d` files produced for the config's own package (such as
   /// a sibling `lib.rs` artifact alongside the binary's `<program>.d`).
   pub(crate) dep_files: Vec<PathBuf>,
@@ -82,6 +85,7 @@ impl From<cache::Cached> for Built {
       fresh: true,
       cached: true,
       key: Some(hit.key),
+      built_from: None,
       dep_files: Vec::new(),
     }
   }
@@ -109,7 +113,7 @@ pub(crate) struct Report {
 pub(crate) fn build(config: &Path, target: &Path, store_cache: bool) -> Result<Built, String> {
   match cache::lookup(config, target) {
     Ok(hit) => Ok(hit.into()),
-    Err(key) => build_with_cargo(config, target, key.as_deref().filter(|_| store_cache)),
+    Err(key) => build_with_cargo(config, target, key, store_cache),
   }
 }
 
@@ -117,17 +121,29 @@ pub(crate) fn build(config: &Path, target: &Path, store_cache: bool) -> Result<B
 /// `bins/` (used when `preview`/`measure` build an external config in
 /// `preview-target`).
 fn build_uncached(config: &Path, target: &Path) -> Result<Built, String> {
-  build_with_cargo(config, target, None)
+  build_with_cargo(config, target, None, false)
 }
 
-fn build_with_cargo(config: &Path, target: &Path, store_as: Option<&str>) -> Result<Built, String> {
+fn build_with_cargo(
+  config: &Path,
+  target: &Path,
+  built_from: Option<String>,
+  store_cache: bool,
+) -> Result<Built, String> {
   let output = cargo_in(config, target, "build")
     .arg("--message-format=json")
     .stdin(Stdio::null())
     .stderr(Stdio::inherit())
     .output()
     .map_err(|error| format!("can't run cargo ({error}); is Rust installed?"))?;
-  let (built, used) = finish(config, target, output.status, &output.stdout, store_as);
+  let (built, used) = finish(
+    config,
+    target,
+    output.status,
+    &output.stdout,
+    built_from,
+    store_cache,
+  );
   tidy::tidy(target, tidy::Kind::Build, &used);
   tidy::warn_if_large(target);
   built
@@ -145,18 +161,18 @@ pub(crate) fn spawn(config: &Path, target: &Path) -> Result<std::process::Child,
     .map_err(|error| format!("can't run cargo ({error}); is Rust installed?"))
 }
 
-/// Interprets a finished `cargo build` from its `status` and JSON `stdout`,
-/// prints any compiler diagnostics, and stores
-/// the built binary in the content-hashed cache when `store_as` gives the
-/// key its files had before the build and its `.d` dep-info verifies every
-/// input is hashed. Also returns the files a good build used, for the caller to
-/// tidy `target` with.
+/// Interprets a finished `cargo build` from its `status` and JSON `stdout`
+/// and prints any compiler diagnostics. With `store_cache`, stores the program
+/// in the binary cache if `built_from`, the key its files had before the
+/// build, still holds and its `.d` dep-info verifies every input is hashed.
+/// Also returns the files a good build used, for the caller to tidy `target`.
 pub(crate) fn finish(
   config: &Path,
   target: &Path,
   status: std::process::ExitStatus,
   stdout: &[u8],
-  store_as: Option<&str>,
+  built_from: Option<String>,
+  store_cache: bool,
 ) -> (Result<Built, String>, Vec<PathBuf>) {
   let report = read(&String::from_utf8_lossy(stdout));
   // Not `eprint!`, which panics when stderr is closed.
@@ -171,8 +187,10 @@ pub(crate) fn finish(
     Ok(built) => built,
     Err(error) => return (Err(error), Vec::new()),
   };
-  if store_as.is_some() {
-    built.key = cache::store(config, target, &built.program, &built.dep_files, store_as);
+  built.built_from = built_from;
+  if store_cache && let Some(from) = &built.built_from {
+    let deps = &built.dep_files;
+    built.key = cache::store(config, target, &built.program, deps, Some(from), false);
   }
   (Ok(built), report.used)
 }
@@ -235,6 +253,7 @@ pub(crate) fn read(messages: &str) -> Report {
               fresh: message["fresh"] == true,
               cached: false,
               key: None,
+              built_from: None,
               dep_files: Vec::new(),
             },
           ));

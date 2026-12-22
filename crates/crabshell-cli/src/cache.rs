@@ -87,20 +87,21 @@ pub(crate) fn lookup(config: &Path, target: &Path) -> Result<Cached, Option<Stri
 
 /// Stores `program` in `bins/` beside `target` once every file named in
 /// `<program>.d` and `dep_files` is verified to be in the hashed config tree.
-/// `built_from` is the key [`lookup`] gave before the build: if the files
-/// were edited while it ran, `program` isn't theirs and nothing is stored.
-/// Without it (saving an outgoing build before `crabshell use` swaps files),
-/// refuses if any input is newer than `program` and skips pruning until the
-/// incoming build's lookup/store runs so we never evict the theme being
-/// switched to.
+/// `built_from` is the key [`lookup`] gave before the build: if the files were
+/// edited while it ran, `program` isn't theirs and nothing is stored. It is
+/// `None` when there was no key yet, as before cargo wrote a `Cargo.lock`.
+/// When `deferred` is true (saving an outgoing build before `crabshell use`
+/// swaps files), refuses if any input is newer than `program` and skips
+/// pruning until the incoming build's lookup/store runs so we never evict the
+/// theme being switched to.
 pub(crate) fn store(
   config: &Path,
   target: &Path,
   program: &Path,
   dep_files: &[PathBuf],
   built_from: Option<&str>,
+  deferred: bool,
 ) -> Option<String> {
-  let deferred = built_from.is_none();
   let limit = max_entries();
   if limit == 0 {
     return None;

@@ -231,6 +231,7 @@ fn cargos_messages_name_the_one_program_built() {
       fresh: false,
       cached: false,
       key: None,
+      built_from: None,
       dep_files: Vec::new(),
     })
   );
@@ -241,6 +242,7 @@ fn cargos_messages_name_the_one_program_built() {
       fresh: true,
       cached: false,
       key: None,
+      built_from: None,
       dep_files: Vec::new(),
     })
   );
@@ -1416,7 +1418,7 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
   assert!(before.is_some(), "cacheable");
   // Missing `.d` file refuses to store.
   assert_eq!(
-    cache::store(&config, &target, &bin, &[], before.as_deref()),
+    cache::store(&config, &target, &bin, &[], before.as_deref(), false),
     None
   );
 
@@ -1432,7 +1434,7 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
   )
   .expect("bad dep");
   assert_eq!(
-    cache::store(&config, &target, &bin, &[], before.as_deref()),
+    cache::store(&config, &target, &bin, &[], before.as_deref(), false),
     None
   );
 
@@ -1447,13 +1449,23 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
     ),
   )
   .expect("good dep");
-  // Built from files edited meanwhile, the program isn't theirs.
-  assert_eq!(
-    cache::store(&config, &target, &bin, &[], Some("an earlier key")),
-    None
-  );
+  // Built from files edited meanwhile, the program isn't theirs, however
+  // much later it is stored.
+  for deferred in [false, true] {
+    assert_eq!(
+      cache::store(
+        &config,
+        &target,
+        &bin,
+        &[],
+        Some("an earlier key"),
+        deferred
+      ),
+      None
+    );
+  }
   assert_eq!(cache::lookup(&config, &target), Err(before.clone()));
-  let key = cache::store(&config, &target, &bin, &[], before.as_deref()).expect("stored");
+  let key = cache::store(&config, &target, &bin, &[], before.as_deref(), false).expect("stored");
   let hit = cache::lookup(&config, &target).expect("hit");
   assert_eq!(hit.key, key);
   assert_eq!(
@@ -1474,7 +1486,7 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
   std::fs::File::open(config.join("src/main.rs"))
     .and_then(|f| f.set_modified(future))
     .expect("bump mtime");
-  assert_eq!(cache::store(&config, &target, &bin, &[], None), None);
+  assert_eq!(cache::store(&config, &target, &bin, &[], None, true), None);
 
   // Orphaned dead-PID `.tmp-*` dir is removed and prune keeps the 2 newest entries.
   let stale_tmp = bins.join(".tmp-99999999-0");

@@ -2561,6 +2561,53 @@ fn a_crash_and_a_stop_during_a_rebuild_dont_wait_for_it() {
   assert_eq!(log.matches(built).count(), 1, "stopped mid-build: {log}");
 }
 
+/// A lockfile edited mid-build is taken for cargo's own write, so what was
+/// built before it must not be cached for it.
+#[test]
+fn a_lockfile_edited_during_the_first_build_doesnt_get_its_binary() {
+  let home = Home::new("lock-while-building");
+  home.fake_config("stay");
+  // The wrapper runs cargo, then waits for the edit and touches the program,
+  // as if cargo had linked it after the edit.
+  let lock = home.config().join("Cargo.lock");
+  let made = Command::new("cargo")
+    .args(["generate-lockfile", "--offline"])
+    .current_dir(home.config())
+    .status();
+  assert!(made.expect("cargo runs").success());
+  let cargo = home.0.join("slow-cargo");
+  write_program(
+    &cargo,
+    &format!(
+      "#!/bin/sh\ncargo \"$@\" || exit\ntouch '{0}/built'\n\
+       while [ ! -e '{0}/edited' ]; do sleep 0.05; done\ntouch '{1}'\n",
+      home.0.display(),
+      home
+        .0
+        .join("cache/crabshell/target/debug/fake-shell")
+        .display()
+    ),
+  );
+  let mut run = home.command(&["run"], home.0.join("config").to_str().expect("UTF-8"));
+  run.env("CARGO", &cargo);
+  let supervised = home.spawn_supervisor(run);
+  let deadline = Instant::now() + Duration::from_secs(60);
+  while !home.0.join("built").exists() {
+    assert!(Instant::now() < deadline, "{}", supervised.log());
+    std::thread::sleep(Duration::from_millis(20));
+  }
+  let edited = std::fs::read_to_string(&lock).expect("the lock") + "\n# edited\n";
+  std::fs::write(&lock, edited).expect("written");
+  std::fs::write(home.0.join("edited"), "").expect("written");
+  home.wait_for_starts(1, Duration::from_secs(60));
+  std::thread::sleep(Duration::from_millis(300));
+  let bins = home.0.join("cache/crabshell/bins");
+  assert!(!bins.exists(), "the old program is kept under the new lock");
+  supervised.signal("-TERM");
+  let (code, log) = supervised.wait(Duration::from_secs(5));
+  assert_eq!(code, Some(0), "{log}");
+}
+
 /// An edit saved, and a `crabshell use` that asks, while a rebuild runs both
 /// wait for it: the edit is built next, and the ask answered after that.
 #[test]
