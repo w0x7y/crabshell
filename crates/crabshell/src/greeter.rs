@@ -3,9 +3,9 @@
 //! can read, and the greeter reads it from there.
 
 use std::cell::Cell;
-use std::fs::{self, File, Permissions};
+use std::fs::{self, File, OpenOptions, Permissions};
 use std::io;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -274,40 +274,56 @@ fn hash(bytes: &[u8]) -> u64 {
   hash
 }
 
+/// Creates a brand-new partial file with mode 0640, removing any stale entry
+/// first so a symlink left at `partial` is never written through.
+fn create_partial(partial: &Path) -> io::Result<File> {
+  match fs::remove_file(partial) {
+    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+    _ => {}
+  }
+  OpenOptions::new()
+    .write(true)
+    .create_new(true)
+    .mode(0o640)
+    .open(partial)
+}
+
 /// Copies the picture into `folder`, readable by its group, through a
 /// partial file renamed into place, then points the link at it and
 /// removes older pictures.
 fn write(folder: &Path, copy: &Planned) -> io::Result<()> {
   let pid = std::process::id();
   let partial = folder.join(format!(".{}.{pid}", copy.name));
+  let source = match &copy.source {
+    Source::File {
+      from,
+      len,
+      modified,
+    } => Some((File::open(from)?, *len, *modified)),
+    Source::Bytes(_) => None,
+  };
+  let mut to = create_partial(&partial)?;
   let written = (|| {
-    let to = match &copy.source {
-      Source::File {
-        from,
-        len,
-        modified,
-      } => {
-        let from = File::open(from)?;
-        let mut to = File::create(&partial)?;
+    match (&copy.source, source) {
+      (_, Some((from, len, modified))) => {
         let copied = io::copy(&mut io::Read::take(from, MAX_BYTES + 1), &mut to)?;
-        if copied != *len {
+        if copied != len {
           return Err(io::Error::other("the picture changed while it was copied"));
         }
-        // The folder is set-group-ID, so the file is the greeter group's.
+        // The folder is set-group-ID, so the file is the greeter group's;
+        // set_permissions ensures 0640 even under a restrictive umask.
         to.set_permissions(Permissions::from_mode(0o640))?;
         // So the next start sees it is there already.
-        to.set_modified(*modified)?;
-        to
+        to.set_modified(modified)?;
       }
-      Source::Bytes(bytes) => {
-        let mut to = File::create(&partial)?;
+      (Source::Bytes(bytes), None) => {
         io::Write::write_all(&mut to, bytes)?;
-        // The folder is set-group-ID, so the file is the greeter group's.
         to.set_permissions(Permissions::from_mode(0o640))?;
-        to
       }
-    };
+      (Source::File { .. }, None) => unreachable!("Source::File always opens a source file"),
+    }
     to.sync_all()?;
+    drop(to);
     fs::rename(&partial, folder.join(&copy.name))
   })();
   if written.is_err() {
@@ -315,9 +331,15 @@ fn write(folder: &Path, copy: &Planned) -> io::Result<()> {
     return written;
   }
   let link = folder.join(format!(".{LINK}.{pid}"));
-  let _ = fs::remove_file(&link);
+  match fs::remove_file(&link) {
+    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+    _ => {}
+  }
   symlink(&copy.name, &link)?;
-  fs::rename(&link, folder.join(LINK))?;
+  if let Err(error) = fs::rename(&link, folder.join(LINK)) {
+    let _ = fs::remove_file(&link);
+    return Err(error);
+  }
   for entry in fs::read_dir(folder)?.flatten() {
     let name = entry.file_name();
     let old = name

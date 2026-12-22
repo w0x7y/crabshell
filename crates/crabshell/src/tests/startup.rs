@@ -215,6 +215,51 @@ fn a_shell_beside_the_old_one_waits_for_alone() {
   );
 }
 
+#[test]
+fn a_shell_beside_the_old_one_goes_alone_when_the_supervisor_hangs_up() {
+  let (_fake, stream) = Fake::start(Globals::default());
+  let connection = Connection::from_socket(stream).expect("a connection");
+  let event_loop = EventLoop::with_connection(connection).expect("the platform starts");
+  let mut shell = None;
+  let logs = super::capture_logs(|| {
+    let built = Shell::build(
+      event_loop,
+      serde_json::Map::new(),
+      None,
+      None,
+      true,
+      None,
+      |cx| {
+        let _ = cx.global_shortcut("crabshell", "launcher", "Show the launcher");
+        cx.per_output(|_: &Cx, _: &Output| Vec::new());
+      },
+    );
+    let mut built = built.expect("root runs");
+    judge(&mut built);
+    shell = Some(built);
+  });
+  let mut shell = shell.expect("the shell");
+  assert!(
+    !logs.contains("global shortcuts are never pressed"),
+    "{logs}"
+  );
+  let (supervisor, ours) = UnixStream::pair().expect("a socket pair");
+  shell.follow_supervisor(ours, None);
+  drop(supervisor);
+  let logs = super::capture_logs(|| {
+    for _ in 0..10 {
+      shell
+        .dispatch(Some(Duration::from_millis(5)))
+        .expect("the connection works");
+    }
+  });
+  assert!(logs.contains("running alone"), "{logs}");
+  assert!(
+    logs.contains("global shortcuts are never pressed"),
+    "{logs}"
+  );
+}
+
 /// `cx.saved_state` through a shell: a value set in root reaches the state
 /// file through the loop and the writer thread, and the next shell reads it.
 #[test]
