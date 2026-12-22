@@ -640,6 +640,8 @@ fn an_svg_with_a_huge_shape_is_refused() {
     "<circle r='1e15'/>",
     "<ellipse rx='1' ry='.1e16px'/>",
     "<rect width='2e15' height='2e15' rx='50%'/>",
+    "<g style='font-size:1e15px'><circle r='1em'/></g>",
+    "<ellipse font-size='1e15' rx='1' ry='2ex'/>",
   ] {
     let error = parsed(huge).err();
     assert!(
@@ -649,7 +651,7 @@ fn an_svg_with_a_huge_shape_is_refused() {
   }
   for fine in [
     "<path id='a1234567890123' fill='#1e9999' d='M0 0a5 5 0 0110-.00000000000001e3 2e-15z'/>",
-    "<circle r='2em'/>",
+    "<rect style='font-size:2em;fill:#1e9999' width='2em' height='2em' rx='50%'/>",
   ] {
     parsed(fine).expect(fine);
   }

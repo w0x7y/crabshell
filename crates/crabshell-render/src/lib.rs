@@ -72,7 +72,6 @@ mod disk;
 mod draw;
 mod filters;
 #[cfg(any(test, fuzzing))]
-#[doc(hidden)]
 pub mod fuzz;
 #[cfg(feature = "gpu")]
 mod gpu;

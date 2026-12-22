@@ -1986,9 +1986,10 @@ pub(crate) fn svg_tree(data: &[u8]) -> Result<usvg::Tree, String> {
 }
 
 /// The XML of the SVG `data`, read as `usvg::Tree::from_data` does, refused
-/// if a shape's number is [`MAX_SVG_NUMBER`] or more.
-// shortcut: a radius in `em` can still pass it through nested font sizes;
-// drop this once kurbo or usvg caps the curves of an arc.
+/// if a shape's number is [`MAX_SVG_NUMBER`] or more, or a radius is in
+/// `em` or `ex`, which a font size multiplies.
+// shortcut: a radius in `%` can still grow through nested `<svg>`s sized
+// past 100%; drop this once kurbo or usvg caps the curves of an arc.
 fn svg_xml(data: &[u8]) -> Result<usvg::roxmltree::Document<'_>, String> {
   let text = std::str::from_utf8(data).map_err(|error| error.to_string())?;
   let options = usvg::roxmltree::ParsingOptions {
@@ -1997,20 +1998,18 @@ fn svg_xml(data: &[u8]) -> Result<usvg::roxmltree::Document<'_>, String> {
   };
   let xml = usvg::roxmltree::Document::parse_with_options(text, options)
     .map_err(|error| error.to_string())?;
-  let shape = |name| {
-    matches!(
-      name,
-      "d" | "r" | "rx" | "ry" | "width" | "height" | "viewBox"
-    )
+  let refused = |name: &str, value: &str| match name {
+    "r" | "rx" | "ry" if value.contains("em") || value.contains("ex") => true,
+    "d" | "r" | "rx" | "ry" | "width" | "height" | "viewBox" => holds_huge_number(value),
+    _ => false,
   };
-  let huge = xml
-    .descendants()
-    .flat_map(|node| node.attributes())
-    .any(|attribute| shape(attribute.name()) && holds_huge_number(attribute.value()));
-  match huge {
-    true => Err(format!("the SVG has a number of {MAX_SVG_NUMBER} or more")),
-    false => Ok(xml),
+  let mut attributes = xml.descendants().flat_map(|node| node.attributes());
+  if attributes.any(|attribute| refused(attribute.name(), attribute.value())) {
+    return Err(format!(
+      "the SVG has a shape with a number of {MAX_SVG_NUMBER} or more, or a radius in em"
+    ));
   }
+  Ok(xml)
 }
 
 /// Whether one of the numbers in `text`, such as path data, is

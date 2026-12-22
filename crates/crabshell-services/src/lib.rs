@@ -26,7 +26,6 @@ mod desktop_entries;
 mod file;
 mod folder;
 #[cfg(any(test, fuzzing))]
-#[doc(hidden)]
 pub mod fuzz;
 mod greetd;
 mod http;
