@@ -28,17 +28,13 @@ pub fn lock_screen(cx: &Cx, s: State) {
   let entry = cx.signal(String::new());
   let notice = cx.signal(String::new());
   cx.effect(move || {
-    if let PamState::Done(result) = state.get() {
+    let state = state.get();
+    if let Some(text) = notice_for(&state) {
       entry.set(String::new());
-      match result {
-        PamResult::Success => {
-          notice.set(String::new());
-          s.locked.set(false);
-        }
-        PamResult::Failure => notice.set("Wrong password, try again".into()),
-        PamResult::Error { message, .. } => notice.set(message),
-        _ => notice.set("Authentication failed".into()),
-      }
+      notice.set(text);
+    }
+    if state == PamState::Done(PamResult::Success) {
+      s.locked.set(false);
     }
   });
   let accept = Rc::new(move |text: &str| match state.get_untracked() {
@@ -83,6 +79,20 @@ pub fn lock_screen(cx: &Cx, s: State) {
       s.locked.set(false);
     }
   });
+}
+
+/// What the card says once `state` needs an answer or has a result, and
+/// `None` while PAM works.
+fn notice_for(state: &PamState) -> Option<String> {
+  match state {
+    // Another question than the password's, such as a one-time code.
+    PamState::Asking { message, .. } => Some(message.clone()),
+    PamState::Done(PamResult::Success) => Some(String::new()),
+    PamState::Done(PamResult::Failure) => Some("Wrong password, try again".into()),
+    PamState::Done(PamResult::Error { message, .. }) => Some(message.clone()),
+    PamState::Done(_) => Some("Authentication failed".into()),
+    _ => None,
+  }
 }
 
 fn view(
@@ -172,4 +182,26 @@ fn view(
         .style(full)
         .child(card),
     )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_later_question_and_each_result_show_and_working_shows_nothing() {
+    let question = PamState::Asking {
+      message: "One-time code:".into(),
+      visible: true,
+    };
+    assert_eq!(notice_for(&question).as_deref(), Some("One-time code:"));
+    let done = |result| notice_for(&PamState::Done(result));
+    assert_eq!(
+      done(PamResult::Failure).as_deref(),
+      Some("Wrong password, try again")
+    );
+    assert_eq!(done(PamResult::Success).as_deref(), Some(""));
+    assert_eq!(notice_for(&PamState::Busy), None);
+    assert_eq!(notice_for(&PamState::Idle), None);
+  }
 }
