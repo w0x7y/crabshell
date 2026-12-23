@@ -491,15 +491,15 @@ impl Renderer {
     self.icons.decode_off_thread();
   }
 
-  /// Keeps filtered pictures of image files, such as a dithered or
-  /// washed wallpaper, under `home`, an XDG cache home such as
-  /// `~/.cache`, in `crabshell/images`, so a later start reads them
-  /// instead of decoding and filtering the file again; `None`, the
+  /// Keeps filtered pictures of image files, and of image bytes compiled
+  /// into the config, such as a dithered or washed wallpaper, under `home`,
+  /// an XDG cache home such as `~/.cache`, in `crabshell/images`, so a later
+  /// start reads them instead of decoding and filtering again; `None`, the
   /// default, keeps none on disk. A picture is kept when it has a filter
   /// and at least 256 by 256 pixels, keyed by the file's path,
-  /// modification time and length and the size, fit, filters and scale.
-  /// The pictures kept take at most 256 MiB, the ones used longest ago
-  /// going first.
+  /// modification time and length, or the bytes' MD5 and length, and the
+  /// size, fit, filters and scale. The pictures kept take at most 256 MiB,
+  /// the ones used longest ago going first.
   pub fn set_cache_home(&mut self, home: Option<PathBuf>) {
     self.icons.set_cache_home(home);
   }
