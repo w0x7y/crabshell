@@ -84,22 +84,14 @@ fn screen(
   notice: Signal<String>,
   accept: Rc<dyn Fn()>,
 ) -> Stack {
-  let outputs = cx.outputs();
-  let name = output.name();
-  let size = cx.memo(move || {
-    outputs.with(|all| {
-      all
-        .iter()
-        .find(|o| o.name == name)
-        .map_or((0, 0), |o| (o.width, o.height))
-    })
-  });
+  let info = cx.output_info(output.name());
+  let size = move || info.with(|o| o.as_ref().map_or((0, 0), |o| (o.width, o.height)));
   let picture = move || ui.prefs.with(|p| p.desktop != "teal");
   Stack::new()
     .child(
       Image::from_source(IconSource::Bytes(WALLPAPER))
-        .width(move || size.get().0)
-        .height(move || size.get().1)
+        .width(move || size().0)
+        .height(move || size().1)
         .fit(Fit::Cover)
         .visible(picture),
     )
@@ -108,7 +100,7 @@ fn screen(
         .align(Align::Center)
         .justify(Justify::Center)
         .style(move || {
-          let (w, h) = size.get();
+          let (w, h) = size();
           Style::new().width(w as f32).height(h as f32)
         })
         .child(dialog(cx, ui, entry, notice, accept)),
