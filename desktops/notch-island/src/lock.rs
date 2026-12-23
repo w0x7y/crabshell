@@ -20,6 +20,7 @@ const ISLAND_R: f32 = 24.0;
 struct Lock {
   text: Signal<String>,
   busy: Signal<bool>,
+  /// What the empty field says: what went wrong, or PAM's question.
   notice: Signal<Option<String>>,
   /// Bumped on a wrong password, to shake the island.
   shakes: Signal<u32>,
@@ -45,10 +46,11 @@ pub fn setup(cx: &Cx, s: State) {
     lock.shakes.update(|n| *n += 1);
   };
   cx.effect(move || match state.get() {
-    // Something else than the password, such as a one-time code.
-    PamState::Asking { .. } => {
+    // Another question than the password's, such as a one-time code.
+    PamState::Asking { message, .. } => {
       lock.busy.set(false);
       lock.text.set(String::new());
+      lock.notice.set(Some(message));
     }
     PamState::Done(result) => {
       lock.busy.set(false);
