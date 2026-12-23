@@ -312,12 +312,12 @@ fn tray(cx: &Cx) -> Column {
   Column::new().gap(8).align(Align::Center).children_keyed(
     move || items.get(),
     |item: &TrayItem| item.id.clone(),
-    |_cx, item| {
+    |cx, item| {
+      let scale = cx.scale();
       Button::new(
         Icon::new(move || {
           item
-            .get()
-            .icon(18)
+            .with(|i| i.icon((18.0 * scale.get()).round() as u32))
             .unwrap_or_else(|| named("application-x-executable-symbolic"))
         })
         .size(18),
@@ -333,26 +333,23 @@ fn tray(cx: &Cx) -> Column {
         cx.open_popup(move |cx| {
           let id = id.clone();
           let menu = cx.tray().menu();
-          PopupWindow::new()
-            .renderer(RenderBackend::Gpu)
-            .style(
-              Style::new()
-                .background(SURFACE)
-                .radius(14.0)
-                .padding(6, 6)
-                .color(INK)
-                .font(sans(14.0)),
-            )
-            .child(
-              Menu::new(move || menu.get().map(|m| m.entries).unwrap_or_default())
-                .item_style(Style::new().padding(6, 10).radius(8.0))
-                .hover_style(Style::new().background(HOVER))
-                .separator_style(Style::new().background(DIVIDER).height(1.0))
-                .on_activate(move |cx, entry| {
-                  cx.tray().menu_event(&id, entry);
-                  cx.close_popup();
-                }),
-            )
+          PopupWindow::new().renderer(RenderBackend::Gpu).child(
+            Menu::new(move || menu.get().map(|m| m.entries).unwrap_or_default())
+              // On the menu, not the popup, so its submenus get it too.
+              .style(
+                Style::new()
+                  .background(SURFACE)
+                  .radius(14.0)
+                  .padding(6, 6)
+                  .color(INK)
+                  .font(sans(14.0)),
+              )
+              .item_style(Style::new().padding(6, 10).radius(8.0))
+              .hover_style(Style::new().background(HOVER))
+              .separator_style(Style::new().background(DIVIDER).height(1.0))
+              .on_open_submenu(|cx, entry| cx.tray().open_submenu(entry))
+              .on_activate(move |cx, entry| cx.tray().menu_event(&id, entry)),
+          )
         });
       })
     },
