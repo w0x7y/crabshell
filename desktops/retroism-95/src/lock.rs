@@ -21,8 +21,13 @@ pub fn setup(cx: &Cx, ui: Ui) {
   // One password field's text, shared by every monitor's dialog.
   let entry = cx.signal(String::new());
   let notice = cx.signal(String::new());
-  cx.effect(move || {
-    if let PamState::Done(result) = state.get() {
+  cx.effect(move || match state.get() {
+    // Another question than the password's, such as a one-time code.
+    PamState::Asking { message, .. } => {
+      entry.set(String::new());
+      notice.set(message);
+    }
+    PamState::Done(result) => {
       entry.set(String::new());
       match result {
         PamResult::Success => {
@@ -34,6 +39,7 @@ pub fn setup(cx: &Cx, ui: Ui) {
         _ => notice.set("Authentication failed.".into()),
       }
     }
+    _ => {}
   });
   let accept = Rc::new(move || match state.get_untracked() {
     PamState::Asking { .. } => {
