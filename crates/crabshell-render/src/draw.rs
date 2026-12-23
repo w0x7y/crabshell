@@ -42,7 +42,7 @@ pub(crate) use kept::{KEPT_LIMIT, PATCHES};
 use painter::Painter;
 pub(crate) use shapes::{Corners, corner_points, fit_dash, rounded_rect, straight_inside};
 #[cfg(feature = "gpu")]
-pub(crate) use shapes::{border_widths, inset, spread_corners};
+pub(crate) use shapes::{border_widths, clip_within, inset, spread_corners};
 #[cfg(test)]
 pub(crate) use shapes::{fill_all, fill_opaque, straight_rows};
 use shapes::{fit, visible};

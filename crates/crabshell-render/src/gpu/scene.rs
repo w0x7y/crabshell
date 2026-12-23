@@ -471,7 +471,7 @@ impl Encoder<'_, '_> {
   fn skipped(&mut self, node: NodeView<'_>, mut scale: f32, mut clip: Option<Rect>) {
     if let Some(transform) = node.transform() {
       scale *= transform.layer_zoom();
-      clip = None;
+      clip = clip.and_then(|clip| draw::clip_within(clip, transform));
     } else if let Some(proj) = node.projective() {
       scale *= proj.layer_zoom(node.inner_bounds());
       clip = None;
