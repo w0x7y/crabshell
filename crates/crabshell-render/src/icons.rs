@@ -2009,7 +2009,7 @@ fn fit(image: &Pixmap, side: u32) -> Result<Pixmap, String> {
   let mut halved;
   let mut image = image;
   while image.width().max(image.height()) > side * 2 {
-    halved = halve(image.as_ref())?;
+    halved = halve(image.as_ref(), (true, true))?;
     image = &halved;
   }
   let mut pixmap = empty(side)?;
@@ -2048,11 +2048,15 @@ fn whole_cells(image: &Pixmap, side: u32) -> Result<Pixmap, String> {
   Ok(pixmap)
 }
 
-/// `image` at half its size, rounded up, each pixel the average of the 2 by
-/// 2 block it covers. Premultiplied pixels average correctly.
-pub(crate) fn halve(image: PixmapRef<'_>) -> Result<Pixmap, String> {
+/// `image` at half its size, rounded up, along the sides `across` and `down`
+/// say, each pixel the average of the 2 by 2, 2 by 1 or 1 by 2 block it
+/// covers. Premultiplied pixels average correctly.
+pub(crate) fn halve(image: PixmapRef<'_>, (across, down): (bool, bool)) -> Result<Pixmap, String> {
   let (width, height) = (image.width(), image.height());
-  let (half_width, half_height) = (width.div_ceil(2), height.div_ceil(2));
+  // How many pixels of the image one covers. Along a side kept, the sum
+  // below counts its pixel twice, which leaves the average as it is.
+  let (step_x, step_y) = (1 + u32::from(across), 1 + u32::from(down));
+  let (half_width, half_height) = (width.div_ceil(step_x), height.div_ceil(step_y));
   let mut half = Pixmap::new(half_width, half_height).ok_or("an icon with no pixels")?;
   let source = image.data();
   let target = half.data_mut();
@@ -2061,8 +2065,8 @@ pub(crate) fn halve(image: PixmapRef<'_>) -> Result<Pixmap, String> {
       let mut sum = [0_u32; 4];
       for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
         // At an odd edge, the last pixel stands in for the missing one.
-        let sx = (x * 2 + dx).min(width - 1);
-        let sy = (y * 2 + dy).min(height - 1);
+        let sx = (x * step_x + dx * u32::from(across)).min(width - 1);
+        let sy = (y * step_y + dy * u32::from(down)).min(height - 1);
         let index = (sy * width + sx) as usize * 4;
         for (total, &value) in sum.iter_mut().zip(&source[index..index + 4]) {
           *total += u32::from(value);
