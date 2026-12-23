@@ -345,7 +345,7 @@ fn read(s: &SystemStats, battery: Option<f32>) -> Reading {
     .find(|d| d.mount_point == "/")
     .and_then(|d| pct(d.total.saturating_sub(d.available), d.total));
   Reading {
-    cpu: (s.memory_total > 0).then_some(s.cpu * 100.0),
+    cpu: s.sampled.then_some(s.cpu * 100.0),
     temp: s.cpu_temp,
     mem: pct(
       s.memory_total.saturating_sub(s.memory_available),
