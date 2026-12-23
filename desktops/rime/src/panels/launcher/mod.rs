@@ -454,9 +454,8 @@ fn row(
     .style(Style::new().grow(1.0).shrink(1.0).min_width(0.0))
     .child(
       Text::rich(move || match item.get() {
-        Item::Calc(_) | Item::Color(_) => fuzzy::mark(&title.get(), None, p().blue),
-        Item::App(_) => DesktopEntries::highlighted(&query.get(), &title.get(), matched()),
-        Item::Clip(_) => fuzzy::highlight(&title.get(), &query.get(), p().blue),
+        Item::Calc(_) | Item::Color(_) => vec![Span::new(title.get())],
+        Item::App(_) | Item::Clip(_) => DesktopEntries::highlighted(&query.get(), &title.get(), matched()),
       })
       .elide(Elide::End)
       .style(move || {
@@ -468,7 +467,7 @@ fn row(
         if is_app() && !query.get().is_empty() && !title_hit() {
           DesktopEntries::highlighted(&query.get(), &desc.get(), matched())
         } else {
-          fuzzy::mark(&desc.get(), None, p().blue)
+          vec![Span::new(desc.get())]
         }
       })
       .elide(Elide::End)
