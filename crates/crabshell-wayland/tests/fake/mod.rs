@@ -81,13 +81,16 @@ pub const OUTPUT: (i32, i32) = (640, 480);
 /// The globals a test adds to the base ones.
 #[derive(Clone, Default)]
 pub struct Globals {
-  /// A pair of toplevels with identical names but different capture IDs.
+  /// A pair of ext toplevels with identical names but different capture
+  /// IDs; see `capture.rs`.
   pub capture_toplevels: bool,
   /// The output's whole scale; 0 counts as 1.
   pub scale: i32,
   /// A second output, `FAKE-2`, whose description is sent 100 ms after
   /// the first's, in a read of its own, as a slow compositor's may be.
   pub late_output: bool,
+  /// `FAKE-2`'s whole scale; 0 counts as `FAKE-1`'s.
+  pub late_scale: i32,
   /// A seat with a touchscreen.
   pub touch: bool,
   /// A seat with a pointer.
@@ -233,6 +236,10 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   let mut handle = display.handle();
   state.display = Some(handle.clone());
   let scale = state.globals.scale.max(1);
+  let late_scale = match state.globals.late_scale {
+    0 => scale,
+    late => late,
+  };
   handle.create_global::<State, WlCompositor, ()>(4, ());
   handle.create_global::<State, WlShm, ()>(1, ());
   handle.create_global::<State, XdgWmBase, ()>(1, ());
@@ -240,7 +247,7 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   let first_output = handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, false));
   state.output_globals.push(first_output);
   if state.globals.late_output {
-    let late = handle.create_global::<State, WlOutput, (i32, bool)>(4, (scale, true));
+    let late = handle.create_global::<State, WlOutput, (i32, bool)>(4, (late_scale, true));
     state.output_globals.push(late);
   }
   if state.globals.session_lock {
@@ -295,7 +302,7 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
     // Before the client's requests, so a sync it sent meanwhile is done
     // after this description.
     for output in std::mem::take(&mut state.late) {
-      describe(&output, scale, "FAKE-2");
+      describe(&output, late_scale, "FAKE-2");
       state.outputs.push(output);
     }
     let dispatched = Instant::now();
