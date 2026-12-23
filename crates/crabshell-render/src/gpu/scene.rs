@@ -1237,11 +1237,11 @@ impl Encoder<'_, '_> {
     let input0 = input0.or_else(|| {
       shader
         .image
-        .and_then(|source| self.shader_image(source, (width, height)))
+        .and_then(|source| self.shader_image((shader.id, 0), source, (width, height)))
     });
     let input1 = shader
       .image2
-      .and_then(|source| self.shader_image(source, (width, height)));
+      .and_then(|source| self.shader_image((shader.id, 1), source, (width, height)));
     let Some(image) = self.shaders.engine.render(
       self.shaders.device,
       self.shaders.queue,
@@ -1263,12 +1263,15 @@ impl Encoder<'_, '_> {
     );
   }
 
+  /// The picture `source` as texture `at`, a shader's id and the texture's
+  /// number.
   fn shader_image(
     &mut self,
+    at: (u64, usize),
     source: &crabshell_ui::IconSource,
     box_size: (u32, u32),
   ) -> Option<wgpu::TextureView> {
-    let pixmap = self.icons.shader_input(source, box_size, self.scale)?;
+    let pixmap = self.icons.shader_input(at, source, box_size, self.scale)?;
     Some(
       self
         .shaders

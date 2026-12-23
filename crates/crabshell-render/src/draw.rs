@@ -477,11 +477,12 @@ impl Renderer {
 
   /// From now on, decodes image files on a worker thread, which starts
   /// with the first and ends once none is left: a GIF's frames, a blurred
-  /// picture, and any file past 64 KiB or drawn past 256 by 256 pixels.
-  /// Until its picture comes in, an image draws the picture its
-  /// transition leaves, or the one it drew before at its size, or
-  /// nothing. Without this, as for a snapshot, each is decoded as it is
-  /// first drawn.
+  /// picture, and any file past 64 KiB or drawn past 256 by 256 pixels,
+  /// for an image or a shader. Raw pixels an image draws blurred or that
+  /// large are scaled there too. Until its picture comes in, an image draws
+  /// the picture its transition leaves, or the one it drew before at its
+  /// size, or nothing. Without this, as for a snapshot, each is decoded as
+  /// it is first drawn.
   ///
   /// The platform then follows [`decoding`](Self::decoding), and while it
   /// holds asks to be woken with
@@ -529,14 +530,15 @@ impl Renderer {
     self.icons.wake_when_decoded(Box::new(wake));
   }
 
-  /// Whether the last draw drew an image whose picture is still being
-  /// decoded, so the platform can hold a window's first frame for it.
+  /// Whether the last draw drew an image or a shader whose picture is still
+  /// being decoded, so the platform can hold a window's first frame for it.
   pub fn waits_for_pictures(&self) -> bool {
     self.icons.waited()
   }
 
-  /// Whether the last draw had a decoding image with no fallback picture
-  /// cached, so the platform can hold a commit instead of flashing blank.
+  /// Whether the last draw had a decoding image or shader with no fallback
+  /// picture cached, so the platform can hold a commit instead of flashing
+  /// blank.
   pub fn blank_wait(&self) -> bool {
     self.icons.blank_wait()
   }
@@ -556,8 +558,8 @@ impl Renderer {
   }
 
   /// Caches the pictures decoded since the last call, logging each
-  /// failure once, and returns the ids of the images that wait for them,
-  /// for the platform to repaint with
+  /// failure once, and returns the ids of the images and shaders that wait
+  /// for them, for the platform to repaint with
   /// [`Window::repaint_image`](crabshell_ui::Window::repaint_image) in
   /// every window.
   pub fn take_decoded(&mut self) -> Vec<u64> {

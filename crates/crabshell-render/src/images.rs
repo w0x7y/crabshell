@@ -68,6 +68,24 @@ pub(crate) fn halvings(mut source: (u32, u32), target: (u32, u32), fit: Fit) -> 
   }
 }
 
+/// Raw pixels as [`finish`] draws a picture, with hard edges if they are
+/// `pixel_art`.
+pub(crate) fn of_pixels(
+  pixmap: Pixmap,
+  pixel_art: bool,
+  size: (u32, u32),
+  fit: Fit,
+  filters: &ImageFilters,
+  scale: f32,
+) -> Result<Pixmap, String> {
+  // Placed with hard edges first, so `finish` keeps them.
+  let pixmap = match pixel_art {
+    true => hard_edged(pixmap.as_ref(), size, fit)?,
+    false => pixmap,
+  };
+  finish(&Picture::Pixels(pixmap), size, fit, filters, scale)
+}
+
 /// `picture` scaled to `width` by `height` as `fit` says, through
 /// `filters` at `scale`. With a decode size, in logical pixels, smaller
 /// than the box, the picture is made at that size times `scale`, the box's
