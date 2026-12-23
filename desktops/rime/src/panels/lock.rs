@@ -41,27 +41,23 @@ pub fn lock(cx: &Cx) {
     message: cx.signal(String::new()),
     shakes: cx.signal(0),
   };
-  let pending = cx.signal(String::new());
   let fail = move |msg: &str| {
     lock.phase.set(Phase::Fail);
     lock.message.set(msg.to_owned());
-    pending.set(String::new());
     lock.text.set(String::new());
     lock.shakes.update(|n| *n += 1);
   };
-  {
-    let pam = pam.clone();
-    cx.effect(move || match state.get() {
-      PamState::Asking { .. } => {
-        pam.respond(pending.get_untracked());
-        pending.set(String::new());
-      }
-      PamState::Done(PamResult::Success) => lock.phase.set(Phase::Ok),
-      PamState::Done(PamResult::Failure) => fail("Wrong password"),
-      PamState::Done(PamResult::Error { .. }) => fail("Couldn't check the password"),
-      _ => {}
-    });
-  }
+  cx.effect(move || match state.get() {
+    // something else than the password, such as a one-time code
+    PamState::Asking { .. } => {
+      lock.text.set(String::new());
+      lock.phase.set(Phase::Idle);
+    }
+    PamState::Done(PamResult::Success) => lock.phase.set(Phase::Ok),
+    PamState::Done(PamResult::Failure) => fail("Wrong password"),
+    PamState::Done(PamResult::Error { .. }) => fail("Couldn't check the password"),
+    _ => {}
+  });
   {
     let pam = pam.clone();
     cx.effect(move || {
@@ -73,7 +69,6 @@ pub fn lock(cx: &Cx) {
         lock.text.set(String::new());
         lock.phase.set(Phase::Idle);
         lock.message.set(String::new());
-        pending.set(String::new());
       }
     });
   }
@@ -85,11 +80,12 @@ pub fn lock(cx: &Cx) {
       lock.shakes.update(|n| *n += 1);
       return;
     }
-    pending.set(lock.text.get_untracked());
+    let password = lock.text.get_untracked();
     lock.phase.set(Phase::Busy);
     lock.message.set(String::new());
-    if !matches!(state.get_untracked(), PamState::Asking { .. } | PamState::Busy) {
-      pam.start(None);
+    match state.get_untracked() {
+      PamState::Asking { .. } => pam.respond(password),
+      _ => pam.check(password),
     }
   });
   // typing again clears what went wrong
