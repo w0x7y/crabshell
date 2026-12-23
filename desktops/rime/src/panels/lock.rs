@@ -49,9 +49,10 @@ pub fn lock(cx: &Cx) {
   };
   cx.effect(move || match state.get() {
     // something else than the password, such as a one-time code
-    PamState::Asking { .. } => {
+    PamState::Asking { message, .. } => {
       lock.text.set(String::new());
       lock.phase.set(Phase::Idle);
+      lock.message.set(message);
     }
     PamState::Done(PamResult::Success) => lock.phase.set(Phase::Ok),
     PamState::Done(PamResult::Failure) => fail("Wrong password"),
