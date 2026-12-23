@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crabshell::prelude::*;
 
-use crate::components::{glyph, label, surface, text_style};
+use crate::components::{app_icon, glyph, label, surface, text_style};
 use crate::services::{Services, notifs::focus_app};
 use crate::theme::{self, Theme};
 use crate::ui::{Panel, Ui};
@@ -64,18 +64,6 @@ fn image_source(n: &Notification) -> Option<IconSource> {
   })
 }
 
-/// Otherwise the app icon, drawn icon-sized on the tinted tile.
-fn icon_source(cx: &Cx, n: &Notification) -> Option<IconSource> {
-  let i = n.app_icon.strip_prefix("file://").unwrap_or(&n.app_icon);
-  if i.is_empty() {
-    None
-  } else if i.starts_with('/') {
-    Some(IconSource::File(i.into()))
-  } else {
-    cx.icon_path(i, 24).map(|_| IconSource::Name(i.to_owned()))
-  }
-}
-
 fn toast(cx: &Cx, t: Theme, n: Memo<Notification>) -> Row {
   let id = n.get_untracked().id;
   let notifs = cx.notifications();
@@ -128,9 +116,10 @@ fn toast(cx: &Cx, t: Theme, n: Memo<Notification>) -> Row {
   });
 
   let tile_pic = cx.memo(move || n.with(image_source));
+  // otherwise the app icon, drawn icon-sized on the tinted tile
   let tile_icon = cx.memo({
     let cx = cx.clone();
-    move || n.with(|n| icon_source(&cx, n))
+    move || n.with(|n| cx.app_icon(&n.app_icon, 24))
   });
   // a missing or bad picture falls back to the app icon, then the bell
   let pic_status = cx.signal(ImageStatus::Empty);
@@ -158,7 +147,7 @@ fn toast(cx: &Cx, t: Theme, n: Memo<Notification>) -> Row {
         .align(Align::Center)
         .justify(Justify::Center)
         .visible(move || !pic_ok() && tile_icon.with(Option::is_some))
-        .child(Icon::new(move || tile_icon.get().unwrap_or(IconSource::Name(String::new()))).size(24)),
+        .child(app_icon(tile_icon, 24, accent)),
     )
     .child(
       Image::from_source(move || tile_pic.get())

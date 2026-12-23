@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crabshell::prelude::*;
 
-use crate::components::{PanelShell, Panels, glyph, label, rise, text_style};
+use crate::components::{PanelShell, Panels, app_icon, glyph, label, rise, text_style};
 use crate::theme::{self, Theme};
 use crate::ui::{LauncherMode, Panel, Ui};
 use calc::{CalcResult, ColorInfo};
@@ -368,8 +368,7 @@ fn row(
   let icon = cx.memo({
     let cx = cx.clone();
     move || match item.get() {
-      Item::App(e) if e.icon.starts_with('/') => Some(IconSource::File(e.icon.into())),
-      Item::App(e) if !e.icon.is_empty() => cx.icon_path(&e.icon, 34).map(|_| IconSource::Name(e.icon)),
+      Item::App(e) => cx.app_icon(&e.id, 34),
       _ => None,
     }
   });
@@ -403,9 +402,7 @@ fn row(
     }))
     // App icon
     .child(
-      Icon::new(move || icon.get().unwrap_or(IconSource::Name(String::new())))
-        .size(34)
-        .visible(show_icon),
+      app_icon(icon, 34, tint).visible(show_icon),
     )
     // Fallback glyph tile (calc, generic app, text/link/path clip, or image while decoding)
     .child(
