@@ -89,10 +89,10 @@ pub fn lock(cx: &Cx) {
       _ => pam.check(password),
     }
   });
-  // typing again clears what went wrong
+  // typing again clears what went wrong; `fail` emptying the field doesn't
   cx.effect(move || {
-    lock.text.get();
-    if lock.phase.get_untracked() == Phase::Fail {
+    let typed = lock.text.with(|text| !text.is_empty());
+    if typed && lock.phase.get_untracked() == Phase::Fail {
       lock.phase.set(Phase::Idle);
       lock.message.set(String::new());
     }
