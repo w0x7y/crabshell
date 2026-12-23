@@ -24,8 +24,15 @@ pub fn lock(cx: &Cx, locked: Signal<bool>) {
   let state = pam.state();
   let entry = cx.signal(String::new());
   let notice = cx.signal(String::new());
-  cx.effect(move || {
-    if let PamState::Done(result) = state.get() {
+  let asking = cx.memo(move || matches!(state.get(), PamState::Asking { .. }));
+  cx.effect(move || match state.get() {
+    // Not the password, which `check` answers: a one-time code, say.
+    PamState::Asking { message, .. } => {
+      entry.set(String::new());
+      notice.set(message.trim().to_uppercase());
+    }
+    PamState::Busy => notice.set(String::new()),
+    PamState::Done(result) => {
       entry.set(String::new());
       match result {
         PamResult::Success => {
@@ -36,6 +43,7 @@ pub fn lock(cx: &Cx, locked: Signal<bool>) {
         _ => notice.set("COULDN'T CHECK THE PASSWORD".into()),
       }
     }
+    _ => {}
   });
   // Each lock starts clean.
   {
@@ -52,9 +60,9 @@ pub fn lock(cx: &Cx, locked: Signal<bool>) {
       }
     });
   }
-  // Typing again clears what went wrong.
+  // Typing again clears what went wrong, but not a question.
   cx.effect(move || {
-    if !entry.with(String::is_empty) {
+    if !entry.with(String::is_empty) && !asking.get_untracked() {
       untrack(|| notice.set(String::new()));
     }
   });
@@ -86,7 +94,7 @@ pub fn lock(cx: &Cx, locked: Signal<bool>) {
       .style(Style::new().background(BLACK))
       .surface(move |cx, o| {
         let accept = Rc::clone(&accept);
-        view(cx, o, entry, notice, move |text| accept(text))
+        view(cx, o, entry, notice, asking, move |text| accept(text))
       }),
   );
   // Sleep waits until the lock shows, or the compositor refused it.
@@ -107,6 +115,7 @@ fn view(
   o: &Output,
   entry: Signal<String>,
   notice: Signal<String>,
+  asking: Memo<bool>,
   accept: impl Fn(&str) + 'static,
 ) -> Stack {
   let screen = crate::screen(cx, o);
@@ -123,7 +132,12 @@ fn view(
     PITCH,
     DOT,
   );
-  let field = secret(cx, entry, move || notice.with(|n| !n.is_empty()), accept);
+  let field = secret(
+    cx,
+    entry,
+    move || !asking.get() && notice.with(|n| !n.is_empty()),
+    accept,
+  );
   let content = Column::new()
     .align(Align::Center)
     .gap(0)
@@ -141,15 +155,13 @@ fn view(
     .child(Spacer::new())
     .child(icon("system-lock-screen-symbolic", 18, MUTED).style(Style::new().padding_bottom(16)))
     .child(field)
-    .child(
-      Text::new(move || notice.get()).style(
-        Style::new()
-          .font(caps(11.0, 2.2))
-          .color(RED)
-          .height(18.0)
-          .padding_top(14),
-      ),
-    )
+    .child(Text::new(move || notice.get()).style(move || {
+      Style::new()
+        .font(caps(11.0, 2.2))
+        .color(if asking.get() { INK } else { RED })
+        .height(18.0)
+        .padding_top(14)
+    }))
     .child(Row::new().style(Style::new().height(140.0)));
   let (w, h) = (move || screen.get().0, move || screen.get().1);
   Stack::new()
