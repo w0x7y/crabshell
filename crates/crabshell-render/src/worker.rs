@@ -103,7 +103,10 @@ impl Worker {
   /// for tests.
   #[cfg(test)]
   pub(crate) fn hold(&mut self) {
-    lock(&self.queue).running = true;
+    // A worker that just woke the loop still looks for one more job.
+    while std::mem::replace(&mut lock(&self.queue).running, true) {
+      std::thread::yield_now();
+    }
   }
 
   /// Starts the jobs [`hold`](Self::hold) left waiting, for tests.
