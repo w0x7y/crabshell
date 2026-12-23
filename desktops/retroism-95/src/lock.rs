@@ -2,7 +2,6 @@
 //! password is checked with PAM's `crabshell` service, and it locks before the machine
 //! sleeps. `crabshell ipc lock lock` locks; nothing over IPC unlocks.
 
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use crabshell::prelude::*;
@@ -13,10 +12,7 @@ use crate::{Ui, WALLPAPER, frame, icons};
 /// Where `locked` is kept, so a shell that crashes or reloads while locked locks again,
 /// and a reboot starts unlocked.
 pub fn locked_signal(cx: &Cx) -> Signal<bool> {
-  match std::env::var_os("XDG_RUNTIME_DIR") {
-    Some(dir) => cx.json_file(PathBuf::from(dir).join("retroism-95/lock.json"), false),
-    None => cx.signal(false),
-  }
+  cx.runtime_state("locked", false)
 }
 
 pub fn setup(cx: &Cx, ui: Ui) {
@@ -24,33 +20,21 @@ pub fn setup(cx: &Cx, ui: Ui) {
   let state = pam.state();
   // One password field's text, shared by every monitor's dialog.
   let entry = cx.signal(String::new());
-  // Enter was pressed before PAM asked.
-  let waiting = cx.signal(false);
   let notice = cx.signal(String::new());
-  {
-    let pam = pam.clone();
-    cx.effect(move || match state.get() {
-      PamState::Asking { .. } if waiting.get_untracked() => {
-        waiting.set(false);
-        pam.respond(entry.get_untracked());
-        entry.set(String::new());
-      }
-      PamState::Done(result) => {
-        waiting.set(false);
-        entry.set(String::new());
-        match result {
-          PamResult::Success => {
-            notice.set(String::new());
-            ui.locked.set(false);
-          }
-          PamResult::Failure => notice.set("The password is incorrect. Try again.".into()),
-          PamResult::Error { message, .. } => notice.set(message),
-          _ => notice.set("Authentication failed.".into()),
+  cx.effect(move || {
+    if let PamState::Done(result) = state.get() {
+      entry.set(String::new());
+      match result {
+        PamResult::Success => {
+          notice.set(String::new());
+          ui.locked.set(false);
         }
+        PamResult::Failure => notice.set("The password is incorrect. Try again.".into()),
+        PamResult::Error { message, .. } => notice.set(message),
+        _ => notice.set("Authentication failed.".into()),
       }
-      _ => {}
-    });
-  }
+    }
+  });
   let accept = Rc::new(move || match state.get_untracked() {
     PamState::Asking { .. } => {
       pam.respond(entry.get_untracked());
@@ -58,8 +42,8 @@ pub fn setup(cx: &Cx, ui: Ui) {
     }
     PamState::Busy => {}
     _ => {
-      waiting.set(true);
-      pam.start(None);
+      pam.check(entry.get_untracked());
+      entry.set(String::new());
     }
   });
   // Lock as the machine goes to sleep; logind waits until the lock shows.
