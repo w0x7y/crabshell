@@ -1886,7 +1886,9 @@ fn a_build_report_waits_asleep_and_tells_each_outcome() {
   let waiting = ask_for_the_build(&home, &supervised);
   home.edit(|code| code.replacen(crash, "fn main() {", 1));
   assert_eq!(outcome(waiting), "reloaded\n");
-  let starts = home.starts();
+  // It says `ready` before it records its start.
+  let starts = home.wait_for_starts(2, Duration::from_secs(10));
+  assert_eq!(starts.len(), 2, "{starts:?}");
   assert!(alive(starts.last().expect("a start").1), "{starts:?}");
   assert!(!alive(first), "replaced");
   supervised.signal("-TERM");
