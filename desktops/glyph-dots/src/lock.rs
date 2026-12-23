@@ -7,53 +7,36 @@ use crate::dots::{self, COLS, RIPPLE_MS};
 use crate::theme::*;
 use crate::wallpaper::{WALLS, find, saved};
 use crabshell::prelude::*;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 const PITCH: f32 = 22.0;
 const DOT: f32 = 19.0;
 pub const FIELD_W: f32 = 340.0;
 
-/// Whether the session is locked. It lives in the runtime directory, so a
-/// shell that crashed or reloaded while locked locks again, and a reboot
-/// starts unlocked.
+/// Whether the session is locked. A shell that crashed or reloaded while
+/// locked locks again, and a reboot starts unlocked.
 pub fn locked(cx: &Cx) -> Signal<bool> {
-  match std::env::var_os("XDG_RUNTIME_DIR") {
-    Some(dir) => cx.json_file(PathBuf::from(dir).join("glyph-dots/lock.json"), false),
-    None => cx.signal(false),
-  }
+  cx.runtime_state("locked", false)
 }
 
 pub fn lock(cx: &Cx, locked: Signal<bool>) {
   let pam = cx.pam("crabshell");
   let state = pam.state();
   let entry = cx.signal(String::new());
-  // Enter was pressed before PAM asked for the password.
-  let waiting = cx.signal(false);
   let notice = cx.signal(String::new());
-  {
-    let pam = pam.clone();
-    cx.effect(move || match state.get() {
-      PamState::Asking { .. } if waiting.get_untracked() => {
-        waiting.set(false);
-        pam.respond(entry.get_untracked());
-        entry.set(String::new());
-      }
-      PamState::Done(result) => {
-        waiting.set(false);
-        entry.set(String::new());
-        match result {
-          PamResult::Success => {
-            notice.set(String::new());
-            locked.set(false);
-          }
-          PamResult::Failure => notice.set("WRONG PASSWORD".into()),
-          _ => notice.set("COULDN'T CHECK THE PASSWORD".into()),
+  cx.effect(move || {
+    if let PamState::Done(result) = state.get() {
+      entry.set(String::new());
+      match result {
+        PamResult::Success => {
+          notice.set(String::new());
+          locked.set(false);
         }
+        PamResult::Failure => notice.set("WRONG PASSWORD".into()),
+        _ => notice.set("COULDN'T CHECK THE PASSWORD".into()),
       }
-      _ => {}
-    });
-  }
+    }
+  });
   // Each lock starts clean.
   {
     let pam = pam.clone();
@@ -65,7 +48,6 @@ pub fn lock(cx: &Cx, locked: Signal<bool>) {
           }
           entry.set(String::new());
           notice.set(String::new());
-          waiting.set(false);
         });
       }
     });
@@ -84,8 +66,8 @@ pub fn lock(cx: &Cx, locked: Signal<bool>) {
     }
     PamState::Busy => {}
     _ => {
-      waiting.set(true);
-      pam.start(None);
+      pam.check(text);
+      entry.set(String::new());
     }
   });
 

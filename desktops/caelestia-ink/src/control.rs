@@ -267,9 +267,7 @@ fn network(cx: &Cx) -> Column {
           if matches!(d.state, NetworkState::Connected | NetworkState::Connecting) {
             cx.network().disconnect(&d.path);
           } else {
-            // shortcut: `Network` can connect only Wi-Fi, so a wired device goes
-            // through nmcli; replace with a `Network::connect_device` when Crabshell has one.
-            cx.exec_detached(["nmcli", "device", "connect", d.interface.as_str()]);
+            cx.network().connect_device(&d.path);
           }
         })
       },
