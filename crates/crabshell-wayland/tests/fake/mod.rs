@@ -40,6 +40,7 @@ use wayland_protocols::wp::pointer_gestures::zv1::server::{
   zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1,
   zwp_pointer_gestures_v1::{self, ZwpPointerGesturesV1},
 };
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1;
 use wayland_protocols::xdg::activation::v1::server::{
   xdg_activation_token_v1::{self, XdgActivationTokenV1},
   xdg_activation_v1::{self, XdgActivationV1},
@@ -125,6 +126,9 @@ pub struct Globals {
   pub session_lock: bool,
   /// Log `layer output <index>` on each `get_layer_surface`.
   pub log_outputs: bool,
+  /// A seat, and `zwp_keyboard_shortcuts_inhibit_manager_v1`; see
+  /// `inhibit.rs`.
+  pub shortcuts_inhibit: bool,
   /// `hyprland_global_shortcuts_manager_v1`, logging `shortcut <name>` for
   /// each one registered; see `shortcuts.rs`.
   pub global_shortcuts: bool,
@@ -175,6 +179,8 @@ impl Fake {
       tokens: 0,
       dnd: dnd::Dnd::default(),
       foreign: foreign::Foreign::default(),
+      seats: Vec::new(),
+      inhibitors: Vec::new(),
       shortcuts: Vec::new(),
     };
     let thread = std::thread::spawn(move || serve(ours, state, received));
@@ -245,6 +251,10 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   }
   if state.globals.global_shortcuts {
     shortcuts::globals(&handle);
+  }
+  if state.globals.shortcuts_inhibit {
+    inhibit::globals(&handle);
+    state.add_seat();
   }
   if state.globals.pointer_gestures {
     handle.create_global::<State, ZwpPointerGesturesV1, ()>(3, ());
@@ -354,6 +364,10 @@ pub struct State {
   tokens: u32,
   dnd: dnd::Dnd,
   foreign: foreign::Foreign,
+  /// The seats `add_seat` made, and what the client bound each as.
+  seats: Vec<(GlobalId, Option<WlSeat>)>,
+  /// Each inhibitor held, and its seat's index.
+  inhibitors: Vec<(ZwpKeyboardShortcutsInhibitorV1, usize)>,
   shortcuts: shortcuts::Registered,
 }
 
@@ -754,6 +768,7 @@ impl Dispatch<ExtSessionLockSurfaceV1, ()> for State {
 mod capture;
 mod foreign;
 pub mod gamma;
+mod inhibit;
 mod shortcuts;
 
 impl GlobalDispatch<WlShm, ()> for State {

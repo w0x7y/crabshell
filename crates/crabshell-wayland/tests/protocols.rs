@@ -157,6 +157,56 @@ fn a_shortcut_tapped_twice_in_one_turn_shows_both_presses() {
   cx.owner().dispose();
 }
 
+/// A window that takes the compositor's shortcuts takes every seat's,
+/// one that comes later too, and its signal is true while any seat's do.
+#[test]
+fn a_window_inhibits_the_shortcuts_of_every_seat() {
+  let (fake, mut event_loop) = connect(Globals {
+    shortcuts_inhibit: true,
+    ..Globals::default()
+  });
+  let has = |line: &str| fake.log().iter().any(|logged| logged == line);
+  let cx = Cx::new(Runtime::current().new_owner());
+  let (wanted, inhibited) = (cx.signal(true), cx.signal(false));
+  let bar = PanelWindow::new(&Output::new("FAKE-1"))
+    .anchors(Edge::Top | Edge::Left | Edge::Right)
+    .height(30)
+    .inhibit_shortcuts(move || wanted.get())
+    .shortcuts_inhibited(inhibited);
+  event_loop.platform().add_window(Window::new(&cx, bar));
+  wait(&mut event_loop, "the first seat's", |_| has("inhibit 0"));
+  fake.run(|state| state.add_seat());
+  wait(&mut event_loop, "the second seat's", |_| has("inhibit 1"));
+
+  let mut says = |index: usize, active: bool| {
+    fake.run(move |state| state.set_inhibited(index, active));
+    run_for(&mut event_loop, Duration::from_millis(50));
+    inhibited.get_untracked()
+  };
+  assert!(says(0, true));
+  assert!(says(1, true));
+  assert!(says(0, false), "the second seat's still go to the window");
+  assert!(!says(1, false));
+
+  // The seat that goes takes its inhibitor and its `active` with it.
+  assert!(says(0, true));
+  fake.run(|state| state.remove_seat(0));
+  wait(&mut event_loop, "the first seat to go", |_| {
+    has("uninhibit 0")
+  });
+  assert!(!inhibited.get_untracked());
+  assert!(!has("uninhibit 1"));
+  wanted.set(false);
+  wait(&mut event_loop, "the last to go", |_| has("uninhibit 1"));
+  let made = fake
+    .log()
+    .iter()
+    .filter(|l| l.starts_with("inhibit"))
+    .count();
+  assert_eq!(made, 2, "one for each seat");
+  cx.owner().dispose();
+}
+
 /// At 60 Hz each frame of an animation is drawn when the compositor's
 /// frame callback comes, at the time it came: a clock of its own would
 /// drift across the vblanks, drawing some times a frame late and showing
