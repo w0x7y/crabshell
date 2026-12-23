@@ -125,6 +125,9 @@ pub struct Globals {
   pub session_lock: bool,
   /// Log `layer output <index>` on each `get_layer_surface`.
   pub log_outputs: bool,
+  /// `hyprland_global_shortcuts_manager_v1`, logging `shortcut <name>` for
+  /// each one registered; see `shortcuts.rs`.
+  pub global_shortcuts: bool,
 }
 
 /// Something the test runs on the fake's thread, with its state.
@@ -172,6 +175,7 @@ impl Fake {
       tokens: 0,
       dnd: dnd::Dnd::default(),
       foreign: foreign::Foreign::default(),
+      shortcuts: Vec::new(),
     };
     let thread = std::thread::spawn(move || serve(ours, state, received));
     let fake = Fake {
@@ -238,6 +242,9 @@ fn serve(stream: UnixStream, mut state: State, commands: Receiver<Command>) {
   }
   if state.globals.touch || state.globals.pointer {
     handle.create_global::<State, WlSeat, ()>(7, ());
+  }
+  if state.globals.global_shortcuts {
+    shortcuts::globals(&handle);
   }
   if state.globals.pointer_gestures {
     handle.create_global::<State, ZwpPointerGesturesV1, ()>(3, ());
@@ -347,6 +354,7 @@ pub struct State {
   tokens: u32,
   dnd: dnd::Dnd,
   foreign: foreign::Foreign,
+  shortcuts: shortcuts::Registered,
 }
 
 impl State {
@@ -746,6 +754,7 @@ impl Dispatch<ExtSessionLockSurfaceV1, ()> for State {
 mod capture;
 mod foreign;
 pub mod gamma;
+mod shortcuts;
 
 impl GlobalDispatch<WlShm, ()> for State {
   fn bind(

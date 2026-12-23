@@ -131,6 +131,32 @@ fn a_capture_identifier_selects_the_exact_window_even_when_titles_match() {
   assert_eq!(fake.log(), ["capture b"]);
 }
 
+/// An effect on a shortcut's signal runs for each press and release, even
+/// if the shell was busy and reads them all in one turn.
+#[test]
+fn a_shortcut_tapped_twice_in_one_turn_shows_both_presses() {
+  let (fake, mut event_loop) = connect(Globals {
+    global_shortcuts: true,
+    ..Globals::default()
+  });
+  let cx = Cx::new(Runtime::current().new_owner());
+  let held = cx.signal(false);
+  let seen = Rc::new(RefCell::new(Vec::new()));
+  let log = Rc::clone(&seen);
+  cx.effect(move || log.borrow_mut().push(held.get()));
+  let platform = event_loop.platform();
+  let watch = platform.watch_shortcut("crabshell", "launcher", "", move |now| held.set(now));
+  assert!(watch.is_some());
+  wait(&mut event_loop, "the shortcut", |_| {
+    fake.log() == ["shortcut launcher"]
+  });
+  fake.run(|state| state.tap_shortcut(2));
+  // All in the turn that brings the first: the next may be minutes away.
+  wait(&mut event_loop, "the taps", |_| seen.borrow().len() > 1);
+  assert_eq!(*seen.borrow(), [false, true, false, true, false]);
+  cx.owner().dispose();
+}
+
 /// At 60 Hz each frame of an animation is drawn when the compositor's
 /// frame callback comes, at the time it came: a clock of its own would
 /// drift across the vblanks, drawing some times a frame late and showing
