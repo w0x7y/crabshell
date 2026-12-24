@@ -127,20 +127,29 @@ fn a_crash_and_a_stop_during_a_rebuild_dont_wait_for_it() {
     let sent = Command::new("kill")
       .args([signal, &pid.to_string()])
       .status();
-    sent.expect("kill runs").success()
+    assert!(sent.expect("kill runs").success());
   };
-  assert!(kill("-KILL", first));
+  kill("-KILL", first);
   let starts = home.wait_for_starts(2, Duration::from_secs(60));
   assert_eq!(starts.len(), 2, "{starts:?}");
   let built = "the build took";
   assert_eq!(supervised.log().matches(built).count(), 1, "still building");
   // A paused shell acts on SIGTERM late, so cargo ends before it.
-  assert!(kill("-STOP", starts[1].1));
+  kill("-STOP", starts[1].1);
+  // `kill` returns before the shell stops, and a SIGTERM that lands first
+  // ends it.
+  let status = format!("/proc/{}/status", starts[1].1);
+  let deadline = Instant::now() + Duration::from_secs(10);
+  while !std::fs::read_to_string(&status)
+    .expect("the shell runs")
+    .contains("State:\tT")
+  {
+    assert!(Instant::now() < deadline, "the shell never stopped");
+    std::thread::sleep(Duration::from_millis(5));
+  }
   supervised.signal("-TERM");
   std::thread::sleep(Duration::from_millis(500));
-  // Gone already if a busy machine let it see both signals at once: the
-  // kernel hands out SIGTERM before SIGSTOP.
-  let _ = kill("-CONT", starts[1].1);
+  kill("-CONT", starts[1].1);
   let (code, log) = supervised.wait(Duration::from_secs(2));
   assert_eq!(code, Some(0), "{log}");
   assert_eq!(log.matches(built).count(), 1, "stopped mid-build: {log}");
