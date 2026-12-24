@@ -304,8 +304,8 @@ fn layout(cx: &Cx) -> Column {
     )
 }
 
-/// Tray items in their own colors. A click activates, a right click opens
-/// the item's menu.
+/// Tray items in their own colors. A click activates an item, or opens its
+/// menu when the item is only a menu, and a right click opens the menu.
 fn tray(cx: &Cx) -> Column {
   let tray = cx.tray();
   let items = tray.items();
@@ -325,35 +325,44 @@ fn tray(cx: &Cx) -> Column {
       .accessible_name(move || item.get().title)
       .style(Style::new().padding(3, 3).radius(8.0))
       .hover_style(Style::new().background(HOVER))
-      .on_click(move |cx| cx.tray().activate(&item.get().id))
-      .on_middle_click(move |cx| cx.tray().secondary_activate(&item.get().id))
-      .on_right_click(move |cx| {
-        let id = item.get().id;
-        cx.tray().open_menu(&id);
-        cx.open_popup(move |cx| {
-          let id = id.clone();
-          let menu = cx.tray().menu();
-          PopupWindow::new().renderer(RenderBackend::Gpu).child(
-            Menu::new(move || menu.get().map(|m| m.entries).unwrap_or_default())
-              // On the menu, not the popup, so its submenus get it too.
-              .style(
-                Style::new()
-                  .background(SURFACE)
-                  .radius(14.0)
-                  .padding(6, 6)
-                  .color(INK)
-                  .font(sans(14.0)),
-              )
-              .item_style(Style::new().padding(6, 10).radius(8.0))
-              .hover_style(Style::new().background(HOVER))
-              .separator_style(Style::new().background(DIVIDER).height(1.0))
-              .on_open_submenu(|cx, entry| cx.tray().open_submenu(entry))
-              .on_activate(move |cx, entry| cx.tray().menu_event(&id, entry)),
-          )
-        });
+      .on_click(move |cx| {
+        let item = item.get();
+        if item.item_is_menu {
+          open_tray_menu(cx, item.id);
+        } else {
+          cx.tray().activate(&item.id);
+        }
       })
+      .on_middle_click(move |cx| cx.tray().secondary_activate(&item.get().id))
+      .on_right_click(move |cx| open_tray_menu(cx, item.get().id))
     },
   )
+}
+
+/// The menu of tray item `id`, next to its icon.
+fn open_tray_menu(cx: &Cx, id: String) {
+  cx.tray().open_menu(&id);
+  cx.open_popup(move |cx| {
+    let id = id.clone();
+    let menu = cx.tray().menu();
+    PopupWindow::new().renderer(RenderBackend::Gpu).child(
+      Menu::new(move || menu.get().map(|m| m.entries).unwrap_or_default())
+        // On the menu, not the popup, so its submenus get it too.
+        .style(
+          Style::new()
+            .background(SURFACE)
+            .radius(14.0)
+            .padding(6, 6)
+            .color(INK)
+            .font(sans(14.0)),
+        )
+        .item_style(Style::new().padding(6, 10).radius(8.0))
+        .hover_style(Style::new().background(HOVER))
+        .separator_style(Style::new().background(DIVIDER).height(1.0))
+        .on_open_submenu(|cx, entry| cx.tray().open_submenu(entry))
+        .on_activate(move |cx, entry| cx.tray().menu_event(&id, entry)),
+    )
+  });
 }
 
 /// The day of the month over the month's short name.
