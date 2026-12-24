@@ -98,14 +98,11 @@ pub fn launcher(cx: &Cx, output: &Output, panels: Panels) {
       reset();
     }
   });
-  let mut was = mode.get_untracked();
-  cx.effect(move || {
-    let now = mode.get();
-    if now != was && untrack(|| shown.get()) {
+  cx.on_change(move || Some(mode.get()), move |_, _| {
+    if shown.get_untracked() {
       stagger_in();
       reset();
     }
-    was = now;
   });
   cx.effect(move || {
     query.get();

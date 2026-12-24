@@ -92,14 +92,11 @@ fn toast(cx: &Cx, t: Theme, n: Memo<Notification>) -> Row {
   // no bar, and leaving starts the whole timeout over
   let hovered = cx.signal(false);
   let held = notifs.clone();
-  let mut was_hovered = false;
-  cx.effect(move || {
-    let on = hovered.get();
-    if was_hovered && !on && t.solid.get_untracked() {
+  cx.on_change(move || Some(hovered.get()), move |_, on| {
+    if !on && t.solid.get_untracked() {
       held.restart_popup(id);
     }
-    was_hovered = on;
-    held.hold_popup(id, on);
+    held.hold_popup(id, *on);
   });
   let popups = notifs.popups();
   let counting = notifs.clone();
