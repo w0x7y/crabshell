@@ -36,6 +36,5 @@ The wallpapers are recolored to match the two themes. Their artists and studios 
 | `glasses`    | Art by [Ilya Kuvshinov](https://www.artstation.com/artwork/VBVN5), [Wallhaven k73pg7](https://wallhaven.cc/w/k73pg7) |
 | `grid`       | Seven squares in the theme's colors                                                                                  |
 | `headphones` | Art by [Gaako](https://gaako-illust.tumblr.com), [Wallhaven 1qr7d3](https://wallhaven.cc/w/1qr7d3)                   |
-| `katana`     | From Wallhaven, page and artist unknown                                                                              |
 | `rei`        | [Wallhaven 8xk6oo](https://wallhaven.cc/w/8xk6oo), Rei Ayanami from _Neon Genesis Evangelion_, artist not named      |
 | `spike`      | [Wallhaven zxrd6o](https://wallhaven.cc/w/zxrd6o), Spike Spiegel from _Cowboy Bebop_, artist not named               |
