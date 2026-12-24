@@ -127,18 +127,20 @@ fn a_crash_and_a_stop_during_a_rebuild_dont_wait_for_it() {
     let sent = Command::new("kill")
       .args([signal, &pid.to_string()])
       .status();
-    assert!(sent.expect("kill runs").success());
+    sent.expect("kill runs").success()
   };
-  kill("-KILL", first);
+  assert!(kill("-KILL", first));
   let starts = home.wait_for_starts(2, Duration::from_secs(60));
   assert_eq!(starts.len(), 2, "{starts:?}");
   let built = "the build took";
   assert_eq!(supervised.log().matches(built).count(), 1, "still building");
   // A paused shell acts on SIGTERM late, so cargo ends before it.
-  kill("-STOP", starts[1].1);
+  assert!(kill("-STOP", starts[1].1));
   supervised.signal("-TERM");
   std::thread::sleep(Duration::from_millis(500));
-  kill("-CONT", starts[1].1);
+  // Gone already if a busy machine let it see both signals at once: the
+  // kernel hands out SIGTERM before SIGSTOP.
+  let _ = kill("-CONT", starts[1].1);
   let (code, log) = supervised.wait(Duration::from_secs(2));
   assert_eq!(code, Some(0), "{log}");
   assert_eq!(log.matches(built).count(), 1, "stopped mid-build: {log}");
