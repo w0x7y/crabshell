@@ -48,7 +48,9 @@ jobs:
           set -euo pipefail
           # The parsers' dependencies at the versions the workspace pins.
           cp Cargo.lock fuzz/
-          cargo fuzz build
+          # The prebuilt musl cargo-fuzz binary defaults --target to musl, which rejects ASan.
+          target_triple=x86_64-unknown-linux-gnu
+          cargo fuzz build --target "$target_triple"
           mapfile -t targets < <(cargo fuzz list)
           pids=()
           names=()
@@ -67,7 +69,7 @@ jobs:
           # Run up to 3 single-threaded fuzzers at once on the 4-vCPU runner.
           for target in "${targets[@]}"; do
             mkdir -p "fuzz/corpus/$target"
-            cargo fuzz run "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- \
+            cargo fuzz run --target "$target_triple" "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- \
               -max_total_time=60 -timeout=10 >"$RUNNER_TEMP/fuzz-$target.log" 2>&1 &
             pids+=("$!")
             names+=("$target")
