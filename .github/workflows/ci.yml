@@ -12,6 +12,7 @@ on:
       - .git-blame-ignore-revs
       - .gitignore
       - .github/ISSUE_TEMPLATE/**
+      - .github/PULL_REQUEST_TEMPLATE/**
       - .github/workflows/configs.yml
       - .github/workflows/docs.yml
       - .github/workflows/fuzz.yml
@@ -19,6 +20,7 @@ on:
       - .github/workflows/release.yml
       - baseline/**
       - desktops/**
+      - docs/build-presets.mjs
       - docs/build-search.mjs
       - docs/crates/**
       - docs/site/**
