@@ -520,7 +520,12 @@ fn skipped(name: &OsStr) -> bool {
 /// Copies the tree at `from` to a new directory `to`, symlinks as
 /// symlinks, leaving out [`skipped`] entries at the top, and with `only`,
 /// any top entry it doesn't name.
-fn copy_tree(from: &Path, to: &Path, top: bool, only: Option<&[OsString]>) -> std::io::Result<()> {
+pub(crate) fn copy_tree(
+  from: &Path,
+  to: &Path,
+  top: bool,
+  only: Option<&[OsString]>,
+) -> std::io::Result<()> {
   std::fs::create_dir(to)?;
   for entry in std::fs::read_dir(from)? {
     let entry = entry?;

@@ -60,6 +60,16 @@ jobs:
           crabshell = { path = "$PWD/crates/crabshell" }
           EOF
           cargo check --manifest-path "$port/Cargo.toml" --target-dir target --bins --offline
+      - name: Check base desktops build against published crabshell (locked)
+        run: |
+          set -eu
+          for dir in desktops/*/; do
+            echo "Checking $dir (locked)"
+            cargo check \
+              --manifest-path "${dir}Cargo.toml" \
+              --target-dir target \
+              --locked
+          done
       - name: Check base desktops against workspace crabshell
         run: |
           set -eu

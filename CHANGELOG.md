@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added `crabshell install [NAME [--to DIR]]` to `crabshell-cli` to list desktop presets from `desktops/presets.json`, sparsely fetch one built-in preset or a commit-pinned external community repository with `git`, check CLI version, compositor and PAM setup, ask for confirmation and switch through `crabshell use` (or download into a new folder with `--to`).
+
 ## 1.4.0
 
 - Fixed shader pictures and faded emoji in `crabshell-render` with the `gpu` feature. `ShaderEffect::image` and `image2` now take every format an `Image` does; a JPEG, WebP or GIF used to draw nothing. Emoji now fade with their text's color. A shadow behind corners of different radii is also cheaper: the CPU draws it once while it is shown, not again each frame.
