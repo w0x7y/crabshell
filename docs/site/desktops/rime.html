@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- Made by build-presets.mjs. Don't edit it by hand. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rime | Crabshell</title>
+    <!-- prettier-ignore -->
+    <meta name="description" content="Floating frosted-glass top islands with dark and light themes, a slanted wallpaper picker, launcher, control center and lock screen." />
+    <script>
+      try {
+        var t = localStorage.getItem("crabshell:theme");
+        if (t === "light" || t === "dark")
+          document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+    <link rel="icon" href="../logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../site.css" />
+    <script src="../site.js" defer></script>
+  </head>
+  <body class="wide">
+    <header class="bar">
+      <a class="brand" href="../index.html"
+        ><img src="../logo.svg" alt="" width="20" height="20" />crabshell</a
+      >
+      <a class="ws" href="../desktops.html">Desktops</a>
+      <a class="ws" href="../docs/index.html">Docs</a>
+    </header>
+    <!-- prettier-ignore -->
+    <main>
+      <div class="theme wrap">
+        <p class="theme-back"><a href="../desktops.html">All desktops</a></p>
+        <h1>rime</h1>
+        <div class="theme-body">
+          <img src="../img/desktop-rime.jpg" width="960" height="540" alt="Rime desktop showing floating top islands and the translucent dashboard panel." />
+          <div>
+            <p class="theme-about">Floating frosted-glass top islands with dark and light themes, a slanted wallpaper picker, launcher, control center and lock screen.</p>
+            <p class="theme-memory"><b>51.7 MiB</b> idle RAM, headless Sway 1080p</p>
+            <dl>
+              <dt>Runs on</dt>
+              <dd>Hyprland, Sway</dd>
+              <dt>Needs</dt>
+              <dd>Maple Mono NF (or another Nerd Font) and optional Hyprland blur rules</dd>
+              <dt>Renderer</dt>
+              <dd>CPU, GPU for the wallpaper picker</dd>
+              <dt>Version</dt>
+              <dd>Crabshell 1.4 or later</dd>
+              <dt>Tags</dt>
+              <dd>dark, light, blur, glass, islands</dd>
+            </dl>
+            <pre data-file="Crabshell 1.5 or later"><code class="sh">$ crabshell install rime</code></pre>
+            <pre data-file="Download without switching"><code class="sh">$ crabshell install rime --to ~/rime</code></pre>
+            <pre data-file="Crabshell 1.4"><code class="sh">$ git clone --depth 1 https://github.com/w0x7y/crabshell
+$ crabshell use crabshell/desktops/rime</code></pre>
+            <p>It locks the screen on suspend. <a href="../desktops.html#use-one">Check unlocking before you switch</a>.</p>
+            <p><a href="https://github.com/w0x7y/crabshell/tree/main/desktops/rime">Source and setup notes on GitHub</a></p>
+          </div>
+        </div>
+        <nav class="pager" aria-label="Previous and next desktop">
+          <a class="next" href="caelestia-ink.html"><span>Next</span>caelestia-ink</a>
+        </nav>
+      </div>
+    </main>
+  </body>
+</html>

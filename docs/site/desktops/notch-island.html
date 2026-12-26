@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- Made by build-presets.mjs. Don't edit it by hand. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>notch-island | Crabshell</title>
+    <!-- prettier-ignore -->
+    <meta name="description" content="Rounded screen corners and a top-center Dynamic Island notch that morphs into the launcher, controls, media, calendar and notifications." />
+    <script>
+      try {
+        var t = localStorage.getItem("crabshell:theme");
+        if (t === "light" || t === "dark")
+          document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+    <link rel="icon" href="../logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../site.css" />
+    <script src="../site.js" defer></script>
+  </head>
+  <body class="wide">
+    <header class="bar">
+      <a class="brand" href="../index.html"
+        ><img src="../logo.svg" alt="" width="20" height="20" />crabshell</a
+      >
+      <a class="ws" href="../desktops.html">Desktops</a>
+      <a class="ws" href="../docs/index.html">Docs</a>
+    </header>
+    <!-- prettier-ignore -->
+    <main>
+      <div class="theme wrap">
+        <p class="theme-back"><a href="../desktops.html">All desktops</a></p>
+        <h1>notch-island</h1>
+        <div class="theme-body">
+          <img src="../img/desktop-notch-island.jpg" width="960" height="540" alt="Notch Island desktop showing rounded screen corners and the top-center black island expanded to the calendar view." />
+          <div>
+            <p class="theme-about">Rounded screen corners and a top-center Dynamic Island notch that morphs into the launcher, controls, media, calendar and notifications.</p>
+            <p class="theme-memory"><b>45.1 MiB</b> idle RAM, headless Sway 1080p</p>
+            <dl>
+              <dt>Runs on</dt>
+              <dd>Hyprland</dd>
+              <dt>Needs</dt>
+              <dd>Inter and Phosphor Icons fonts and wallpapers bundled</dd>
+              <dt>Renderer</dt>
+              <dd>CPU</dd>
+              <dt>Version</dt>
+              <dd>Crabshell 1.4 or later</dd>
+              <dt>Tags</dt>
+              <dd>dark, notch, island, spring, bundled fonts</dd>
+            </dl>
+            <pre data-file="Crabshell 1.5 or later"><code class="sh">$ crabshell install notch-island</code></pre>
+            <pre data-file="Download without switching"><code class="sh">$ crabshell install notch-island --to ~/notch-island</code></pre>
+            <pre data-file="Crabshell 1.4"><code class="sh">$ git clone --depth 1 https://github.com/w0x7y/crabshell
+$ crabshell use crabshell/desktops/notch-island</code></pre>
+            <p>It locks the screen on suspend. <a href="../desktops.html#use-one">Check unlocking before you switch</a>.</p>
+            <p><a href="https://github.com/w0x7y/crabshell/tree/main/desktops/notch-island">Source and setup notes on GitHub</a></p>
+          </div>
+        </div>
+        <nav class="pager" aria-label="Previous and next desktop">
+          <a class="prev" href="minimal.html"><span>Previous</span>minimal</a>
+          <a class="next" href="retroism-95.html"><span>Next</span>retroism-95</a>
+        </nav>
+      </div>
+    </main>
+  </body>
+</html>

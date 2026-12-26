@@ -4,6 +4,32 @@
     <loc>https://w0x7y.dev/crabshell/</loc>
   </url>
   <url>
+    <loc>https://w0x7y.dev/crabshell/desktops.html</loc>
+  </url>
+  <!-- presets: made by build-presets.mjs, don't edit by hand -->
+  <url>
+    <loc>https://w0x7y.dev/crabshell/desktops/rime.html</loc>
+  </url>
+  <url>
+    <loc>https://w0x7y.dev/crabshell/desktops/caelestia-ink.html</loc>
+  </url>
+  <url>
+    <loc>https://w0x7y.dev/crabshell/desktops/glyph-dots.html</loc>
+  </url>
+  <url>
+    <loc>https://w0x7y.dev/crabshell/desktops/minimal.html</loc>
+  </url>
+  <url>
+    <loc>https://w0x7y.dev/crabshell/desktops/notch-island.html</loc>
+  </url>
+  <url>
+    <loc>https://w0x7y.dev/crabshell/desktops/retroism-95.html</loc>
+  </url>
+  <url>
+    <loc>https://w0x7y.dev/crabshell/desktops/zenities-pixel.html</loc>
+  </url>
+  <!-- /presets -->
+  <url>
     <loc>https://w0x7y.dev/crabshell/docs/architecture.html</loc>
   </url>
   <url>
@@ -11,9 +37,6 @@
   </url>
   <url>
     <loc>https://w0x7y.dev/crabshell/docs/compositors.html</loc>
-  </url>
-  <url>
-    <loc>https://w0x7y.dev/crabshell/docs/desktops.html</loc>
   </url>
   <url>
     <loc>https://w0x7y.dev/crabshell/docs/drawing.html</loc>

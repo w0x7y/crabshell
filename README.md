@@ -76,7 +76,7 @@ seven complete hyprland shells live in [desktops/](desktops/). minimal and rime 
 
 ![zenities-pixel with a pixel-art top bar and open control center](docs/site/img/desktop-zenities-pixel.jpg)
 
-preview, switch to or restore a base desktop with [the desktop guide](https://w0x7y.dev/crabshell/docs/desktops.html). see the [shared keybinds](desktops/README.md#shared-keybinds) for hyprland.
+preview, switch to or restore a base desktop with [the desktop guide](https://w0x7y.dev/crabshell/desktops.html). see the [shared keybinds](desktops/README.md#shared-keybinds) for hyprland.
 
 ### a config
 
