@@ -14,6 +14,7 @@ use common::{Home, PrivateBus, alive, checkout, is_compiler_error, switches, tex
 mod builds;
 mod commands;
 mod crashes;
+mod install;
 mod locked;
 mod reloads;
 mod reports;

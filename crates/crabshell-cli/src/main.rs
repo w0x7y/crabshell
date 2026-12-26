@@ -10,6 +10,7 @@
 
 mod build;
 mod cache;
+mod install;
 mod ipc;
 mod measure;
 mod notify;
@@ -45,6 +46,10 @@ commands:
                      `crabshell run` to reload it
   use --restore      put the newest backup back the same way
   use --list         list the backups, oldest first
+  install            list the desktop presets in the catalog
+  install NAME [--to DIR]
+                     download a preset, ask for confirmation and switch to it
+                     (with --to DIR, download into DIR without switching)
   cleanup [--prune]  show backup sizes, or remove older backups and keep the newest
   preview [DIR] [--output PATH] [--size WxH] [--scale S]
           [--ipc TARGET FN [ARGS...]]...
@@ -166,6 +171,7 @@ enum Task {
   Run,
   Ipc(ipc::Ask),
   Use(switch::Use),
+  Install(install::Ask),
   Cleanup {
     prune: bool,
   },
@@ -198,6 +204,7 @@ fn main() -> ExitCode {
     Task::Run => run(),
     Task::Ipc(ask) => ipc::run(&ask),
     Task::Use(what) => use_config(&what),
+    Task::Install(ask) => install_preset(&ask),
     Task::Cleanup { prune } => backups_dir().and_then(|backups| switch::cleanup(&backups, prune)),
     Task::Preview(ask) => show_preview(&ask),
     Task::Measure(ask) => measure_config(&ask),
@@ -232,6 +239,7 @@ fn parse(args: &[String]) -> Result<Task, String> {
     ["use", "--restore"] => Ok(Task::Use(switch::Use::Restore)),
     ["use", "--list"] => Ok(Task::Use(switch::Use::List)),
     ["use", dir] if !dir.starts_with('-') => Ok(Task::Use(switch::Use::Dir(PathBuf::from(dir)))),
+    ["install", rest @ ..] => parse_install(rest, args),
     ["cleanup"] => Ok(Task::Cleanup { prune: false }),
     ["cleanup", "--prune"] => Ok(Task::Cleanup { prune: true }),
     ["preview", rest @ ..] => parse_preview(rest, args),
@@ -278,6 +286,32 @@ fn parse_init(rest: &[&str], full: &[String]) -> Result<Task, String> {
     path,
     template: template.unwrap_or(Template::Sway),
   })
+}
+
+fn parse_install(rest: &[&str], full: &[String]) -> Result<Task, String> {
+  if rest.is_empty() {
+    return Ok(Task::Install(install::Ask::List));
+  }
+  let mut name = None;
+  let mut to = None;
+  let mut i = 0;
+  while i < rest.len() {
+    match rest[i] {
+      "--to" if to.is_none() && i + 1 < rest.len() && !rest[i + 1].is_empty() => {
+        to = Some(PathBuf::from(rest[i + 1]));
+        i += 2;
+      }
+      word if name.is_none() && !word.starts_with('-') => {
+        name = Some(word.to_owned());
+        i += 1;
+      }
+      _ => return Err(format!("can't make sense of `{}`", full.join(" "))),
+    }
+  }
+  let Some(name) = name else {
+    return Err(format!("can't make sense of `{}`", full.join(" ")));
+  };
+  Ok(Task::Install(install::Ask::Preset { name, to }))
 }
 
 fn parse_preview(rest: &[&str], full: &[String]) -> Result<Task, String> {
@@ -496,6 +530,12 @@ fn preview_target(target: &Path) -> PathBuf {
 /// Runs `crabshell use` on the config, with backups in the state directory.
 fn use_config(what: &switch::Use) -> Result<ExitCode, String> {
   switch::run(what, &config_dir()?, &backups_dir()?)
+}
+
+/// Runs `crabshell install` on the config, with cache and backups in the XDG
+/// directories.
+fn install_preset(ask: &install::Ask) -> Result<ExitCode, String> {
+  install::run(ask, &config_dir()?, &target_dir()?, &backups_dir()?)
 }
 
 /// Runs `crabshell preview`. A config other than the user's builds in a

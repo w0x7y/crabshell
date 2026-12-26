@@ -1618,3 +1618,203 @@ fn cache_store_verifies_dep_info_and_prunes_lru_and_dead_tmps() {
 
   let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn install_command_parses_and_rejects_bad_flags() {
+  use super::install::Ask as InstallAsk;
+
+  assert_eq!(parse(&args("install")), Ok(Task::Install(InstallAsk::List)));
+  assert_eq!(
+    parse(&args("install rime")),
+    Ok(Task::Install(InstallAsk::Preset {
+      name: String::from("rime"),
+      to: None,
+    }))
+  );
+  assert_eq!(
+    parse(&args("install rime --to /tmp/rime")),
+    Ok(Task::Install(InstallAsk::Preset {
+      name: String::from("rime"),
+      to: Some(PathBuf::from("/tmp/rime")),
+    }))
+  );
+  assert_eq!(
+    parse(&args("install --to /tmp/rime rime")),
+    Ok(Task::Install(InstallAsk::Preset {
+      name: String::from("rime"),
+      to: Some(PathBuf::from("/tmp/rime")),
+    }))
+  );
+  for bad in [
+    "install --to /tmp/rime",
+    "install rime --to",
+    "install rime minimal",
+    "install rime --to /a --to /b",
+    "install --unknown",
+    "install rime --yes",
+  ] {
+    assert!(parse(&args(bad)).is_err(), "{bad} should fail");
+  }
+}
+
+#[test]
+fn install_version_catalog_and_confirmation_helpers() {
+  use super::install::{is_confirmed, parse_catalog, valid_preset_name, version_meets};
+
+  assert_eq!(version_meets("1.4.0", "1.4"), Ok(true));
+  assert_eq!(version_meets("1.5.0", "1.4"), Ok(true));
+  assert_eq!(version_meets("1.4.0", "1.5"), Ok(false));
+  assert_eq!(version_meets("1.4.0-rc.1", "1.4"), Ok(true));
+  assert_eq!(version_meets("1.9.0", "2.0"), Ok(false));
+  assert!(version_meets("1.4.0", "nope").is_err());
+
+  assert!(valid_preset_name("rime"));
+  assert!(valid_preset_name("retroism-95"));
+  assert!(!valid_preset_name(""));
+  assert!(!valid_preset_name("../rime"));
+  assert!(!valid_preset_name("rime/sub"));
+  assert!(!valid_preset_name("-flag"));
+  assert!(!valid_preset_name("Rime"));
+
+  assert!(is_confirmed("y"));
+  assert!(is_confirmed("Y\n"));
+  assert!(is_confirmed(" yes "));
+  assert!(!is_confirmed(""));
+  assert!(!is_confirmed("\n"));
+  assert!(!is_confirmed("n"));
+  assert!(!is_confirmed("yes please"));
+
+  // Unknown fields are ignored for 1.x forward compatibility.
+  let ok = r#"{
+    "future_field": true,
+    "presets": [{
+      "name": "minimal",
+      "min_cli": "1.4",
+      "summary": "Flat bar",
+      "compositors": ["hyprland", "sway"],
+      "renderer": "CPU",
+      "rss_mib": 24.5,
+      "extra": [1, 2, 3]
+    }]
+  }"#;
+  let parsed = parse_catalog(ok).expect("valid catalog");
+  assert_eq!(parsed.len(), 1);
+  assert_eq!(parsed[0].name, "minimal");
+  assert_eq!(parsed[0].rss_mib, Some(24.5));
+
+  // Invalid preset names in a tampered catalog are refused.
+  let bad_name = r#"{
+    "presets": [{
+      "name": "../escape",
+      "min_cli": "1.4",
+      "summary": "Bad",
+      "compositors": ["sway"],
+      "renderer": "CPU"
+    }]
+  }"#;
+  assert!(parse_catalog(bad_name).is_err());
+}
+
+#[test]
+fn install_validates_external_community_repo_fields() {
+  use super::install::{Source, parse_catalog, valid_commit_sha, valid_repo_url, valid_subdir};
+
+  let sha1 = "0123456789abcdef0123456789abcdef01234567";
+  let sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+  assert!(valid_repo_url("https://github.com/alice/nord-bar", false));
+  assert!(valid_repo_url("https://codeberg.org/alice/dots.git", false));
+  assert!(valid_repo_url("file:///tmp/test.git", true));
+  for bad in [
+    "",
+    "http://github.com/alice/nord-bar",
+    "ssh://git@github.com/alice/nord-bar",
+    "git://github.com/alice/nord-bar",
+    "ext::sh -c id",
+    "file:///tmp/test.git",
+    "https://github.com/alice/nord-bar/",
+    "https://user@github.com/alice/nord-bar",
+    "https://localhost/alice/nord-bar",
+    "https://github.com/",
+    "https://github.com/alice/nord bar",
+    "https://github.com/alice/nord?x=1",
+    "-u=evil",
+  ] {
+    assert!(!valid_repo_url(bad, false), "should reject {bad}");
+  }
+
+  assert!(valid_commit_sha(sha1));
+  assert!(valid_commit_sha(sha256));
+  for bad in [
+    "",
+    "main",
+    "v1.0.0",
+    "0123456",
+    "0123456789ABCDEF0123456789ABCDEF01234567",
+    "0123456789abcdef0123456789abcdef0123456g",
+  ] {
+    assert!(!valid_commit_sha(bad), "should reject {bad}");
+  }
+
+  assert!(valid_subdir("crabshell"));
+  assert!(valid_subdir("themes/nord-bar"));
+  for bad in [
+    "",
+    "/abs",
+    "themes/",
+    "../up",
+    "a/../b",
+    "a/./b",
+    "a//b",
+    ".git",
+    "themes/.git/hooks",
+    "-flag",
+    "a\\b",
+    "bad\npath",
+  ] {
+    assert!(!valid_subdir(bad), "should reject {bad}");
+  }
+
+  let ok = format!(
+    r#"{{
+      "presets": [{{
+        "name": "nord-bar",
+        "min_cli": "1.5",
+        "summary": "Nord bar",
+        "author": "alice",
+        "repo": "https://github.com/alice/nord-bar",
+        "commit": "{sha1}",
+        "subdir": "themes/nord",
+        "compositors": ["hyprland"],
+        "renderer": "CPU"
+      }}]
+    }}"#
+  );
+  let parsed = parse_catalog(&ok).expect("valid external preset");
+  assert_eq!(parsed[0].author.as_deref(), Some("alice"));
+  assert_eq!(
+    parsed[0].source,
+    Source::External {
+      repo: String::from("https://github.com/alice/nord-bar"),
+      commit: String::from(sha1),
+      subdir: Some(String::from("themes/nord")),
+    }
+  );
+
+  // Reject missing commit, commit without repo, subdir without repo, file:// repo, control chars in author.
+  for bad in [
+    r#"{"presets":[{"name":"a","min_cli":"1.5","summary":"s","repo":"https://github.com/a/b","compositors":["sway"],"renderer":"CPU"}]}"#,
+    &format!(
+      r#"{{"presets":[{{"name":"a","min_cli":"1.5","summary":"s","commit":"{sha1}","compositors":["sway"],"renderer":"CPU"}}]}}"#
+    ),
+    r#"{"presets":[{"name":"a","min_cli":"1.5","summary":"s","subdir":"sub","compositors":["sway"],"renderer":"CPU"}]}"#,
+    &format!(
+      r#"{{"presets":[{{"name":"a","min_cli":"1.5","summary":"s","repo":"file:///tmp/x.git","commit":"{sha1}","compositors":["sway"],"renderer":"CPU"}}]}}"#
+    ),
+    &format!(
+      r#"{{"presets":[{{"name":"a","min_cli":"1.5","summary":"s","author":"evil\u001b[31m","repo":"https://github.com/a/b","commit":"{sha1}","compositors":["sway"],"renderer":"CPU"}}]}}"#
+    ),
+  ] {
+    assert!(parse_catalog(bad).is_err(), "should reject {bad}");
+  }
+}

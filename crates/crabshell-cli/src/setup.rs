@@ -51,6 +51,35 @@ fn place(host: &Host, path: &str) -> (PathBuf, String) {
   (host.root.join(path), format!("/{path}"))
 }
 
+/// Whether `/etc/pam.d` or `/usr/lib/pam.d` under `root` holds `crabshell`
+/// or `login`, matching `crabshell-services`'s PAM lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PamStatus {
+  /// `crabshell` is installed.
+  Ready,
+  /// Only `login` is installed; `cx.pam("crabshell")` falls back to it.
+  FallbackLogin,
+  /// Neither is installed; a lock screen would refuse every password.
+  Missing,
+}
+
+/// Whether `service` exists under `/etc/pam.d` or `/usr/lib/pam.d` in `root`.
+fn has_pam_service(root: &Path, service: &str) -> bool {
+  ["etc/pam.d", "usr/lib/pam.d"]
+    .iter()
+    .any(|dir| root.join(dir).join(service).is_file())
+}
+
+pub(crate) fn pam_status(root: &Path) -> PamStatus {
+  if has_pam_service(root, "crabshell") {
+    PamStatus::Ready
+  } else if has_pam_service(root, "login") {
+    PamStatus::FallbackLogin
+  } else {
+    PamStatus::Missing
+  }
+}
+
 fn lock(host: &Host) -> Result<(), String> {
   let (target, shown) = place(host, "etc/pam.d/crabshell");
   println!("writing {shown}, owned by root and readable by everyone (mode 644):\n\n{PAM_SERVICE}");
@@ -59,8 +88,7 @@ fn lock(host: &Host) -> Result<(), String> {
       "only root can write {shown}; run `sudo crabshell setup lock`"
     ));
   }
-  let login = ["etc/pam.d/login", "usr/lib/pam.d/login"];
-  if !login.iter().any(|path| host.root.join(path).is_file()) {
+  if !has_pam_service(host.root, "login") {
     return Err(String::from(
       "there is no /etc/pam.d/login to include, so these rules would refuse every password; \
        nothing was written",
