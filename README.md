@@ -78,6 +78,8 @@ seven complete hyprland shells live in [desktops/](desktops/). minimal and rime 
 
 preview, switch to or restore a base desktop with [the desktop guide](https://w0x7y.dev/crabshell/desktops.html). see the [shared keybinds](desktops/README.md#shared-keybinds) for hyprland.
 
+community presets are welcome. keep your shell in your own git repository and follow [the desktop submission steps](desktops/SUBMITTING.md) to add it to the gallery and `crabshell install`.
+
 ### a config
 
 ```rust

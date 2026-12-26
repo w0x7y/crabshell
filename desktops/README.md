@@ -4,7 +4,7 @@ All seven desktop shells target Hyprland. Minimal and Rime also detect Sway. For
 
 Browse them in the [gallery](https://w0x7y.dev/crabshell/desktops.html), which has a screenshot of each one. Click a screenshot for the description, idle memory and install commands.
 
-The gallery is made from [presets.json](presets.json). When you add or change a preset, update its entry there and `docs/site/img/desktop-<name>.jpg`, then run `node docs/build-search.mjs` from the repository root and commit the pages it writes.
+The gallery is made from [presets.json](presets.json). When you add or change a built-in preset, update its entry there and `docs/site/img/desktop-<name>.jpg`, then run `node docs/build-search.mjs` from the repository root and commit the pages it writes. Community desktops stay in their own Git repositories pinned to a commit SHA. Follow [SUBMITTING.md](SUBMITTING.md) to add one to the gallery and `crabshell install`.
 
 ## Preview or switch presets
 
