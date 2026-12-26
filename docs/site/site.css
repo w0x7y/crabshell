@@ -1270,6 +1270,152 @@ figure.shot img {
   border: 1px solid var(--line);
 }
 
+/* The desktops' pages are wider than the rest, for the pictures. The bar and
+   the footer go with them, so their edges line up. */
+body.wide {
+  --page-w: 1720px;
+}
+.gallery,
+.theme {
+  padding-top: 40px;
+  padding-bottom: 72px;
+}
+.gallery-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 40px;
+  margin-bottom: 32px;
+}
+:is(.gallery, .theme) h1 {
+  font-size: clamp(28px, 4vw, 40px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.gallery input {
+  flex: 0 1 460px;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--rime-border);
+  border-radius: 0;
+  background: var(--rime-bg-dark);
+  color: inherit;
+  font: 16px/1.4 var(--sans);
+}
+.gallery input::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}
+.gallery-none {
+  margin: 0;
+  color: var(--ink-2);
+}
+/* Four in a row on a wide screen, three on a laptop, then two and one. */
+.desktops {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 36px 28px;
+}
+.desktop {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 10px 16px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.desktop img,
+.theme-body img {
+  display: block;
+  width: 100%;
+  background: #11111b;
+  outline: 1px solid var(--line);
+}
+.desktop img {
+  grid-column: 1 / -1;
+}
+.desktop:hover img {
+  outline: 2px solid var(--rust);
+}
+.desktop strong {
+  font-size: 17px;
+  line-height: 1.2;
+}
+.desktop:hover strong {
+  color: var(--rust);
+}
+.desktop span {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* One desktop: its picture, and beside it what it is and how to get it. The
+   second column fits the longest name's command on one line. */
+.theme-back {
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+.theme h1 {
+  margin-bottom: 24px;
+}
+.theme-body {
+  display: grid;
+  grid-template-columns: minmax(0, 960px) minmax(456px, 1fr);
+  align-items: start;
+  gap: 32px 48px;
+}
+.theme-body > div {
+  max-width: 600px;
+}
+.theme-about {
+  font-size: 16px;
+}
+.theme-memory {
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.theme-memory b {
+  margin-right: 0.2em;
+  color: var(--ink);
+  font-size: 28px;
+  letter-spacing: -0.03em;
+  line-height: 1.3;
+}
+.theme dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 20px;
+  margin-bottom: 1.6em;
+  font-size: 14px;
+}
+.theme dt {
+  color: var(--ink-2);
+}
+.theme dd {
+  margin: 0;
+}
+/* A command wraps to stay readable whole, and copies as one line. */
+.theme pre {
+  font-size: 12.5px;
+  white-space: pre-wrap;
+}
+.theme .copy {
+  top: 5px;
+  opacity: 1;
+}
+
+/* The guide under the gallery: how to switch, beside the keybinds. */
+.guide {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 56px;
+  padding-bottom: 72px;
+}
+article.guide h2 {
+  margin-top: 0;
+}
+
 .steps {
   list-style: none;
   counter-reset: step;
@@ -1320,6 +1466,13 @@ figure.shot img {
   }
   .hero-copy > * {
     max-width: 34em;
+  }
+  .theme-body {
+    grid-template-columns: minmax(0, 960px);
+  }
+  .guide {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 52px;
   }
 }
 @media (max-width: 860px) {

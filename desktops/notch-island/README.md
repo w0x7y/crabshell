@@ -8,7 +8,7 @@ Notch Island puts a single black pill at the top of the primary Hyprland monitor
 
 The top bar and island work with the bundled fonts and wallpapers. Use the [shared Hyprland keybinds](../README.md#shared-keybinds) to open panels from the keyboard.
 
-Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) for `notch-island`.
+Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/desktops.html#use-one) for `notch-island`.
 
 ## What's included
 

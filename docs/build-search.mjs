@@ -1,5 +1,6 @@
-// Writes site/search.js, the index the site's search reads, and checks every
-// link between the pages. Run it after editing a page:
+// Writes the desktops' pages and site/search.js, the index the site's search
+// reads, and checks every link between the pages. Run it after editing a page
+// or desktops/presets.json:
 //
 //   node docs/build-search.mjs
 //
@@ -7,6 +8,8 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+// It writes pages, so it has to run before they are read.
+import "./build-presets.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "site");
 const pages = readdirSync(root, { recursive: true })
@@ -47,6 +50,9 @@ for (const page of pages) {
   for (const [, href] of html.matchAll(/\shref="([^"]+)"/g)) {
     links.push([page, href]);
   }
+
+  // A moved page only sends its readers on, so there is nothing to find in it.
+  if (html.includes('http-equiv="refresh"')) continue;
 
   const body = html.slice(html.indexOf("<main"), html.indexOf("</main>"));
   // The picker and readers without JavaScript rely on the same three blocks.

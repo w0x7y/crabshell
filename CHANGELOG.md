@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added `crabshell install [NAME [--to DIR]]` to `crabshell-cli` to list desktop presets from `desktops/presets.json`, sparsely fetch one built-in preset or a commit-pinned external community repository with `git`, check CLI version, compositor and PAM setup, ask for confirmation and switch through `crabshell use` (or download into a new folder with `--to`).
+- Generated the searchable preset gallery in `docs/site/desktops.html` from `desktops/presets.json` with idle headless measurements.
 
 ## 1.4.0
 

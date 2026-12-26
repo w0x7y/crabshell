@@ -1,0 +1,107 @@
+{
+  "measured": {
+    "crabshell": "1.4.0",
+    "date": "2026-12-26",
+    "on": "headless Sway 1080p"
+  },
+  "presets": [
+    {
+      "name": "rime",
+      "min_cli": "1.4",
+      "summary": "Frosted-glass floating top islands",
+      "about": "Floating frosted-glass top islands with dark and light themes, a slanted wallpaper picker, launcher, control center and lock screen.",
+      "alt": "Rime desktop showing floating top islands and the translucent dashboard panel.",
+      "compositors": ["hyprland", "sway"],
+      "renderer": "CPU, GPU for the wallpaper picker",
+      "tags": ["dark", "light", "blur", "glass", "islands"],
+      "needs": "Maple Mono NF (or another Nerd Font) and optional Hyprland blur rules",
+      "rss_mib": 51.7,
+      "first_frame_ms": 18.1,
+      "wakeups_per_minute": 1
+    },
+    {
+      "name": "caelestia-ink",
+      "min_cli": "1.4",
+      "summary": "Warm ink-on-paper frame and vertical side bar",
+      "about": "Warm paper frame and left vertical bar with hot-edge drawers that open on hover or keybind. Fonts and ink-wash wallpapers bundled.",
+      "alt": "Caelestia Ink desktop showing the cream paper frame, left vertical bar with stacked clock, and open dashboard drawer.",
+      "compositors": ["hyprland"],
+      "renderer": "CPU at rest, GPU for open drawers and tray menu",
+      "tags": ["light", "paper", "sidebar", "hot-edges", "bundled-fonts"],
+      "needs": "Fonts and wallpapers bundled",
+      "rss_mib": 62.5,
+      "first_frame_ms": 31.0,
+      "wakeups_per_minute": 1
+    },
+    {
+      "name": "glyph-dots",
+      "min_cli": "1.4",
+      "summary": "Monochrome dot-matrix bar and sliding dashboard",
+      "about": "Pure-black dot-matrix top bar, sliding clock and system dashboard, halftone media player and A-Z launcher.",
+      "alt": "Glyph Dots desktop showing the monochrome top bar and sliding dot-matrix left control menu.",
+      "compositors": ["hyprland"],
+      "renderer": "CPU",
+      "tags": ["dark", "monochrome", "dot-matrix", "halftone", "bundled-fonts"],
+      "needs": "Doto, Space Grotesk and Space Mono fonts and wallpapers bundled",
+      "rss_mib": 64.1,
+      "first_frame_ms": 60.3,
+      "wakeups_per_minute": 1
+    },
+    {
+      "name": "minimal",
+      "min_cli": "1.4",
+      "summary": "Flat, text-only top bar and panels with no motion",
+      "about": "Flat, square-cornered text bar and panels with dark and light themes, zero motion or blur and one settings file.",
+      "alt": "Minimal desktop showing the thin text bar, a city wallpaper and the open control center.",
+      "compositors": ["hyprland", "sway"],
+      "renderer": "CPU",
+      "tags": ["dark", "light", "text-only", "no-motion", "minimal"],
+      "needs": "IosevkaTerm Nerd Font Mono (or another monospaced Nerd Font)",
+      "rss_mib": 51.6,
+      "first_frame_ms": 14.6,
+      "wakeups_per_minute": 1
+    },
+    {
+      "name": "notch-island",
+      "min_cli": "1.4",
+      "summary": "Top-center Dynamic Island notch that morphs into every view",
+      "about": "Rounded screen corners and a top-center Dynamic Island notch that morphs into the launcher, controls, media, calendar and notifications.",
+      "alt": "Notch Island desktop showing rounded screen corners and the top-center black island expanded to the calendar view.",
+      "compositors": ["hyprland"],
+      "renderer": "CPU",
+      "tags": ["dark", "notch", "island", "spring", "bundled-fonts"],
+      "needs": "Inter and Phosphor Icons fonts and wallpapers bundled",
+      "rss_mib": 45.1,
+      "first_frame_ms": 11.7,
+      "wakeups_per_minute": 1
+    },
+    {
+      "name": "retroism-95",
+      "min_cli": "1.4",
+      "summary": "Late-1990s beveled silver taskbar and cascading Start menu",
+      "about": "Late-1990s beveled taskbar, cascading Start menu, instant popups, draggable dialogs and four classic color schemes.",
+      "alt": "Retroism 95 desktop showing the silver beveled taskbar, desktop icons, pixel lake wallpaper, and open Start menu.",
+      "compositors": ["hyprland"],
+      "renderer": "CPU",
+      "tags": ["retro", "beveled", "no-motion", "themes", "bundled-fonts"],
+      "needs": "Ark Pixel font and wallpaper bundled, optional Hyprland no_anim rules",
+      "rss_mib": 45.1,
+      "first_frame_ms": 16.1,
+      "wakeups_per_minute": 1
+    },
+    {
+      "name": "zenities-pixel",
+      "min_cli": "1.4",
+      "summary": "Compact pixel-art bar with stepped-frame panel motion",
+      "about": "Compact pixel-art top bar with 7x7 bitmap icons, stepped 4-frame panel drops, audio equalizer and pixelated wallpaper transitions.",
+      "alt": "Zenities Pixel desktop showing the compact pixel-art top bar and stepped-motion control center panel.",
+      "compositors": ["hyprland"],
+      "renderer": "CPU",
+      "tags": ["pixel", "retro", "stepped-motion", "bundled-fonts"],
+      "needs": "Departure Mono font and pixel wallpapers bundled",
+      "rss_mib": 40.4,
+      "first_frame_ms": 5.8,
+      "wakeups_per_minute": 1
+    }
+  ]
+}

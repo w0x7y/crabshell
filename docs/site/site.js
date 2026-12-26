@@ -131,6 +131,7 @@
 
   const SITE = [
     ["index.html", "Home"],
+    ["desktops.html", "Desktops"],
     ["docs/index.html", "Docs"],
   ];
   const DOCS = [
@@ -139,7 +140,6 @@
       [
         ["docs/index.html", "Overview"],
         ["docs/install.html", "Install and run"],
-        ["docs/desktops.html", "Base desktops"],
         ["docs/first-bar.html", "Your first bar"],
         ["docs/from-quickshell.html", "Porting from Quickshell"],
         ["docs/examples.html", "Examples"],
@@ -183,6 +183,7 @@
   const here = location.pathname.replace(/\/$/, "/index.html");
   const isHere = (path) => new URL(path, root).pathname === here;
   const inDocs = DOCS.some(([, pages]) => pages.some(([path]) => isHere(path)));
+  const inDesktops = here.startsWith(new URL("desktops/", root).pathname);
   const esc = (text) =>
     text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const el = (html) => {
@@ -197,7 +198,10 @@
   let bar = document.querySelector(".bar");
   if (!bar) document.body.prepend((bar = el('<header class="bar"></header>')));
   const workspaces = SITE.map(([path, title]) => {
-    const current = isHere(path) || (inDocs && path === "docs/index.html");
+    const current =
+      isHere(path) ||
+      (inDocs && path === "docs/index.html") ||
+      (inDesktops && path === "desktops.html");
     return `<a class="ws" href="${url(path)}"${current ? ' aria-current="page"' : ""}>${title}</a>`;
   }).join("");
   bar.innerHTML = `
@@ -338,6 +342,31 @@
     };
     revealAnchor();
     window.addEventListener("hashchange", revealAnchor);
+  }
+
+  // The desktops page's own search.
+  const gallery = document.querySelector(".gallery");
+  if (gallery) {
+    const cards = [...gallery.querySelectorAll(".desktop")];
+    // Before each desktop had a page, links named it after the #.
+    const old = cards.find((card) => `#${card.id}` === location.hash);
+    if (old) location.replace(old.href);
+    // "no motion" and "no-motion" find the same desktops.
+    const fold = (text) => text.toLowerCase().replace(/-/g, "");
+    const query = gallery.querySelector("input");
+    query.addEventListener("input", () => {
+      const words = fold(query.value).split(/\s+/).filter(Boolean);
+      for (const card of cards) {
+        const hay = fold(`${card.textContent} ${card.dataset.find}`);
+        card.hidden = !words.every((word) => hay.includes(word));
+      }
+      gallery.querySelector(".gallery-none").textContent = cards.every(
+        (card) => card.hidden,
+      )
+        ? "No desktop matches. Try fewer words."
+        : "";
+    });
+    query.hidden = false;
   }
 
   // Docs pages: anchors, the table of contents, previous and next.

@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Desktops | Crabshell</title>
+    <meta
+      name="description"
+      content="Complete desktop shells for Hyprland and Sway. Compare their looks and memory use, then copy the command that installs one with Crabshell."
+    />
+    <script>
+      try {
+        var t = localStorage.getItem("crabshell:theme");
+        if (t === "light" || t === "dark")
+          document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="site.css" />
+    <script src="site.js" defer></script>
+  </head>
+  <body class="wide">
+    <header class="bar">
+      <a class="brand" href="index.html"
+        ><img src="logo.svg" alt="" width="20" height="20" />crabshell</a
+      >
+      <a class="ws" href="desktops.html">Desktops</a>
+      <a class="ws" href="docs/index.html">Docs</a>
+    </header>
+    <main>
+      <div class="gallery wrap" id="overview">
+        <div class="gallery-head">
+          <h1>Desktops</h1>
+          <input
+            type="search"
+            placeholder="Search by look, feature or font"
+            aria-label="Search desktops"
+            autocomplete="off"
+            spellcheck="false"
+            hidden
+          />
+        </div>
+        <p class="gallery-none" role="status"></p>
+        <!-- presets: made by build-presets.mjs, don't edit by hand -->
+        <!-- prettier-ignore -->
+        <div class="desktops">
+          <a class="desktop" id="rime" href="desktops/rime.html" data-find="Frosted-glass floating top islands Floating frosted-glass top islands with dark and light themes, a slanted wallpaper picker, launcher, control center and lock screen. Maple Mono NF (or another Nerd Font) and optional Hyprland blur rules CPU, GPU for the wallpaper picker dark light blur glass islands">
+            <img src="img/desktop-rime.jpg" width="960" height="540" alt="" />
+            <strong>rime</strong>
+            <span>Hyprland, Sway</span>
+          </a>
+          <a class="desktop" id="caelestia-ink" href="desktops/caelestia-ink.html" data-find="Warm ink-on-paper frame and vertical side bar Warm paper frame and left vertical bar with hot-edge drawers that open on hover or keybind. Fonts and ink-wash wallpapers bundled. Fonts and wallpapers bundled CPU at rest, GPU for open drawers and tray menu light paper sidebar hot-edges bundled-fonts">
+            <img src="img/desktop-caelestia-ink.jpg" width="960" height="540" alt="" />
+            <strong>caelestia-ink</strong>
+            <span>Hyprland</span>
+          </a>
+          <a class="desktop" id="glyph-dots" href="desktops/glyph-dots.html" data-find="Monochrome dot-matrix bar and sliding dashboard Pure-black dot-matrix top bar, sliding clock and system dashboard, halftone media player and A-Z launcher. Doto, Space Grotesk and Space Mono fonts and wallpapers bundled CPU dark monochrome dot-matrix halftone bundled-fonts">
+            <img src="img/desktop-glyph-dots.jpg" width="960" height="540" alt="" />
+            <strong>glyph-dots</strong>
+            <span>Hyprland</span>
+          </a>
+          <a class="desktop" id="minimal" href="desktops/minimal.html" data-find="Flat, text-only top bar and panels with no motion Flat, square-cornered text bar and panels with dark and light themes, zero motion or blur and one settings file. IosevkaTerm Nerd Font Mono (or another monospaced Nerd Font) CPU dark light text-only no-motion minimal">
+            <img src="img/desktop-minimal.jpg" width="960" height="540" alt="" />
+            <strong>minimal</strong>
+            <span>Hyprland, Sway</span>
+          </a>
+          <a class="desktop" id="notch-island" href="desktops/notch-island.html" data-find="Top-center Dynamic Island notch that morphs into every view Rounded screen corners and a top-center Dynamic Island notch that morphs into the launcher, controls, media, calendar and notifications. Inter and Phosphor Icons fonts and wallpapers bundled CPU dark notch island spring bundled-fonts">
+            <img src="img/desktop-notch-island.jpg" width="960" height="540" alt="" />
+            <strong>notch-island</strong>
+            <span>Hyprland</span>
+          </a>
+          <a class="desktop" id="retroism-95" href="desktops/retroism-95.html" data-find="Late-1990s beveled silver taskbar and cascading Start menu Late-1990s beveled taskbar, cascading Start menu, instant popups, draggable dialogs and four classic color schemes. Ark Pixel font and wallpaper bundled, optional Hyprland no_anim rules CPU retro beveled no-motion themes bundled-fonts">
+            <img src="img/desktop-retroism-95.jpg" width="960" height="540" alt="" />
+            <strong>retroism-95</strong>
+            <span>Hyprland</span>
+          </a>
+          <a class="desktop" id="zenities-pixel" href="desktops/zenities-pixel.html" data-find="Compact pixel-art bar with stepped-frame panel motion Compact pixel-art top bar with 7x7 bitmap icons, stepped 4-frame panel drops, audio equalizer and pixelated wallpaper transitions. Departure Mono font and pixel wallpapers bundled CPU pixel retro stepped-motion bundled-fonts">
+            <img src="img/desktop-zenities-pixel.jpg" width="960" height="540" alt="" />
+            <strong>zenities-pixel</strong>
+            <span>Hyprland</span>
+          </a>
+        </div>
+        <!-- /presets -->
+      </div>
+      <article class="guide wrap">
+        <section>
+          <h2 id="use-one">Preview or activate a desktop</h2>
+          <p>
+            Install <code>crabshell-cli</code> and the
+            <a href="docs/install.html#requirements">build prerequisites</a>
+            first. The commands below use <code>rime</code>. Replace it with any
+            name from the gallery.
+          </p>
+          <div class="warn">
+            <p class="callout-title">This replaces the active config</p>
+            <p>
+              Every desktop tries to lock the screen when logind signals a
+              suspend, even without a lock keybind. Before switching, check that
+              you can sign in on another virtual terminal and
+              <a href="docs/lock.html#lock">test unlocking and recovery</a> in a
+              disposable session. Check which
+              <a href="docs/lock.html#pam">PAM service</a> will handle your
+              password.
+            </p>
+            <p>
+              Switching saves the current config in the
+              <a href="docs/cli.html#use">backup directory</a> first. To put
+              back the newest backup, run
+              <a href="docs/cli.html#restore"
+                ><code>crabshell use --restore</code></a
+              >.
+            </p>
+          </div>
+          <p id="activate-desktop">
+            With Crabshell 1.5 or later,
+            <a href="docs/cli.html#install">install a desktop</a> by name. The
+            command asks for confirmation before it switches.
+          </p>
+          <pre><code class="sh">$ crabshell install rime</code></pre>
+          <p id="preview-desktop">
+            To look first, save the desktop to a new directory and preview it
+            there. Your active config stays as it is.
+          </p>
+          <pre><code class="sh">$ crabshell install rime --to ~/rime
+$ crabshell preview ~/rime</code></pre>
+          <p>
+            Preview has its own
+            <a href="docs/cli.html#preview">prerequisites</a>. It runs a config
+            you trust as your user in a private headless compositor and saves
+            <code>crabshell-preview.png</code>. The screenshot may omit Hyprland
+            or live desktop features. When you are ready, switch to the
+            directory.
+          </p>
+          <pre><code class="sh">$ crabshell use ~/rime</code></pre>
+          <p>
+            On Crabshell 1.4, clone the repository and preview the desktop from
+            the clone.
+          </p>
+          <pre><code class="sh">$ git clone --depth 1 https://github.com/w0x7y/crabshell
+$ crabshell preview crabshell/desktops/rime</code></pre>
+          <p>Then switch to it. This command doesn't ask for confirmation.</p>
+          <pre><code class="sh">$ crabshell use crabshell/desktops/rime</code></pre>
+          <div class="compositor-options">
+            <div data-compositor="sway">
+              <strong>Sway</strong>
+              <p>
+                Choose a desktop marked Sway in the gallery and check
+                <a href="#keybinds">the Sway bindings</a>. The others have no
+                Sway workspaces, so stay with preview until you have adapted
+                one.
+              </p>
+            </div>
+            <div data-compositor="niri">
+              <strong>Niri</strong>
+              <p>
+                Stay with preview until you have adapted the desktop. Start with
+                its
+                <a href="docs/first-bar.html#workspaces">workspace row</a> in a
+                separate niri config.
+              </p>
+            </div>
+            <div data-compositor="hyprland">
+              <strong>Hyprland</strong>
+              <p>
+                Every desktop in the gallery runs on Hyprland. Its setup notes
+                list any optional window rules, such as blur for
+                <a href="desktops/rime.html">rime</a>.
+              </p>
+            </div>
+          </div>
+          <p>
+            If the supervisor is running, wait for it to build and reload. The
+            first switch to a desktop compiles it. Switching back to one you
+            already built reuses the cached binary in
+            <code>~/.cache/crabshell/bins/</code> and takes under a second. If
+            the supervisor is stopped, run <code>crabshell check</code> and
+            <code>crabshell run</code>.
+          </p>
+          <p>
+            Check that the bar appears, then add the
+            <a href="#keybinds">matching keybinds</a> to open the launcher or
+            other panels. Rime's wallpaper picker and Caelestia Ink's animated
+            drawers use the optional
+            <a href="docs/drawing.html#gpu">GPU renderer</a> when a Vulkan
+            adapter is available.
+          </p>
+        </section>
+        <section>
+          <h2 id="keybinds">Desktop keybinds</h2>
+          <div class="compositor-options">
+            <div data-compositor="sway">
+              <strong>Sway</strong>
+              <p>
+                Minimal and Rime listen for Sway binding events. Replace
+                conflicting bindings in <code>~/.config/sway/config</code>.
+              </p>
+              <pre><code>bindsym $mod+space exec crabshell ipc shell launcher apps
+bindsym Mod1+Tab nop rime-tab next
+bindsym Mod1+Shift+Tab nop rime-tab prev</code></pre>
+            </div>
+            <div data-compositor="niri">
+              <strong>Niri</strong>
+              <p>
+                The presets have no native niri workspace integration. After
+                porting a preset, keep its <code>shell</code> handlers and add
+                these inside <code>binds</code>. The stock niri template has a
+                separate
+                <a href="docs/compositors.html#window-switcher"
+                  >switcher target</a
+                >.
+              </p>
+              <pre><code>Mod+Space { spawn "crabshell" "ipc" "shell" "launcher" "apps"; }
+Alt+Tab { spawn "crabshell" "ipc" "shell" "switcher" "next"; }
+Alt+Shift+Tab { spawn "crabshell" "ipc" "shell" "switcher" "prev"; }</code></pre>
+            </div>
+            <div data-compositor="hyprland">
+              <strong>Hyprland</strong>
+              <p>
+                Every base desktop answers the same <code>shell</code> IPC
+                commands, so one set of binds in
+                <code>~/.config/hypr/hyprland.lua</code>
+                (Hyprland 0.57+) works across all of them:
+              </p>
+              <pre><code class="lua">local crab = "crabshell ipc "
+
+hl.bind("SUPER + Space",     hl.dsp.exec_cmd(crab .. "shell launcher apps"))
+hl.bind("SUPER + V",         hl.dsp.exec_cmd(crab .. "shell launcher clip"))
+hl.bind("SUPER + A",         hl.dsp.exec_cmd(crab .. "shell toggle dash"))
+hl.bind("SUPER + Z",         hl.dsp.exec_cmd(crab .. "shell toggle cc"))
+hl.bind("SUPER + N",         hl.dsp.exec_cmd(crab .. "shell toggle notifs"))
+hl.bind("SUPER + SHIFT + W", hl.dsp.exec_cmd(crab .. "shell toggle picker"))
+hl.bind("SUPER + Escape",    hl.dsp.exec_cmd(crab .. "lock lock"))
+hl.bind("ALT + Tab",         hl.dsp.exec_cmd(crab .. "shell switcher next"))
+hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd(crab .. "shell switcher prev"))</code></pre>
+              <p>
+                On Hyprland 0.56 and older, bind the same commands in
+                <code>~/.config/hypr/hyprland.conf</code> with
+                <code
+                  >bind = SUPER, Space, exec, crabshell ipc shell launcher
+                  apps</code
+                >.
+              </p>
+            </div>
+          </div>
+          <div class="note">
+            <p class="callout-title">
+              Optional setup for the greeter, screenshots and weather
+            </p>
+            <ul>
+              <li>
+                For the greeter, see
+                <a href="docs/lock.html#greeter-wallpaper"
+                  >sharing wallpaper with greetd</a
+                >.
+              </li>
+              <li>
+                Install <code>grim</code>, <code>slurp</code> and
+                <code>wl-copy</code> for screenshot actions.
+              </li>
+              <li>
+                Weather starts as <code>UNSET</code>. Every desktop except
+                Minimal fetches a forecast once you set a city in the UI or with
+                <code>crabshell ipc weather set &lt;city&gt;</code>.
+              </li>
+            </ul>
+          </div>
+        </section>
+      </article>
+    </main>
+  </body>
+</html>

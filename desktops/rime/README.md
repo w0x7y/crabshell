@@ -10,7 +10,7 @@ Rime places compact floating islands along the top of every monitor (workspaces,
 
 Install Maple Mono NF for the icon glyphs or change `FONT` in `src/theme.rs`. For backdrop blur and matching transitions, see the [Hyprland rules](#recommended-hyprland-rules). Crabshell draws Rime on the CPU except for its slanted wallpaper picker, which requests the optional GPU renderer. Hyprland draws the backdrop blur.
 
-Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) for `rime`.
+Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/desktops.html#use-one) for `rime`.
 
 ## What it uses
 

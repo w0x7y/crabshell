@@ -6,7 +6,7 @@ Minimal is a flat, text-only desktop shell for Hyprland and Sway, built on Crabs
 
 A thin bar runs along the top of every monitor with the workspaces, date, clock, tray, keyboard layout, network and volume, plus the battery on a laptop. Its panels are a control center, notifications, CPU, memory, temperature and disk meters, a launcher with a calculator, colors and clipboard history, an Alt+Tab window list and a wallpaper list. It also has a volume display, a lock screen, and password and Bluetooth pairing dialogs.
 
-Install the IosevkaTerm Nerd Font (`ttf-iosevkaterm-nerd` on Arch Linux). To use another monospaced Nerd Font, change `FONT` in [`src/settings.rs`](src/settings.rs). Then follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) for `minimal`.
+Install the IosevkaTerm Nerd Font (`ttf-iosevkaterm-nerd` on Arch Linux). To use another monospaced Nerd Font, change `FONT` in [`src/settings.rs`](src/settings.rs). Then follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/desktops.html#use-one) for `minimal`.
 
 [`src/settings.rs`](src/settings.rs) holds what you are most likely to change. Colors and text sizes are in [`src/theme.rs`](src/theme.rs).
 

@@ -110,6 +110,22 @@
               <td>Lists the backups, oldest first.</td>
             </tr>
             <tr>
+              <td><code>crabshell install</code></td>
+              <td>
+                Lists the desktop presets from the catalog (requires 1.5).
+              </td>
+            </tr>
+            <tr>
+              <td><code>crabshell install NAME [--to DIR]</code></td>
+              <td>
+                Downloads one preset, checks compositor and PAM setup, asks for
+                confirmation and switches to it through
+                <code>crabshell use</code>. With <code>--to DIR</code>, saves it
+                to a new directory without switching (requires 1.5). See
+                <a href="#install">Installing a preset</a>.
+              </td>
+            </tr>
+            <tr>
               <td><code>crabshell cleanup [--prune]</code></td>
               <td>
                 Shows backup sizes. With <code>--prune</code>, deletes all but
@@ -316,7 +332,7 @@
         </div>
         <p>
           For example, from the directory where you cloned Crabshell, switch to
-          one of its <a href="desktops.html">base desktops</a>.
+          one of its <a href="../desktops.html">base desktops</a>.
         </p>
         <pre><code class="sh">$ crabshell use crabshell/desktops/rime</code></pre>
         <p>
@@ -393,6 +409,34 @@
           supervisor is already building, <code>use</code> waits for it before
           replacing the files. Restart the supervisor after upgrading from a
           version older than 0.16 so it can report the build result.
+        </p>
+        <h2 id="install">Installing a preset</h2>
+        <p>
+          Requires Crabshell 1.5 and <code>git</code> on <code>PATH</code>.
+          <code>crabshell install</code> reads
+          <code>desktops/presets.json</code> from the repository using a
+          blobless sparse clone and downloads only the preset you name.
+        </p>
+        <pre><code class="sh">$ crabshell install
+$ crabshell install rime
+$ crabshell install rime --to ~/rime</code></pre>
+        <p>
+          Without <code>--to</code>, <code>install</code> checks that your
+          installed CLI meets the preset's minimum version, that your detected
+          compositor is supported and that either
+          <code>/etc/pam.d/crabshell</code> or <code>/etc/pam.d/login</code>
+          exists for the lock screen. It prints a summary and asks for
+          <code>y</code> confirmation before downloading and switching through
+          <a href="#use"><code>crabshell use</code></a
+          >. Answering anything else leaves your active config untouched.
+        </p>
+        <p>
+          Pass <code>--to DIR</code> to copy a preset into a new directory
+          without prompting or changing <code>~/.config/crabshell</code>, then
+          check it with <a href="#preview"><code>crabshell preview</code></a> or
+          activate it later with <code>crabshell use</code>. Community presets
+          hosted in external repositories show their repository URL and pinned
+          commit SHA before confirmation and check out only that commit.
         </p>
         <h2 id="preview">Previewing a config</h2>
         <p>

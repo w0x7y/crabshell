@@ -10,7 +10,7 @@ Zenities Pixel combines Departure Mono at crisp 2x scaling, custom 7 x 7 bitmap 
 
 For the sharpest pixels, use output scale 1 or 2. The screenshot tools and lock screen setup are listed beside those features below.
 
-Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/docs/desktops.html#use-one) for `zenities-pixel`.
+Follow the [preview, lock checks and switching steps](https://w0x7y.dev/crabshell/desktops.html#use-one) for `zenities-pixel`.
 
 ## What's included
 
